@@ -208,6 +208,29 @@ function registerApiRoutes(app: express.Express) {
     return "";
   };
 
+  const normalizeSuperdbAuthUrl = (raw?: string) => {
+    const cleaned = cleanEnvValue(raw).replace(/\/+$/, "");
+    if (!cleaned || cleaned.includes("your_") || cleaned.includes("supabase.co")) {
+      return "https://auth.superdb.com.br";
+    }
+    try {
+      const parsed = new URL(cleaned.startsWith("http") ? cleaned : `https://${cleaned}`);
+      const host = parsed.hostname.toLowerCase();
+      if (
+        host === "superdb.com.br" ||
+        host === "www.superdb.com.br" ||
+        host === "api.superdb.com.br" ||
+        host === "auth.superdb.com.br"
+      ) {
+        return "https://auth.superdb.com.br";
+      }
+      return parsed.origin;
+    } catch {
+      if (cleaned.includes("superdb.com.br")) return "https://auth.superdb.com.br";
+      return cleaned;
+    }
+  };
+
   const getSuperdbUrl = () => {
     const raw = cleanEnvValue(
       process.env.VITE_SUPERDB_URL ||
@@ -217,9 +240,8 @@ function registerApiRoutes(app: express.Express) {
       process.env.NEXT_PUBLIC_SUPABASE_URL ||
       process.env.SUPABASE_URL ||
       "https://auth.superdb.com.br"
-    ).replace(/\/+$/, "");
-    if (!raw || raw.includes("your_")) return "https://auth.superdb.com.br";
-    return raw.includes("://api.") ? raw.replace("://api.", "://auth.") : raw;
+    );
+    return normalizeSuperdbAuthUrl(raw);
   };
 
   const getSuperdbRestUrl = () => {
@@ -348,14 +370,30 @@ function registerApiRoutes(app: express.Express) {
     }
   };
 
+  const isLegacySupabaseJwt = (token?: string): boolean => {
+    const clean = cleanEnvValue(token);
+    const parts = clean.split(".");
+    if (parts.length !== 3) return false;
+    try {
+      let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      const payload = JSON.parse(Buffer.from(b64, "base64").toString("utf-8"));
+      const iss = String(payload?.iss || "").toLowerCase();
+      const ref = String(payload?.ref || "").toLowerCase();
+      return iss.includes("supabase.co") || (!!ref && !iss.includes("superdb"));
+    } catch {
+      return false;
+    }
+  };
+
   const getValidServiceRoleKey = (): string => {
-    const candidates = [
-      process.env.SUPERDB_SERVICE_ROLE_KEY,
-      process.env.SUPABASE_SERVICE_ROLE_KEY
-    ];
-    for (const c of candidates) {
-      const cleaned = cleanEnvValue(c);
-      if (isValidSuperdbJwt(cleaned, "service_role")) return cleaned;
+    const superdbService = cleanEnvValue(process.env.SUPERDB_SERVICE_ROLE_KEY);
+    if (superdbService && !superdbService.includes("your_") && !isLegacySupabaseJwt(superdbService)) {
+      return superdbService;
+    }
+    const legacyService = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
+    if (legacyService && isValidSuperdbJwt(legacyService, "service_role")) {
+      return legacyService;
     }
     return "";
   };

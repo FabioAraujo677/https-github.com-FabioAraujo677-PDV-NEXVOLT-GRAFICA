@@ -17,7 +17,7 @@ import {
   Inbox,
   ArrowRight
 } from "lucide-react";
-import { isSupabaseConfigured, dbSignIn, dbSignUp, normalizeUserString, clearAllTenantBrowserCache, generateTenantUUID, resolveCompanyId } from "../supabase";
+import { isSupabaseConfigured, dbSignIn, dbSignUp, normalizeUserString, clearAllTenantBrowserCache, generateTenantUUID, resolveCompanyId, sanitizeApiErrorMessage } from "../supabase";
 import { NexvoltLogo } from "./NexvoltLogo";
 
 interface AuthScreenProps {
@@ -133,7 +133,7 @@ export function AuthScreen({
         const { user, error: loginError } = await dbSignIn(trimmedUser, password);
         setLoading(false);
         if (loginError) {
-          setError(loginError);
+          setError(sanitizeApiErrorMessage(loginError));
         } else if (user) {
           const nextCompanyId = resolveCompanyId(user);
           if (prevCompanyId !== nextCompanyId) {
@@ -146,8 +146,8 @@ export function AuthScreen({
         }
         return;
       } catch (err: any) {
-        console.error("Supabase authentication failed:", err);
-        setError(err.message || "Erro de conexão com o Supabase.");
+        console.error("SuperDB authentication failed:", err);
+        setError(sanitizeApiErrorMessage(err?.message, undefined, "Erro de conexão com o servidor de autenticação."));
         setLoading(false);
         return;
       }
@@ -221,7 +221,7 @@ export function AuthScreen({
         const { user, error: registerError } = await dbSignUp(trimmedName, trimmedUser, trimmedEmail, password);
         setLoading(false);
         if (registerError) {
-          setError(registerError);
+          setError(sanitizeApiErrorMessage(registerError));
         } else if (user) {
           const finalEmail = trimmedEmail || user.email || `${trimmedUser}@empresa.local`;
           setRegisteredEmailNotice(finalEmail);
@@ -243,7 +243,7 @@ export function AuthScreen({
         return;
       } catch (err: any) {
         console.error("SuperDB sign up failed:", err);
-        setError(err?.message || String(err) || "Falha de conexão com a rota /api/auth/register.");
+        setError(sanitizeApiErrorMessage(err?.message || String(err), undefined, "Falha de conexão com o servidor de cadastro."));
         setLoading(false);
         return;
       }

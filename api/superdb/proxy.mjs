@@ -1,11 +1,13 @@
 import {
   applySameHostCors,
   extractExactErrorDetails,
+  getAdminOrAnonKey,
   getResolvedSuperdbKey,
   getSuperdbProject,
   getSuperdbRestUrl,
   getSuperdbStorageUrl,
   getSuperdbUrl,
+  getValidServiceRoleKey,
   readRawBody,
   sendBuffer,
   sendEmpty,
@@ -39,6 +41,8 @@ const buildSubUrl = (req) => {
   return `${rawPath}${rawQuery}`;
 };
 
+const AUTH_LOOKUP_TABLES = new Set(["users", "usuarios", "atendentes", "sub_usuarios", "profiles"]);
+
 export default async function handler(req, res) {
   if (applySameHostCors(req, res)) return;
 
@@ -65,8 +69,10 @@ export default async function handler(req, res) {
 
     const targetUrl = `${upstreamBase}${upstreamPath.startsWith("/") ? upstreamPath : `/${upstreamPath}`}`;
     const method = (req.method || "GET").toUpperCase();
-    const key = getResolvedSuperdbKey();
-    const project = getSuperdbProject(key);
+    const anonKey = getResolvedSuperdbKey();
+    const serviceKey = getValidServiceRoleKey();
+    const adminOrAnonKey = getAdminOrAnonKey();
+    const project = getSuperdbProject(anonKey);
 
     const forwardHeaders = {};
     const allowedHeaders = [
@@ -90,8 +96,17 @@ export default async function handler(req, res) {
       }
     }
 
-    if (!forwardHeaders["apikey"] && key) {
-      forwardHeaders["apikey"] = key;
+    const restTable = upstreamBase === getSuperdbRestUrl()
+      ? upstreamPath.split("?")[0].replace(/^\/+/, "").split("/")[0].toLowerCase()
+      : "";
+    const clientAuthToken = String(forwardHeaders["authorization"] || "").replace(/^Bearer\s+/i, "").trim();
+    const hasUserSessionToken = !!clientAuthToken && clientAuthToken !== anonKey;
+
+    if (serviceKey && restTable && AUTH_LOOKUP_TABLES.has(restTable) && !hasUserSessionToken) {
+      forwardHeaders["apikey"] = serviceKey;
+      forwardHeaders["authorization"] = `Bearer ${serviceKey}`;
+    } else if (!forwardHeaders["apikey"] && adminOrAnonKey) {
+      forwardHeaders["apikey"] = adminOrAnonKey;
     }
     if (upstreamBase === getSuperdbUrl() && !forwardHeaders["x-superdb-project"] && project) {
       forwardHeaders["x-superdb-project"] = project;

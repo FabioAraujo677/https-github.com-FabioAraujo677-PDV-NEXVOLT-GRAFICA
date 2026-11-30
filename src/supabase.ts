@@ -1,225 +1,43 @@
-import { createClient } from "@superdb/client";
+import {
+  superdb,
+  getSuperdb,
+  getSuperDbUrl,
+  getSuperDbAnonKey,
+  getSuperDbProject,
+  isSuperDbConfigured,
+  isHtmlPayload,
+  sanitizeApiErrorMessage,
+  parseJsonResponseSafe,
+  cleanClientEnv,
+  extractProjectFromJwt,
+  isValidSuperdbJwt
+} from "./services/superdb";
 import { User, CompanyProfile, Sale, Expense, CashRegisterState, CashRegisterSession, SupportFeedback, SupportConfig, CatalogProduct } from "./types";
 import { broadcastRealtime } from "./realtime";
 import { extractSettingsFromBusinessHours, packBusinessHoursWithSettings } from "./utils/companySettingsSerializer";
 
-// Official SuperDB credentials and configuration
-const DEFAULT_SUPERDB_URL = "https://auth.superdb.com.br";
-const DEFAULT_SUPERDB_ANON_KEY = "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA";
-const DEFAULT_SUPERDB_PROJECT = "p_a53c69f4d3";
-
-const extractProjectFromJwt = (token?: string): string => {
-  if (!token) return "";
-  try {
-    const parts = token.split(".");
-    if (parts.length >= 2) {
-      let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-      while (b64.length % 4) b64 += "=";
-      const jsonStr = typeof atob !== "undefined"
-        ? atob(b64)
-        : typeof Buffer !== "undefined"
-          ? Buffer.from(b64, "base64").toString("utf-8")
-          : "";
-      if (jsonStr) {
-        const payload = JSON.parse(jsonStr);
-        if (payload.project_schema) return payload.project_schema.replace(/^proj_/, "");
-        if (payload.project_id) return payload.project_id;
-      }
-    }
-  } catch (e) {}
-  return "";
-};
-
-const cleanClientEnv = (val: string): string => {
-  let s = (val || "").trim();
-  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
-    s = s.slice(1, -1).trim();
-  }
-  return s;
-};
-
-// Prioritize VITE_SUPERDB_... and NEXT_PUBLIC_SUPERDB_... env variables
-const getEnvVar = (keys: string[], fallback = ""): string => {
-  for (const k of keys) {
-    try {
-      // @ts-ignore
-      if (typeof import.meta !== "undefined" && import.meta.env && import.meta.env[k]) {
-        // @ts-ignore
-        return cleanClientEnv(String(import.meta.env[k]));
-      }
-    } catch (e) {}
-    try {
-      // @ts-ignore
-      if (typeof window !== "undefined" && (window as any).__ENV__ && (window as any).__ENV__[k]) {
-        // @ts-ignore
-        return cleanClientEnv(String((window as any).__ENV__[k]));
-      }
-    } catch (e) {}
-    try {
-      // @ts-ignore
-      if (typeof process !== "undefined" && process.env && process.env[k]) {
-        // @ts-ignore
-        return cleanClientEnv(String(process.env[k]));
-      }
-    } catch (e) {}
-  }
-  return fallback;
-};
-
-const isValidSuperdbJwt = (token?: string): boolean => {
-  const clean = cleanClientEnv(token || "");
-  if (!clean || clean.includes("your_")) return false;
-  const parts = clean.split(".");
-  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return false;
-  try {
-    let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
-    while (b64.length % 4) b64 += "=";
-    const jsonStr = typeof atob !== "undefined"
-      ? atob(b64)
-      : typeof Buffer !== "undefined"
-        ? Buffer.from(b64, "base64").toString("utf-8")
-        : "";
-    if (!jsonStr) return false;
-    const payload = JSON.parse(jsonStr);
-    const iss = String(payload?.iss || "").toLowerCase();
-    const aud = String(payload?.aud || "").toLowerCase();
-    const schema = String(payload?.project_schema || "").toLowerCase();
-    return iss.includes("superdb") || aud.includes("superdb") || schema.startsWith("proj_");
-  } catch {
-    return false;
-  }
-};
-
-export const getSuperDbUrl = (): string => {
-  const url = getEnvVar([
-    "VITE_SUPERDB_URL",
-    "NEXT_PUBLIC_SUPERDB_URL",
-    "SUPERDB_URL"
-  ], DEFAULT_SUPERDB_URL).replace(/\/+$/, "");
-  if (!url || url.includes("your_") || url.includes("supabase.co")) {
-    return DEFAULT_SUPERDB_URL;
-  }
-  return url;
-};
-
-export const getSuperDbAnonKey = (): string => {
-  const keysToTry = [
-    "VITE_SUPERDB_ANON_KEY",
-    "NEXT_PUBLIC_SUPERDB_ANON_KEY",
-    "SUPERDB_ANON_KEY"
-  ];
-  for (const k of keysToTry) {
-    const val = getEnvVar([k], "");
-    if (isValidSuperdbJwt(val)) return val;
-  }
-  return DEFAULT_SUPERDB_ANON_KEY;
-};
-
-export const getSuperDbProject = (anonKey?: string): string => {
-  const fromJwt = extractProjectFromJwt(anonKey || getSuperDbAnonKey());
-  return getEnvVar([
-    "VITE_SUPERDB_PROJECT",
-    "NEXT_PUBLIC_SUPERDB_PROJECT",
-    "SUPERDB_PROJECT"
-  ], fromJwt || DEFAULT_SUPERDB_PROJECT);
+export {
+  superdb,
+  getSuperdb,
+  getSuperDbUrl,
+  getSuperDbAnonKey,
+  getSuperDbProject,
+  isSuperDbConfigured,
+  isHtmlPayload,
+  sanitizeApiErrorMessage,
+  parseJsonResponseSafe
 };
 
 // Retrocompatibility aliases for existing functions across the app
 export const getSupabaseUrl = getSuperDbUrl;
 export const getSupabaseAnonKey = getSuperDbAnonKey;
-
-export function isSuperDbConfigured(): boolean {
-  const url = getSuperDbUrl();
-  const key = getSuperDbAnonKey();
-  return !!url && !!key && !url.includes("your_") && !key.includes("your_");
-}
 export const isSupabaseConfigured = isSuperDbConfigured;
 
-const superdbUrl = getSuperDbUrl();
-const superdbAnonKey = getSuperDbAnonKey();
-const superdbProject = getSuperDbProject(superdbAnonKey);
-
-const isBrowserEnv = typeof window !== "undefined";
-
-/**
- * Intercepts all fetch calls issued by @superdb/client in the browser and rewrites
- * any direct superdb.com.br URLs (Auth, Data-Plane REST, Storage, Realtime token)
- * to our same-origin backend proxy (/api/superdb/*) so zero CORS errors can occur.
- */
-const createBrowserSuperDbFetch = (): typeof fetch => {
-  const nativeFetch = window.fetch.bind(window);
-  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const origin = window.location.origin;
-    const rawUrl =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.toString()
-          : input.url;
-
-    let rewrittenUrl = rawUrl;
-    try {
-      if (rawUrl && !rawUrl.startsWith(`${origin}/api/superdb`) && !rawUrl.startsWith("/api/superdb")) {
-        const parsed = new URL(rawUrl, origin);
-        const host = parsed.hostname.toLowerCase();
-        const suffix = `${parsed.pathname}${parsed.search}`;
-
-        let superdbOrigin = "";
-        try {
-          superdbOrigin = new URL(superdbUrl).origin;
-        } catch {}
-
-        if (host === "auth.superdb.com.br" || (superdbOrigin && parsed.origin === superdbOrigin)) {
-          rewrittenUrl = `${origin}/api/superdb/auth${suffix}`;
-        } else if (host === "api.superdb.com.br" || host.endsWith(".api.superdb.com.br")) {
-          rewrittenUrl = `${origin}/api/superdb/rest${suffix}`;
-        } else if (host === "storage.superdb.com.br" || host.endsWith(".storage.superdb.com.br")) {
-          rewrittenUrl = `${origin}/api/superdb/storage${suffix}`;
-        } else if (host.endsWith("superdb.com.br")) {
-          rewrittenUrl = `${origin}/api/superdb/auth${suffix}`;
-        }
-      }
-    } catch {}
-
-    if (rewrittenUrl !== rawUrl && typeof Request !== "undefined" && input instanceof Request) {
-      return nativeFetch(new Request(rewrittenUrl, input), init);
-    }
-    return nativeFetch(rewrittenUrl, init);
-  };
-};
-
-// Inicialização oficial do cliente SuperDB (@superdb/client) via backend proxy no navegador
 export type SupabaseClient = any;
 export type SuperDBClient = any;
 
-const clientAuthEndpoint = isBrowserEnv ? `${window.location.origin}/api/superdb/auth` : superdbUrl;
-const clientRestEndpoint = isBrowserEnv ? `${window.location.origin}/api/superdb/rest` : undefined;
-
-const rawSuperdb = createClient(
-  clientAuthEndpoint,
-  superdbAnonKey,
-  {
-    project: superdbProject,
-    ...(clientRestEndpoint ? { restUrl: clientRestEndpoint } : {}),
-    ...(isBrowserEnv ? { fetch: createBrowserSuperDbFetch() } : {}),
-    auth: {
-      autoRefreshToken: true,
-      storage: isBrowserEnv ? window.localStorage : undefined,
-    }
-  }
-);
-
-export const superdb: any = rawSuperdb;
-
 // Alias para manter compatibilidade total com os módulos existentes
 export const supabase: any = superdb;
-
-export function getSuperdb(): any {
-  if (!isSuperDbConfigured()) {
-    return null;
-  }
-  return superdb;
-}
 export const getSupabase = getSuperdb;
 
 export function generateTenantUUID(): string {
@@ -431,13 +249,8 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ usernameOrEmail: cleanUsername, password })
     });
-    const rawText = await res.text();
-    let data: any = null;
-    try {
-      data = rawText ? JSON.parse(rawText) : null;
-    } catch {
-      data = null;
-    }
+    const parsed = await parseJsonResponseSafe(res, "Erro ao autenticar no servidor.");
+    const data = parsed.data;
 
     if (res.ok && data?.success && data?.user) {
       if (data.session) {
@@ -447,12 +260,14 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
       return { user: data.user, error: null };
     }
 
-    if (!res.ok || data?.error || data?.message) {
-      apiErrorMessage = extractClientApiError(data, rawText, res.status);
+    if (parsed.isHtml && parsed.friendlyError) {
+      apiErrorMessage = parsed.friendlyError;
+    } else if (!res.ok || data?.error || data?.message) {
+      apiErrorMessage = extractClientApiError(data, parsed.rawText, res.status);
     }
   } catch (apiErr: any) {
     console.warn("[dbSignIn] Erro ao chamar /api/auth/login:", apiErr);
-    apiErrorMessage = apiErr?.message || "Erro de conexão com o servidor de autenticação.";
+    apiErrorMessage = sanitizeApiErrorMessage(apiErr?.message, undefined, "Erro de conexão com o servidor de autenticação.");
   }
 
   // 2. Fallback to /api/auth/sub-user-login explicitly if /api/auth/login did not resolve
@@ -462,11 +277,9 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ usernameOrEmail: cleanUsername, password })
     });
-    if (subRes.ok) {
-      const subData = await subRes.json().catch(() => ({}));
-      if (subData?.success && subData?.user) {
-        return { user: subData.user, error: null };
-      }
+    const parsedSub = await parseJsonResponseSafe(subRes, "Erro ao autenticar atendente.");
+    if (subRes.ok && parsedSub.data?.success && parsedSub.data?.user) {
+      return { user: parsedSub.data.user, error: null };
     }
   } catch {}
 
@@ -498,10 +311,14 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
 }
 
 const extractClientApiError = (payload: any, rawText: string, status: number): string => {
+  if (isHtmlPayload(rawText)) {
+    return sanitizeApiErrorMessage(rawText, status);
+  }
+
   const parts: string[] = [];
   const pushUnique = (val?: unknown) => {
     if (typeof val !== "string") return;
-    const s = val.trim();
+    const s = sanitizeApiErrorMessage(val, status);
     if (s && !parts.includes(s)) parts.push(s);
   };
 
@@ -523,12 +340,11 @@ const extractClientApiError = (payload: any, rawText: string, status: number): s
   }
 
   if (parts.length === 0 && rawText && rawText.trim()) {
-    const cleaned = rawText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
-    if (cleaned) pushUnique(cleaned.slice(0, 400));
+    pushUnique(rawText.slice(0, 400));
   }
 
   if (parts.length > 0) return parts.join(" — ");
-  return `Erro HTTP ${status} no endpoint /api/auth/register.`;
+  return sanitizeApiErrorMessage("", status, `Não foi possível concluir a solicitação (Erro HTTP ${status}).`);
 };
 
 export async function dbSignUp(fullName: string, username: string, emailOptional: string, password: string): Promise<{ user: User | null; error: string | null }> {
@@ -547,16 +363,16 @@ export async function dbSignUp(fullName: string, username: string, emailOptional
       })
     });
 
-    const rawText = await res.text();
-    let data: any = null;
-    try {
-      data = rawText ? JSON.parse(rawText) : null;
-    } catch {
-      data = null;
-    }
+    const parsed = await parseJsonResponseSafe(res, "Falha ao registrar empresa no servidor.");
+    const data = parsed.data;
 
     if (!res.ok || !data?.success || !data?.user) {
-      return { user: null, error: extractClientApiError(data, rawText, res.status) };
+      return {
+        user: null,
+        error: parsed.isHtml && parsed.friendlyError
+          ? parsed.friendlyError
+          : extractClientApiError(data, parsed.rawText, res.status)
+      };
     }
 
     if (data.session) {
@@ -566,7 +382,7 @@ export async function dbSignUp(fullName: string, username: string, emailOptional
     return { user: data.user, error: null };
   } catch (err: any) {
     console.error("Registration Exception in /api/auth/register:", err);
-    return { user: null, error: err?.message || String(err) || "Falha de conexão com /api/auth/register." };
+    return { user: null, error: sanitizeApiErrorMessage(err?.message, undefined, "Falha de conexão com o servidor de cadastro.") };
   }
 }
 

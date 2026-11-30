@@ -84,16 +84,52 @@ export const isValidSuperdbJwt = (token, expectedRole) => {
   }
 };
 
+export const isLegacySupabaseJwt = (token) => {
+  const clean = cleanEnvValue(token);
+  const parts = clean.split(".");
+  if (parts.length !== 3) return false;
+  try {
+    let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const payload = JSON.parse(Buffer.from(b64, "base64").toString("utf-8"));
+    const iss = String(payload?.iss || "").toLowerCase();
+    const ref = String(payload?.ref || "").toLowerCase();
+    return iss.includes("supabase.co") || (!!ref && !iss.includes("superdb"));
+  } catch {
+    return false;
+  }
+};
+
+export const normalizeSuperdbAuthUrl = (raw) => {
+  const cleaned = cleanEnvValue(raw).replace(/\/+$/, "");
+  if (!cleaned || cleaned.includes("your_") || cleaned.includes("supabase.co")) {
+    return DEFAULT_SUPERDB_URL;
+  }
+  try {
+    const parsed = new URL(cleaned.startsWith("http") ? cleaned : `https://${cleaned}`);
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === "superdb.com.br" ||
+      host === "www.superdb.com.br" ||
+      host === "api.superdb.com.br" ||
+      host === "auth.superdb.com.br"
+    ) {
+      return DEFAULT_SUPERDB_URL;
+    }
+    return parsed.origin;
+  } catch {
+    if (cleaned.includes("superdb.com.br")) return DEFAULT_SUPERDB_URL;
+    return cleaned;
+  }
+};
+
 export const getSuperdbUrl = () => {
   const raw = cleanEnvValue(
     process.env.VITE_SUPERDB_URL ||
       process.env.NEXT_PUBLIC_SUPERDB_URL ||
       process.env.SUPERDB_URL
-  ).replace(/\/+$/, "");
-  if (!raw || raw.includes("your_") || raw.includes("supabase.co")) {
-    return DEFAULT_SUPERDB_URL;
-  }
-  return raw.includes("://api.") ? raw.replace("://api.", "://auth.") : raw;
+  );
+  return normalizeSuperdbAuthUrl(raw);
 };
 
 export const getSuperdbRestUrl = () => {
@@ -132,15 +168,19 @@ export const getResolvedSuperdbKey = () => {
 };
 
 export const getValidServiceRoleKey = () => {
-  const candidates = [
-    process.env.SUPERDB_SERVICE_ROLE_KEY,
-    process.env.SUPABASE_SERVICE_ROLE_KEY
-  ];
-  for (const c of candidates) {
-    const cleaned = cleanEnvValue(c);
-    if (isValidSuperdbJwt(cleaned, "service_role")) return cleaned;
+  const superdbService = cleanEnvValue(process.env.SUPERDB_SERVICE_ROLE_KEY);
+  if (superdbService && !superdbService.includes("your_") && !isLegacySupabaseJwt(superdbService)) {
+    return superdbService;
+  }
+  const legacyService = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
+  if (legacyService && isValidSuperdbJwt(legacyService, "service_role")) {
+    return legacyService;
   }
   return "";
+};
+
+export const getAdminOrAnonKey = () => {
+  return getValidServiceRoleKey() || getResolvedSuperdbKey();
 };
 
 export const getSuperdbProject = (key) => {
@@ -524,8 +564,46 @@ export const safeSyncUserRowWithFetch = async (user, dataPlaneToken) => {
     updated_at: nowIso
   });
 
+  const isMissingTableError =
+    !usersRes.ok &&
+    (usersRes.code === "PGRST205" ||
+      usersRes.code === "42P01" ||
+      String(usersRes.error || "").toLowerCase().includes("does not exist") ||
+      String(usersRes.error || "").toLowerCase().includes("could not find the table"));
+
+  let usuariosRes = { ok: false, error: undefined, code: undefined, details: undefined, hint: undefined, status: 500 };
+  try {
+    usuariosRes = await tryTableUpsert("usuarios", {
+      id: cleanId,
+      company_id: finalCompanyId,
+      usuario_principal_id: finalOwnerId,
+      empresa_id: finalCompanyId,
+      owner_id: finalOwnerId,
+      user_id: cleanId,
+      nome_completo: finalName,
+      nome: finalName,
+      name: finalName,
+      login: finalUsername,
+      username: finalUsername,
+      usuario: finalUsername,
+      email: user.email || null,
+      senha_hash: typeof user.password === "string" ? user.password : "",
+      role: finalRole,
+      cargo_funcao: finalCargo,
+      cargo: finalCargo,
+      permissoes: Array.isArray(user.permissions) ? user.permissions : [],
+      status: user.status || "trial",
+      created_at: finalCreatedAt,
+      updated_at: nowIso
+    });
+  } catch {}
+
   if (!usersRes.ok) {
-    return usersRes;
+    if (isMissingTableError && usuariosRes.ok) {
+      // Table 'users' absent, 'usuarios' succeeded cleanly
+    } else {
+      return usersRes;
+    }
   }
 
   try {
@@ -569,31 +647,38 @@ export const enrichAuthUserFromDbWithFetch = async (authUser, dataPlaneToken) =>
   let dbUser = null;
 
   try {
-    const byId = await superdbRestRequest({
-      table: "users",
-      method: "GET",
-      query: `id=eq.${encodeURIComponent(authUser.id)}&select=*&limit=1`,
-      token: dataPlaneToken || null
-    });
-
-    if (Array.isArray(byId.data) && byId.data[0]) {
-      dbUser = byId.data[0];
-    } else if (emailStr) {
-      const byEmail = await superdbRestRequest({
-        table: "users",
+    const tablesToCheck = ["users", "usuarios"];
+    for (const tbl of tablesToCheck) {
+      const byId = await superdbRestRequest({
+        table: tbl,
         method: "GET",
-        query: `email=eq.${encodeURIComponent(emailStr)}&select=*&limit=1`,
+        query: `id=eq.${encodeURIComponent(authUser.id)}&select=*&limit=1`,
         token: dataPlaneToken || null
       });
-      if (Array.isArray(byEmail.data) && byEmail.data[0]) {
-        dbUser = byEmail.data[0];
-        await superdbRestRequest({
-          table: "users",
-          method: "PATCH",
-          query: `email=eq.${encodeURIComponent(emailStr)}`,
-          body: { id: authUser.id },
+
+      if (Array.isArray(byId.data) && byId.data[0]) {
+        dbUser = byId.data[0];
+        break;
+      }
+
+      if (emailStr) {
+        const byEmail = await superdbRestRequest({
+          table: tbl,
+          method: "GET",
+          query: `email=eq.${encodeURIComponent(emailStr)}&select=*&limit=1`,
           token: dataPlaneToken || null
-        }).catch(() => null);
+        });
+        if (Array.isArray(byEmail.data) && byEmail.data[0]) {
+          dbUser = byEmail.data[0];
+          await superdbRestRequest({
+            table: tbl,
+            method: "PATCH",
+            query: `email=eq.${encodeURIComponent(emailStr)}`,
+            body: { id: authUser.id },
+            token: dataPlaneToken || null
+          }).catch(() => null);
+          break;
+        }
       }
     }
 

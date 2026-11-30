@@ -17,7 +17,7 @@ import {
   Sparkles,
   DollarSign
 } from "lucide-react";
-import { getSupabase, isSupabaseConfigured } from "../supabase";
+import { getSupabase, isSupabaseConfigured, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../supabase";
 
 // Helper para validação e garantia de envio de CPF válido conforme algoritmo oficial Módulo 11
 function getValidCpf(userCpf?: string): string {
@@ -211,10 +211,14 @@ export function TelaDeBloqueio({ currentUser, handleLogout, onUnlock }: AsaasPix
         })
       });
 
-      const data = await res.json();
+      const parsed = await parseJsonResponseSafe(res, "Não foi possível gerar a cobrança Pix no servidor.");
+      if (parsed.isHtml && parsed.friendlyError) {
+        throw new Error(parsed.friendlyError);
+      }
+      const data = parsed.data || {};
 
       if (!res.ok || !data.success) {
-        throw new Error(data.error || data.message || "Não foi possível gerar a cobrança Pix no servidor.");
+        throw new Error(sanitizeApiErrorMessage(data.error || data.message, res.status, "Não foi possível gerar a cobrança Pix no servidor."));
       }
 
       if (!data.encodedImage && !data.payload) {
@@ -224,7 +228,7 @@ export function TelaDeBloqueio({ currentUser, handleLogout, onUnlock }: AsaasPix
       setPixData(data);
     } catch (err: any) {
       console.error("[AsaasPixCheckout] Erro ao gerar Pix Asaas:", err);
-      setError(err?.message || "Ocorreu uma falha ao gerar o QR Code no Asaas. Clique em tentar novamente.");
+      setError(sanitizeApiErrorMessage(err?.message, undefined, "Ocorreu uma falha ao gerar o QR Code no Asaas. Clique em tentar novamente."));
     } finally {
       setLoadingPix(false);
     }

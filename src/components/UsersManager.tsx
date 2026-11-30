@@ -17,7 +17,7 @@ import {
   X,
   UserCheck
 } from "lucide-react";
-import { isSupabaseConfigured, dbGetUsers, dbSaveUser, dbDeleteUser, getAdminDomain, normalizeUserString, resolveCompanyId } from "../supabase";
+import { isSupabaseConfigured, dbGetUsers, dbSaveUser, dbDeleteUser, getAdminDomain, normalizeUserString, resolveCompanyId, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../supabase";
 import { motion, AnimatePresence } from "motion/react";
 
 interface UsersManagerProps {
@@ -333,9 +333,13 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload)
       });
-      const data = await res.json();
+      const parsed = await parseJsonResponseSafe(res, "Erro ao salvar usuário no servidor.");
+      if (parsed.isHtml && parsed.friendlyError) {
+        throw new Error(parsed.friendlyError);
+      }
+      const data = parsed.data || {};
       
-      if (!res.ok) throw new Error(data.error || "Erro ao salvar usuário.");
+      if (!res.ok) throw new Error(sanitizeApiErrorMessage(data.error || data.message, res.status, "Erro ao salvar usuário."));
       
       const savedUser = data.user;
       
@@ -362,7 +366,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       loadUsersList();
     } catch (err: any) {
       console.error("Failed to save user via API", err);
-      setError(err.message || "Erro ao salvar usuário.");
+      setError(sanitizeApiErrorMessage(err?.message, undefined, "Erro ao salvar usuário."));
     }
   };
 

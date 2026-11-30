@@ -1,11 +1,20 @@
 {
+  "functions": {
+    "api/index.mjs": {
+      "includeFiles": "dist/server.cjs"
+    }
+  },
   "rewrites": [
+    {
+      "source": "/api/superdb/(.*)",
+      "destination": "/api/superdb/proxy?subpath=$1"
+    },
     {
       "source": "/api",
       "destination": "/api"
     },
     {
-      "source": "/api/(.*)",
+      "source": "/api/((?!auth/|superdb/).*)",
       "destination": "/api"
     },
     {

@@ -3,7 +3,6 @@ import crypto from "crypto";
 import express from "express";
 import path from "path";
 import fs from "fs";
-import { createServer as createViteServer } from "vite";
 import { GoogleGenAI, Type } from "@google/genai";
 import { createClient } from "@superdb/client";
 import QRCode from "qrcode";
@@ -6223,8 +6222,9 @@ ${JSON.stringify(sales, null, 2)}
 registerApiRoutes(app);
 
 async function startServer() {
-  // Vite middleware for development
-  if (process.env.NODE_ENV !== "production") {
+  // Vite middleware for development (never imported in Vercel serverless runtime)
+  if (!process.env.VERCEL && process.env.NODE_ENV !== "production") {
+    const { createServer: createViteServer } = await import("vite");
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",

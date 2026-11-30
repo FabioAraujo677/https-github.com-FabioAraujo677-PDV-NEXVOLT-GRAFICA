@@ -431,7 +431,13 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ usernameOrEmail: cleanUsername, password })
     });
-    const data = await res.json().catch(() => ({}));
+    const rawText = await res.text();
+    let data: any = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      data = null;
+    }
 
     if (res.ok && data?.success && data?.user) {
       if (data.session) {
@@ -441,8 +447,8 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
       return { user: data.user, error: null };
     }
 
-    if (data?.error) {
-      apiErrorMessage = data.error;
+    if (!res.ok || data?.error || data?.message) {
+      apiErrorMessage = extractClientApiError(data, rawText, res.status);
     }
   } catch (apiErr: any) {
     console.warn("[dbSignIn] Erro ao chamar /api/auth/login:", apiErr);

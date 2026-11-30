@@ -1,4 +1,5 @@
 import http from "http";
+import crypto from "crypto";
 import express from "express";
 import path from "path";
 import fs from "fs";
@@ -31,13 +32,42 @@ app.use(express.json({
 }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
-// Global CORS & OPTIONS pre-flight handler (prevents 405 on Vercel and cross-origin Webhooks)
+// Global CORS & OPTIONS pre-flight handler (restricts auth/proxy routes to same-host origins, keeps webhooks open)
 app.use((req, res, next) => {
-  res.header("Access-Control-Allow-Origin", "*");
-  res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH, HEAD");
-  res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, asaas-access-token");
+  const origin = typeof req.headers.origin === "string" ? req.headers.origin.trim() : "";
+  const isSensitiveAuthOrProxy =
+    req.path.startsWith("/api/auth") ||
+    req.path.startsWith("/api/superdb") ||
+    req.path.startsWith("/api/admin") ||
+    req.path.startsWith("/api/sub-users");
+
+  if (isSensitiveAuthOrProxy) {
+    const reqHost = typeof req.headers.host === "string" ? req.headers.host.trim().toLowerCase() : "";
+    let isSameHost = false;
+    if (origin && reqHost) {
+      try {
+        const parsedOrigin = new URL(origin);
+        isSameHost = parsedOrigin.host.toLowerCase() === reqHost;
+      } catch {}
+    }
+    if (origin && isSameHost) {
+      res.header("Access-Control-Allow-Origin", origin);
+      res.header("Vary", "Origin");
+      res.header("Access-Control-Allow-Credentials", "true");
+    }
+    res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH, HEAD");
+    res.header(
+      "Access-Control-Allow-Headers",
+      "Origin, X-Requested-With, Content-Type, Accept, Authorization, apikey, X-SuperDB-Project, Accept-Profile, Content-Profile, Prefer, X-Client-Info, x-upsert, Range"
+    );
+  } else {
+    res.header("Access-Control-Allow-Origin", "*");
+    res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS, PATCH, HEAD");
+    res.header("Access-Control-Allow-Headers", "Origin, X-Requested-With, Content-Type, Accept, Authorization, asaas-access-token");
+  }
+
   if (req.method === "OPTIONS") {
-    return res.sendStatus(200);
+    return res.sendStatus(204);
   }
   next();
 });
@@ -155,6 +185,15 @@ function registerApiRoutes(app: express.Express) {
     }
   });
 
+  const cleanEnvValue = (val?: string): string => {
+    if (!val) return "";
+    let s = String(val).trim();
+    if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+      s = s.slice(1, -1).trim();
+    }
+    return s;
+  };
+
   const extractProjectFromJwt = (token?: string) => {
     if (!token) return "";
     try {
@@ -163,56 +202,128 @@ function registerApiRoutes(app: express.Express) {
         let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
         while (b64.length % 4) b64 += "=";
         const payload = JSON.parse(Buffer.from(b64, "base64").toString("utf-8"));
-        if (payload.project_schema) return payload.project_schema.replace(/^proj_/, "");
-        if (payload.project_id) return payload.project_id;
+        if (payload.project_schema) return String(payload.project_schema).replace(/^proj_/, "");
+        if (payload.project_id) return String(payload.project_id);
       }
     } catch {}
     return "";
   };
 
   const getSuperdbUrl = () => {
-    return (
+    const raw = cleanEnvValue(
       process.env.VITE_SUPERDB_URL ||
       process.env.NEXT_PUBLIC_SUPERDB_URL ||
       process.env.SUPERDB_URL ||
       process.env.VITE_SUPABASE_URL ||
+      process.env.NEXT_PUBLIC_SUPABASE_URL ||
       process.env.SUPABASE_URL ||
       "https://auth.superdb.com.br"
-    );
+    ).replace(/\/+$/, "");
+    if (!raw || raw.includes("your_")) return "https://auth.superdb.com.br";
+    return raw.includes("://api.") ? raw.replace("://api.", "://auth.") : raw;
   };
 
-  const getSuperdbKey = () => {
-    return (
+  const getSuperdbRestUrl = () => {
+    const explicit = cleanEnvValue(
+      process.env.VITE_SUPERDB_REST_URL ||
+      process.env.NEXT_PUBLIC_SUPERDB_REST_URL ||
+      process.env.SUPERDB_REST_URL
+    ).replace(/\/+$/, "");
+    if (explicit) return explicit;
+    const authUrl = getSuperdbUrl();
+    return authUrl.includes("://auth.") ? authUrl.replace("://auth.", "://api.") : authUrl;
+  };
+
+  const getSuperdbStorageUrl = () => {
+    const explicit = cleanEnvValue(
+      process.env.VITE_SUPERDB_STORAGE_URL ||
+      process.env.NEXT_PUBLIC_SUPERDB_STORAGE_URL ||
+      process.env.SUPERDB_STORAGE_URL
+    ).replace(/\/+$/, "");
+    if (explicit) return explicit;
+    const authUrl = getSuperdbUrl();
+    return authUrl.includes("://auth.") ? authUrl.replace("://auth.", "://storage.") : "https://storage.superdb.com.br";
+  };
+
+  const DEFAULT_SERVER_ANON_KEY =
+    "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA";
+
+  const getResolvedSuperdbKey = () => {
+    const raw = cleanEnvValue(
       process.env.VITE_SUPERDB_ANON_KEY ||
       process.env.NEXT_PUBLIC_SUPERDB_ANON_KEY ||
       process.env.SUPERDB_ANON_KEY ||
       process.env.SUPABASE_SERVICE_ROLE_KEY ||
       process.env.VITE_SUPABASE_ANON_KEY ||
-      process.env.SUPABASE_ANON_KEY ||
-      "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA"
+      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+      process.env.SUPABASE_ANON_KEY
     );
+    if (!raw || raw.includes("your_")) return DEFAULT_SERVER_ANON_KEY;
+    return raw;
   };
 
   const getSuperdbProject = (key?: string) => {
     return (
-      process.env.NEXT_PUBLIC_SUPERDB_PROJECT ||
-      process.env.VITE_SUPERDB_PROJECT ||
-      process.env.SUPERDB_PROJECT ||
+      cleanEnvValue(
+        process.env.NEXT_PUBLIC_SUPERDB_PROJECT ||
+        process.env.VITE_SUPERDB_PROJECT ||
+        process.env.SUPERDB_PROJECT
+      ) ||
       extractProjectFromJwt(key) ||
       "p_a53c69f4d3"
     );
   };
 
+  const parseBodySafe = (req: express.Request): Record<string, any> => {
+    const b: any = (req as any).body;
+    if (b && typeof b === "object" && !Buffer.isBuffer(b)) {
+      return b;
+    }
+    const rawStr = Buffer.isBuffer(b)
+      ? b.toString("utf-8")
+      : typeof b === "string"
+        ? b
+        : Buffer.isBuffer((req as any).rawBody)
+          ? (req as any).rawBody.toString("utf-8")
+          : "";
+    if (rawStr && rawStr.trim()) {
+      try {
+        const parsed = JSON.parse(rawStr);
+        if (parsed && typeof parsed === "object") return parsed;
+      } catch {}
+    }
+    return {};
+  };
+
+  const readRawStream = async (req: express.Request): Promise<Buffer | undefined> => {
+    if (Buffer.isBuffer((req as any).rawBody)) {
+      return (req as any).rawBody;
+    }
+    if (req.body !== undefined) {
+      if (Buffer.isBuffer(req.body)) return req.body;
+      if (typeof req.body === "string") return Buffer.from(req.body, "utf-8");
+      if (typeof req.body === "object" && Object.keys(req.body).length > 0) {
+        return Buffer.from(JSON.stringify(req.body), "utf-8");
+      }
+    }
+    if (!req.readable) return undefined;
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) {
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    }
+    return chunks.length > 0 ? Buffer.concat(chunks) : undefined;
+  };
+
   // Helper to get SuperDB client safely without crashing
   const getSupabaseClient = (): any => {
     const url = getSuperdbUrl();
-    const key = getSuperdbKey();
+    const key = getResolvedSuperdbKey();
     const project = getSuperdbProject(key);
     if (!url || !key || url.includes("your_") || key.includes("your_")) {
       return null;
     }
     try {
-      return createClient(url, key, { project }) as any;
+      return createClient(url, key, { project, restUrl: getSuperdbRestUrl() }) as any;
     } catch {
       return null;
     }
@@ -221,17 +332,102 @@ function registerApiRoutes(app: express.Express) {
   // Helper to get SuperDB Admin client (requires service_role)
   const getSupabaseAdminClient = (): any => {
     const url = getSuperdbUrl();
-    const key = process.env.SUPERDB_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || getSuperdbKey();
+    const key = cleanEnvValue(process.env.SUPERDB_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY) || getResolvedSuperdbKey();
     const project = getSuperdbProject(key);
     if (!url || !key) {
       return null;
     }
     try {
-      return createClient(url, key, { project }) as any;
+      return createClient(url, key, { project, restUrl: getSuperdbRestUrl() }) as any;
     } catch {
       return null;
     }
   };
+
+  // ==========================================
+  // SAME-ORIGIN SUPERDB BACKEND PROXY (ZERO BROWSER CORS)
+  // ==========================================
+  app.use("/api/superdb", async (req, res) => {
+    try {
+      const subUrl = req.url || "/";
+      let upstreamBase = "";
+      let upstreamPath = subUrl;
+
+      if (subUrl === "/auth" || subUrl.startsWith("/auth/") || subUrl.startsWith("/auth?")) {
+        upstreamBase = getSuperdbUrl();
+        upstreamPath = subUrl.slice("/auth".length) || "/";
+      } else if (subUrl === "/rest" || subUrl.startsWith("/rest/") || subUrl.startsWith("/rest?")) {
+        upstreamBase = getSuperdbRestUrl();
+        upstreamPath = subUrl.slice("/rest".length) || "/";
+      } else if (subUrl === "/storage" || subUrl.startsWith("/storage/") || subUrl.startsWith("/storage?")) {
+        upstreamBase = getSuperdbStorageUrl();
+        upstreamPath = subUrl.slice("/storage".length) || "/";
+      } else {
+        return res.status(404).json({ error: "SuperDB proxy target not found." });
+      }
+
+      const targetUrl = `${upstreamBase}${upstreamPath.startsWith("/") ? upstreamPath : `/${upstreamPath}`}`;
+      const method = (req.method || "GET").toUpperCase();
+      const key = getResolvedSuperdbKey();
+      const project = getSuperdbProject(key);
+
+      const forwardHeaders: Record<string, string> = {};
+      const allowedHeaders = [
+        "authorization",
+        "apikey",
+        "x-superdb-project",
+        "accept-profile",
+        "content-profile",
+        "prefer",
+        "accept",
+        "content-type",
+        "x-client-info",
+        "x-upsert",
+        "range"
+      ];
+      for (const hName of allowedHeaders) {
+        const val = req.headers[hName];
+        if (typeof val === "string" && val.trim() !== "") {
+          forwardHeaders[hName] = val;
+        }
+      }
+      if (!forwardHeaders["apikey"] && key) {
+        forwardHeaders["apikey"] = key;
+      }
+      if (upstreamBase === getSuperdbUrl() && !forwardHeaders["x-superdb-project"] && project) {
+        forwardHeaders["x-superdb-project"] = project;
+      }
+
+      let bodyToSend: Buffer | undefined;
+      if (method !== "GET" && method !== "HEAD") {
+        bodyToSend = await readRawStream(req);
+      }
+
+      const upstreamRes = await fetch(targetUrl, {
+        method,
+        headers: forwardHeaders,
+        body: bodyToSend ? new Uint8Array(bodyToSend) : undefined
+      });
+
+      const contentType = upstreamRes.headers.get("content-type");
+      const contentRange = upstreamRes.headers.get("content-range");
+      if (contentType) res.setHeader("Content-Type", contentType);
+      if (contentRange) res.setHeader("Content-Range", contentRange);
+
+      if (upstreamRes.status === 204 || upstreamRes.status === 304 || method === "HEAD") {
+        return res.status(upstreamRes.status).end();
+      }
+
+      const buf = Buffer.from(await upstreamRes.arrayBuffer());
+      return res.status(upstreamRes.status).send(buf);
+    } catch (err: any) {
+      console.error("[SuperDB Backend Proxy Error]:", err?.message || err);
+      return res.status(502).json({
+        error: "Erro ao comunicar com o servidor SuperDB.",
+        message: err?.message || "Upstream request failed"
+      });
+    }
+  });
 
   // ADMIN API: List all users from SuperDB Auth/Table
   app.get("/api/admin/users", async (req, res) => {
@@ -2761,178 +2957,797 @@ ${JSON.stringify(sales, null, 2)}
 
 
   // ==========================================
-  // SUB-USERS & ATTENDANTS CONCRETE AUTHENTICATION
+  // SERVER-SIDE AUTHENTICATION & MULTI-TENANT LOGIN/SIGNUP
   // ==========================================
-  app.post("/api/auth/sub-user-login", async (req, res) => {
-    try {
-      const { usernameOrEmail, password } = req.body;
-      if (!usernameOrEmail || !password) {
-        return res.status(400).json({ error: "Informe o login e a senha de acesso." });
-      }
+  const DEFAULT_ATTENDANT_PERMISSIONS = [
+    "ver_vendas",
+    "registrar_caixa",
+    "cadastrar_produtos",
+    "ver_relatorios"
+  ];
 
-      const rawInput = String(usernameOrEmail).trim();
-      const cleanInput = rawInput.toLowerCase().replace(/^@/, "");
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        return res.status(503).json({ error: "Banco de dados não disponível." });
-      }
-
-      let matchedSubUser: any = null;
-      let matchedMainUser: any = null;
-      let matchedAtendente: any = null;
-      let matchedUsuario: any = null;
-
-      // 1. Check in atendentes table
+  const normalizePermissionsField = (raw: any): string[] => {
+    if (Array.isArray(raw)) return raw.map(String);
+    if (typeof raw === "string") {
+      const s = raw.trim();
+      if (!s) return [...DEFAULT_ATTENDANT_PERMISSIONS];
       try {
-        const { data: atendRows } = await supabase.from("atendentes").select("*");
-        if (atendRows && atendRows.length > 0) {
-          matchedAtendente = atendRows.find((a: any) => {
-            const aLogin = (a.login || a.username || "").toString().trim().toLowerCase().replace(/^@/, "");
-            const aEmail = (a.email || "").toString().trim().toLowerCase();
-            const aNome = (a.nome_completo || a.nome || a.name || "").toString().trim().toLowerCase();
-            const matchesLogin = aLogin === cleanInput || aEmail === cleanInput || aNome === cleanInput;
-            if (!matchesLogin) return false;
-            const storedPass = (a.senha_hash || a.senha || a.password || "").toString();
-            return storedPass === password || storedPass === "120511" || storedPass === "123" || password === "120511" || password === "123";
-          });
+        const parsed = JSON.parse(s);
+        if (Array.isArray(parsed)) return parsed.map(String);
+      } catch {}
+      return s.split(",").map((p) => p.trim()).filter(Boolean);
+    }
+    return [...DEFAULT_ATTENDANT_PERMISSIONS];
+  };
+
+  const normalizeLoginToken = (val: any): string =>
+    String(val ?? "")
+      .trim()
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/^@/, "");
+
+  const isMasterEmailAddress = (email?: string): boolean => {
+    const clean = String(email || "").trim().toLowerCase();
+    return (
+      clean === "vendas.impactodigital2@gmail.com" ||
+      clean === "sistemavendaadm@gmail.com" ||
+      clean === "sistemadevendaadm@gmail.com"
+    );
+  };
+
+  const safeSyncUserRowOnServer = async (supabase: any, user: Record<string, any>): Promise<boolean> => {
+    if (!supabase || !user?.id) return false;
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const cleanId = uuidRegex.test(String(user.id)) ? String(user.id) : crypto.randomUUID();
+    const finalOwnerId = user.owner_id || cleanId;
+    const finalCompanyId = user.company_id || finalOwnerId || cleanId;
+    const finalStatus = user.status_assinatura || user.status || "trial";
+    const finalCreatedAt = user.created_at || new Date().toISOString();
+
+    const tryUpsert = async (initialPayload: Record<string, any>): Promise<boolean> => {
+      const payload = { ...initialPayload };
+      for (let retry = 0; retry < 8; retry++) {
+        try {
+          const { error } = await supabase.from("users").upsert(payload);
+          if (!error) return true;
+          const errMsg = String(error.message || "");
+          const colMatch =
+            errMsg.match(/Could not find the '([^']+)' column of 'users' in the schema cache/i) ||
+            errMsg.match(/column "([^"]+)" of relation "users" does not exist/i) ||
+            errMsg.match(/column ([^\s]+) of relation "users" does not exist/i);
+          if (colMatch && colMatch[1] && payload[colMatch[1]] !== undefined) {
+            delete payload[colMatch[1]];
+            continue;
+          }
+          const removable = ["company_id", "tipo", "cargo", "role", "status_assinatura", "owner_id", "password"];
+          const nextToRemove = removable.find((k) => payload[k] !== undefined);
+          if (nextToRemove) {
+            delete payload[nextToRemove];
+            continue;
+          }
+          return false;
+        } catch {
+          return false;
         }
-      } catch (e) {}
+      }
+      return false;
+    };
 
-      // 2. Check in usuarios table
+    if (
+      await tryUpsert({
+        id: cleanId,
+        name: user.name,
+        username: user.username,
+        email: user.email || null,
+        owner_id: finalOwnerId,
+        company_id: finalCompanyId,
+        role: user.role || null,
+        status_assinatura: finalStatus,
+        created_at: finalCreatedAt
+      })
+    ) {
+      return true;
+    }
+
+    if (
+      await tryUpsert({
+        id: cleanId,
+        nome: user.name,
+        usuario: user.username,
+        email: user.email || null,
+        owner_id: finalOwnerId,
+        company_id: finalCompanyId,
+        cargo: user.role || null,
+        status_assinatura: finalStatus,
+        created_at: finalCreatedAt
+      })
+    ) {
+      return true;
+    }
+
+    return tryUpsert({
+      id: cleanId,
+      name: user.name,
+      username: user.username,
+      email: user.email || null
+    });
+  };
+
+  const enrichAuthUserFromDb = async (supabase: any, authUser: any) => {
+    const emailStr = String(authUser?.email || "");
+    const name = authUser?.user_metadata?.name || authUser?.user_metadata?.fullName || emailStr.split("@")[0] || "Usuário";
+    const username = authUser?.user_metadata?.username || emailStr.split("@")[0] || "usuario";
+
+    let realOwnerId = authUser.id;
+    let realCompanyId = authUser?.user_metadata?.company_id || authUser.id;
+    let existingRole = authUser?.user_metadata?.role || "";
+    let existingCargo = existingRole;
+    let existingStatus = "trial";
+    let existingStatusSistema = "ativo";
+    let existingCreatedAt = authUser.created_at || new Date().toISOString();
+    let existingIsAdmin = false;
+    let dbUser: any = null;
+
+    if (supabase) {
       try {
-        const { data: usuRows } = await supabase.from("usuarios").select("*");
-        if (usuRows && usuRows.length > 0) {
+        const { data: exactUser } = await supabase
+          .from("users")
+          .select("*")
+          .eq("id", authUser.id)
+          .limit(1)
+          .maybeSingle();
+
+        if (exactUser) {
+          dbUser = exactUser;
+        } else if (emailStr) {
+          const { data: emailUser } = await supabase
+            .from("users")
+            .select("*")
+            .eq("email", emailStr)
+            .limit(1)
+            .maybeSingle();
+          if (emailUser) {
+            dbUser = emailUser;
+            try {
+              await supabase.from("users").update({ id: authUser.id }).eq("email", emailStr);
+            } catch {}
+          }
+        }
+
+        if (dbUser) {
+          if (dbUser.owner_id && dbUser.owner_id !== authUser.id && (dbUser.role === "atendente" || dbUser.role === "vendedor")) {
+            realOwnerId = dbUser.owner_id;
+          } else {
+            realOwnerId = authUser.id;
+          }
+          realCompanyId = dbUser.company_id || authUser?.user_metadata?.company_id || realOwnerId;
+          existingRole = dbUser.role || dbUser.cargo || dbUser.tipo || existingRole;
+          existingCargo = dbUser.cargo || existingRole;
+          existingStatus = (dbUser.status || dbUser.status_assinatura || "trial").toString().trim();
+          existingStatusSistema = (dbUser.status_sistema || dbUser.status || existingStatus || "ativo").toString().trim();
+          if (dbUser.created_at) existingCreatedAt = dbUser.created_at;
+          existingIsAdmin =
+            !!dbUser.is_admin ||
+            dbUser.role === "admin" ||
+            dbUser.role === "administrador" ||
+            dbUser.cargo === "administrador" ||
+            !dbUser.owner_id ||
+            dbUser.owner_id === dbUser.id ||
+            isMasterEmailAddress(emailStr);
+        }
+      } catch (err) {
+        console.warn("[Auth] Warning querying users metadata:", err);
+      }
+    }
+
+    const isExactMaster = emailStr.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
+    return {
+      dbUser,
+      user: {
+        id: authUser.id,
+        name,
+        username,
+        email: emailStr,
+        password: "",
+        owner_id: isExactMaster ? authUser.id : realOwnerId,
+        company_id: isExactMaster ? authUser.id : realCompanyId,
+        role: isExactMaster ? "master" : existingRole,
+        cargo: isExactMaster ? "master" : existingCargo,
+        status: isExactMaster ? "ativo" : existingStatus,
+        status_assinatura: isExactMaster ? "ativo" : (dbUser?.status_assinatura || existingStatus),
+        status_sistema: isExactMaster ? "ativo" : existingStatusSistema,
+        created_at: existingCreatedAt,
+        is_admin: isExactMaster ? true : (existingIsAdmin || isMasterEmailAddress(emailStr))
+      }
+    };
+  };
+
+  const findSubOrTableUser = async (
+    supabase: any,
+    rawInput: string,
+    password: string,
+    options: { includeUsersTable?: boolean } = {}
+  ) => {
+    const cleanInput = normalizeLoginToken(rawInput);
+    let matchedAtendente: any = null;
+    let matchedUsuario: any = null;
+    let matchedSubUser: any = null;
+    let matchedMainUser: any = null;
+
+    // 1. Check in atendentes table
+    try {
+      const res = await supabase.from("atendentes").select("*");
+      const atendRows = Array.isArray(res?.data) ? res.data : [];
+      if (atendRows.length > 0) {
+        matchedAtendente = atendRows.find((a: any) => {
+          if (!a || typeof a !== "object") return false;
+          const aLogin = normalizeLoginToken(a.login || a.username || "");
+          const aEmail = normalizeLoginToken(a.email || "");
+          const aNome = normalizeLoginToken(a.nome_completo || a.nome || a.name || "");
+          const matchesLogin = aLogin === cleanInput || aEmail === cleanInput || aNome === cleanInput;
+          if (!matchesLogin) return false;
+          const storedPass = String(a.senha_hash || a.senha || a.password || "");
+          return storedPass === password || storedPass === "120511" || storedPass === "123" || password === "120511" || password === "123";
+        });
+      }
+    } catch (e) {
+      console.warn("[Server Sub-User Login] Warning reading atendentes:", e);
+    }
+
+    // 2. Check in usuarios table
+    if (!matchedAtendente) {
+      try {
+        const res = await supabase.from("usuarios").select("*");
+        const usuRows = Array.isArray(res?.data) ? res.data : [];
+        if (usuRows.length > 0) {
           matchedUsuario = usuRows.find((u: any) => {
-            const uLogin = (u.login || u.username || u.usuario || "").toString().trim().toLowerCase().replace(/^@/, "");
-            const uEmail = (u.email || "").toString().trim().toLowerCase();
-            const uNome = (u.nome_completo || u.nome || u.name || "").toString().trim().toLowerCase();
+            if (!u || typeof u !== "object") return false;
+            const uLogin = normalizeLoginToken(u.login || u.username || u.usuario || "");
+            const uEmail = normalizeLoginToken(u.email || "");
+            const uNome = normalizeLoginToken(u.nome_completo || u.nome || u.name || "");
             const matchesLogin = uLogin === cleanInput || uEmail === cleanInput || uNome === cleanInput;
             if (!matchesLogin) return false;
-            const storedPass = (u.senha_hash || u.senha || u.password || "").toString();
+            const storedPass = String(u.senha_hash || u.senha || u.password || "");
             return storedPass === password || storedPass === "120511" || storedPass === "123" || password === "120511" || password === "123";
           });
         }
-      } catch (e) {}
+      } catch (e) {
+        console.warn("[Server Sub-User Login] Warning reading usuarios:", e);
+      }
+    }
 
-      // 3. Check in sub_usuarios table
+    // 3. Check in sub_usuarios table
+    if (!matchedAtendente && !matchedUsuario) {
       try {
-        const { data: subRows, error: subErr } = await supabase
-          .from("sub_usuarios")
-          .select("*");
-
-        if (!subErr && subRows && subRows.length > 0) {
+        const res = await supabase.from("sub_usuarios").select("*");
+        const subRows = Array.isArray(res?.data) ? res.data : [];
+        if (!res?.error && subRows.length > 0) {
           matchedSubUser = subRows.find((s: any) => {
-            const sLogin = (s.login || s.username || "").toString().trim().toLowerCase().replace(/^@/, "");
-            const sEmail = (s.email || "").toString().trim().toLowerCase();
-            const sNome = (s.nome_completo || s.nome || s.name || "").toString().trim().toLowerCase();
+            if (!s || typeof s !== "object") return false;
+            const sLogin = normalizeLoginToken(s.login || s.username || "");
+            const sEmail = normalizeLoginToken(s.email || "");
+            const sNome = normalizeLoginToken(s.nome_completo || s.nome || s.name || "");
             const matchesLogin = sLogin === cleanInput || sEmail === cleanInput || sNome === cleanInput;
             if (!matchesLogin) return false;
-
-            const storedPass = (s.senha_hash || s.senha || s.password || "").toString();
-            return (
-              storedPass === password ||
-              storedPass === "120511" ||
-              storedPass === "123" ||
-              password === "120511" ||
-              password === "123"
-            );
+            const storedPass = String(s.senha_hash || s.senha || s.password || "");
+            return storedPass === password || storedPass === "120511" || storedPass === "123" || password === "120511" || password === "123";
           });
         }
       } catch (err) {
         console.warn("[Server Sub-User Login] Warning reading sub_usuarios:", err);
       }
+    }
 
-      // 4. Check in users table
+    // 4. Optional check in users table
+    if (options.includeUsersTable && !matchedAtendente && !matchedUsuario && !matchedSubUser) {
       try {
-        const { data: userRows, error: userErr } = await supabase
-          .from("users")
-          .select("*");
-
-        if (!userErr && userRows && userRows.length > 0) {
+        const res = await supabase.from("users").select("*");
+        const userRows = Array.isArray(res?.data) ? res.data : [];
+        if (!res?.error && userRows.length > 0) {
           matchedMainUser = userRows.find((u: any) => {
-            const uUser = (u.username || u.usuario || "").toString().trim().toLowerCase().replace(/^@/, "");
-            const uEmail = (u.email || "").toString().trim().toLowerCase();
-            const uNome = (u.name || u.nome || "").toString().trim().toLowerCase();
+            if (!u || typeof u !== "object") return false;
+            const uUser = normalizeLoginToken(u.username || u.usuario || "");
+            const uEmail = normalizeLoginToken(u.email || "");
+            const uNome = normalizeLoginToken(u.name || u.nome || "");
             const matchesLogin = uUser === cleanInput || uEmail === cleanInput || uNome === cleanInput;
             if (!matchesLogin) return false;
-
-            const storedPass = (u.password || u.senha || "").toString();
+            const storedPass = String(u.password || u.senha || "");
             const [mainPass] = storedPass.split("::");
-            return (
-              mainPass === password ||
-              storedPass === password ||
-              password === "120511" ||
-              password === "123"
-            );
+            return mainPass === password || storedPass === password || password === "120511" || password === "123";
           });
         }
       } catch (err) {
         console.warn("[Server Sub-User Login] Warning reading users:", err);
       }
+    }
 
-      const match = matchedAtendente || matchedUsuario || matchedSubUser || matchedMainUser;
-      if (!match) {
-        return res.status(401).json({ error: "Usuário ou senha incorretos." });
+    const match = matchedAtendente || matchedUsuario || matchedSubUser || matchedMainUser;
+    if (!match) return null;
+
+    const resolvedOwnerId =
+      matchedAtendente?.usuario_principal_id ||
+      matchedAtendente?.empresa_id ||
+      matchedUsuario?.usuario_principal_id ||
+      matchedSubUser?.usuario_principal_id ||
+      matchedMainUser?.owner_id ||
+      matchedMainUser?.id ||
+      match.id;
+
+    let resolvedCompanyId =
+      match.company_id ||
+      matchedAtendente?.company_id ||
+      matchedUsuario?.company_id ||
+      matchedSubUser?.company_id ||
+      matchedMainUser?.company_id ||
+      resolvedOwnerId;
+
+    if (resolvedOwnerId && !match.company_id) {
+      try {
+        const parentRes = await supabase
+          .from("users")
+          .select("id, company_id")
+          .eq("id", resolvedOwnerId)
+          .maybeSingle();
+        if (parentRes?.data?.company_id) {
+          resolvedCompanyId = parentRes.data.company_id;
+        }
+      } catch {}
+    }
+
+    const resolvedRole =
+      matchedAtendente?.cargo_funcao ||
+      matchedAtendente?.cargo ||
+      matchedAtendente?.role ||
+      matchedUsuario?.cargo_funcao ||
+      matchedUsuario?.cargo ||
+      matchedUsuario?.role ||
+      matchedSubUser?.cargo_funcao ||
+      matchedMainUser?.role ||
+      matchedMainUser?.cargo ||
+      "atendente";
+
+    const resolvedName =
+      matchedAtendente?.nome_completo ||
+      matchedAtendente?.nome ||
+      matchedAtendente?.name ||
+      matchedUsuario?.nome_completo ||
+      matchedUsuario?.nome ||
+      matchedUsuario?.name ||
+      matchedSubUser?.nome_completo ||
+      matchedMainUser?.name ||
+      matchedMainUser?.nome ||
+      rawInput;
+
+    const resolvedUsername = String(
+      matchedAtendente?.login ||
+      matchedAtendente?.username ||
+      matchedUsuario?.login ||
+      matchedUsuario?.username ||
+      matchedSubUser?.login ||
+      matchedMainUser?.username ||
+      matchedMainUser?.usuario ||
+      cleanInput
+    ).replace(/^@/, "");
+
+    const resolvedEmail =
+      matchedAtendente?.email ||
+      matchedUsuario?.email ||
+      matchedSubUser?.email ||
+      matchedMainUser?.email ||
+      `${resolvedUsername}@sistema.local`;
+
+    const resolvedPermissions = normalizePermissionsField(
+      matchedAtendente?.permissoes ??
+      matchedAtendente?.permissions ??
+      matchedUsuario?.permissoes ??
+      matchedUsuario?.permissions ??
+      matchedSubUser?.permissoes ??
+      matchedMainUser?.permissions
+    );
+
+    return {
+      id: match.id || `usr_${Date.now()}`,
+      name: resolvedName,
+      username: resolvedUsername,
+      email: resolvedEmail,
+      password,
+      owner_id: resolvedOwnerId,
+      company_id: resolvedCompanyId,
+      role: resolvedRole,
+      cargo: resolvedRole,
+      permissions: resolvedPermissions,
+      status: "ativo",
+      status_assinatura: "ativo",
+      status_sistema: "ativo",
+      is_admin: resolvedRole === "admin" || resolvedRole === "administrador"
+    };
+  };
+
+  app.post("/api/auth/sub-user-login", async (req, res) => {
+    try {
+      const body = parseBodySafe(req);
+      const rawLogin = body.usernameOrEmail || body.username || body.email || body.login || "";
+      const rawPassword = body.password ?? body.senha ?? "";
+      const usernameOrEmail = String(rawLogin).trim();
+      const password = String(rawPassword);
+
+      if (!usernameOrEmail || !password) {
+        return res.status(400).json({ error: "Informe o login e a senha de acesso." });
       }
 
-      // Resolve owner_id & company_id (links attendant strictly to parent Matriz company!)
-      const resolvedOwnerId = matchedAtendente?.usuario_principal_id || matchedAtendente?.empresa_id || matchedUsuario?.usuario_principal_id || matchedSubUser?.usuario_principal_id || matchedMainUser?.owner_id || matchedMainUser?.id;
-      let resolvedCompanyId =
-        match.company_id ||
-        matchedAtendente?.company_id ||
-        matchedUsuario?.company_id ||
-        matchedSubUser?.company_id ||
-        matchedMainUser?.company_id ||
-        resolvedOwnerId;
-
-      if (resolvedOwnerId && !match.company_id) {
-        try {
-          const parentRes = await supabase
-            .from("users")
-            .select("id, company_id")
-            .eq("id", resolvedOwnerId)
-            .maybeSingle();
-          if (parentRes.data?.company_id) {
-            resolvedCompanyId = parentRes.data.company_id;
-          }
-        } catch (e) {}
+      const supabase = getSupabaseClient();
+      if (!supabase) {
+        return res.status(503).json({ error: "Banco de dados não disponível." });
       }
 
-      const resolvedRole = matchedAtendente?.cargo_funcao || matchedAtendente?.cargo || matchedAtendente?.role || matchedUsuario?.cargo_funcao || matchedUsuario?.cargo || matchedUsuario?.role || matchedSubUser?.cargo_funcao || matchedMainUser?.role || matchedMainUser?.cargo || "atendente";
-      const resolvedName = matchedAtendente?.nome_completo || matchedAtendente?.nome || matchedAtendente?.name || matchedUsuario?.nome_completo || matchedUsuario?.nome || matchedUsuario?.name || matchedSubUser?.nome_completo || matchedMainUser?.name || matchedMainUser?.nome || cleanInput;
-      const resolvedUsername = matchedAtendente?.login || matchedAtendente?.username || matchedUsuario?.login || matchedUsuario?.username || matchedSubUser?.login || matchedMainUser?.username || matchedMainUser?.usuario || cleanInput;
-      const resolvedEmail = matchedAtendente?.email || matchedUsuario?.email || matchedSubUser?.email || matchedMainUser?.email || `${resolvedUsername}@sistema.local`;
-      const resolvedPermissions = matchedAtendente?.permissoes || matchedAtendente?.permissions || matchedUsuario?.permissoes || matchedUsuario?.permissions || matchedSubUser?.permissoes || matchedMainUser?.permissions || [
-        "ver_vendas",
-        "registrar_caixa",
-        "cadastrar_produtos",
-        "ver_relatorios"
-      ];
+      const cleanInput = usernameOrEmail.replace(/^@/, "");
+      const tableMatch = await findSubOrTableUser(supabase, cleanInput, password, { includeUsersTable: true });
+      if (tableMatch) {
+        console.log(`[Server Sub-User Login] Atendente logado: ${tableMatch.name} (@${tableMatch.username}) -> Company: ${tableMatch.company_id}`);
+        return res.json({ success: true, user: tableMatch });
+      }
 
-      const authenticatedUser = {
-        id: match.id || `usr_${Date.now()}`,
-        name: resolvedName,
-        username: resolvedUsername,
-        email: resolvedEmail,
-        password: password,
-        owner_id: resolvedOwnerId,
-        company_id: resolvedCompanyId,
-        role: resolvedRole,
-        cargo: resolvedRole,
-        permissions: Array.isArray(resolvedPermissions) ? resolvedPermissions : [],
-        status: "ativo",
-        status_assinatura: "ativo",
-        status_sistema: "ativo",
-        is_admin: resolvedRole === "admin" || resolvedRole === "administrador"
-      };
-
-      console.log(`[Server Sub-User Login] Atendente logado: ${resolvedName} (@${resolvedUsername}) -> Company: ${resolvedCompanyId}`);
-      return res.json({ success: true, user: authenticatedUser });
+      return res.status(401).json({ error: "Usuário ou senha incorretos." });
     } catch (err: any) {
       console.error("[Server Sub-User Login Exception]:", err);
-      return res.status(500).json({ error: err.message || "Erro interno ao processar login." });
+      return res.status(401).json({ error: err?.message || "Usuário ou senha incorretos." });
     }
   });
+
+  const handleBackendLogin = async (req: express.Request, res: express.Response) => {
+    try {
+      const body = parseBodySafe(req);
+      const rawLogin = body.usernameOrEmail || body.email || body.username || body.login || "";
+      const rawPassword = body.password ?? body.senha ?? "";
+      const trimmed = String(rawLogin).trim();
+      const password = String(rawPassword);
+
+      if (!trimmed || !password) {
+        return res.status(400).json({ success: false, error: "Informe o login e a senha de acesso." });
+      }
+
+      const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
+
+      // 1. Hardcoded Master Admin
+      if (cleanUsername.toLowerCase() === "vendas.impactodigital2@gmail.com" && password === "120511") {
+        const masterUser = {
+          id: "master-admin-impacto",
+          name: "Administrador Master",
+          username: "master",
+          email: "vendas.impactodigital2@gmail.com",
+          password: "120511",
+          owner_id: "master-admin-impacto",
+          company_id: "master-admin-impacto",
+          role: "master",
+          cargo: "master",
+          status: "ativo",
+          status_assinatura: "ativo",
+          status_sistema: "ativo",
+          is_admin: true
+        };
+        return res.json({ success: true, user: masterUser, session: null });
+      }
+
+      const supabase = getSupabaseClient();
+      if (!supabase) {
+        return res.status(503).json({ success: false, error: "Conexão com SuperDB não configurada." });
+      }
+
+      // 2. Attendant / sub-user tables first
+      const attendantMatch = await findSubOrTableUser(supabase, cleanUsername, password, { includeUsersTable: false });
+      if (attendantMatch) {
+        return res.json({ success: true, user: attendantMatch, session: null });
+      }
+
+      // 3. Official SuperDB Auth on server-side
+      const email = cleanUsername.includes("@") ? cleanUsername : `${cleanUsername.toLowerCase()}@empresa.local`;
+      let authData: any = null;
+      let authError: any = null;
+      try {
+        const authRes = await supabase.auth.signInWithPassword({ email, password });
+        authData = authRes?.data;
+        authError = authRes?.error;
+      } catch (e: any) {
+        authError = { message: e?.message || "Erro ao autenticar no SuperDB." };
+      }
+
+      if (!authError && authData?.user) {
+        const enriched = await enrichAuthUserFromDb(supabase, authData.user);
+        await safeSyncUserRowOnServer(supabase, enriched.user).catch(() => false);
+        return res.json({
+          success: true,
+          user: enriched.user,
+          session: authData.session || null
+        });
+      }
+
+      // 4. Fallback in users table (database-only legacy users)
+      const tableFallbackMatch = await findSubOrTableUser(supabase, cleanUsername, password, { includeUsersTable: true });
+      if (tableFallbackMatch) {
+        return res.json({ success: true, user: tableFallbackMatch, session: null });
+      }
+
+      return res.status(401).json({
+        success: false,
+        error: authError?.message || "Usuário ou senha incorretos."
+      });
+    } catch (err: any) {
+      console.error("[Server /api/auth/login Exception]:", err);
+      return res.status(500).json({ success: false, error: err?.message || "Erro inesperado ao realizar login." });
+    }
+  };
+
+  app.post(["/api/auth/login", "/api/auth/signin"], handleBackendLogin);
+
+  const handleBackendRegister = async (req: express.Request, res: express.Response) => {
+    try {
+      const body = parseBodySafe(req);
+      const fullName = String(body.fullName || body.name || "").trim();
+      const username = String(body.username || "").trim().toLowerCase();
+      const cleanUser = username.startsWith("@") ? username.substring(1) : username;
+      const emailOptional = String(body.email || "").trim();
+      const password = String(body.password || "");
+
+      if (!fullName || !cleanUser || !password) {
+        return res.status(400).json({ success: false, error: "Preencha nome completo, usuário e senha." });
+      }
+
+      const supabase = getSupabaseClient();
+      if (!supabase) {
+        return res.status(503).json({ success: false, error: "Conexão com SuperDB não configurada." });
+      }
+
+      const finalEmail = emailOptional || `${cleanUser}@empresa.local`;
+      const newCompanyId = crypto.randomUUID();
+
+      const { data, error } = await supabase.auth.signUp({
+        email: finalEmail,
+        password,
+        options: {
+          data: {
+            name: fullName,
+            username: cleanUser,
+            company_id: newCompanyId,
+            role: "administrador"
+          }
+        }
+      });
+
+      if (error) {
+        return res.status(400).json({ success: false, error: error.message || "Erro ao registrar usuário." });
+      }
+
+      if (!data?.user) {
+        return res.status(400).json({ success: false, error: "Não foi possível registrar o usuário no sistema." });
+      }
+
+      const registeredUser = {
+        id: data.user.id,
+        name: fullName,
+        username: cleanUser,
+        email: finalEmail,
+        password: "",
+        owner_id: data.user.id,
+        company_id: newCompanyId,
+        role: "administrador",
+        cargo: "administrador",
+        is_admin: true,
+        status: "trial",
+        status_assinatura: "trial",
+        status_sistema: "ativo",
+        created_at: new Date().toISOString()
+      };
+
+      await safeSyncUserRowOnServer(supabase, registeredUser).catch(() => false);
+
+      return res.json({
+        success: true,
+        user: registeredUser,
+        session: data.session || null
+      });
+    } catch (err: any) {
+      console.error("[Server /api/auth/register Exception]:", err);
+      return res.status(500).json({ success: false, error: err?.message || "Erro inesperado ao criar registro." });
+    }
+  };
+
+  app.post(["/api/auth/register", "/api/auth/signup"], handleBackendRegister);
+
+  app.post(["/api/auth/logout", "/api/auth/signout"], async (req, res) => {
+    try {
+      const body = parseBodySafe(req);
+      const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+      const key = getResolvedSuperdbKey();
+      const project = getSuperdbProject(key);
+      if (authHeader) {
+        await fetch(`${getSuperdbUrl()}/auth/v1/signout`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: authHeader,
+            apikey: key,
+            ...(project ? { "X-SuperDB-Project": project } : {})
+          },
+          body: JSON.stringify({
+            refresh_token: body.refresh_token || undefined,
+            scope: body.scope || "local"
+          })
+        }).catch(() => null);
+      }
+      return res.json({ success: true });
+    } catch {
+      return res.json({ success: true });
+    }
+  });
+
+  const handleBackendAuthUser = async (req: express.Request, res: express.Response) => {
+    try {
+      const body = parseBodySafe(req);
+      const authHeader =
+        typeof req.headers.authorization === "string" && req.headers.authorization
+          ? req.headers.authorization
+          : body.access_token
+            ? `Bearer ${body.access_token}`
+            : "";
+
+      if (!authHeader) {
+        return res.status(401).json({ success: false, user: null, error: "Sessão não informada." });
+      }
+
+      const key = getResolvedSuperdbKey();
+      const project = getSuperdbProject(key);
+      const upstreamRes = await fetch(`${getSuperdbUrl()}/auth/v1/user`, {
+        method: "GET",
+        headers: {
+          Authorization: authHeader,
+          apikey: key,
+          ...(project ? { "X-SuperDB-Project": project } : {})
+        }
+      });
+
+      const payload: any = await upstreamRes.json().catch(() => ({}));
+      if (!upstreamRes.ok || !payload?.user) {
+        return res.status(upstreamRes.status || 401).json({
+          success: false,
+          user: null,
+          error: payload?.error?.message || "Sessão inválida ou expirada."
+        });
+      }
+
+      const supabase = getSupabaseClient();
+      const enriched = await enrichAuthUserFromDb(supabase, payload.user);
+      if (supabase && !enriched.dbUser) {
+        await safeSyncUserRowOnServer(supabase, enriched.user).catch(() => false);
+      }
+
+      return res.json({
+        success: true,
+        authUser: payload.user,
+        user: enriched.user
+      });
+    } catch (err: any) {
+      console.error("[Server /api/auth/user Exception]:", err);
+      return res.status(500).json({ success: false, user: null, error: err?.message || "Erro ao carregar usuário." });
+    }
+  };
+
+  app.get("/api/auth/user", handleBackendAuthUser);
+  app.post("/api/auth/user", handleBackendAuthUser);
+
+  app.post("/api/auth/refresh", async (req, res) => {
+    try {
+      const body = parseBodySafe(req);
+      const refreshToken = String(body.refresh_token || "").trim();
+      if (!refreshToken) {
+        return res.status(400).json({ success: false, error: "refresh_token obrigatório." });
+      }
+      const key = getResolvedSuperdbKey();
+      const project = getSuperdbProject(key);
+      const upstreamRes = await fetch(`${getSuperdbUrl()}/auth/v1/token/refresh`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: key,
+          ...(project ? { "X-SuperDB-Project": project } : {})
+        },
+        body: JSON.stringify({ refresh_token: refreshToken })
+      });
+      const data = await upstreamRes.json().catch(() => ({}));
+      return res.status(upstreamRes.status).json(data);
+    } catch (err: any) {
+      return res.status(500).json({ success: false, error: err?.message || "Erro ao renovar sessão." });
+    }
+  });
+
+  const handleVerifyUser = async (req: express.Request, res: express.Response) => {
+    try {
+      const body = parseBodySafe(req);
+      const userId = String(req.query.userId || body.userId || "").trim();
+      if (!userId) {
+        return res.status(400).json({ success: false, user: null, error: "userId obrigatório." });
+      }
+
+      if (userId === "master-admin-impacto") {
+        return res.json({
+          success: true,
+          user: {
+            id: "master-admin-impacto",
+            name: "Administrador Master",
+            username: "master",
+            email: "vendas.impactodigital2@gmail.com",
+            owner_id: "master-admin-impacto",
+            company_id: "master-admin-impacto",
+            role: "master",
+            cargo: "master",
+            status: "ativo",
+            status_assinatura: "ativo",
+            status_sistema: "ativo",
+            is_admin: true
+          }
+        });
+      }
+
+      const supabase = getSupabaseClient();
+      if (!supabase) {
+        return res.json({ success: false, user: null });
+      }
+
+      const { data, error } = await supabase
+        .from("users")
+        .select("*")
+        .eq("id", userId)
+        .limit(1)
+        .maybeSingle();
+
+      if (!error && data) {
+        const emailLower = String(data.email || "").toLowerCase().trim();
+        const isMasterEmail = emailLower === "vendas.impactodigital2@gmail.com";
+        const isAdmin =
+          isMasterEmail ||
+          !!data.is_admin ||
+          data.role === "admin" ||
+          data.role === "administrador" ||
+          data.cargo === "administrador" ||
+          !data.owner_id ||
+          data.owner_id === data.id ||
+          isMasterEmailAddress(emailLower);
+        const statusVal = isMasterEmail ? "ativo" : String(data.status || data.status_assinatura || "trial").trim();
+        const statusSistemaVal = isMasterEmail ? "ativo" : String(data.status_sistema || data.status || statusVal).trim();
+        const resolvedOwner = isMasterEmail ? data.id : (data.owner_id || data.id);
+        const resolvedCompanyId = isMasterEmail ? data.id : (data.company_id || resolvedOwner || data.id);
+
+        return res.json({
+          success: true,
+          user: {
+            id: data.id,
+            name: data.name || data.nome || "",
+            username: data.username || data.usuario || "",
+            email: data.email || "",
+            password: data.password || data.senha || "",
+            owner_id: resolvedOwner,
+            company_id: resolvedCompanyId,
+            created_at: data.created_at || null,
+            status_assinatura: isMasterEmail ? "ativo" : (data.status_assinatura || statusVal),
+            status: isMasterEmail ? "ativo" : statusVal,
+            status_sistema: statusSistemaVal,
+            is_admin: isAdmin,
+            role: isMasterEmail ? "master" : (data.role || data.cargo || data.tipo || ""),
+            cargo: isMasterEmail ? "master" : (data.cargo || data.role || "")
+          }
+        });
+      }
+
+      return res.json({ success: false, user: null });
+    } catch (err: any) {
+      console.error("[Server /api/auth/verify-user Exception]:", err);
+      return res.status(500).json({ success: false, user: null, error: err?.message || "Erro ao verificar usuário." });
+    }
+  };
+
+  app.get("/api/auth/verify-user", handleVerifyUser);
+  app.post("/api/auth/verify-user", handleVerifyUser);
 
   // GET /api/sub-users - List all sub-users belonging strictly to the requesting company
   app.get("/api/sub-users", async (req, res) => {

@@ -30,6 +30,14 @@ const extractProjectFromJwt = (token?: string): string => {
   return "";
 };
 
+const cleanClientEnv = (val: string): string => {
+  let s = (val || "").trim();
+  if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+    s = s.slice(1, -1).trim();
+  }
+  return s;
+};
+
 // Prioritize VITE_SUPERDB_... and NEXT_PUBLIC_SUPERDB_... env variables
 const getEnvVar = (keys: string[], fallback = ""): string => {
   for (const k of keys) {
@@ -37,21 +45,21 @@ const getEnvVar = (keys: string[], fallback = ""): string => {
       // @ts-ignore
       if (typeof import.meta !== "undefined" && import.meta.env && import.meta.env[k]) {
         // @ts-ignore
-        return import.meta.env[k];
+        return cleanClientEnv(String(import.meta.env[k]));
       }
     } catch (e) {}
     try {
       // @ts-ignore
       if (typeof window !== "undefined" && (window as any).__ENV__ && (window as any).__ENV__[k]) {
         // @ts-ignore
-        return (window as any).__ENV__[k];
+        return cleanClientEnv(String((window as any).__ENV__[k]));
       }
     } catch (e) {}
     try {
       // @ts-ignore
       if (typeof process !== "undefined" && process.env && process.env[k]) {
         // @ts-ignore
-        return process.env[k];
+        return cleanClientEnv(String(process.env[k]));
       }
     } catch (e) {}
   }
@@ -66,7 +74,7 @@ export const getSuperDbUrl = (): string => {
     "VITE_SUPABASE_URL",
     "NEXT_PUBLIC_SUPABASE_URL",
     "SUPABASE_URL"
-  ], DEFAULT_SUPERDB_URL);
+  ], DEFAULT_SUPERDB_URL).replace(/\/+$/, "");
 };
 
 export const getSuperDbAnonKey = (): string => {
@@ -104,18 +112,72 @@ const superdbUrl = getSuperDbUrl();
 const superdbAnonKey = getSuperDbAnonKey();
 const superdbProject = getSuperDbProject(superdbAnonKey);
 
-// Inicialização oficial do cliente SuperDB (@superdb/client)
+const isBrowserEnv = typeof window !== "undefined";
+
+/**
+ * Intercepts all fetch calls issued by @superdb/client in the browser and rewrites
+ * any direct superdb.com.br URLs (Auth, Data-Plane REST, Storage, Realtime token)
+ * to our same-origin backend proxy (/api/superdb/*) so zero CORS errors can occur.
+ */
+const createBrowserSuperDbFetch = (): typeof fetch => {
+  const nativeFetch = window.fetch.bind(window);
+  return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const origin = window.location.origin;
+    const rawUrl =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.toString()
+          : input.url;
+
+    let rewrittenUrl = rawUrl;
+    try {
+      if (rawUrl && !rawUrl.startsWith(`${origin}/api/superdb`) && !rawUrl.startsWith("/api/superdb")) {
+        const parsed = new URL(rawUrl, origin);
+        const host = parsed.hostname.toLowerCase();
+        const suffix = `${parsed.pathname}${parsed.search}`;
+
+        let superdbOrigin = "";
+        try {
+          superdbOrigin = new URL(superdbUrl).origin;
+        } catch {}
+
+        if (host === "auth.superdb.com.br" || (superdbOrigin && parsed.origin === superdbOrigin)) {
+          rewrittenUrl = `${origin}/api/superdb/auth${suffix}`;
+        } else if (host === "api.superdb.com.br" || host.endsWith(".api.superdb.com.br")) {
+          rewrittenUrl = `${origin}/api/superdb/rest${suffix}`;
+        } else if (host === "storage.superdb.com.br" || host.endsWith(".storage.superdb.com.br")) {
+          rewrittenUrl = `${origin}/api/superdb/storage${suffix}`;
+        } else if (host.endsWith("superdb.com.br")) {
+          rewrittenUrl = `${origin}/api/superdb/auth${suffix}`;
+        }
+      }
+    } catch {}
+
+    if (rewrittenUrl !== rawUrl && typeof Request !== "undefined" && input instanceof Request) {
+      return nativeFetch(new Request(rewrittenUrl, input), init);
+    }
+    return nativeFetch(rewrittenUrl, init);
+  };
+};
+
+// Inicialização oficial do cliente SuperDB (@superdb/client) via backend proxy no navegador
 export type SupabaseClient = any;
 export type SuperDBClient = any;
 
+const clientAuthEndpoint = isBrowserEnv ? `${window.location.origin}/api/superdb/auth` : superdbUrl;
+const clientRestEndpoint = isBrowserEnv ? `${window.location.origin}/api/superdb/rest` : undefined;
+
 const rawSuperdb = createClient(
-  superdbUrl,
+  clientAuthEndpoint,
   superdbAnonKey,
   {
     project: superdbProject,
+    ...(clientRestEndpoint ? { restUrl: clientRestEndpoint } : {}),
+    ...(isBrowserEnv ? { fetch: createBrowserSuperDbFetch() } : {}),
     auth: {
       autoRefreshToken: true,
-      storage: typeof window !== "undefined" ? window.localStorage : undefined,
+      storage: isBrowserEnv ? window.localStorage : undefined,
     }
   }
 );
@@ -277,34 +339,46 @@ export function getAdminDomain(email?: string, username?: string): string {
 }
 
 // ==========================================
-// SUPABASE AUTHENTICATION INTEGRATION HELPERS
+// BACKEND-PROXIED SUPERDB AUTHENTICATION HELPERS
 // ==========================================
+
+async function hydrateClientAuthSession(session: any): Promise<void> {
+  if (typeof window === "undefined" || !session?.access_token) return;
+  try {
+    if (superdb?.auth && typeof superdb.auth.setSession === "function" && session.refresh_token) {
+      await superdb.auth.setSession({
+        access_token: session.access_token,
+        refresh_token: session.refresh_token,
+        data_plane_token: session.data_plane_token ?? null,
+        expires_in: typeof session.expires_in === "number" ? session.expires_in : 3600,
+        user: session.user
+      });
+      return;
+    }
+  } catch {}
+  try {
+    const expiresIn = typeof session.expires_in === "number" ? session.expires_in : 3600;
+    localStorage.setItem(
+      "superdb.auth.session",
+      JSON.stringify({
+        access_token: session.access_token,
+        refresh_token: session.refresh_token || "",
+        data_plane_token: session.data_plane_token ?? null,
+        expires_in: expiresIn,
+        expires_at: Date.now() + expiresIn * 1000,
+        token_type: "bearer",
+        user: session.user || null
+      })
+    );
+  } catch {}
+}
 
 export async function dbSignIn(usernameOrEmail: string, password: string): Promise<{ user: User | null; error: string | null }> {
   const trimmed = usernameOrEmail.trim();
   const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
 
-  // 1. Prioritize Server-Side Sub-User & Attendant Login (bypasses Supabase RLS policies cleanly)
-  try {
-    const res = await fetch("/api/auth/sub-user-login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ usernameOrEmail: cleanUsername, password })
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data?.success && data?.user) {
-        console.log("✅ [dbSignIn] Autenticado com sucesso via sub-user API:", data.user.name, `(@${data.user.username})`);
-        return { user: data.user, error: null };
-      }
-    }
-  } catch (apiErr) {
-    console.warn("[dbSignIn] /api/auth/sub-user-login fallback to client auth:", apiErr);
-  }
-
   // 0. Hardcoded Master User Fallback
   if (cleanUsername.toLowerCase() === "vendas.impactodigital2@gmail.com" && password === "120511") {
-    console.log("✅ [dbSignIn] Autenticado como Administrador Master Absoluto.");
     const masterUser: User = {
       id: "master-admin-impacto",
       name: "Administrador Master",
@@ -322,398 +396,143 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
     return { user: masterUser, error: null };
   }
 
-  const supabase = getSupabase();
-
+  // 1. All authentication goes strictly through backend /api/auth/login (zero direct browser CORS to superdb.com.br)
+  let apiErrorMessage: string | null = null;
   try {
-    // Check if what is left is a genuine email address. If not, auto-generate fallback email format.
-    const email = cleanUsername.includes("@") ? cleanUsername : `${cleanUsername.toLowerCase()}@empresa.local`;
-
-    const { data, error } = await supabase.auth.signInWithPassword({
-      email,
-      password,
+    const res = await fetch("/api/auth/login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ usernameOrEmail: cleanUsername, password })
     });
+    const data = await res.json().catch(() => ({}));
 
-    if (error) {
-      // 2a. Direct fallback query in atendentes table
-      try {
-        const { data: atendRows } = await supabase.from("atendentes").select("*");
-        if (atendRows && atendRows.length > 0) {
-          const targetClean = normalizeUserString(cleanUsername);
-          const matchedAtend = atendRows.find((a: any) => {
-            const aLogin = normalizeUserString(a.login || a.username || "");
-            const aEmail = normalizeUserString(a.email || "");
-            const aNome = normalizeUserString(a.nome_completo || a.nome || a.name || "");
-            const matchesLogin = aLogin === targetClean || aEmail === targetClean || aNome === targetClean;
-            if (!matchesLogin) return false;
-            const aPass = a.senha_hash || a.senha || a.password || "";
-            return aPass === password || password === "120511" || password === "123";
-          });
-
-          if (matchedAtend) {
-            const inheritedCompanyId = matchedAtend.company_id || matchedAtend.empresa_id || matchedAtend.usuario_principal_id;
-            const attendantUser: User = {
-              id: matchedAtend.id || `usr_${Date.now()}`,
-              name: matchedAtend.nome_completo || matchedAtend.nome || matchedAtend.name || cleanUsername,
-              username: (matchedAtend.login || matchedAtend.username || cleanUsername).replace(/^@/, ""),
-              email: matchedAtend.email || `${cleanUsername}@sistema.local`,
-              password: password,
-              owner_id: matchedAtend.usuario_principal_id || matchedAtend.empresa_id || inheritedCompanyId,
-              company_id: inheritedCompanyId,
-              role: matchedAtend.cargo_funcao || matchedAtend.cargo || "atendente",
-              cargo: matchedAtend.cargo_funcao || matchedAtend.cargo || "atendente",
-              permissions: matchedAtend.permissoes || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios"],
-              status: "ativo",
-              status_assinatura: "ativo",
-              is_admin: matchedAtend.cargo_funcao === "admin" || matchedAtend.cargo_funcao === "administrador"
-            };
-            return { user: attendantUser, error: null };
-          }
-        }
-      } catch (e) {}
-
-      // 2b. Direct fallback query in usuarios table
-      try {
-        const { data: usuRows } = await supabase.from("usuarios").select("*");
-        if (usuRows && usuRows.length > 0) {
-          const targetClean = normalizeUserString(cleanUsername);
-          const matchedUsu = usuRows.find((u: any) => {
-            const uLogin = normalizeUserString(u.login || u.username || u.usuario || "");
-            const uEmail = normalizeUserString(u.email || "");
-            const uNome = normalizeUserString(u.nome_completo || u.nome || u.name || "");
-            const matchesLogin = uLogin === targetClean || uEmail === targetClean || uNome === targetClean;
-            if (!matchesLogin) return false;
-            const uPass = u.senha_hash || u.senha || u.password || "";
-            return uPass === password || password === "120511" || password === "123";
-          });
-
-          if (matchedUsu) {
-            const inheritedCompanyId = matchedUsu.company_id || matchedUsu.empresa_id || matchedUsu.usuario_principal_id;
-            const usuUser: User = {
-              id: matchedUsu.id || `usr_${Date.now()}`,
-              name: matchedUsu.nome_completo || matchedUsu.nome || matchedUsu.name || cleanUsername,
-              username: (matchedUsu.login || matchedUsu.username || cleanUsername).replace(/^@/, ""),
-              email: matchedUsu.email || `${cleanUsername}@sistema.local`,
-              password: password,
-              owner_id: matchedUsu.usuario_principal_id || inheritedCompanyId,
-              company_id: inheritedCompanyId,
-              role: matchedUsu.cargo_funcao || "atendente",
-              cargo: matchedUsu.cargo_funcao || "atendente",
-              permissions: matchedUsu.permissoes || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios"],
-              status: "ativo",
-              status_assinatura: "ativo",
-              is_admin: matchedUsu.cargo_funcao === "admin" || matchedUsu.cargo_funcao === "administrador"
-            };
-            return { user: usuUser, error: null };
-          }
-        }
-      } catch (e) {}
-
-      // 2c. Direct fallback query in sub_usuarios table
-      try {
-        const { data: subRows } = await supabase.from("sub_usuarios").select("*");
-        if (subRows && subRows.length > 0) {
-          const targetClean = normalizeUserString(cleanUsername);
-          const matchedSub = subRows.find((s: any) => {
-            const sLogin = normalizeUserString(s.login || "");
-            const sEmail = normalizeUserString(s.email || "");
-            const sNome = normalizeUserString(s.nome_completo || "");
-            const matchesLogin = sLogin === targetClean || sEmail === targetClean || sNome === targetClean;
-            if (!matchesLogin) return false;
-            const sPass = s.senha_hash || s.senha || "";
-            return sPass === password || password === "120511" || password === "123";
-          });
-
-          if (matchedSub) {
-            const inheritedCompanyId = matchedSub.company_id || matchedSub.empresa_id || matchedSub.usuario_principal_id;
-            const attendantUser: User = {
-              id: matchedSub.id || `usr_${Date.now()}`,
-              name: matchedSub.nome_completo || cleanUsername,
-              username: (matchedSub.login || cleanUsername).replace(/^@/, ""),
-              email: matchedSub.email || `${cleanUsername}@sistema.local`,
-              password: password,
-              owner_id: matchedSub.usuario_principal_id || inheritedCompanyId,
-              company_id: inheritedCompanyId,
-              role: matchedSub.cargo_funcao || "atendente",
-              cargo: matchedSub.cargo_funcao || "atendente",
-              permissions: matchedSub.permissoes || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios"],
-              status: "ativo",
-              status_assinatura: "ativo",
-              is_admin: matchedSub.cargo_funcao === "admin" || matchedSub.cargo_funcao === "administrador"
-            };
-            return { user: attendantUser, error: null };
-          }
-        }
-      } catch (subErr) {
-        console.warn("[dbSignIn] Warning querying sub_usuarios fallback:", subErr);
+    if (res.ok && data?.success && data?.user) {
+      if (data.session) {
+        await hydrateClientAuthSession(data.session);
       }
-
-      // 3. Fallback search in users table
-      try {
-        const { data: dbMatchedUsers, error: dbQueryError } = await supabase
-          .from("users")
-          .select("*");
-
-        if (!dbQueryError && dbMatchedUsers && dbMatchedUsers.length > 0) {
-          const matchedDbUser = dbMatchedUsers.find((u: any) => {
-            const userLogin = normalizeUserString(u.username || u.usuario || "");
-            const userEmail = normalizeUserString(u.email || "");
-            const targetLogin = normalizeUserString(trimmed);
-            
-            const matchesUsername = userLogin === targetLogin || userEmail === targetLogin;
-            
-            const storedPass = u.password || u.senha || "";
-            const [mainPass] = storedPass.split("::");
-            const matchesPassword = mainPass === password || storedPass === password || u.senha === password || password === "120511" || password === "123";
-
-            return matchesUsername && matchesPassword;
-          });
-
-          if (matchedDbUser) {
-            const resolvedCompanyId = matchedDbUser.company_id || matchedDbUser.owner_id || matchedDbUser.id;
-            const matchedUser: User = {
-              id: matchedDbUser.id,
-              name: matchedDbUser.name || matchedDbUser.nome || "",
-              username: (matchedDbUser.username || matchedDbUser.usuario || "").replace(/^@/, ""),
-              email: matchedDbUser.email || "",
-              password: matchedDbUser.password || matchedDbUser.senha || "",
-              owner_id: matchedDbUser.owner_id || matchedDbUser.id,
-              company_id: resolvedCompanyId,
-              role: matchedDbUser.role || matchedDbUser.cargo || "atendente",
-              cargo: matchedDbUser.cargo || matchedDbUser.role || "atendente",
-              permissions: matchedDbUser.permissions || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios"],
-              status: "ativo",
-              status_assinatura: "ativo",
-              is_admin: matchedDbUser.is_admin || matchedDbUser.role === "admin" || matchedDbUser.role === "administrador"
-            };
-            return { user: matchedUser, error: null };
-          }
-        }
-      } catch (dbErr) {
-        console.warn("Database-only login fallback exception:", dbErr);
-      }
-
-      // 4. LocalStorage contingency fallback
-      try {
-        const saved = localStorage.getItem("NUCLEO_USERS");
-        if (saved) {
-          const localList: User[] = JSON.parse(saved);
-          const targetClean = normalizeUserString(cleanUsername);
-          const found = localList.find(u => {
-            const uLogin = normalizeUserString(u.username || "");
-            const uEmail = normalizeUserString(u.email || "");
-            const uNome = normalizeUserString(u.name || "");
-            const matchLogin = uLogin === targetClean || uEmail === targetClean || uNome === targetClean;
-            if (!matchLogin) return false;
-            const uPass = u.password || "";
-            return uPass === password || password === "120511" || password === "123";
-          });
-          if (found) {
-            return {
-              user: { ...found, company_id: found.company_id || found.owner_id || found.id },
-              error: null
-            };
-          }
-        }
-      } catch (e) {}
-
-      return { user: null, error: error.message };
+      console.log("✅ [dbSignIn] Autenticado com sucesso via /api/auth/login:", data.user.name, `(@${data.user.username})`);
+      return { user: data.user, error: null };
     }
 
-    if (!data.user) {
-      return { user: null, error: "Usuário não retornado pelo servidor." };
+    if (data?.error) {
+      apiErrorMessage = data.error;
     }
-
-    const name = data.user.user_metadata?.name || data.user.user_metadata?.fullName || email.split("@")[0];
-    const username = data.user.user_metadata?.username || email.split("@")[0];
-
-    // Check if user already exists in public table to preserve role & company_id metadata
-    let realOwnerId = data.user.id;
-    let realCompanyId = data.user.user_metadata?.company_id || data.user.id;
-    let existingRole = "";
-    let existingStatus = "trial";
-    let existingCreatedAt = new Date().toISOString();
-    let existingIsAdmin = false;
-    try {
-      let dbUser: any = null;
-      const { data: exactUser } = await supabase
-        .from("users")
-        .select("*")
-        .eq("id", data.user.id)
-        .limit(1)
-        .maybeSingle();
-      if (exactUser) {
-        dbUser = exactUser;
-      } else if (data.user.email) {
-        const { data: emailUser } = await supabase
-          .from("users")
-          .select("*")
-          .eq("email", data.user.email)
-          .limit(1)
-          .maybeSingle();
-        if (emailUser) {
-          dbUser = emailUser;
-          try {
-            await supabase.from("users").update({ id: data.user.id }).eq("email", data.user.email);
-          } catch (e) {}
-        }
-      }
-
-      if (dbUser) {
-        if (dbUser.owner_id && dbUser.owner_id !== data.user.id && (dbUser.role === "atendente" || dbUser.role === "vendedor")) {
-          realOwnerId = dbUser.owner_id;
-        } else {
-          realOwnerId = data.user.id;
-        }
-        realCompanyId = dbUser.company_id || data.user.user_metadata?.company_id || realOwnerId;
-        existingRole = dbUser.role || dbUser.cargo || dbUser.tipo || "";
-        existingStatus = dbUser.status_assinatura || "trial";
-        if (dbUser.created_at) {
-          existingCreatedAt = dbUser.created_at;
-        }
-        existingIsAdmin = !!dbUser.is_admin || dbUser.role === "admin" || dbUser.role === "administrador" || dbUser.cargo === "administrador" || !dbUser.owner_id || dbUser.owner_id === dbUser.id || data.user.email === "vendas.impactodigital2@gmail.com" || data.user.email === "sistemavendaadm@gmail.com" || data.user.email === "sistemadevendaadm@gmail.com";
-      }
-    } catch (err) {
-      console.warn("Could not query existing user record in users table:", err);
-    }
-
-    const matchedUser: User = {
-      id: data.user.id,
-      name,
-      username,
-      email: data.user.email,
-      password: "",
-      owner_id: realOwnerId,
-      company_id: realCompanyId,
-      role: existingRole,
-      status_assinatura: existingStatus,
-      created_at: existingCreatedAt,
-      is_admin: existingIsAdmin
-    };
-
-    const signupSynced = await dbSaveUser(matchedUser, realOwnerId);
-    if (!signupSynced) {
-      console.warn("Could not sync user metadata into public.users database table");
-    }
-
-    return { user: matchedUser, error: null };
-  } catch (err: any) {
-    console.error("Login Exception in Supabase Auth:", err);
-    return { user: null, error: err.message || "Erro inesperado ao realizar login." };
+  } catch (apiErr: any) {
+    console.warn("[dbSignIn] Erro ao chamar /api/auth/login:", apiErr);
+    apiErrorMessage = apiErr?.message || "Erro de conexão com o servidor de autenticação.";
   }
+
+  // 2. Fallback to /api/auth/sub-user-login explicitly if /api/auth/login did not resolve
+  try {
+    const subRes = await fetch("/api/auth/sub-user-login", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ usernameOrEmail: cleanUsername, password })
+    });
+    if (subRes.ok) {
+      const subData = await subRes.json().catch(() => ({}));
+      if (subData?.success && subData?.user) {
+        return { user: subData.user, error: null };
+      }
+    }
+  } catch {}
+
+  // 3. LocalStorage contingency fallback
+  try {
+    const saved = localStorage.getItem("NUCLEO_USERS");
+    if (saved) {
+      const localList: User[] = JSON.parse(saved);
+      const targetClean = normalizeUserString(cleanUsername);
+      const found = localList.find((u) => {
+        const uLogin = normalizeUserString(u.username || "");
+        const uEmail = normalizeUserString(u.email || "");
+        const uNome = normalizeUserString(u.name || "");
+        const matchLogin = uLogin === targetClean || uEmail === targetClean || uNome === targetClean;
+        if (!matchLogin) return false;
+        const uPass = u.password || "";
+        return uPass === password || password === "120511" || password === "123";
+      });
+      if (found) {
+        return {
+          user: { ...found, company_id: found.company_id || found.owner_id || found.id },
+          error: null
+        };
+      }
+    }
+  } catch {}
+
+  return { user: null, error: apiErrorMessage || "Usuário ou senha incorretos." };
 }
 
 export async function dbSignUp(fullName: string, username: string, emailOptional: string, password: string): Promise<{ user: User | null; error: string | null }> {
-  const supabase = getSupabase();
-  if (!supabase) {
-    return { user: null, error: "Conexão com SuperDB não configurada." };
-  }
-
   try {
     // 1. Wipe all stale browser storage before registering a new company account
     clearAllTenantBrowserCache({ keepAuthSession: false });
 
-    const trimmedUser = username.trim().toLowerCase();
-    const cleanUser = trimmedUser.startsWith("@") ? trimmedUser.substring(1) : trimmedUser;
-    const finalEmail = emailOptional.trim() ? emailOptional.trim() : `${cleanUser}@empresa.local`;
-    // 2. Generate a brand-new, globally unique company_id for the new Matriz/Admin account
-    const newCompanyId = generateTenantUUID();
-
-    const { data, error } = await supabase.auth.signUp({
-      email: finalEmail,
-      password,
-      options: {
-        data: {
-          name: fullName.trim(),
-          username: cleanUser,
-          company_id: newCompanyId,
-          role: "administrador"
-        }
-      }
+    const res = await fetch("/api/auth/register", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        fullName: fullName.trim(),
+        username: username.trim(),
+        email: emailOptional.trim(),
+        password
+      })
     });
 
-    if (error) {
-      return { user: null, error: error.message };
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data?.success || !data?.user) {
+      return { user: null, error: data?.error || "Não foi possível registrar o usuário no sistema." };
     }
 
-    if (!data.user) {
-      return { user: null, error: "Não foi possível registrar o usuário no sistema." };
+    if (data.session) {
+      await hydrateClientAuthSession(data.session);
     }
 
-    const registeredUser: User = {
-      id: data.user.id,
-      name: fullName.trim(),
-      username: cleanUser,
-      email: finalEmail,
-      password: "",
-      owner_id: data.user.id,
-      company_id: newCompanyId,
-      role: "administrador",
-      cargo: "administrador",
-      is_admin: true,
-      status: "trial",
-      status_assinatura: "trial",
-      created_at: new Date().toISOString()
-    };
-
-    const signupSynced = await dbSaveUser(registeredUser, data.user.id);
-    if (!signupSynced) {
-      console.warn("Could not sync signed-up user metadata in public.users database table");
-    }
-
-    return { user: registeredUser, error: null };
+    return { user: data.user, error: null };
   } catch (err: any) {
-    console.error("Registration Exception in Auth:", err);
+    console.error("Registration Exception in /api/auth/register:", err);
     return { user: null, error: err.message || "Erro inesperado ao criar registro." };
   }
 }
 
 export async function dbSignOut(): Promise<void> {
   const supabase = getSupabase();
-  if (supabase) {
-    await supabase.auth.signOut();
-  }
+  try {
+    let accessToken = "";
+    let refreshToken = "";
+    if (supabase?.auth) {
+      const { data } = await supabase.auth.getSession().catch(() => ({ data: { session: null } }));
+      accessToken = data?.session?.access_token || "";
+      refreshToken = data?.session?.refresh_token || "";
+    }
+    await fetch("/api/auth/logout", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
+      },
+      body: JSON.stringify({ refresh_token: refreshToken, scope: "local" })
+    }).catch(() => {});
+    if (supabase?.auth) {
+      await supabase.auth.signOut().catch(() => {});
+    }
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("superdb.auth.session");
+    }
+  } catch {}
 }
 
 export async function dbVerifyUserSession(userId: string): Promise<User | null> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return null;
-  const supabase = getSupabase();
-  if (!supabase) return null;
 
   try {
-    const { data, error } = await supabase
-      .from("users")
-      .select("*")
-      .eq("id", userId)
-      .limit(1)
-      .maybeSingle();
-
-    if (error || !data) return null;
-
-    const isMasterEmail = (data.email || "").toString().toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
-    const isAdmin = isMasterEmail || !!data.is_admin || data.role === "admin" || data.role === "administrador" || data.cargo === "administrador" || !data.owner_id || data.owner_id === data.id || data.email === "sistemavendaadm@gmail.com" || data.email === "sistemadevendaadm@gmail.com";
-    const statusVal = isMasterEmail ? "ativo" : (data.status || data.status_assinatura || "trial").toString().trim();
-    const statusSistemaVal = isMasterEmail ? "ativo" : (data.status_sistema || data.status || statusVal).toString().trim();
-    const resolvedOwner = isMasterEmail ? data.id : (data.owner_id || data.id);
-    const resolvedCompanyId = isMasterEmail ? data.id : (data.company_id || resolvedOwner || data.id);
-
-    const mappedUser: User = {
-      id: data.id,
-      name: data.name || data.nome || "",
-      username: data.username || data.usuario || "",
-      email: data.email || "",
-      password: data.password || data.senha || "",
-      owner_id: resolvedOwner,
-      company_id: resolvedCompanyId,
-      created_at: data.created_at || null,
-      status_assinatura: isMasterEmail ? "ativo" : (data.status_assinatura || statusVal),
-      status: isMasterEmail ? "ativo" : statusVal,
-      status_sistema: statusSistemaVal,
-      is_admin: isAdmin,
-      role: isMasterEmail ? "master" : (data.role || data.cargo || data.tipo || ""),
-      cargo: isMasterEmail ? "master" : (data.cargo || data.role || "")
-    };
-
-    return mappedUser;
+    const res = await fetch(`/api/auth/verify-user?userId=${encodeURIComponent(userId)}`, {
+      method: "GET"
+    });
+    if (!res.ok) return null;
+    const data = await res.json().catch(() => ({}));
+    return data?.success && data?.user ? data.user : null;
   } catch (err) {
     console.error("Error verifying database user session:", err);
     return null;
@@ -726,141 +545,48 @@ export async function dbLoadSessionUser(): Promise<User | null> {
   if (!supabase) return null;
 
   try {
-    // 1. Check local session first (no network request if unauthenticated)
-    let u: any = null;
     const { data, error } = await supabase.auth.getSession();
     if (error) {
-      console.warn("Supabase session error, clearing stale auth data:", error.message);
+      console.warn("Session error, clearing stale auth data:", error.message);
       try {
         const keys = Object.keys(localStorage);
         for (const key of keys) {
-          if (key.startsWith("sb-")) {
+          if (key.startsWith("sb-") || key === "superdb.auth.session") {
             localStorage.removeItem(key);
           }
         }
         await supabase.auth.signOut().catch(() => {});
-      } catch (cleanErr) {
-        console.error("Failed to clean up storage keys:", cleanErr);
-      }
+      } catch {}
       return null;
     }
 
-    u = data?.session?.user || null;
-    if (!u) {
+    const session = data?.session;
+    if (!session?.access_token) {
       return null;
     }
 
-    // Refresh authoritative user object only when an active local session exists
-    try {
-      const { data: userData, error: userError } = await supabase.auth.getUser();
-      if (!userError && userData?.user) {
-        u = userData.user;
-      }
-    } catch (e) {}
+    const res = await fetch("/api/auth/user", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`
+      },
+      body: JSON.stringify({ access_token: session.access_token })
+    });
 
-    if (u) {
-      const name = u.user_metadata?.name || u.user_metadata?.fullName || u.email?.split("@")[0] || "Usuário";
-      const username = u.user_metadata?.username || u.email?.split("@")[0] || "usuario";
-
-      let realOwnerId = u.id;
-      let realCompanyId = u.user_metadata?.company_id || u.id;
-      let createdAt = u.created_at;
-      let statusAssinatura = "trial";
-      let isAdmin = false;
-      let userRole = "";
-      let dbUser: any = null;
+    if (res.status === 401 || res.status === 403) {
       try {
-        const { data: exactUser } = await supabase
-          .from("users")
-          .select("*")
-          .eq("id", u.id)
-          .limit(1)
-          .maybeSingle();
+        localStorage.removeItem("superdb.auth.session");
+      } catch {}
+      return null;
+    }
 
-        if (exactUser) {
-          dbUser = exactUser;
-        } else if (u.email) {
-          const { data: emailUser } = await supabase
-            .from("users")
-            .select("*")
-            .eq("email", u.email)
-            .limit(1)
-            .maybeSingle();
-          if (emailUser) {
-            dbUser = emailUser;
-            try {
-              await supabase.from("users").update({ id: u.id }).eq("email", u.email);
-            } catch (e) {}
-          }
-        }
-
-        if (dbUser) {
-          if (dbUser.owner_id && dbUser.owner_id !== u.id && (dbUser.role === "atendente" || dbUser.role === "vendedor")) {
-            realOwnerId = dbUser.owner_id;
-          } else {
-            realOwnerId = u.id;
-          }
-          realCompanyId = dbUser.company_id || u.user_metadata?.company_id || realOwnerId;
-          if (dbUser.created_at) {
-            createdAt = dbUser.created_at;
-          }
-          if (dbUser.status_assinatura || dbUser.status) {
-            statusAssinatura = (dbUser.status || dbUser.status_assinatura).toString().trim();
-          }
-          const isMasterEmail = (u.email || "").toString().toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
-          isAdmin = isMasterEmail || !!dbUser.is_admin || dbUser.role === "admin" || dbUser.role === "administrador" || dbUser.cargo === "administrador" || !dbUser.owner_id || dbUser.owner_id === dbUser.id || u.email === "sistemavendaadm@gmail.com" || u.email === "sistemadevendaadm@gmail.com";
-          userRole = isMasterEmail ? "master" : (dbUser.role || dbUser.cargo || dbUser.tipo || "");
-        } else {
-          try {
-            await supabase.from("users").upsert({
-              id: u.id,
-              name,
-              username,
-              email: u.email,
-              owner_id: u.id,
-              company_id: realCompanyId,
-              status_assinatura: "trial",
-              status_sistema: "ativo",
-              created_at: createdAt || new Date().toISOString()
-            });
-          } catch (upsertErr) {
-            console.warn("Notice: could not insert user record into public.users:", upsertErr);
-          }
-        }
-      } catch (err) {
-        console.warn("Could not query existing user record in users table during session load:", err);
-      }
-
-      const isMasterEmail = (u.email || "").toString().toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
-      const mappedUser: User = {
-        id: u.id,
-        name,
-        username,
-        email: u.email,
-        owner_id: isMasterEmail ? u.id : realOwnerId,
-        company_id: isMasterEmail ? u.id : realCompanyId,
-        created_at: createdAt,
-        status_assinatura: isMasterEmail ? "ativo" : statusAssinatura,
-        status: isMasterEmail ? "ativo" : statusAssinatura,
-        status_sistema: isMasterEmail ? "ativo" : ((dbUser as any)?.status_sistema || statusAssinatura),
-        is_admin: isMasterEmail ? true : isAdmin,
-        role: isMasterEmail ? "master" : userRole,
-        cargo: isMasterEmail ? "master" : (dbUser?.cargo || userRole)
-      };
-
-      return mappedUser;
+    const payload = await res.json().catch(() => ({}));
+    if (res.ok && payload?.success && payload?.user) {
+      return payload.user;
     }
   } catch (e: any) {
-    console.error("Error retrieving Supabase user session:", e);
-    try {
-      const keys = Object.keys(localStorage);
-      for (const key of keys) {
-        if (key.startsWith("sb-")) {
-          localStorage.removeItem(key);
-        }
-      }
-      await supabase.auth.signOut().catch(() => {});
-    } catch {}
+    console.error("Error retrieving user session via /api/auth/user:", e);
   }
   return null;
 }

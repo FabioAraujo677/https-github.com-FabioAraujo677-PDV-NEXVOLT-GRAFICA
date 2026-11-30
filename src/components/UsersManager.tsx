@@ -17,7 +17,7 @@ import {
   X,
   UserCheck
 } from "lucide-react";
-import { isSupabaseConfigured, dbGetUsers, dbSaveUser, dbDeleteUser, getAdminDomain, normalizeUserString } from "../supabase";
+import { isSupabaseConfigured, dbGetUsers, dbSaveUser, dbDeleteUser, getAdminDomain, normalizeUserString, resolveCompanyId } from "../supabase";
 import { motion, AnimatePresence } from "motion/react";
 
 interface UsersManagerProps {
@@ -97,8 +97,9 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     }
 
     // 1. Try fetching from backend API /api/sub-users first
+    const activeCompanyId = resolveCompanyId(currentUser);
     try {
-      const res = await fetch(`/api/sub-users?ownerId=${encodeURIComponent(currentUser?.id || "")}`);
+      const res = await fetch(`/api/sub-users?ownerId=${encodeURIComponent(currentUser?.owner_id || currentUser?.id || "")}&companyId=${encodeURIComponent(activeCompanyId)}`);
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.users)) {
@@ -114,7 +115,6 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       try {
         const dbUsers = await dbGetUsers(currentUser.id);
         if (dbUsers) {
-          // Robustly find logged-in user inside database rows (check id, username or email fallback)
           const dbUserRecord = dbUsers.find(u => 
             u.id === currentUser.id ||
             u.username.toLowerCase() === currentUser.username.toLowerCase() ||
@@ -123,40 +123,15 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
           
           const currentUserId = dbUserRecord?.id || currentUser.id;
           const currentUserOwnerId = dbUserRecord?.owner_id || currentUser.owner_id;
-
-          const isMarcio = 
-            (currentUser.id && currentUser.id.toLowerCase() === "marcio") ||
-            (currentUser.username && currentUser.username.toLowerCase() === "marcio") ||
-            (currentUser.username && currentUser.username.toLowerCase() === "marcos") ||
-            (currentUser.email && currentUser.email.toLowerCase() === "marcos@gmail.com") ||
-            (currentUser.name && currentUser.name.toLowerCase().includes("marcio")) ||
-            (dbUserRecord?.username && dbUserRecord.username.toLowerCase() === "marcio") ||
-            (dbUserRecord?.email && dbUserRecord.email.toLowerCase() === "marcos@gmail.com");
+          const companyOwnerId = (currentUserOwnerId && currentUserOwnerId !== currentUserId)
+            ? currentUserOwnerId
+            : currentUserId;
 
           const tenantUsers = dbUsers.filter(u => {
-            // First rule: Always allow showing self
             if (u.id === currentUserId) return true;
-
-            // Rule 1: If the logged-in user is Marcio, the list MUST contain ONLY operators whose owner_id is strictly equal to Marcio's ID
-            if (isMarcio) {
-              return u.owner_id === currentUserId;
+            if (activeCompanyId && u.company_id) {
+              return u.company_id === activeCompanyId;
             }
-
-            // Rule 2: If the logged-in user's owner_id is empty (or they are treated as their own owner)
-            const isCurrentOwnerIdEmpty = !currentUserOwnerId || currentUserOwnerId.trim() === "" || currentUserOwnerId === currentUserId;
-            if (isCurrentOwnerIdEmpty) {
-              // Hide any other administrative user (where owner_id is empty or equal to their own ID) to guarantee isolation
-              const isUAdmin = !u.owner_id || u.owner_id.trim() === "" || u.owner_id === u.id;
-              if (isUAdmin) {
-                return false;
-              }
-            }
-
-            // Otherwise, apply regular group filter
-            const companyOwnerId = (currentUserOwnerId && currentUserOwnerId !== currentUserId)
-              ? currentUserOwnerId
-              : currentUserId;
-
             return u.owner_id === companyOwnerId || u.id === companyOwnerId;
           });
 
@@ -338,7 +313,8 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       .filter(([_, val]) => val)
       .map(([key]) => key);
 
-    // Save using API
+    // Save using API inheriting parent companyId
+    const activeCompanyId = resolveCompanyId(currentUser);
     const payload = {
       id: isEditing ? userId : null,
       name: trimmedName,
@@ -347,7 +323,8 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       password: trimmedPassword,
       role: role,
       permissions: selectedPermsList,
-      ownerId: currentUser.owner_id || currentUser.id
+      ownerId: resolvedOwnerId,
+      companyId: activeCompanyId
     };
 
     try {
@@ -580,7 +557,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
                       type="email"
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="joao@graficanucleo.com"
+                      placeholder="atendente@suaempresa.com"
                       className="w-full p-3 pl-11 bg-slate-950 border border-slate-850 focus:border-brand-cyan rounded-xl outline-none text-slate-100 text-sm transition-all"
                     />
                   </div>

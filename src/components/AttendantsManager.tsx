@@ -132,15 +132,16 @@ export function AttendantsManager({
 
   // Filter only attendants registered under current owner/company
   const ownerId = currentUser.owner_id || currentUser.id;
+  const companyId = currentUser.company_id || currentUser.owner_id || currentUser.id;
   const attendantsList = useMemo(() => {
     return allUsers.filter(u => {
       // Must belong to this company/owner
-      const isMyTeam = u.owner_id === ownerId || u.id === ownerId;
+      const isMyTeam = (u.company_id && u.company_id === companyId) || u.owner_id === ownerId || u.id === ownerId;
       // Is an attendant (role === 'atendente' or not the main admin owner)
-      const isAtt = u.role === "atendente" || (u.owner_id === ownerId && u.id !== ownerId);
+      const isAtt = u.role === "atendente" || ((u.owner_id === ownerId || u.company_id === companyId) && u.id !== ownerId);
       return isMyTeam && isAtt;
     });
-  }, [allUsers, ownerId]);
+  }, [allUsers, ownerId, companyId]);
 
   // Helper to format currency
   const formatMoney = (val: number) => {
@@ -661,6 +662,7 @@ export function AttendantsManager({
         username: cleanUsername,
         password: newPassword.trim(),
         owner_id: ownerId,
+        company_id: companyId,
         role: "atendente",
         status: "ativo",
         status_assinatura: "ativo",
@@ -672,9 +674,9 @@ export function AttendantsManager({
       const currentList = [...allUsers.filter(u => u.id !== newAttendantObj.id), newAttendantObj];
       localStorage.setItem("NUCLEO_USERS", JSON.stringify(currentList));
 
-      // Save to Supabase
+      // Save to Supabase inheriting company_id and ownerId
       if (isSupabaseConfigured()) {
-        await dbSaveUser(newAttendantObj);
+        await dbSaveUser(newAttendantObj, ownerId);
       }
 
       setAllUsers(currentList);

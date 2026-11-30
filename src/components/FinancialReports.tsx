@@ -425,7 +425,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
-    doc.text(company.tradingName ? company.tradingName.toUpperCase() : "IMPACTO DIGITAL", 14, 15);
+    doc.text(company.tradingName ? company.tradingName.toUpperCase() : "RELATÓRIO FINANCEIRO", 14, 15);
     
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);
@@ -1156,7 +1156,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.setTextColor(255, 255, 255);
     doc.setFont("helvetica", "bold");
     doc.setFontSize(14);
-    doc.text(company.tradingName ? company.tradingName.toUpperCase() : "IMPACTO DIGITAL", 14, 15);
+    doc.text(company.tradingName ? company.tradingName.toUpperCase() : "RELATÓRIO FINANCEIRO", 14, 15);
     
     doc.setFont("helvetica", "normal");
     doc.setFontSize(9);

@@ -17,7 +17,7 @@ import {
   ShieldAlert,
   Loader2
 } from "lucide-react";
-import { getSupabase } from "../supabase";
+import { getSupabase, resolveCompanyId, isMissingColumnError } from "../supabase";
 
 // Tipos baseados na modelagem física do banco
 export type FormaPagamento = "dinheiro" | "pix" | "cartao_credito" | "cartao_debito" | "a_prazo";
@@ -80,22 +80,35 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
   const [mensagemErro, setMensagemErro] = useState<string | null>(null);
   const [vendaSucessoId, setVendaSucessoId] = useState<string | null>(null);
 
+  const targetCompanyId = resolveCompanyId(empresaId) || empresaId;
+
   // ============================================================================
   // 1. CARREGAR E SINCRONIZAR SESSÃO DE CAIXA EM TEMPO REAL
   // ============================================================================
   const buscarSessaoCaixaAtiva = async () => {
-    if (!supabase || !empresaId) return;
+    if (!supabase || (!targetCompanyId && !empresaId)) return;
     setCarregandoSessao(true);
     setMensagemErro(null);
 
     try {
-      const { data: statusRow } = await supabase
+      let { data: statusRow, error: statusErr } = await supabase
         .from("caixa_status")
         .select("*")
-        .eq("user_id", empresaId)
+        .eq("company_id", targetCompanyId)
         .order("created_at", { ascending: false })
         .limit(1)
         .maybeSingle();
+
+      if (statusErr && isMissingColumnError(statusErr, "company_id")) {
+        const retry = await supabase
+          .from("caixa_status")
+          .select("*")
+          .eq("user_id", empresaId)
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        statusRow = retry.data;
+      }
 
       if (statusRow?.status || statusRow?.aberto !== undefined) {
         const st = String(statusRow.status || "").toUpperCase();
@@ -104,7 +117,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
         if (isOpen) {
           setSessaoAtiva({
             id: statusRow.id,
-            empresa_id: statusRow.user_id,
+            empresa_id: statusRow.company_id || statusRow.user_id,
             status: "aberto",
             valor_abertura: Number(statusRow.valor_abertura) || 0,
             data_abertura: statusRow.data_abertura || statusRow.created_at || new Date().toISOString(),
@@ -118,7 +131,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
         }
       }
 
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from("sessoes_caixa")
         .select(`
           id,
@@ -128,11 +141,31 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
           data_abertura,
           aberto_por_usuario_id
         `)
-        .eq("empresa_id", empresaId)
+        .eq("company_id", targetCompanyId)
         .eq("status", "aberto")
         .order("data_abertura", { ascending: false })
         .limit(1)
         .maybeSingle();
+
+      if (error && isMissingColumnError(error, "company_id")) {
+        const retrySess = await supabase
+          .from("sessoes_caixa")
+          .select(`
+            id,
+            empresa_id,
+            status,
+            valor_abertura,
+            data_abertura,
+            aberto_por_usuario_id
+          `)
+          .eq("empresa_id", empresaId)
+          .eq("status", "aberto")
+          .order("data_abertura", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        data = retrySess.data;
+        error = retrySess.error;
+      }
 
       if (error && error.code !== "PGRST116") {
         console.warn("Aviso ao consultar sessão de caixa:", error.message);
@@ -159,13 +192,13 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
   };
 
   useEffect(() => {
-    if (!empresaId) return;
+    if (!empresaId && !targetCompanyId) return;
     buscarSessaoCaixaAtiva();
 
     // Inscrição em tempo real para abertura/fechamento do caixa compartilhado
     if (!supabase) return;
     const canal = supabase
-      .channel(`caixa_status_${empresaId}`)
+      .channel(`caixa_status_${targetCompanyId || empresaId}`)
       .on(
         "postgres_changes",
         {
@@ -195,7 +228,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
     return () => {
       supabase.removeChannel(canal);
     };
-  }, [empresaId]);
+  }, [empresaId, targetCompanyId]);
 
   // ============================================================================
   // 2. CÁLCULOS FINANCEIROS
@@ -287,24 +320,37 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
     setProcessandoVenda(true);
 
     try {
-      // 1. Grava a Transação Principal (vinculada ao atendente_id e à sessao_caixa_id)
-      const { data: transacaoGravada, error: transacaoError } = await supabase
+      // 1. Grava a Transação Principal (vinculada ao company_id, empresa_id, atendente_id e à sessao_caixa_id)
+      const txPayload: any = {
+        empresa_id: empresaId,
+        company_id: targetCompanyId || empresaId,
+        sessao_caixa_id: sessaoAtiva.id,
+        atendente_id: atendenteId,
+        cliente_nome: clienteNome.trim() || "Consumidor Final",
+        cliente_documento: clienteDocumento.trim() || null,
+        tipo: "venda",
+        forma_pagamento: formaPagamento,
+        valor_total: valorTotalBruto,
+        desconto: desconto || 0.0,
+        valor_liquido: valorLiquido,
+        percentual_comissao: 0.0,
+      };
+      let { data: transacaoGravada, error: transacaoError } = await supabase
         .from("transacoes")
-        .insert({
-          empresa_id: empresaId,
-          sessao_caixa_id: sessaoAtiva.id,
-          atendente_id: atendenteId,
-          cliente_nome: clienteNome.trim() || "Consumidor Final",
-          cliente_documento: clienteDocumento.trim() || null,
-          tipo: "venda",
-          forma_pagamento: formaPagamento,
-          valor_total: valorTotalBruto,
-          desconto: desconto || 0.0,
-          valor_liquido: valorLiquido,
-          percentual_comissao: 0.0,
-        })
+        .insert(txPayload)
         .select("id")
         .single();
+
+      if (transacaoError && isMissingColumnError(transacaoError, "company_id")) {
+        const { company_id: _omit, ...txFallback } = txPayload;
+        const retryTx = await supabase
+          .from("transacoes")
+          .insert(txFallback)
+          .select("id")
+          .single();
+        transacaoGravada = retryTx.data;
+        transacaoError = retryTx.error;
+      }
 
       // Tratamento da Trigger Postgres 'validar_caixa_aberto()'
       if (transacaoError) {

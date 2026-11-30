@@ -42,7 +42,7 @@ import {
   Package
 } from "lucide-react";
 import { CompanyProfile, User, CustomReminder, CashRegisterState, CashRegisterSession, BusinessHours, DailyAutoBackupMode, DailyAutoBackupMeta, DailyLocalBackupSnapshot } from "../types";
-import { dbExportAllData, dbImportAllData, dbGetCompanyProfile, dbSaveCompanyProfile, dbSaveCompanyLogoUrl, dbUploadLogoDetailed, isSupabaseConfigured, getAdminDomain, normalizeUserString, notifyRealtimeSync, getSupabase, supabase, dbResetSystemData } from "../supabase";
+import { dbExportAllData, dbImportAllData, dbGetCompanyProfile, dbSaveCompanyProfile, dbSaveCompanyLogoUrl, dbUploadLogoDetailed, isSupabaseConfigured, getAdminDomain, normalizeUserString, notifyRealtimeSync, getSupabase, supabase, dbResetSystemData, resolveCompanyId, isMissingColumnError } from "../supabase";
 import { setIndexedDbItem } from "../utils/indexedDb";
 import { extractSettingsFromBusinessHours } from "../utils/companySettingsSerializer";
 import {
@@ -403,7 +403,8 @@ export function CompanySettings({
     setLoadingCloudBackups(true);
     try {
       const ownerId = currentUser?.owner_id || currentUser?.id;
-      if (!ownerId) {
+      const targetCompanyId = resolveCompanyId(currentUser) || ownerId;
+      if (!ownerId && !targetCompanyId) {
         setLoadingCloudBackups(false);
         return;
       }
@@ -411,11 +412,20 @@ export function CompanySettings({
       const supabase = getSupabase();
       if (!supabase) return;
 
-      const { data } = await supabase
+      let { data, error } = await supabase
         .from("meus_dados")
         .select("*")
-        .eq("user_id", ownerId)
+        .eq("company_id", targetCompanyId)
         .order("created_at", { ascending: false });
+
+      if (error && isMissingColumnError(error, "company_id")) {
+        const retry = await supabase
+          .from("meus_dados")
+          .select("*")
+          .eq("user_id", ownerId)
+          .order("created_at", { ascending: false });
+        data = retry.data;
+      }
 
       if (data) {
         setCloudBackups(data);
@@ -499,12 +509,19 @@ export function CompanySettings({
 
       if (supabase && activeUserId) {
         try {
-          await supabase.from("meus_dados").insert({
+          const targetCompanyId = resolveCompanyId(currentUser) || activeUserId;
+          const insertPayload: any = {
             user_id: activeUserId,
+            company_id: targetCompanyId,
             titulo: fileName,
             descricao: jsonString,
             valor: jsonString.length
-          });
+          };
+          const { error: insErr } = await supabase.from("meus_dados").insert(insertPayload);
+          if (insErr && isMissingColumnError(insErr, "company_id")) {
+            const { company_id: _omit, ...fallback } = insertPayload;
+            await supabase.from("meus_dados").insert(fallback);
+          }
         } catch (e) {}
       }
 
@@ -1104,8 +1121,17 @@ CREATE TABLE IF NOT EXISTS meus_dados (
     if (!confirm("Tem certeza que deseja apagar este arquivo de backup salvo na nuvem?")) return;
     try {
       const supabase = getSupabase();
-      if (supabase) {
-        await supabase.from("meus_dados").delete().eq("id", itemId);
+      const ownerId = currentUser?.owner_id || currentUser?.id;
+      const targetCompanyId = resolveCompanyId(currentUser) || ownerId;
+      if (supabase && (targetCompanyId || ownerId)) {
+        let { error } = await supabase
+          .from("meus_dados")
+          .delete()
+          .eq("id", itemId)
+          .eq("company_id", targetCompanyId);
+        if (error && isMissingColumnError(error, "company_id") && ownerId) {
+          await supabase.from("meus_dados").delete().eq("id", itemId).eq("user_id", ownerId);
+        }
       }
 
       setBackupSuccessMsg("Arquivo de backup removido da nuvem.");
@@ -1135,20 +1161,33 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         authUserId = authData?.user?.id || null;
       } catch (e) {}
 
+      const targetCompanyId = resolveCompanyId(currentUser);
       const candidateIds = Array.from(
         new Set([currentUser?.owner_id, currentUser?.id, authUserId].filter(Boolean))
       ) as string[];
-      if (candidateIds.length === 0) return;
+      if (candidateIds.length === 0 && !targetCompanyId) return;
 
       setLoadingProfile(true);
       try {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
           .from("company_profile")
           .select("*")
-          .in("user_id", candidateIds)
+          .eq("company_id", targetCompanyId)
           .order("created_at", { ascending: false })
           .limit(1)
           .maybeSingle();
+
+        if (error && isMissingColumnError(error, "company_id") && candidateIds.length > 0) {
+          const retry = await supabase
+            .from("company_profile")
+            .select("*")
+            .in("user_id", candidateIds)
+            .order("created_at", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+          data = retry.data;
+          error = retry.error;
+        }
 
         if (error) {
           console.error("Erro ao carregar do Supabase:", error);

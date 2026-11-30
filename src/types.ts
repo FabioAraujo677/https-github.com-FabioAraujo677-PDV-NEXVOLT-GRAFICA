@@ -35,6 +35,7 @@ export interface DailyLocalBackupSnapshot extends DailyAutoBackupMeta {
 }
 
 export interface CompanyProfile {
+  company_id?: string;
   tradingName: string;
   phone: string;
   cep: string;
@@ -253,6 +254,7 @@ export interface User {
   email?: string;
   password?: string;
   owner_id?: string;
+  company_id?: string;
   role?: "motoboy" | "atendente" | "administrador" | "master" | string;
   cargo?: string;
   created_at?: string;

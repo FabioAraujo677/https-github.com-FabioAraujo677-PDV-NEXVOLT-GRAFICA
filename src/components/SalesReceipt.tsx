@@ -162,12 +162,12 @@ export const SalesReceipt: React.FC<SalesReceiptProps> = ({
             />
           ) : (
             <div className="h-14 w-14 rounded-xl bg-slate-100 flex items-center justify-center text-slate-500 mb-3 border border-slate-200 shadow-sm font-black text-xl">
-              {perfilEmpresa.nome_fantasia ? perfilEmpresa.nome_fantasia.charAt(0).toUpperCase() : "G"}
+              {perfilEmpresa.nome_fantasia ? perfilEmpresa.nome_fantasia.charAt(0).toUpperCase() : "E"}
             </div>
           )}
 
           <h2 className="text-base font-black text-slate-950 uppercase tracking-wide">
-            {perfilEmpresa.nome_fantasia || "Gráfica & Designer"}
+            {perfilEmpresa.nome_fantasia || "Minha Empresa"}
           </h2>
 
           <div className="mt-2 text-[11px] text-slate-500 space-y-0.5 max-w-xs font-medium">

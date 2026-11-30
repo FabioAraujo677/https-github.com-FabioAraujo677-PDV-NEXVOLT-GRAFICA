@@ -6,7 +6,7 @@ import {
   DailyLocalBackupSnapshot,
 } from "../types";
 import { getIndexedDbItem, setIndexedDbItem } from "./indexedDb";
-import { dbExportAllData, getSupabase } from "../supabase";
+import { dbExportAllData, getSupabase, resolveCompanyId, isMissingColumnError } from "../supabase";
 
 export const DAILY_BACKUP_META_KEY = "NUCLEO_DAILY_AUTO_BACKUP_META";
 export const DAILY_BACKUP_LAST_DATE_KEY = "NUCLEO_LAST_DAILY_BACKUP_DATE";
@@ -201,16 +201,24 @@ export async function runDailyAutoBackup(params: {
       try {
         const supabase = getSupabase();
         if (supabase && ownerId) {
+          const companyId = resolveCompanyId(ownerId);
           const compactJson = JSON.stringify(data);
+          const payload: any = {
+            user_id: ownerId,
+            company_id: companyId || ownerId,
+            titulo: fileName,
+            descricao: compactJson,
+            valor: compactJson.length,
+          };
           supabase
             .from("meus_dados")
-            .insert({
-              user_id: ownerId,
-              titulo: fileName,
-              descricao: compactJson,
-              valor: compactJson.length,
-            })
-            .then(() => {}, () => {});
+            .insert(payload)
+            .then(async (res: any) => {
+              if (res?.error && isMissingColumnError(res.error, "company_id")) {
+                const { company_id: _omit, ...fallback } = payload;
+                await supabase.from("meus_dados").insert(fallback).catch(() => {});
+              }
+            }, () => {});
         }
       } catch {}
     }

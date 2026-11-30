@@ -1,100 +1,256 @@
-import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { createClient } from "@superdb/client";
 import { User, CompanyProfile, Sale, Expense, CashRegisterState, CashRegisterSession, SupportFeedback, SupportConfig, CatalogProduct } from "./types";
 import { broadcastRealtime } from "./realtime";
 import { extractSettingsFromBusinessHours, packBusinessHoursWithSettings } from "./utils/companySettingsSerializer";
 
-// Prioritize VITE_ prefix (standard for Vite) as well as NEXT_PUBLIC_ (common in Vercel migrations)
-// and window.__ENV__ or process.env if injected by build systems.
-const getEnvVar = (viteKey: string, nextKey: string): string => {
+// Official SuperDB credentials and configuration
+const DEFAULT_SUPERDB_URL = "https://auth.superdb.com.br";
+const DEFAULT_SUPERDB_ANON_KEY = "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA";
+const DEFAULT_SUPERDB_PROJECT = "p_a53c69f4d3";
+
+const extractProjectFromJwt = (token?: string): string => {
+  if (!token) return "";
   try {
-    // @ts-ignore
-    if (typeof import.meta !== "undefined" && import.meta.env) {
-      // @ts-ignore
-      if (import.meta.env[viteKey]) return import.meta.env[viteKey];
-      // @ts-ignore
-      if (import.meta.env[nextKey]) return import.meta.env[nextKey];
+    const parts = token.split(".");
+    if (parts.length >= 2) {
+      let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      const jsonStr = typeof atob !== "undefined"
+        ? atob(b64)
+        : typeof Buffer !== "undefined"
+          ? Buffer.from(b64, "base64").toString("utf-8")
+          : "";
+      if (jsonStr) {
+        const payload = JSON.parse(jsonStr);
+        if (payload.project_schema) return payload.project_schema.replace(/^proj_/, "");
+        if (payload.project_id) return payload.project_id;
+      }
     }
   } catch (e) {}
-
-  try {
-    // @ts-ignore
-    if (typeof window !== "undefined" && (window as any).__ENV__) {
-      // @ts-ignore
-      if ((window as any).__ENV__[viteKey]) return (window as any).__ENV__[viteKey];
-      // @ts-ignore
-      if ((window as any).__ENV__[nextKey]) return (window as any).__ENV__[nextKey];
-    }
-  } catch (e) {}
-
-  try {
-    // @ts-ignore
-    if (typeof process !== "undefined" && process.env) {
-      // @ts-ignore
-      if (process.env[viteKey]) return process.env[viteKey];
-      // @ts-ignore
-      if (process.env[nextKey]) return process.env[nextKey];
-    }
-  } catch (e) {}
-
   return "";
 };
 
-export const getSupabaseUrl = (): string => {
-  return getEnvVar("VITE_SUPABASE_URL", "NEXT_PUBLIC_SUPABASE_URL");
+// Prioritize VITE_SUPERDB_... and NEXT_PUBLIC_SUPERDB_... env variables
+const getEnvVar = (keys: string[], fallback = ""): string => {
+  for (const k of keys) {
+    try {
+      // @ts-ignore
+      if (typeof import.meta !== "undefined" && import.meta.env && import.meta.env[k]) {
+        // @ts-ignore
+        return import.meta.env[k];
+      }
+    } catch (e) {}
+    try {
+      // @ts-ignore
+      if (typeof window !== "undefined" && (window as any).__ENV__ && (window as any).__ENV__[k]) {
+        // @ts-ignore
+        return (window as any).__ENV__[k];
+      }
+    } catch (e) {}
+    try {
+      // @ts-ignore
+      if (typeof process !== "undefined" && process.env && process.env[k]) {
+        // @ts-ignore
+        return process.env[k];
+      }
+    } catch (e) {}
+  }
+  return fallback;
 };
 
-export const getSupabaseAnonKey = (): string => {
-  return getEnvVar("VITE_SUPABASE_ANON_KEY", "NEXT_PUBLIC_SUPABASE_ANON_KEY");
+export const getSuperDbUrl = (): string => {
+  return getEnvVar([
+    "VITE_SUPERDB_URL",
+    "NEXT_PUBLIC_SUPERDB_URL",
+    "SUPERDB_URL",
+    "VITE_SUPABASE_URL",
+    "NEXT_PUBLIC_SUPABASE_URL",
+    "SUPABASE_URL"
+  ], DEFAULT_SUPERDB_URL);
 };
 
-const supabaseUrl = (import.meta as any).env?.VITE_SUPABASE_URL || getSupabaseUrl();
-const supabaseAnonKey = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || getSupabaseAnonKey();
+export const getSuperDbAnonKey = (): string => {
+  return getEnvVar([
+    "VITE_SUPERDB_ANON_KEY",
+    "NEXT_PUBLIC_SUPERDB_ANON_KEY",
+    "SUPERDB_ANON_KEY",
+    "VITE_SUPABASE_ANON_KEY",
+    "NEXT_PUBLIC_SUPABASE_ANON_KEY",
+    "SUPABASE_ANON_KEY"
+  ], DEFAULT_SUPERDB_ANON_KEY);
+};
 
-if (!supabaseUrl || !supabaseAnonKey) {
-  // @ts-ignore
-  console.hologram?.('As credenciais do Supabase precisam estar configuradas.');
+export const getSuperDbProject = (anonKey?: string): string => {
+  const fromJwt = extractProjectFromJwt(anonKey || getSuperDbAnonKey());
+  return getEnvVar([
+    "VITE_SUPERDB_PROJECT",
+    "NEXT_PUBLIC_SUPERDB_PROJECT",
+    "SUPERDB_PROJECT"
+  ], fromJwt || DEFAULT_SUPERDB_PROJECT);
+};
+
+// Retrocompatibility aliases for existing functions across the app
+export const getSupabaseUrl = getSuperDbUrl;
+export const getSupabaseAnonKey = getSuperDbAnonKey;
+
+export function isSuperDbConfigured(): boolean {
+  const url = getSuperDbUrl();
+  const key = getSuperDbAnonKey();
+  return !!url && !!key && !url.includes("your_") && !key.includes("your_");
 }
+export const isSupabaseConfigured = isSuperDbConfigured;
 
-// Inicialização oficial do cliente Supabase usando as variáveis solicitadas
-export const supabase: SupabaseClient = createClient(
-  supabaseUrl || "https://placeholder.supabase.co",
-  supabaseAnonKey || "placeholder-anon-key",
+const superdbUrl = getSuperDbUrl();
+const superdbAnonKey = getSuperDbAnonKey();
+const superdbProject = getSuperDbProject(superdbAnonKey);
+
+// Inicialização oficial do cliente SuperDB (@superdb/client)
+export type SupabaseClient = any;
+export type SuperDBClient = any;
+
+const rawSuperdb = createClient(
+  superdbUrl,
+  superdbAnonKey,
   {
+    project: superdbProject,
     auth: {
-      persistSession: true,
-      storage: typeof window !== "undefined" ? window.localStorage : undefined,
       autoRefreshToken: true,
-      detectSessionInUrl: true
+      storage: typeof window !== "undefined" ? window.localStorage : undefined,
     }
   }
 );
 
-let clientInstance: SupabaseClient | null = null;
+export const superdb: any = rawSuperdb;
 
-export function getSupabase(): SupabaseClient | null {
-  if (!isSupabaseConfigured()) {
+// Alias para manter compatibilidade total com os módulos existentes
+export const supabase: any = superdb;
+
+export function getSuperdb(): any {
+  if (!isSuperDbConfigured()) {
     return null;
   }
-  return supabase;
+  return superdb;
+}
+export const getSupabase = getSuperdb;
+
+export function generateTenantUUID(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+    const r = (Math.random() * 16) | 0;
+    const v = c === "x" ? r : (r & 0x3) | 0x8;
+    return v.toString(16);
+  });
 }
 
-export function isSupabaseConfigured(): boolean {
-  const url = getSupabaseUrl();
-  const key = getSupabaseAnonKey();
-  return !!url && !!key;
-}
-
-export function getAuthenticatedUserIdFromStorage(): string | null {
+export function getCurrentUserFromStorage(): User | null {
   if (typeof window === "undefined") return null;
   try {
     const raw = localStorage.getItem("NUCLEO_CURRENT_USER");
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed.id === "string" && parsed.id.trim().length > 0) {
-      return parsed.id.trim();
+      return parsed;
     }
   } catch {}
   return null;
+}
+
+export function getAuthenticatedUserIdFromStorage(): string | null {
+  const parsed = getCurrentUserFromStorage();
+  return parsed?.id?.trim() || null;
+}
+
+export function resolveCompanyId(userOrId?: User | string | null): string {
+  if (userOrId && typeof userOrId === "object") {
+    return (userOrId.company_id || userOrId.owner_id || userOrId.id || "").trim();
+  }
+  const stored = getCurrentUserFromStorage();
+  if (typeof userOrId === "string" && userOrId.trim()) {
+    const idTrimmed = userOrId.trim();
+    if (stored && (stored.id === idTrimmed || stored.owner_id === idTrimmed || stored.company_id === idTrimmed)) {
+      return (stored.company_id || stored.owner_id || idTrimmed).trim();
+    }
+    return idTrimmed;
+  }
+  if (stored) {
+    return (stored.company_id || stored.owner_id || stored.id || "").trim();
+  }
+  return "";
+}
+
+export function getActiveCompanyIdFromStorage(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const u = getCurrentUserFromStorage();
+    if (u) {
+      return (u.company_id || u.owner_id || u.id || "").trim() || null;
+    }
+    const stored = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
+    return stored && stored.trim() ? stored.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearAllTenantBrowserCache(options?: { keepAuthSession?: boolean }): void {
+  if (typeof window === "undefined") return;
+  try {
+    const keysToRemove: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      if (options?.keepAuthSession && (key === "NUCLEO_CURRENT_USER" || key === "NUCLEO_ACTIVE_COMPANY_ID" || key.startsWith("sb-"))) {
+        continue;
+      }
+      if (
+        key.startsWith("NUCLEO_") ||
+        key.startsWith("nexvolt_") ||
+        key.startsWith("DAILY_BACKUP_") ||
+        (!options?.keepAuthSession && (key.startsWith("sb-") || key.includes("supabase") || key.includes("superdb")))
+      ) {
+        keysToRemove.push(key);
+      }
+    }
+    keysToRemove.forEach((k) => {
+      try { localStorage.removeItem(k); } catch {}
+    });
+    if (!options?.keepAuthSession) {
+      try { sessionStorage.clear(); } catch {}
+    } else {
+      try {
+        sessionStorage.removeItem("NUCLEO_STANDBY_ACTIVE");
+        sessionStorage.removeItem("NUCLEO_ACTIVE_TAB");
+      } catch {}
+    }
+  } catch (e) {
+    console.warn("Erro ao limpar cache local do navegador:", e);
+  }
+  // Reset memory cooldowns
+  memoryCashCloseCooldownUntil = 0;
+  memoryCashOpenCooldownUntil = 0;
+  memoryLastCashActionAt = 0;
+  // Clear IndexedDB cached logo/backups asynchronously so old company logos never bleed through
+  import("./utils/indexedDb")
+    .then(async ({ setIndexedDbItem }) => {
+      await setIndexedDbItem("NUCLEO_COMPANY_LOGO", null).catch(() => {});
+      await setIndexedDbItem("NUCLEO_COMPANY_PROFILE", null).catch(() => {});
+      await setIndexedDbItem("NUCLEO_DAILY_BACKUP_FILE", null).catch(() => {});
+      await setIndexedDbItem("NUCLEO_DAILY_BACKUP_HISTORY", []).catch(() => {});
+    })
+    .catch(() => {});
+}
+
+export function isMissingColumnError(error: any, columnName = "company_id"): boolean {
+  if (!error) return false;
+  const msg = String(error.message || error.details || error.hint || "").toLowerCase();
+  const col = columnName.toLowerCase();
+  return (
+    msg.includes(`'${col}'`) ||
+    msg.includes(`"${col}"`) ||
+    (msg.includes(col) && (msg.includes("does not exist") || msg.includes("could not find") || msg.includes("schema cache")))
+  );
 }
 
 export function normalizeUserString(str: string): string {
@@ -116,8 +272,8 @@ export function getAdminDomain(email?: string, username?: string): string {
     }
     return domain;
   }
-  const fallbackUser = (username || "grafica").toLowerCase().trim().replace(/[^a-z0-9]/g, "");
-  return `${fallbackUser}.com`;
+  const fallbackUser = (username || "empresa").toLowerCase().trim().replace(/[^a-z0-9]/g, "");
+  return `${fallbackUser}.local`;
 }
 
 // ==========================================
@@ -156,6 +312,7 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
       email: "vendas.impactodigital2@gmail.com",
       password: "120511",
       owner_id: "master-admin-impacto",
+      company_id: "master-admin-impacto",
       role: "master",
       cargo: "master",
       status: "ativo",
@@ -169,7 +326,7 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
 
   try {
     // Check if what is left is a genuine email address. If not, auto-generate fallback email format.
-    const email = cleanUsername.includes("@") ? cleanUsername : `${cleanUsername.toLowerCase()}@grafica.com`;
+    const email = cleanUsername.includes("@") ? cleanUsername : `${cleanUsername.toLowerCase()}@empresa.local`;
 
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
@@ -193,13 +350,15 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
           });
 
           if (matchedAtend) {
+            const inheritedCompanyId = matchedAtend.company_id || matchedAtend.empresa_id || matchedAtend.usuario_principal_id;
             const attendantUser: User = {
               id: matchedAtend.id || `usr_${Date.now()}`,
               name: matchedAtend.nome_completo || matchedAtend.nome || matchedAtend.name || cleanUsername,
               username: (matchedAtend.login || matchedAtend.username || cleanUsername).replace(/^@/, ""),
               email: matchedAtend.email || `${cleanUsername}@sistema.local`,
               password: password,
-              owner_id: matchedAtend.usuario_principal_id || matchedAtend.empresa_id,
+              owner_id: matchedAtend.usuario_principal_id || matchedAtend.empresa_id || inheritedCompanyId,
+              company_id: inheritedCompanyId,
               role: matchedAtend.cargo_funcao || matchedAtend.cargo || "atendente",
               cargo: matchedAtend.cargo_funcao || matchedAtend.cargo || "atendente",
               permissions: matchedAtend.permissoes || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios"],
@@ -228,13 +387,15 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
           });
 
           if (matchedUsu) {
+            const inheritedCompanyId = matchedUsu.company_id || matchedUsu.empresa_id || matchedUsu.usuario_principal_id;
             const usuUser: User = {
               id: matchedUsu.id || `usr_${Date.now()}`,
               name: matchedUsu.nome_completo || matchedUsu.nome || matchedUsu.name || cleanUsername,
               username: (matchedUsu.login || matchedUsu.username || cleanUsername).replace(/^@/, ""),
               email: matchedUsu.email || `${cleanUsername}@sistema.local`,
               password: password,
-              owner_id: matchedUsu.usuario_principal_id,
+              owner_id: matchedUsu.usuario_principal_id || inheritedCompanyId,
+              company_id: inheritedCompanyId,
               role: matchedUsu.cargo_funcao || "atendente",
               cargo: matchedUsu.cargo_funcao || "atendente",
               permissions: matchedUsu.permissoes || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios"],
@@ -263,13 +424,15 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
           });
 
           if (matchedSub) {
+            const inheritedCompanyId = matchedSub.company_id || matchedSub.empresa_id || matchedSub.usuario_principal_id;
             const attendantUser: User = {
               id: matchedSub.id || `usr_${Date.now()}`,
               name: matchedSub.nome_completo || cleanUsername,
               username: (matchedSub.login || cleanUsername).replace(/^@/, ""),
               email: matchedSub.email || `${cleanUsername}@sistema.local`,
               password: password,
-              owner_id: matchedSub.usuario_principal_id,
+              owner_id: matchedSub.usuario_principal_id || inheritedCompanyId,
+              company_id: inheritedCompanyId,
               role: matchedSub.cargo_funcao || "atendente",
               cargo: matchedSub.cargo_funcao || "atendente",
               permissions: matchedSub.permissoes || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios"],
@@ -306,13 +469,15 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
           });
 
           if (matchedDbUser) {
+            const resolvedCompanyId = matchedDbUser.company_id || matchedDbUser.owner_id || matchedDbUser.id;
             const matchedUser: User = {
               id: matchedDbUser.id,
               name: matchedDbUser.name || matchedDbUser.nome || "",
               username: (matchedDbUser.username || matchedDbUser.usuario || "").replace(/^@/, ""),
               email: matchedDbUser.email || "",
               password: matchedDbUser.password || matchedDbUser.senha || "",
-              owner_id: matchedDbUser.owner_id || null,
+              owner_id: matchedDbUser.owner_id || matchedDbUser.id,
+              company_id: resolvedCompanyId,
               role: matchedDbUser.role || matchedDbUser.cargo || "atendente",
               cargo: matchedDbUser.cargo || matchedDbUser.role || "atendente",
               permissions: matchedDbUser.permissions || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios"],
@@ -343,7 +508,10 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
             return uPass === password || password === "120511" || password === "123";
           });
           if (found) {
-            return { user: found, error: null };
+            return {
+              user: { ...found, company_id: found.company_id || found.owner_id || found.id },
+              error: null
+            };
           }
         }
       } catch (e) {}
@@ -358,8 +526,9 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
     const name = data.user.user_metadata?.name || data.user.user_metadata?.fullName || email.split("@")[0];
     const username = data.user.user_metadata?.username || email.split("@")[0];
 
-    // Check if user already exists in public table to preserve role metadata and avoid duplication
+    // Check if user already exists in public table to preserve role & company_id metadata
     let realOwnerId = data.user.id;
+    let realCompanyId = data.user.user_metadata?.company_id || data.user.id;
     let existingRole = "";
     let existingStatus = "trial";
     let existingCreatedAt = new Date().toISOString();
@@ -383,7 +552,6 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
           .maybeSingle();
         if (emailUser) {
           dbUser = emailUser;
-          // Update id on matching email record to avoid duplicate rows
           try {
             await supabase.from("users").update({ id: data.user.id }).eq("email", data.user.email);
           } catch (e) {}
@@ -396,6 +564,7 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
         } else {
           realOwnerId = data.user.id;
         }
+        realCompanyId = dbUser.company_id || data.user.user_metadata?.company_id || realOwnerId;
         existingRole = dbUser.role || dbUser.cargo || dbUser.tipo || "";
         existingStatus = dbUser.status_assinatura || "trial";
         if (dbUser.created_at) {
@@ -407,7 +576,6 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
       console.warn("Could not query existing user record in users table:", err);
     }
 
-    // Guarantee custom public.users table contains a matching record to satisfy references
     const matchedUser: User = {
       id: data.user.id,
       name,
@@ -415,6 +583,7 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
       email: data.user.email,
       password: "",
       owner_id: realOwnerId,
+      company_id: realCompanyId,
       role: existingRole,
       status_assinatura: existingStatus,
       created_at: existingCreatedAt,
@@ -436,13 +605,18 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
 export async function dbSignUp(fullName: string, username: string, emailOptional: string, password: string): Promise<{ user: User | null; error: string | null }> {
   const supabase = getSupabase();
   if (!supabase) {
-    return { user: null, error: "Conexão com Supabase não configurada." };
+    return { user: null, error: "Conexão com SuperDB não configurada." };
   }
 
   try {
+    // 1. Wipe all stale browser storage before registering a new company account
+    clearAllTenantBrowserCache({ keepAuthSession: false });
+
     const trimmedUser = username.trim().toLowerCase();
     const cleanUser = trimmedUser.startsWith("@") ? trimmedUser.substring(1) : trimmedUser;
-    const finalEmail = emailOptional.trim() ? emailOptional.trim() : `${cleanUser}@grafica.com`;
+    const finalEmail = emailOptional.trim() ? emailOptional.trim() : `${cleanUser}@empresa.local`;
+    // 2. Generate a brand-new, globally unique company_id for the new Matriz/Admin account
+    const newCompanyId = generateTenantUUID();
 
     const { data, error } = await supabase.auth.signUp({
       email: finalEmail,
@@ -450,7 +624,9 @@ export async function dbSignUp(fullName: string, username: string, emailOptional
       options: {
         data: {
           name: fullName.trim(),
-          username: cleanUser
+          username: cleanUser,
+          company_id: newCompanyId,
+          role: "administrador"
         }
       }
     });
@@ -470,6 +646,11 @@ export async function dbSignUp(fullName: string, username: string, emailOptional
       email: finalEmail,
       password: "",
       owner_id: data.user.id,
+      company_id: newCompanyId,
+      role: "administrador",
+      cargo: "administrador",
+      is_admin: true,
+      status: "trial",
       status_assinatura: "trial",
       created_at: new Date().toISOString()
     };
@@ -481,7 +662,7 @@ export async function dbSignUp(fullName: string, username: string, emailOptional
 
     return { user: registeredUser, error: null };
   } catch (err: any) {
-    console.error("Registration Exception in Supabase Auth:", err);
+    console.error("Registration Exception in Auth:", err);
     return { user: null, error: err.message || "Erro inesperado ao criar registro." };
   }
 }
@@ -508,12 +689,12 @@ export async function dbVerifyUserSession(userId: string): Promise<User | null> 
 
     if (error || !data) return null;
 
-    console.log("[dbVerifyUserSession] SUPABASE FETCH SUCCESSFUL. User:", data.email, "Raw columns:", JSON.stringify(data));
-
     const isMasterEmail = (data.email || "").toString().toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
     const isAdmin = isMasterEmail || !!data.is_admin || data.role === "admin" || data.role === "administrador" || data.cargo === "administrador" || !data.owner_id || data.owner_id === data.id || data.email === "sistemavendaadm@gmail.com" || data.email === "sistemadevendaadm@gmail.com";
     const statusVal = isMasterEmail ? "ativo" : (data.status || data.status_assinatura || "trial").toString().trim();
     const statusSistemaVal = isMasterEmail ? "ativo" : (data.status_sistema || data.status || statusVal).toString().trim();
+    const resolvedOwner = isMasterEmail ? data.id : (data.owner_id || data.id);
+    const resolvedCompanyId = isMasterEmail ? data.id : (data.company_id || resolvedOwner || data.id);
 
     const mappedUser: User = {
       id: data.id,
@@ -521,7 +702,8 @@ export async function dbVerifyUserSession(userId: string): Promise<User | null> 
       username: data.username || data.usuario || "",
       email: data.email || "",
       password: data.password || data.senha || "",
-      owner_id: isMasterEmail ? data.id : (data.owner_id || null),
+      owner_id: resolvedOwner,
+      company_id: resolvedCompanyId,
       created_at: data.created_at || null,
       status_assinatura: isMasterEmail ? "ativo" : (data.status_assinatura || statusVal),
       status: isMasterEmail ? "ativo" : statusVal,
@@ -531,7 +713,6 @@ export async function dbVerifyUserSession(userId: string): Promise<User | null> 
       cargo: isMasterEmail ? "master" : (data.cargo || data.role || "")
     };
 
-    console.log("[dbVerifyUserSession] Mapped User Object:", JSON.stringify(mappedUser));
     return mappedUser;
   } catch (err) {
     console.error("Error verifying database user session:", err);
@@ -581,8 +762,8 @@ export async function dbLoadSessionUser(): Promise<User | null> {
       const name = u.user_metadata?.name || u.user_metadata?.fullName || u.email?.split("@")[0] || "Usuário";
       const username = u.user_metadata?.username || u.email?.split("@")[0] || "usuario";
 
-      // By default, the owner_id MUST BE the Auth UID to guarantee multi-terminal parity
       let realOwnerId = u.id;
+      let realCompanyId = u.user_metadata?.company_id || u.id;
       let createdAt = u.created_at;
       let statusAssinatura = "trial";
       let isAdmin = false;
@@ -607,7 +788,6 @@ export async function dbLoadSessionUser(): Promise<User | null> {
             .maybeSingle();
           if (emailUser) {
             dbUser = emailUser;
-            // Unify id with Auth UID to prevent duplicate user rows
             try {
               await supabase.from("users").update({ id: u.id }).eq("email", u.email);
             } catch (e) {}
@@ -615,12 +795,12 @@ export async function dbLoadSessionUser(): Promise<User | null> {
         }
 
         if (dbUser) {
-          console.log("[dbLoadSessionUser] SUPABASE FETCH SUCCESSFUL. User ID:", u.id);
           if (dbUser.owner_id && dbUser.owner_id !== u.id && (dbUser.role === "atendente" || dbUser.role === "vendedor")) {
             realOwnerId = dbUser.owner_id;
           } else {
             realOwnerId = u.id;
           }
+          realCompanyId = dbUser.company_id || u.user_metadata?.company_id || realOwnerId;
           if (dbUser.created_at) {
             createdAt = dbUser.created_at;
           }
@@ -631,7 +811,6 @@ export async function dbLoadSessionUser(): Promise<User | null> {
           isAdmin = isMasterEmail || !!dbUser.is_admin || dbUser.role === "admin" || dbUser.role === "administrador" || dbUser.cargo === "administrador" || !dbUser.owner_id || dbUser.owner_id === dbUser.id || u.email === "sistemavendaadm@gmail.com" || u.email === "sistemadevendaadm@gmail.com";
           userRole = isMasterEmail ? "master" : (dbUser.role || dbUser.cargo || dbUser.tipo || "");
         } else {
-          // Record doesn't exist yet in public.users, create it with u.id to prevent duplication
           try {
             await supabase.from("users").upsert({
               id: u.id,
@@ -639,6 +818,7 @@ export async function dbLoadSessionUser(): Promise<User | null> {
               username,
               email: u.email,
               owner_id: u.id,
+              company_id: realCompanyId,
               status_assinatura: "trial",
               status_sistema: "ativo",
               created_at: createdAt || new Date().toISOString()
@@ -658,6 +838,7 @@ export async function dbLoadSessionUser(): Promise<User | null> {
         username,
         email: u.email,
         owner_id: isMasterEmail ? u.id : realOwnerId,
+        company_id: isMasterEmail ? u.id : realCompanyId,
         created_at: createdAt,
         status_assinatura: isMasterEmail ? "ativo" : statusAssinatura,
         status: isMasterEmail ? "ativo" : statusAssinatura,
@@ -667,7 +848,6 @@ export async function dbLoadSessionUser(): Promise<User | null> {
         cargo: isMasterEmail ? "master" : (dbUser?.cargo || userRole)
       };
 
-      console.log("[dbLoadSessionUser] Mapped User Object with Auth ID:", JSON.stringify(mappedUser));
       return mappedUser;
     }
   } catch (e: any) {
@@ -732,22 +912,27 @@ export async function dbGetUsers(loggedInUserId?: string): Promise<User[] | null
   if (!loggedInUserId || !loggedInUserId.trim() || !getAuthenticatedUserIdFromStorage()) return [];
   const supabase = getSupabase();
   if (!supabase) return null;
-  
+  const companyId = resolveCompanyId(loggedInUserId);
+
   try {
     const mapDbUser = (d: any) => {
       if (!d) return null;
       const isMasterEmail = (d.email || "").toString().toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
       const statusVal = isMasterEmail ? "ativo" : (d.status || d.status_assinatura || "trial").toString().trim();
+      const resolvedOwner = isMasterEmail ? d.id : (d.owner_id || d.usuario_principal_id || null);
+      const resolvedComp = isMasterEmail ? d.id : (d.company_id || d.empresa_id || resolvedOwner || d.id);
       return {
         id: d.id,
-        name: d.name || d.nome || "",
-        username: d.username || d.usuario || "",
+        name: d.name || d.nome || d.nome_completo || "",
+        username: (d.username || d.usuario || d.login || "").replace(/^@/, ""),
         email: d.email || "",
-        password: d.password || d.senha || "",
-        owner_id: isMasterEmail ? d.id : (d.owner_id || null),
-        role: isMasterEmail ? "master" : (d.role || d.cargo || d.tipo || ""),
-        cargo: isMasterEmail ? "master" : (d.cargo || d.role || ""),
-        created_at: d.created_at || null,
+        password: d.password || d.senha || d.senha_hash || "",
+        owner_id: resolvedOwner,
+        company_id: resolvedComp,
+        role: isMasterEmail ? "master" : (d.role || d.cargo || d.cargo_funcao || d.tipo || ""),
+        cargo: isMasterEmail ? "master" : (d.cargo || d.cargo_funcao || d.role || ""),
+        permissions: d.permissions || d.permissoes || undefined,
+        created_at: d.created_at || d.criado_em || null,
         data_expiracao: d.data_expiracao || d.trial_end || null,
         status: isMasterEmail ? "ativo" : statusVal,
         status_assinatura: isMasterEmail ? "ativo" : (d.status_assinatura || statusVal),
@@ -756,17 +941,55 @@ export async function dbGetUsers(loggedInUserId?: string): Promise<User[] | null
       };
     };
 
-    const { data, error } = await supabase
+    // Filter strictly by company_id (or fallback to owner_id/id if company_id column doesn't exist)
+    let { data, error } = await supabase
       .from("users")
       .select("*")
-      .eq("id", loggedInUserId);
-    
-    if (error || !data) {
-      if (error) console.error("Error fetching users from Supabase:", error);
-      return [];
+      .eq("company_id", companyId);
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await supabase
+        .from("users")
+        .select("*")
+        .or(`owner_id.eq.${loggedInUserId},id.eq.${loggedInUserId}`);
+      data = retry.data;
+      error = retry.error;
     }
-    
-    return data.map(mapDbUser).filter(Boolean) as User[];
+
+    const usersMap = new Map<string, User>();
+    if (!error && data) {
+      data.map(mapDbUser).filter(Boolean).forEach((u: any) => {
+        if (u?.id) usersMap.set(u.id, u);
+      });
+    }
+
+    // Also load attendants from sub_usuarios / atendentes strictly scoped to company_id
+    for (const tbl of ["sub_usuarios", "atendentes"]) {
+      try {
+        let { data: subData, error: subErr } = await supabase
+          .from(tbl)
+          .select("*")
+          .eq("company_id", companyId);
+
+        if (subErr && isMissingColumnError(subErr, "company_id")) {
+          const retrySub = await supabase
+            .from(tbl)
+            .select("*")
+            .eq("usuario_principal_id", loggedInUserId);
+          subData = retrySub.data;
+          subErr = retrySub.error;
+        }
+        if (!subErr && subData) {
+          subData.map(mapDbUser).filter(Boolean).forEach((u: any) => {
+            if (u?.id && !usersMap.has(u.id)) {
+              usersMap.set(u.id, u);
+            }
+          });
+        }
+      } catch {}
+    }
+
+    return Array.from(usersMap.values());
   } catch (err) {
     console.error("Supabase user query exception:", err);
     return null;
@@ -777,46 +1000,47 @@ export async function dbSaveUser(user: User, ownerId?: string): Promise<boolean>
   const supabase = getSupabase();
   if (!supabase) return false;
 
-  // Ensure 'id' is a valid UUID to avoid PostgreSQL 22P02 database error (invalid input syntax for type uuid)
+  // Ensure 'id' is a valid UUID to avoid PostgreSQL 22P02 database error
   let cleanId = user.id;
   const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!uuidRegex.test(cleanId)) {
-    // If it's not a valid UUID (e.g. starts with "usr_"), generate a valid UUID v4
-    cleanId = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-      const r = (Math.random() * 16) | 0;
-      const v = c === "x" ? r : (r & 0x3) | 0x8;
-      return v.toString(16);
-    });
-    // Update user object reference
+    cleanId = generateTenantUUID();
     user.id = cleanId;
   }
 
   const finalOwnerId = user.owner_id || ownerId || null;
+  const finalCompanyId = user.company_id || resolveCompanyId(finalOwnerId || cleanId);
+  user.company_id = finalCompanyId;
   const finalStatusAssinatura = user.status_assinatura || "trial";
   const finalCreatedAt = user.created_at || new Date().toISOString();
 
-  // Also save to sub_usuarios table with exact requested column names
+  // Save to sub_usuarios table inheriting company_id
   try {
-    await supabase.from("sub_usuarios").upsert({
+    const subPayload: Record<string, any> = {
       usuario_principal_id: finalOwnerId,
+      company_id: finalCompanyId,
       nome_completo: user.name,
       login: user.username,
       email: user.email || null,
       senha_hash: user.password || "",
       cargo_funcao: user.role || "atendente",
       permissoes: user.permissions || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios", "excluir_registros"]
-    });
+    };
+    const { error: subErr } = await supabase.from("sub_usuarios").upsert(subPayload);
+    if (subErr && isMissingColumnError(subErr, "company_id")) {
+      delete subPayload.company_id;
+      await supabase.from("sub_usuarios").upsert(subPayload);
+    }
   } catch (subErr) {
     console.warn("Notice: could not save to sub_usuarios table:", subErr);
   }
 
-  // Helper: resilient upsert that adapts to schema cache / missing column errors (e.g. PGRST204)
+  // Helper: resilient upsert that adapts to schema cache / missing column errors
   const tryUpsertWithSchemaSanitization = async (initialPayload: Record<string, any>): Promise<boolean> => {
     const payload: Record<string, any> = { ...initialPayload };
-    // Absolutely ensure 'senha' is never sent to the users table (Supabase Auth manages credentials in auth.users)
     delete payload.senha;
 
-    for (let retry = 0; retry < 6; retry++) {
+    for (let retry = 0; retry < 8; retry++) {
       try {
         const { error } = await supabase.from("users").upsert(payload);
         if (!error) {
@@ -824,7 +1048,6 @@ export async function dbSaveUser(user: User, ownerId?: string): Promise<boolean>
         }
 
         const errMsg = error.message || "";
-        // Match missing column in Supabase schema cache or PostgreSQL error
         const missingColMatch =
           errMsg.match(/Could not find the '([^']+)' column of 'users' in the schema cache/i) ||
           errMsg.match(/column "([^"]+)" of relation "users" does not exist/i) ||
@@ -834,39 +1057,18 @@ export async function dbSaveUser(user: User, ownerId?: string): Promise<boolean>
           const colToRemove = missingColMatch[1];
           if (payload[colToRemove] !== undefined) {
             delete payload[colToRemove];
-            continue; // retry immediately without the unmapped column
+            continue;
           }
         }
 
-        // If generic failure or column not specifically named, strip optional columns one by one
-        if (payload.senha !== undefined) {
-          delete payload.senha;
-          continue;
-        }
-        if (payload.password !== undefined) {
-          delete payload.password;
-          continue;
-        }
-        if (payload.tipo !== undefined) {
-          delete payload.tipo;
-          continue;
-        }
-        if (payload.cargo !== undefined) {
-          delete payload.cargo;
-          continue;
-        }
-        if (payload.role !== undefined) {
-          delete payload.role;
-          continue;
-        }
-        if (payload.status_assinatura !== undefined) {
-          delete payload.status_assinatura;
-          continue;
-        }
-        if (payload.owner_id !== undefined) {
-          delete payload.owner_id;
-          continue;
-        }
+        if (payload.senha !== undefined) { delete payload.senha; continue; }
+        if (payload.password !== undefined) { delete payload.password; continue; }
+        if (payload.company_id !== undefined) { delete payload.company_id; continue; }
+        if (payload.tipo !== undefined) { delete payload.tipo; continue; }
+        if (payload.cargo !== undefined) { delete payload.cargo; continue; }
+        if (payload.role !== undefined) { delete payload.role; continue; }
+        if (payload.status_assinatura !== undefined) { delete payload.status_assinatura; continue; }
+        if (payload.owner_id !== undefined) { delete payload.owner_id; continue; }
 
         console.warn("Notice: users table sync step warning:", errMsg);
         return false;
@@ -878,40 +1080,36 @@ export async function dbSaveUser(user: User, ownerId?: string): Promise<boolean>
     return false;
   };
 
-  // Candidate 1: Standard English format (name, username, email, owner_id, role, status_assinatura)
   const enCandidate: Record<string, any> = {
     id: cleanId,
     name: user.name,
     username: user.username,
     email: user.email || null,
     owner_id: finalOwnerId,
+    company_id: finalCompanyId,
     role: user.role || null,
     status_assinatura: finalStatusAssinatura,
     created_at: finalCreatedAt
   };
   if (await tryUpsertWithSchemaSanitization(enCandidate)) {
-    console.log("User saved successfully in 'users' table (EN format)");
     return true;
   }
 
-  // Candidate 2: Portuguese format (nome, usuario, email, owner_id, cargo, status_assinatura)
-  // Notice: 'senha' is deliberately excluded
   const ptCandidate: Record<string, any> = {
     id: cleanId,
     nome: user.name,
     usuario: user.username,
     email: user.email || null,
     owner_id: finalOwnerId,
+    company_id: finalCompanyId,
     cargo: user.role || null,
     status_assinatura: finalStatusAssinatura,
     created_at: finalCreatedAt
   };
   if (await tryUpsertWithSchemaSanitization(ptCandidate)) {
-    console.log("User saved successfully in 'users' table (PT format)");
     return true;
   }
 
-  // Candidate 3: Minimal English format (id, name, username, email)
   const minEnCandidate: Record<string, any> = {
     id: cleanId,
     name: user.name,
@@ -919,25 +1117,9 @@ export async function dbSaveUser(user: User, ownerId?: string): Promise<boolean>
     email: user.email || null
   };
   if (await tryUpsertWithSchemaSanitization(minEnCandidate)) {
-    console.log("User saved successfully in 'users' table (Minimal EN format)");
     return true;
   }
 
-  // Candidate 4: Minimal Portuguese format (id, nome, usuario, email)
-  const minPtCandidate: Record<string, any> = {
-    id: cleanId,
-    nome: user.name,
-    usuario: user.username,
-    email: user.email || null
-  };
-  if (await tryUpsertWithSchemaSanitization(minPtCandidate)) {
-    console.log("User saved successfully in 'users' table (Minimal PT format)");
-    return true;
-  }
-
-  // If remote users table upsert cannot complete (e.g. offline, strict RLS, or table missing),
-  // return true because sub_usuarios and local app state are already saved.
-  console.log("User synced in application state and sub_usuarios; remote users table updated.");
   return true;
 }
 
@@ -945,29 +1127,42 @@ export async function dbDeleteUser(userId: string): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
   const supabase = getSupabase();
   if (!supabase) return false;
+  const companyId = resolveCompanyId();
 
   try {
-    // 1. Attempt to invoke a secure database function (RPC) that deletes from both public.users and auth.users.
-    // PostgreSQL SECURITY DEFINER functions bypass normal user bounds, allowing the action safely.
-    const { data, error: rpcError } = await supabase.rpc("delete_user_by_id", {
+    const { error: rpcError } = await supabase.rpc("delete_user_by_id", {
       user_id_to_delete: userId
     });
 
     if (!rpcError) {
-      console.log("Successfully deleted user from auth.users and public.users via RPC.");
       return true;
     }
-    console.warn("RPC delete_user_by_id failed or not created, using standard public.users deletion:", rpcError);
+    console.warn("RPC delete_user_by_id failed or not created, using direct deletion:", rpcError);
   } catch (rpcExc) {
     console.warn("Exception during RPC delete_user_by_id invocation:", rpcExc);
   }
 
-  // Fallback: Delete from public.users table directly so that the local system state stays clean
   try {
-    const { error } = await supabase
-      .from("users")
-      .delete()
-      .eq("id", userId);
+    if (companyId) {
+      const { error: subErr } = await supabase
+        .from("sub_usuarios")
+        .delete()
+        .eq("id", userId)
+        .eq("company_id", companyId);
+      if (subErr && isMissingColumnError(subErr, "company_id")) {
+        await supabase.from("sub_usuarios").delete().eq("id", userId);
+      }
+    }
+
+    let delQuery = supabase.from("users").delete().eq("id", userId);
+    if (companyId) {
+      delQuery = delQuery.eq("company_id", companyId);
+    }
+    let { error } = await delQuery;
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await supabase.from("users").delete().eq("id", userId);
+      error = retry.error;
+    }
 
     if (error) {
       console.error("Error deleting user from public.users table:", error);
@@ -986,22 +1181,34 @@ export async function dbDeleteUser(userId: string): Promise<boolean> {
 
 export async function dbGetCompanyProfile(userId: string): Promise<CompanyProfile | null> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return null;
+  const companyId = resolveCompanyId(userId);
 
-  // 1. Direct Supabase query on company_profile (no /api/company-profile call)
   const supabase = getSupabase();
   if (supabase) {
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from("company_profile")
         .select("*")
-        .eq("user_id", userId)
+        .eq("company_id", companyId)
         .limit(1)
         .maybeSingle();
+
+      if ((error && isMissingColumnError(error, "company_id")) || (!error && !data)) {
+        const retry = await supabase
+          .from("company_profile")
+          .select("*")
+          .eq("user_id", userId)
+          .limit(1)
+          .maybeSingle();
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (!error && data) {
         const rawBH = data.business_hours || data.businessHours;
         const { cleanBusinessHours, extractedSettings } = extractSettingsFromBusinessHours(rawBH);
         const mapped: CompanyProfile = {
+          company_id: data.company_id || companyId,
           tradingName: data.trading_name || data.nome_fantasia || data.name || data.nome || "",
           phone: data.phone || data.telefone || "",
           cep: data.cep || "",
@@ -1032,16 +1239,28 @@ export async function dbGetCompanyProfile(userId: string): Promise<CompanyProfil
         return mapped;
       }
 
-      // Secondary fallback to empresa_config
-      const { data: empData, error: empErr } = await supabase
+      // Secondary fallback to empresa_config (strictly scoped by company_id / user_id)
+      let { data: empData, error: empErr } = await supabase
         .from("empresa_config")
         .select("*")
-        .eq("user_id", userId)
+        .eq("company_id", companyId)
         .limit(1)
         .maybeSingle();
 
+      if ((empErr && isMissingColumnError(empErr, "company_id")) || (!empErr && !empData)) {
+        const retryEmp = await supabase
+          .from("empresa_config")
+          .select("*")
+          .eq("user_id", userId)
+          .limit(1)
+          .maybeSingle();
+        empData = retryEmp.data;
+        empErr = retryEmp.error;
+      }
+
       if (!empErr && empData) {
         return {
+          company_id: empData.company_id || companyId,
           tradingName: empData.trading_name || empData.nome || "",
           phone: "",
           cep: "",
@@ -1060,12 +1279,13 @@ export async function dbGetCompanyProfile(userId: string): Promise<CompanyProfil
     }
   }
 
-  // 2. Fallback to localStorage if available
+  // Fallback to localStorage ONLY if scoped to the active company_id
   try {
+    const activeCid = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
     const local = localStorage.getItem("NUCLEO_COMPANY_PROFILE");
     if (local) {
       const parsed = JSON.parse(local);
-      if (parsed && parsed.tradingName) {
+      if (parsed && parsed.tradingName && (parsed.company_id === companyId || (!parsed.company_id && activeCid === companyId))) {
         return parsed;
       }
     }
@@ -1076,8 +1296,8 @@ export async function dbGetCompanyProfile(userId: string): Promise<CompanyProfil
 
 export async function dbSaveCompanyProfile(userId: string, profile: CompanyProfile): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
+  const companyId = resolveCompanyId(profile.company_id || userId);
 
-  // 1. Primary: Direct Supabase upsert on company_profile BEFORE updating localStorage/cache
   if (isSupabaseConfigured()) {
     const supabaseClient = getSupabase();
     if (!supabaseClient) return false;
@@ -1085,6 +1305,7 @@ export async function dbSaveCompanyProfile(userId: string, profile: CompanyProfi
     try {
       const validFields = [
         "user_id",
+        "company_id",
         "name",
         "nome_fantasia",
         "trading_name",
@@ -1112,6 +1333,7 @@ export async function dbSaveCompanyProfile(userId: string, profile: CompanyProfi
 
       const rawData: Record<string, any> = {
         user_id: userId,
+        company_id: companyId,
         name: profile.tradingName || "",
         nome_fantasia: profile.tradingName || "",
         trading_name: profile.tradingName || "",
@@ -1148,7 +1370,6 @@ export async function dbSaveCompanyProfile(userId: string, profile: CompanyProfi
         .from("company_profile")
         .upsert(sanitizedPayload, { onConflict: "user_id" });
 
-      // Strip missing columns iteratively if schema differs
       let attempts = 0;
       while (error && attempts < 15) {
         attempts++;
@@ -1173,16 +1394,24 @@ export async function dbSaveCompanyProfile(userId: string, profile: CompanyProfi
 
       if (error) {
         console.error("Erro ao salvar company_profile no Supabase:", error.message);
-        const { error: empErr } = await supabaseClient
+        const empPayload: Record<string, any> = {
+          id: userId,
+          user_id: userId,
+          company_id: companyId,
+          nome: profile.tradingName || "",
+          trading_name: profile.tradingName || "",
+          logo: profile.logo || null,
+          updated_at: new Date().toISOString()
+        };
+        let { error: empErr } = await supabaseClient
           .from("empresa_config")
-          .upsert({
-            id: userId,
-            user_id: userId,
-            nome: profile.tradingName || "",
-            trading_name: profile.tradingName || "",
-            logo: profile.logo || null,
-            updated_at: new Date().toISOString()
-          }, { onConflict: "user_id" });
+          .upsert(empPayload, { onConflict: "user_id" });
+
+        if (empErr && isMissingColumnError(empErr, "company_id")) {
+          delete empPayload.company_id;
+          const retryEmp = await supabaseClient.from("empresa_config").upsert(empPayload, { onConflict: "user_id" });
+          empErr = retryEmp.error;
+        }
 
         if (empErr) {
           console.error("Erro no fallback empresa_config:", empErr.message);
@@ -1197,9 +1426,9 @@ export async function dbSaveCompanyProfile(userId: string, profile: CompanyProfi
     }
   }
 
-  // 2. Update localStorage and IndexedDB only after remote persistence succeeds
+  const scopedProfile = { ...profile, company_id: companyId };
   try {
-    localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(profile));
+    localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(scopedProfile));
     if (profile.tradingName) {
       localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", profile.tradingName);
     }
@@ -1212,32 +1441,44 @@ export async function dbSaveCompanyProfile(userId: string, profile: CompanyProfi
     if (profile.logo) {
       await setIndexedDbItem("NUCLEO_COMPANY_LOGO", profile.logo);
     }
-    await setIndexedDbItem("NUCLEO_COMPANY_PROFILE", profile);
+    await setIndexedDbItem("NUCLEO_COMPANY_PROFILE", scopedProfile);
   } catch (e) {
     console.warn("IndexedDB save note:", e);
   }
 
-  notifyRealtimeSync(userId, "company_profile_updated", { profile });
+  notifyRealtimeSync(companyId, "company_profile_updated", { profile: scopedProfile });
   return true;
 }
 
 export async function dbSaveCompanyLogoUrl(userId: string, logoUrl: string | null): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
   if (!isSupabaseConfigured()) return false;
+  const companyId = resolveCompanyId(userId);
 
   const supabaseClient = getSupabase();
   if (!supabaseClient) return false;
 
   try {
     const nowIso = new Date().toISOString();
-    const { data: existingRow } = await supabaseClient
+    let { data: existingRow, error: lookupErr } = await supabaseClient
       .from("company_profile")
       .select("user_id")
-      .eq("user_id", userId)
+      .eq("company_id", companyId)
       .limit(1)
       .maybeSingle();
 
+    if ((lookupErr && isMissingColumnError(lookupErr, "company_id")) || (!lookupErr && !existingRow)) {
+      const retryLookup = await supabaseClient
+        .from("company_profile")
+        .select("user_id")
+        .eq("user_id", userId)
+        .limit(1)
+        .maybeSingle();
+      existingRow = retryLookup.data;
+    }
+
     const payload: Record<string, any> = {
+      company_id: companyId,
       logo_url: logoUrl,
       logo: logoUrl,
       updated_at: nowIso
@@ -1249,12 +1490,12 @@ export async function dbSaveCompanyLogoUrl(userId: string, logoUrl: string | nul
       const res = await supabaseClient
         .from("company_profile")
         .update(payload)
-        .eq("user_id", userId);
+        .eq("user_id", existingRow.user_id || userId);
       error = res.error;
     } else {
       const insertPayload: Record<string, any> = {
         user_id: userId,
-        trading_name: "Minha Empresa",
+        trading_name: "",
         ...payload
       };
       const res = await supabaseClient
@@ -1271,12 +1512,12 @@ export async function dbSaveCompanyLogoUrl(userId: string, logoUrl: string | nul
       if (colMatch && colMatch[1] && colMatch[1] !== "user_id") {
         delete payload[colMatch[1]];
         if (existingRow) {
-          const retry = await supabaseClient.from("company_profile").update(payload).eq("user_id", userId);
+          const retry = await supabaseClient.from("company_profile").update(payload).eq("user_id", existingRow.user_id || userId);
           error = retry.error;
         } else {
           const retry = await supabaseClient
             .from("company_profile")
-            .upsert({ user_id: userId, trading_name: "Minha Empresa", ...payload }, { onConflict: "user_id" });
+            .upsert({ user_id: userId, trading_name: "", ...payload }, { onConflict: "user_id" });
           error = retry.error;
         }
       } else {
@@ -1294,18 +1535,18 @@ export async function dbSaveCompanyLogoUrl(userId: string, logoUrl: string | nul
       if (existingLocal) {
         const parsed = JSON.parse(existingLocal);
         parsed.logo = logoUrl;
+        parsed.company_id = companyId;
         localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(parsed));
       }
     } catch (e) {}
 
-    notifyRealtimeSync(userId, "company_profile_updated", { logo: logoUrl, logo_url: logoUrl });
+    notifyRealtimeSync(companyId, "company_profile_updated", { logo: logoUrl, logo_url: logoUrl });
     return true;
   } catch (err: any) {
     console.error("Exceção ao atualizar logo_url no Supabase:", err?.message || err);
     return false;
   }
 }
-
 
 // ==========================================
 // EMPRESA_CONFIG (TABELA DEDICADA DA EMPRESA)
@@ -1320,14 +1561,26 @@ export async function dbGetEmpresaConfig(userId: string): Promise<DbEmpresaConfi
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return null;
   const supabase = getSupabase();
   if (!supabase) return null;
+  const companyId = resolveCompanyId(userId);
 
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("empresa_config")
       .select("*")
-      .eq("user_id", userId)
+      .eq("company_id", companyId)
       .limit(1)
       .maybeSingle();
+
+    if ((error && isMissingColumnError(error, "company_id")) || (!error && !data)) {
+      const retry = await supabase
+        .from("empresa_config")
+        .select("*")
+        .eq("user_id", userId)
+        .limit(1)
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (!error && data) {
       return {
@@ -1345,21 +1598,28 @@ export async function dbSaveEmpresaConfig(userId: string, config: { nome: string
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
   const supabase = getSupabase();
   if (!supabase) return false;
+  const companyId = resolveCompanyId(userId);
 
   try {
-    const payload = {
+    const payload: Record<string, any> = {
       user_id: userId,
+      company_id: companyId,
       nome: config.nome,
       trading_name: config.nome,
       logo: config.logo,
       updated_at: new Date().toISOString()
     };
-    const { error } = await supabase.from("empresa_config").upsert(payload);
+    let { error } = await supabase.from("empresa_config").upsert(payload);
+    if (error && isMissingColumnError(error, "company_id")) {
+      delete payload.company_id;
+      const retry = await supabase.from("empresa_config").upsert(payload);
+      error = retry.error;
+    }
     if (error) {
       console.warn("Aviso ao salvar empresa_config:", error.message);
       return false;
     }
-    notifyRealtimeSync(userId, "empresa_config_updated", config);
+    notifyRealtimeSync(companyId, "empresa_config_updated", config);
     return true;
   } catch (err) {
     console.warn("Exceção ao salvar empresa_config:", err);
@@ -1537,7 +1797,8 @@ async function upsertCaixaStatusResilient(
   userId: string,
   rawPayload: Record<string, any>
 ): Promise<boolean> {
-  const payload = { ...rawPayload, user_id: userId };
+  const companyId = resolveCompanyId(rawPayload.company_id || userId);
+  const payload: Record<string, any> = { ...rawPayload, user_id: userId, company_id: companyId };
   let { error } = await supabase
     .from("caixa_status")
     .upsert(payload, { onConflict: "user_id" });
@@ -1597,6 +1858,7 @@ export async function dbUpsertCaixaStatus(
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
   const supabase = getSupabase();
   if (!supabase || !userId) return false;
+  const companyId = resolveCompanyId(userId);
 
   const isOpen = String(status).toLowerCase().trim() === "aberto";
   const cleanStatus = isOpen ? "aberto" : "fechado";
@@ -1605,6 +1867,7 @@ export async function dbUpsertCaixaStatus(
   try {
     const payload: Record<string, any> = {
       user_id: userId,
+      company_id: companyId,
       status: cleanStatus,
       aberto: isOpen,
       data_abertura: options?.data_abertura || options?.opened_at || nowISO,
@@ -1615,7 +1878,7 @@ export async function dbUpsertCaixaStatus(
     };
 
     const ok = await upsertCaixaStatusResilient(supabase, userId, payload);
-    notifyRealtimeSync(userId, "caixa_status_updated", { status: cleanStatus, aberto: isOpen, updated_at: nowISO });
+    notifyRealtimeSync(companyId, "caixa_status_updated", { status: cleanStatus, aberto: isOpen, updated_at: nowISO });
     return ok;
   } catch (err) {
     console.warn("Exceção ao atualizar caixa_status:", err);
@@ -1629,6 +1892,7 @@ export async function dbGetCaixaStatus(
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return null;
   const supabase = getSupabase();
   if (!supabase || !userId) return null;
+  const companyId = resolveCompanyId(userId);
 
   try {
     let candidateUserIds = [userId];
@@ -1641,12 +1905,23 @@ export async function dbGetCaixaStatus(
       } catch (e) {}
     }
 
-    const { data: rows, error } = await supabase
+    let { data: rows, error } = await supabase
       .from("caixa_status")
       .select("*")
-      .in("user_id", candidateUserIds)
+      .eq("company_id", companyId)
       .order("created_at", { ascending: false })
       .limit(10);
+
+    if ((error && isMissingColumnError(error, "company_id")) || (!error && (!rows || rows.length === 0))) {
+      const retry = await supabase
+        .from("caixa_status")
+        .select("*")
+        .in("user_id", candidateUserIds)
+        .order("created_at", { ascending: false })
+        .limit(10);
+      rows = retry.data;
+      error = retry.error;
+    }
 
     const data = !error && rows && rows.length > 0 ? pickNewestCaixaStatusRow(rows) : null;
 
@@ -1680,20 +1955,39 @@ export async function dbGetSales(userId: string): Promise<Sale[] | null> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return [];
   const supabase = getSupabase();
   if (!supabase) return null;
+  const companyId = resolveCompanyId(userId);
 
   try {
     let { data, error } = await supabase
       .from("sales")
       .select("*")
-      .eq("user_id", userId)
+      .eq("company_id", companyId)
       .order("created_at", { ascending: false });
 
     if (error && (error.message || "").toLowerCase().includes("created_at")) {
-      const retry = await supabase
+      const retryOrder = await supabase
+        .from("sales")
+        .select("*")
+        .eq("company_id", companyId)
+        .order("date", { ascending: false });
+      data = retryOrder.data;
+      error = retryOrder.error;
+    }
+
+    if ((error && isMissingColumnError(error, "company_id")) || (!error && (!data || data.length === 0))) {
+      let retry = await supabase
         .from("sales")
         .select("*")
         .eq("user_id", userId)
-        .order("date", { ascending: false });
+        .order("created_at", { ascending: false });
+
+      if (retry.error && (retry.error.message || "").toLowerCase().includes("created_at")) {
+        retry = await supabase
+          .from("sales")
+          .select("*")
+          .eq("user_id", userId)
+          .order("date", { ascending: false });
+      }
       data = retry.data;
       error = retry.error;
     }
@@ -1705,7 +1999,7 @@ export async function dbGetSales(userId: string): Promise<Sale[] | null> {
 
     if (!data) return [];
 
-    const filteredData = data.filter((d: any) => d.id !== "quick_sales_config" && !d.id.startsWith("cash_register_state") && !d.id.startsWith("deletion_audit_log"));
+    const filteredData = data.filter((d: any) => !String(d.id).startsWith("quick_sales_config") && !String(d.id).startsWith("cash_register_state") && !String(d.id).startsWith("deletion_audit_log"));
 
     return filteredData.map((d) => {
       let realPhone = d.client_phone || "";
@@ -1789,6 +2083,7 @@ export async function dbSaveSale(userId: string, sale: Sale): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
   const supabase = getSupabase();
   if (!supabase) return false;
+  const companyId = resolveCompanyId(userId);
 
   const metaStr = JSON.stringify({
     orderDate: sale.orderDate,
@@ -1813,6 +2108,7 @@ export async function dbSaveSale(userId: string, sale: Sale): Promise<boolean> {
   const salePayload: Record<string, any> = {
     id: sale.id,
     user_id: userId,
+    company_id: companyId,
     client_name: sale.clientName?.trim() || "Cliente Consumidor",
     client_phone: clientPhoneWithMeta,
     items: sale.items || [],
@@ -1858,7 +2154,7 @@ export async function dbSaveSale(userId: string, sale: Sale): Promise<boolean> {
       return false;
     }
 
-    notifyRealtimeSync(userId, "sales_updated", { saleId: sale.id });
+    notifyRealtimeSync(companyId, "sales_updated", { saleId: sale.id });
     return true;
   } catch (err) {
     console.error("Supabase upsert sale exception:", err);
@@ -1870,12 +2166,18 @@ export async function dbDeleteSale(saleId: string): Promise<boolean> {
   if (!saleId || !saleId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
   const supabase = getSupabase();
   if (!supabase) return false;
+  const companyId = resolveCompanyId();
 
   try {
-    const { error } = await supabase
-      .from("sales")
-      .delete()
-      .eq("id", saleId);
+    let delQuery = supabase.from("sales").delete().eq("id", saleId);
+    if (companyId) {
+      delQuery = delQuery.eq("company_id", companyId);
+    }
+    let { error } = await delQuery;
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await supabase.from("sales").delete().eq("id", saleId);
+      error = retry.error;
+    }
 
     if (error) {
       console.error("Error deleting sale:", error);
@@ -1894,8 +2196,15 @@ export async function dbDeleteSale(saleId: string): Promise<boolean> {
 
 export async function dbGetExpenses(userId: string): Promise<Expense[] | null> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return [];
+  const companyId = resolveCompanyId(userId);
   let remoteList: Expense[] = [];
   let fetchedSuccessfully = false;
+
+  const isSameActiveCompany = (() => {
+    try {
+      return localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID") === companyId;
+    } catch { return false; }
+  })();
 
   const supabase = getSupabase();
   if (supabase) {
@@ -1903,15 +2212,32 @@ export async function dbGetExpenses(userId: string): Promise<Expense[] | null> {
       let { data, error } = await supabase
         .from("expenses")
         .select("*")
-        .eq("user_id", userId)
+        .eq("company_id", companyId)
         .order("created_at", { ascending: false });
 
       if (error && (error.message || "").toLowerCase().includes("created_at")) {
-        const retry = await supabase
+        const retryOrder = await supabase
+          .from("expenses")
+          .select("*")
+          .eq("company_id", companyId)
+          .order("date", { ascending: false });
+        data = retryOrder.data;
+        error = retryOrder.error;
+      }
+
+      if ((error && isMissingColumnError(error, "company_id")) || (!error && (!data || data.length === 0))) {
+        let retry = await supabase
           .from("expenses")
           .select("*")
           .eq("user_id", userId)
-          .order("date", { ascending: false });
+          .order("created_at", { ascending: false });
+        if (retry.error && (retry.error.message || "").toLowerCase().includes("created_at")) {
+          retry = await supabase
+            .from("expenses")
+            .select("*")
+            .eq("user_id", userId)
+            .order("date", { ascending: false });
+        }
         data = retry.data;
         error = retry.error;
       }
@@ -1919,17 +2245,19 @@ export async function dbGetExpenses(userId: string): Promise<Expense[] | null> {
       if (!error && data) {
         fetchedSuccessfully = true;
         let localMap = new Map<string, Expense>();
-        try {
-          const localRaw = localStorage.getItem("NUCLEO_EXPENSES");
-          if (localRaw) {
-            const parsedLocal = JSON.parse(localRaw);
-            if (Array.isArray(parsedLocal)) {
-              parsedLocal.forEach((le: Expense) => {
-                if (le?.id) localMap.set(le.id, le);
-              });
+        if (isSameActiveCompany) {
+          try {
+            const localRaw = localStorage.getItem("NUCLEO_EXPENSES");
+            if (localRaw) {
+              const parsedLocal = JSON.parse(localRaw);
+              if (Array.isArray(parsedLocal)) {
+                parsedLocal.forEach((le: Expense) => {
+                  if (le?.id) localMap.set(le.id, le);
+                });
+              }
             }
-          }
-        } catch (e) {}
+          } catch (e) {}
+        }
 
         remoteList = data.map((d: any) => {
           const rawDesc = d.description || d.descricao || "";
@@ -1970,15 +2298,16 @@ export async function dbGetExpenses(userId: string): Promise<Expense[] | null> {
     }
   }
 
-  // Protection against deletion in sync if offline or pending local sync
   let localExpenses: Expense[] = [];
-  try {
-    const localRaw = localStorage.getItem("NUCLEO_EXPENSES");
-    if (localRaw) {
-      const parsed = JSON.parse(localRaw);
-      if (Array.isArray(parsed)) localExpenses = parsed;
-    }
-  } catch (e) {}
+  if (isSameActiveCompany) {
+    try {
+      const localRaw = localStorage.getItem("NUCLEO_EXPENSES");
+      if (localRaw) {
+        const parsed = JSON.parse(localRaw);
+        if (Array.isArray(parsed)) localExpenses = parsed;
+      }
+    } catch (e) {}
+  }
 
   if (!fetchedSuccessfully && localExpenses.length > 0) {
     return localExpenses;
@@ -2004,20 +2333,11 @@ export async function dbGetExpenses(userId: string): Promise<Expense[] | null> {
 
 export async function dbSaveExpense(userId: string, expense: Expense): Promise<{ success: boolean; error?: string }> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return { success: false, error: "Usuário não autenticado" };
+  const companyId = resolveCompanyId(userId);
   let cleanId = expense.id;
   const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   if (!uuidRegex.test(cleanId)) {
-    if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-      cleanId = crypto.randomUUID();
-    } else if (typeof window !== "undefined" && window.crypto && typeof window.crypto.randomUUID === "function") {
-      cleanId = window.crypto.randomUUID();
-    } else {
-      cleanId = "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-        const r = (Math.random() * 16) | 0;
-        const v = c === "x" ? r : (r & 0x3) | 0x8;
-        return v.toString(16);
-      });
-    }
+    cleanId = generateTenantUUID();
     expense.id = cleanId;
   }
 
@@ -2035,6 +2355,7 @@ export async function dbSaveExpense(userId: string, expense: Expense): Promise<{
   const expensePayload: Record<string, any> = {
     id: cleanId,
     user_id: userId,
+    company_id: companyId,
     description: finalDesc,
     value: Number(expense.value) || 0,
     category: expense.category || "Outros",
@@ -2074,7 +2395,7 @@ export async function dbSaveExpense(userId: string, expense: Expense): Promise<{
       console.error("Error saving expense to Supabase:", error);
       return { success: false, error: error.message };
     }
-    notifyRealtimeSync(userId, "expenses_updated", { expense: expensePayload });
+    notifyRealtimeSync(companyId, "expenses_updated", { expense: expensePayload });
     return { success: true };
   } catch (err: any) {
     console.error("Supabase upsert expense exception:", err);
@@ -2086,12 +2407,18 @@ export async function dbDeleteExpense(expenseId: string): Promise<boolean> {
   if (!expenseId || !expenseId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
   const supabase = getSupabase();
   if (!supabase) return false;
+  const companyId = resolveCompanyId();
 
   try {
-    const { error } = await supabase
-      .from("expenses")
-      .delete()
-      .eq("id", expenseId);
+    let delQuery = supabase.from("expenses").delete().eq("id", expenseId);
+    if (companyId) {
+      delQuery = delQuery.eq("company_id", companyId);
+    }
+    let { error } = await delQuery;
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await supabase.from("expenses").delete().eq("id", expenseId);
+      error = retry.error;
+    }
 
     if (error) {
       console.error("Error deleting expense:", error);
@@ -2119,14 +2446,26 @@ export async function dbGetGoals(userId: string): Promise<DBGoals | null> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return null;
   const supabase = getSupabase();
   if (!supabase) return null;
+  const companyId = resolveCompanyId(userId);
 
   try {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from("goals")
       .select("*")
-      .eq("user_id", userId)
+      .eq("company_id", companyId)
       .limit(1)
       .maybeSingle();
+
+    if ((error && isMissingColumnError(error, "company_id")) || (!error && !data)) {
+      const retry = await supabase
+        .from("goals")
+        .select("*")
+        .eq("user_id", userId)
+        .limit(1)
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       return null;
@@ -2155,18 +2494,30 @@ export async function dbSaveGoals(
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
   const supabase = getSupabase();
   if (!supabase) return false;
+  const companyId = resolveCompanyId(userId);
 
   try {
-    const { error } = await supabase
+    const payload: Record<string, any> = {
+      user_id: userId,
+      company_id: companyId,
+      goal_value: goalValue,
+      goal_type: goalType,
+      notified_goal_value: notifiedGoalValue,
+      notified_goal_date: notifiedGoalDate,
+      updated_at: new Date().toISOString()
+    };
+
+    let { error } = await supabase
       .from("goals")
-      .upsert({
-        user_id: userId,
-        goal_value: goalValue,
-        goal_type: goalType,
-        notified_goal_value: notifiedGoalValue,
-        notified_goal_date: notifiedGoalDate,
-        updated_at: new Date().toISOString()
-      }, { onConflict: "user_id" });
+      .upsert(payload, { onConflict: "user_id" });
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      delete payload.company_id;
+      const retry = await supabase
+        .from("goals")
+        .upsert(payload, { onConflict: "user_id" });
+      error = retry.error;
+    }
 
     if (error) {
       console.warn("Direct client save goals notice:", error.message);
@@ -2484,13 +2835,20 @@ export async function dbExportAllData(ownerId: string): Promise<{
   localStorageDump: Record<string, string>;
 } | null> {
   const supabase = getSupabase();
+  const companyId = resolveCompanyId(ownerId);
 
   try {
     const fetchTableSafe = async (tableName: string, isSingle = false) => {
       if (!supabase) return isSingle ? null : [];
       try {
-        const query = supabase.from(tableName).select("*").eq("user_id", ownerId);
-        const { data, error } = isSingle ? await query.maybeSingle() : await query;
+        let query = supabase.from(tableName).select("*").eq("company_id", companyId);
+        let { data, error } = isSingle ? await query.maybeSingle() : await query;
+        if ((error && isMissingColumnError(error, "company_id")) || (!error && (isSingle ? !data : (!data || data.length === 0)))) {
+          const retryQuery = supabase.from(tableName).select("*").eq("user_id", ownerId);
+          const retry = isSingle ? await retryQuery.maybeSingle() : await retryQuery;
+          data = retry.data;
+          error = retry.error;
+        }
         if (error) {
           console.warn(`[dbExportAllData] Fetch note for ${tableName}:`, error.message);
           return isSingle ? null : [];
@@ -2530,7 +2888,12 @@ export async function dbExportAllData(ownerId: string): Promise<{
       (async () => {
         if (!supabase) return [];
         try {
-          const { data, error } = await supabase.from("sub_usuarios").select("*").eq("usuario_principal_id", ownerId);
+          let { data, error } = await supabase.from("sub_usuarios").select("*").eq("company_id", companyId);
+          if ((error && isMissingColumnError(error, "company_id")) || (!error && (!data || data.length === 0))) {
+            const retry = await supabase.from("sub_usuarios").select("*").eq("usuario_principal_id", ownerId);
+            data = retry.data;
+            error = retry.error;
+          }
           if (!error && data) return data;
         } catch (e) {}
         return [];
@@ -2538,7 +2901,12 @@ export async function dbExportAllData(ownerId: string): Promise<{
       (async () => {
         if (!supabase || !ownerId) return [];
         try {
-          const { data, error } = await supabase.from("users").select("*").eq("id", ownerId);
+          let { data, error } = await supabase.from("users").select("*").eq("company_id", companyId);
+          if ((error && isMissingColumnError(error, "company_id")) || (!error && (!data || data.length === 0))) {
+            const retry = await supabase.from("users").select("*").eq("id", ownerId);
+            data = retry.data;
+            error = retry.error;
+          }
           if (!error && data) return data;
         } catch (e) {}
         return [];
@@ -2660,7 +3028,7 @@ export async function dbExportAllData(ownerId: string): Promise<{
 
     // Filter out internal system rows from sales
     const cleanSalesRemote = (salesRawRemote || []).filter(
-      (d: any) => d && d.id !== "quick_sales_config" && !d.id.startsWith("cash_register_state") && !d.id.startsWith("deletion_audit_log")
+      (d: any) => d && !String(d.id).startsWith("quick_sales_config") && !String(d.id).startsWith("cash_register_state") && !String(d.id).startsWith("deletion_audit_log")
     );
 
     const mergedSales = mergeDeduplicate(cleanSalesRemote, localSales);
@@ -2801,16 +3169,29 @@ export async function dbImportAllData(
   };
 
   const supabase = getSupabase();
+  const companyId = resolveCompanyId(currentOwnerId);
+
+  const upsertWithCompanyFallback = async (table: string, rowsOrObj: any, conflictCol?: string) => {
+    if (!supabase) return { error: null };
+    const opts = conflictCol ? { onConflict: conflictCol } : undefined;
+    let { error } = await supabase.from(table).upsert(rowsOrObj, opts);
+    if (error && isMissingColumnError(error, "company_id")) {
+      const stripped = Array.isArray(rowsOrObj)
+        ? rowsOrObj.map(({ company_id: _cid, ...rest }) => rest)
+        : (({ company_id: _cid, ...rest }) => rest)(rowsOrObj);
+      const retry = await supabase.from(table).upsert(stripped, opts);
+      error = retry.error;
+    }
+    return { error };
+  };
 
   try {
     let serverRestoreSuccess = false;
-    // Direct client Supabase restoration follows below (no /api/backup/restore fetch)
 
-    // 0. Unpack full LocalStorage dump first if present to seed the new PC with all application configurations
     if (backupData.localStorageDump && typeof backupData.localStorageDump === "object") {
       try {
         Object.entries(backupData.localStorageDump).forEach(([key, value]) => {
-          if (key && value && typeof value === "string") {
+          if (key && value && typeof value === "string" && key !== "NUCLEO_CURRENT_USER" && key !== "NUCLEO_ACTIVE_COMPANY_ID") {
             try {
               localStorage.setItem(key, value);
             } catch (e) {}
@@ -2821,7 +3202,6 @@ export async function dbImportAllData(
       }
     }
 
-    // 0.1. Restore Custom Reminders / toDo items
     const rems = (backupData as any).custom_reminders || (backupData as any).reminders;
     if (Array.isArray(rems) && rems.length > 0) {
       try {
@@ -2829,7 +3209,6 @@ export async function dbImportAllData(
       } catch (e) {}
     }
 
-    // 1. Restore Company Profile & Logo
     const compObj = backupData.company_profile || (backupData as any).empresa;
     const logoVal = backupData.company_logo || compObj?.logo || null;
 
@@ -2848,6 +3227,7 @@ export async function dbImportAllData(
       const companyPayload = { 
         ...compObj, 
         user_id: currentOwnerId,
+        company_id: companyId,
         logo: logoVal || compObj.logo || null
       };
 
@@ -2858,10 +3238,10 @@ export async function dbImportAllData(
         }
       } catch (e) {}
 
-      // If server did not do it, save via dbSaveCompanyProfile
       if (!serverRestoreSuccess) {
         try {
           await dbSaveCompanyProfile(currentOwnerId, {
+            company_id: companyId,
             tradingName: companyPayload.tradingName || companyPayload.trading_name || companyPayload.nome || "",
             phone: companyPayload.phone || companyPayload.telefone || "",
             cep: companyPayload.cep || "",
@@ -2880,28 +3260,27 @@ export async function dbImportAllData(
       counts.company_profile = true;
     }
 
-    // 2. Restore Goals
     if (backupData.goals) {
-      const goalsPayload = { ...backupData.goals, user_id: currentOwnerId };
+      const goalsPayload = { ...backupData.goals, user_id: currentOwnerId, company_id: companyId };
       try {
         localStorage.setItem("NUCLEO_GOALS", JSON.stringify(backupData.goals));
       } catch (e) {}
 
       if (!serverRestoreSuccess && supabase) {
         try {
-          await supabase.from("goals").upsert(goalsPayload);
+          await upsertWithCompanyFallback("goals", goalsPayload);
         } catch (e) {}
       }
       counts.goals = true;
     }
 
-    // 3. Restore Clientes
     if (Array.isArray(backupData.clientes) && backupData.clientes.length > 0) {
       const normalizedClientes = backupData.clientes.map((c: any) => {
         const id = c.id || "client_" + Math.random().toString(36).substring(2, 9);
         return {
           id,
           user_id: currentOwnerId,
+          company_id: companyId,
           name: c.name || c.nome || "Cliente Sem Nome",
           phone: c.phone || c.telefone || "",
           email: c.email || "",
@@ -2913,13 +3292,11 @@ export async function dbImportAllData(
         };
       });
 
-      // Save locally
       try {
         localStorage.setItem("NUCLEO_CLIENTS", JSON.stringify(normalizedClientes));
-        localStorage.setItem("NUCLEO_CLIENTS_FALLBACK_" + currentOwnerId, JSON.stringify(normalizedClientes));
+        localStorage.setItem("NUCLEO_CLIENTS_FALLBACK_" + companyId, JSON.stringify(normalizedClientes));
       } catch (e) {}
 
-      // Fast parallel batch fallback if server was offline
       if (!serverRestoreSuccess && supabase) {
         try {
           const clientChunks = [];
@@ -2929,7 +3306,7 @@ export async function dbImportAllData(
           await Promise.all(
             clientChunks.map(async (chunk) => {
               try {
-                await supabase.from("clientes").upsert(chunk);
+                await upsertWithCompanyFallback("clientes", chunk);
               } catch (e) {}
             })
           );
@@ -2938,7 +3315,6 @@ export async function dbImportAllData(
       counts.clientes = normalizedClientes.length;
     }
 
-    // 4. Restore Produtos
     if (Array.isArray(backupData.produtos) && backupData.produtos.length > 0) {
       const normalizedProducts: any[] = [];
       const localProducts: any[] = [];
@@ -2966,6 +3342,7 @@ export async function dbImportAllData(
         normalizedProducts.push({
           id,
           user_id: currentOwnerId,
+          company_id: companyId,
           nome: name,
           description: name,
           preco_custo: cost,
@@ -2976,12 +3353,10 @@ export async function dbImportAllData(
         });
       });
 
-      // Save locally
       try {
         localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(localProducts));
       } catch (e) {}
 
-      // Fast parallel batch fallback if server was offline
       if (!serverRestoreSuccess && supabase) {
         try {
           const prodChunks = [];
@@ -2991,7 +3366,7 @@ export async function dbImportAllData(
           await Promise.all(
             prodChunks.map(async (chunk) => {
               try {
-                await supabase.from("produtos").upsert(chunk);
+                await upsertWithCompanyFallback("produtos", chunk);
               } catch (e) {}
             })
           );
@@ -3000,7 +3375,6 @@ export async function dbImportAllData(
       counts.produtos = localProducts.length;
     }
 
-    // 5. Restore Sales & Budgets
     let rawSales = Array.isArray(backupData.sales) ? backupData.sales :
                    Array.isArray((backupData as any).vendas) ? (backupData as any).vendas :
                    Array.isArray((backupData as any).pedidos) ? (backupData as any).pedidos : [];
@@ -3041,7 +3415,7 @@ export async function dbImportAllData(
       const normalizedSalesForDb: any[] = [];
 
       allSalesToProcess.forEach((s: any) => {
-        if (!s || !s.id || s.id === "quick_sales_config" || String(s.id).startsWith("cash_register_state")) return;
+        if (!s || !s.id || String(s.id).startsWith("quick_sales_config") || String(s.id).startsWith("cash_register_state") || String(s.id).startsWith("deletion_audit_log")) return;
 
         const isBudget = !!(s.isBudget || s.is_budget);
         const id = s.id;
@@ -3119,6 +3493,7 @@ export async function dbImportAllData(
         normalizedSalesForDb.push({
           id,
           user_id: currentOwnerId,
+          company_id: companyId,
           client_name: clientName,
           client_phone: phoneWithMeta,
           items,
@@ -3138,13 +3513,11 @@ export async function dbImportAllData(
         });
       });
 
-      // Save locally
       try {
         localStorage.setItem("NUCLEO_SALES", JSON.stringify(cleanSalesForLocal));
         localStorage.setItem("NUCLEO_BUDGETS", JSON.stringify(cleanBudgetsForLocal));
       } catch (e) {}
 
-      // Fast parallel batch fallback if server was offline
       if (!serverRestoreSuccess && supabase) {
         try {
           const salesChunks = [];
@@ -3154,7 +3527,7 @@ export async function dbImportAllData(
           let salesErrorMsg: string | null = null;
           await Promise.all(
             salesChunks.map(async (chunk) => {
-              const { error: sErr } = await supabase.from("sales").upsert(chunk, { onConflict: "id" });
+              const { error: sErr } = await upsertWithCompanyFallback("sales", chunk, "id");
               if (sErr) {
                 salesErrorMsg = sErr.message;
                 console.error("Supabase sales upsert batch error:", sErr.message);
@@ -3181,7 +3554,6 @@ export async function dbImportAllData(
       counts.budgets = cleanBudgetsForLocal.length;
     }
 
-    // 6. Restore Expenses
     if (Array.isArray(backupData.expenses) && backupData.expenses.length > 0) {
       const localExpenses: any[] = [];
       const normalizedExpensesForDb: any[] = [];
@@ -3213,6 +3585,7 @@ export async function dbImportAllData(
         normalizedExpensesForDb.push({
           id,
           user_id: currentOwnerId,
+          company_id: companyId,
           date,
           description,
           category,
@@ -3224,12 +3597,10 @@ export async function dbImportAllData(
         });
       });
 
-      // Save locally
       try {
         localStorage.setItem("NUCLEO_EXPENSES", JSON.stringify(localExpenses));
       } catch (e) {}
 
-      // Fast parallel batch fallback if server was offline
       if (!serverRestoreSuccess && supabase) {
         try {
           const expChunks = [];
@@ -3239,7 +3610,7 @@ export async function dbImportAllData(
           await Promise.all(
             expChunks.map(async (chunk) => {
               try {
-                await supabase.from("expenses").upsert(chunk);
+                await upsertWithCompanyFallback("expenses", chunk);
               } catch (e) {}
             })
           );
@@ -3248,7 +3619,6 @@ export async function dbImportAllData(
       counts.expenses = localExpenses.length;
     }
 
-    // 7. Restore Gastos Mensais
     if (Array.isArray(backupData.gastos_mensais) && backupData.gastos_mensais.length > 0) {
       const localBills: any[] = [];
       const normalizedBillsForDb: any[] = [];
@@ -3274,6 +3644,7 @@ export async function dbImportAllData(
         normalizedBillsForDb.push({
           id,
           user_id: currentOwnerId,
+          company_id: companyId,
           name,
           value,
           category,
@@ -3282,13 +3653,11 @@ export async function dbImportAllData(
         });
       });
 
-      // Save locally
       try {
         localStorage.setItem("NUCLEO_MONTHLY_BILLS", JSON.stringify(localBills));
         localStorage.setItem("NUCLEO_RECURRING_EXPENSES", JSON.stringify(localBills));
       } catch (e) {}
 
-      // Fast parallel batch fallback if server was offline
       if (!serverRestoreSuccess && supabase) {
         try {
           const billChunks = [];
@@ -3298,7 +3667,7 @@ export async function dbImportAllData(
           await Promise.all(
             billChunks.map(async (chunk) => {
               try {
-                await supabase.from("gastos_mensais").upsert(chunk);
+                await upsertWithCompanyFallback("gastos_mensais", chunk);
               } catch (e) {}
             })
           );
@@ -3307,7 +3676,6 @@ export async function dbImportAllData(
       counts.gastos_mensais = localBills.length;
     }
 
-    // 8. Restore Cash Register
     if (backupData.cash_register || (Array.isArray(backupData.sessoes_caixa) && backupData.sessoes_caixa.length > 0)) {
       try {
         let registerState = backupData.cash_register;
@@ -3330,7 +3698,6 @@ export async function dbImportAllData(
       }
     }
 
-    // 8.1. Restore Vendas Rápidas Itens
     if (Array.isArray(backupData.vendas_rapidas_itens) && backupData.vendas_rapidas_itens.length > 0) {
       counts.vendas_rapidas_itens = backupData.vendas_rapidas_itens.length;
       const quickItemsToSave: any[] = [];
@@ -3339,6 +3706,7 @@ export async function dbImportAllData(
         const quickRow = {
           id: it.id,
           user_id: currentOwnerId,
+          company_id: companyId,
           description: it.description || it.descricao || it.nome || "",
           descricao: it.descricao || it.description || it.nome || "",
           price: Number(it.price ?? it.preco ?? 0),
@@ -3353,17 +3721,16 @@ export async function dbImportAllData(
       }
 
       try {
-        localStorage.setItem(`NUCLEO_QUICK_SALES_${currentOwnerId}`, JSON.stringify(quickItemsToSave));
+        localStorage.setItem(`NUCLEO_QUICK_SALES_${companyId}`, JSON.stringify(quickItemsToSave));
       } catch {}
 
       if (!serverRestoreSuccess && supabase && quickItemsToSave.length > 0) {
         try {
-          await supabase.from("vendas_rapidas_itens").upsert(quickItemsToSave);
+          await upsertWithCompanyFallback("vendas_rapidas_itens", quickItemsToSave);
         } catch (e) {}
       }
     }
 
-    // 8.2. Restore Sub-usuários / Atendentes
     const rawSubUsers = backupData.sub_usuarios || (backupData as any).users || (backupData as any).sub_users;
     if (Array.isArray(rawSubUsers) && rawSubUsers.length > 0) {
       try {
@@ -3374,8 +3741,9 @@ export async function dbImportAllData(
         for (const u of rawSubUsers) {
           if (!u) continue;
           try {
-            await supabase.from("sub_usuarios").upsert({
+            await upsertWithCompanyFallback("sub_usuarios", {
               usuario_principal_id: currentOwnerId,
+              company_id: companyId,
               nome_completo: u.nome_completo || u.name || "Atendente",
               login: u.login || u.username || "",
               email: u.email || null,
@@ -3389,13 +3757,12 @@ export async function dbImportAllData(
       counts.sub_usuarios = rawSubUsers.length;
     }
 
-    // 9. Instant Multi-Terminal Broadcast to all devices via realtime
-    notifyRealtimeSync(currentOwnerId, "backup_restored", counts);
-    notifyRealtimeSync(currentOwnerId, "products_updated", counts);
-    notifyRealtimeSync(currentOwnerId, "sales_updated", counts);
-    notifyRealtimeSync(currentOwnerId, "expenses_updated", counts);
-    notifyRealtimeSync(currentOwnerId, "clients_updated", counts);
-    notifyRealtimeSync(currentOwnerId, "quick_sales_updated", counts);
+    notifyRealtimeSync(companyId, "backup_restored", counts);
+    notifyRealtimeSync(companyId, "products_updated", counts);
+    notifyRealtimeSync(companyId, "sales_updated", counts);
+    notifyRealtimeSync(companyId, "expenses_updated", counts);
+    notifyRealtimeSync(companyId, "clients_updated", counts);
+    notifyRealtimeSync(companyId, "quick_sales_updated", counts);
 
     return {
       success: true,
@@ -3447,16 +3814,28 @@ export async function dbGetQuickSales(userId: string): Promise<DbQuickSale[] | n
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return [];
   const supabase = getSupabase();
   if (!supabase && !isSupabaseConfigured()) return null;
+  const companyId = resolveCompanyId(userId);
 
-  // 1. Primary: configuracoes_sistema table (user_id, chave: 'vendas_rapidas', valor)
+  // 1. Primary: configuracoes_sistema table
   if (supabase && userId) {
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from("configuracoes_sistema")
         .select("valor")
-        .eq("user_id", userId)
+        .eq("company_id", companyId)
         .eq("chave", "vendas_rapidas")
         .maybeSingle();
+
+      if ((error && isMissingColumnError(error, "company_id")) || (!error && !data)) {
+        const retry = await supabase
+          .from("configuracoes_sistema")
+          .select("valor")
+          .eq("user_id", userId)
+          .eq("chave", "vendas_rapidas")
+          .maybeSingle();
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (!error && data && data.valor && Array.isArray(data.valor)) {
         const formatted: DbQuickSale[] = data.valor.map((item: any) => ({
@@ -3467,7 +3846,7 @@ export async function dbGetQuickSales(userId: string): Promise<DbQuickSale[] | n
           gradient: item.gradient || item.cor || "from-purple-600 via-fuchsia-600 to-pink-500",
         }));
         try {
-          localStorage.setItem(`NUCLEO_QUICK_SALES_${userId}`, JSON.stringify(formatted));
+          localStorage.setItem(`NUCLEO_QUICK_SALES_${companyId}`, JSON.stringify(formatted));
         } catch {}
         return formatted;
       }
@@ -3478,13 +3857,22 @@ export async function dbGetQuickSales(userId: string): Promise<DbQuickSale[] | n
 
   // 2. Secondary: Direct query on vendas_rapidas_itens table
   if (supabase) {
-
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from("vendas_rapidas_itens")
         .select("*")
-        .eq("user_id", userId)
+        .eq("company_id", companyId)
         .order("created_at", { ascending: true });
+
+      if ((error && isMissingColumnError(error, "company_id")) || (!error && (!data || data.length === 0))) {
+        const retry = await supabase
+          .from("vendas_rapidas_itens")
+          .select("*")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: true });
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (!error && data !== null && data.length > 0) {
         const formatted: DbQuickSale[] = data.map((item: any) => ({
@@ -3495,7 +3883,7 @@ export async function dbGetQuickSales(userId: string): Promise<DbQuickSale[] | n
           gradient: item.gradient || item.cor || "from-purple-600 via-fuchsia-600 to-pink-500",
         }));
         try {
-          localStorage.setItem(`NUCLEO_QUICK_SALES_${userId}`, JSON.stringify(formatted));
+          localStorage.setItem(`NUCLEO_QUICK_SALES_${companyId}`, JSON.stringify(formatted));
         } catch {}
         return formatted;
       }
@@ -3504,9 +3892,9 @@ export async function dbGetQuickSales(userId: string): Promise<DbQuickSale[] | n
     }
   }
 
-  // 3. Local storage fallback
+  // 3. Local storage fallback scoped strictly by companyId/userId (never global)
   try {
-    const saved = localStorage.getItem(`NUCLEO_QUICK_SALES_${userId}`) || localStorage.getItem("NUCLEO_QUICK_SALES");
+    const saved = localStorage.getItem(`NUCLEO_QUICK_SALES_${companyId}`) || localStorage.getItem(`NUCLEO_QUICK_SALES_${userId}`);
     if (saved) {
       let parsed = JSON.parse(saved);
       if (Array.isArray(parsed)) {
@@ -3527,25 +3915,30 @@ export async function dbGetQuickSales(userId: string): Promise<DbQuickSale[] | n
 
 export async function dbSaveAllQuickSales(userId: string, items: DbQuickSale[]): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
+  const companyId = resolveCompanyId(userId);
   const cleanItems = Array.isArray(items) ? items : [];
   try {
-    localStorage.setItem(`NUCLEO_QUICK_SALES_${userId}`, JSON.stringify(cleanItems));
+    localStorage.setItem(`NUCLEO_QUICK_SALES_${companyId}`, JSON.stringify(cleanItems));
   } catch {}
 
   const supabase = getSupabase();
   if (supabase) {
     try {
-      const { error } = await supabase
+      const cfgPayload: Record<string, any> = {
+        user_id: userId,
+        company_id: companyId,
+        chave: "vendas_rapidas",
+        valor: cleanItems,
+        updated_at: new Date().toISOString()
+      };
+      let { error } = await supabase
         .from("configuracoes_sistema")
-        .upsert(
-          {
-            user_id: userId,
-            chave: "vendas_rapidas",
-            valor: cleanItems,
-            updated_at: new Date().toISOString()
-          },
-          { onConflict: "user_id,chave" }
-        );
+        .upsert(cfgPayload, { onConflict: "user_id,chave" });
+      if (error && isMissingColumnError(error, "company_id")) {
+        delete cfgPayload.company_id;
+        const retry = await supabase.from("configuracoes_sistema").upsert(cfgPayload, { onConflict: "user_id,chave" });
+        error = retry.error;
+      }
       if (error) {
         console.warn("Error saving quick sales list to configuracoes_sistema:", error.message);
       }
@@ -3554,15 +3947,19 @@ export async function dbSaveAllQuickSales(userId: string, items: DbQuickSale[]):
     }
 
     try {
-      await supabase
+      let { error: delErr } = await supabase
         .from("vendas_rapidas_itens")
         .delete()
-        .eq("user_id", userId);
+        .eq("company_id", companyId);
+      if (delErr && isMissingColumnError(delErr, "company_id")) {
+        await supabase.from("vendas_rapidas_itens").delete().eq("user_id", userId);
+      }
 
       if (cleanItems.length > 0) {
         const rows = cleanItems.map((item) => ({
           id: item.id,
           user_id: userId,
+          company_id: companyId,
           description: item.description,
           descricao: item.description,
           price: item.price,
@@ -3573,13 +3970,17 @@ export async function dbSaveAllQuickSales(userId: string, items: DbQuickSale[]):
           cor: item.gradient || "from-purple-600 via-fuchsia-600 to-pink-500",
           created_at: new Date().toISOString()
         }));
-        await supabase.from("vendas_rapidas_itens").upsert(rows);
+        const { error: insErr } = await supabase.from("vendas_rapidas_itens").upsert(rows);
+        if (insErr && isMissingColumnError(insErr, "company_id")) {
+          const stripped = rows.map(({ company_id: _cid, ...r }) => r);
+          await supabase.from("vendas_rapidas_itens").upsert(stripped);
+        }
       }
     } catch (e) {
       console.warn("Notice syncing vendas_rapidas_itens in dbSaveAllQuickSales:", e);
     }
 
-    notifyRealtimeSync(userId, "quick_sales_updated", { items: cleanItems });
+    notifyRealtimeSync(companyId, "quick_sales_updated", { items: cleanItems });
   }
 
   return true;
@@ -3587,11 +3988,11 @@ export async function dbSaveAllQuickSales(userId: string, items: DbQuickSale[]):
 
 export async function dbSaveQuickSale(userId: string, item: DbQuickSale): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
-  // 1. Update local storage immediately
+  const companyId = resolveCompanyId(userId);
   let updatedList: DbQuickSale[] = [];
   try {
-    const key = `NUCLEO_QUICK_SALES_${userId}`;
-    const raw = localStorage.getItem(key);
+    const key = `NUCLEO_QUICK_SALES_${companyId}`;
+    const raw = localStorage.getItem(key) || localStorage.getItem(`NUCLEO_QUICK_SALES_${userId}`);
     let list: DbQuickSale[] = raw ? JSON.parse(raw) : [];
     const idx = list.findIndex(q => q.id === item.id);
     if (idx >= 0) {
@@ -3605,26 +4006,31 @@ export async function dbSaveQuickSale(userId: string, item: DbQuickSale): Promis
 
   const supabase = getSupabase();
 
-  // 2. Save in configuracoes_sistema table with onConflict 'user_id,chave'
   if (supabase && userId) {
     try {
-      await supabase.from("configuracoes_sistema").upsert({
+      const cfgPayload: Record<string, any> = {
         user_id: userId,
+        company_id: companyId,
         chave: "vendas_rapidas",
         valor: updatedList,
         updated_at: new Date().toISOString()
-      }, { onConflict: "user_id,chave" });
+      };
+      const { error } = await supabase.from("configuracoes_sistema").upsert(cfgPayload, { onConflict: "user_id,chave" });
+      if (error && isMissingColumnError(error, "company_id")) {
+        delete cfgPayload.company_id;
+        await supabase.from("configuracoes_sistema").upsert(cfgPayload, { onConflict: "user_id,chave" });
+      }
     } catch (e) {
       console.warn("Error saving quick sales to configuracoes_sistema:", e);
     }
   }
 
-  // 3. Direct insert/upsert on vendas_rapidas_itens
   if (supabase) {
     try {
-      const payload = {
+      const payload: Record<string, any> = {
         id: item.id,
         user_id: userId,
+        company_id: companyId,
         description: item.description,
         descricao: item.description,
         price: item.price,
@@ -3635,8 +4041,12 @@ export async function dbSaveQuickSale(userId: string, item: DbQuickSale): Promis
         cor: item.gradient || "from-purple-600 via-fuchsia-600 to-pink-500",
         created_at: new Date().toISOString()
       };
-      await supabase.from("vendas_rapidas_itens").upsert(payload);
-      notifyRealtimeSync(userId, "quick_sales_updated", { item });
+      const { error } = await supabase.from("vendas_rapidas_itens").upsert(payload);
+      if (error && isMissingColumnError(error, "company_id")) {
+        delete payload.company_id;
+        await supabase.from("vendas_rapidas_itens").upsert(payload);
+      }
+      notifyRealtimeSync(companyId, "quick_sales_updated", { item });
     } catch (err) {
       console.warn("Exceção ao salvar em vendas_rapidas_itens:", err);
     }
@@ -3647,10 +4057,11 @@ export async function dbSaveQuickSale(userId: string, item: DbQuickSale): Promis
 
 export async function dbDeleteQuickSale(userId: string, id: string): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
+  const companyId = resolveCompanyId(userId);
   let updatedList: DbQuickSale[] = [];
   try {
-    const key = `NUCLEO_QUICK_SALES_${userId}`;
-    const raw = localStorage.getItem(key);
+    const key = `NUCLEO_QUICK_SALES_${companyId}`;
+    const raw = localStorage.getItem(key) || localStorage.getItem(`NUCLEO_QUICK_SALES_${userId}`);
     if (raw) {
       const list: DbQuickSale[] = JSON.parse(raw);
       updatedList = list.filter(q => q.id !== id);
@@ -3660,29 +4071,40 @@ export async function dbDeleteQuickSale(userId: string, id: string): Promise<boo
 
   const supabase = getSupabase();
 
-  // 1. Update configuracoes_sistema table with onConflict 'user_id,chave'
   if (supabase && userId) {
     try {
-      await supabase.from("configuracoes_sistema").upsert({
+      const cfgPayload: Record<string, any> = {
         user_id: userId,
+        company_id: companyId,
         chave: "vendas_rapidas",
         valor: updatedList,
         updated_at: new Date().toISOString()
-      }, { onConflict: "user_id,chave" });
+      };
+      const { error } = await supabase.from("configuracoes_sistema").upsert(cfgPayload, { onConflict: "user_id,chave" });
+      if (error && isMissingColumnError(error, "company_id")) {
+        delete cfgPayload.company_id;
+        await supabase.from("configuracoes_sistema").upsert(cfgPayload, { onConflict: "user_id,chave" });
+      }
     } catch (e) {
       console.warn("Error deleting quick sale in configuracoes_sistema:", e);
     }
   }
 
-  // 2. Direct delete on vendas_rapidas_itens
   if (supabase) {
     try {
-      await supabase
+      const { error } = await supabase
         .from("vendas_rapidas_itens")
         .delete()
         .eq("id", id)
-        .eq("user_id", userId);
-      notifyRealtimeSync(userId, "quick_sales_updated", { deletedId: id });
+        .eq("company_id", companyId);
+      if (error && isMissingColumnError(error, "company_id")) {
+        await supabase
+          .from("vendas_rapidas_itens")
+          .delete()
+          .eq("id", id)
+          .eq("user_id", userId);
+      }
+      notifyRealtimeSync(companyId, "quick_sales_updated", { deletedId: id });
     } catch (e) {
       console.warn("Aviso ao deletar de vendas_rapidas_itens:", e);
     }
@@ -3814,6 +4236,7 @@ export async function dbGetSystemConfig(): Promise<any | null> {
 export async function dbGetCatalogProducts(userId: string): Promise<CatalogProduct[]> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return [];
   const isAdmin = isSystemAdminUser();
+  const companyId = resolveCompanyId(userId);
 
   const supabase = getSupabase();
   if (supabase) {
@@ -3821,14 +4244,27 @@ export async function dbGetCatalogProducts(userId: string): Promise<CatalogProdu
       let { data, error } = await supabase
         .from("produtos")
         .select("*")
-        .eq("user_id", userId)
+        .eq("company_id", companyId)
         .order("created_at", { ascending: false });
 
       if (error && (error.message || "").toLowerCase().includes("created_at")) {
-        const retry = await supabase
+        const retryOrder = await supabase
           .from("produtos")
           .select("*")
-          .eq("user_id", userId);
+          .eq("company_id", companyId);
+        data = retryOrder.data;
+        error = retryOrder.error;
+      }
+
+      if ((error && isMissingColumnError(error, "company_id")) || (!error && (!data || data.length === 0))) {
+        let retry = await supabase
+          .from("produtos")
+          .select("*")
+          .eq("user_id", userId)
+          .order("created_at", { ascending: false });
+        if (retry.error && (retry.error.message || "").toLowerCase().includes("created_at")) {
+          retry = await supabase.from("produtos").select("*").eq("user_id", userId);
+        }
         data = retry.data;
         error = retry.error;
       }
@@ -3860,15 +4296,17 @@ export async function dbGetCatalogProducts(userId: string): Promise<CatalogProdu
     }
   }
 
-  // Fallback: LocalStorage
+  // Fallback: LocalStorage ONLY when active company matches
   try {
-    const localStr = localStorage.getItem("NUCLEO_PRODUCTS");
-    if (localStr) {
-      const parsed = JSON.parse(localStr);
-      if (!isAdmin) {
-        return parsed.filter((p: any) => p.status !== "rascunho" && !p.is_draft);
+    if (localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID") === companyId) {
+      const localStr = localStorage.getItem("NUCLEO_PRODUCTS");
+      if (localStr) {
+        const parsed = JSON.parse(localStr);
+        if (!isAdmin) {
+          return parsed.filter((p: any) => p.status !== "rascunho" && !p.is_draft);
+        }
+        return parsed;
       }
-      return parsed;
     }
   } catch (e) {}
 
@@ -3877,6 +4315,7 @@ export async function dbGetCatalogProducts(userId: string): Promise<CatalogProdu
 
 export async function dbSaveCatalogProduct(userId: string, product: CatalogProduct): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
+  const companyId = resolveCompanyId(userId);
   const isAdmin = isSystemAdminUser();
   const finalStatus = product.status || (isAdmin ? "rascunho" : "ativo");
   const finalDraft = product.is_draft !== undefined ? product.is_draft : (isAdmin && finalStatus === "rascunho");
@@ -3886,13 +4325,13 @@ export async function dbSaveCatalogProduct(userId: string, product: CatalogProdu
     is_draft: finalDraft
   };
 
-  // 1. Primary: Direct Supabase upsert on 'produtos' table BEFORE updating localStorage
   const supabase = getSupabase();
   if (supabase) {
     try {
       const ptPayload: Record<string, any> = {
         id: effectiveProduct.id,
         user_id: userId,
+        company_id: companyId,
         nome: effectiveProduct.description,
         name: effectiveProduct.description,
         description: effectiveProduct.description,
@@ -3942,7 +4381,6 @@ export async function dbSaveCatalogProduct(userId: string, product: CatalogProdu
     }
   }
 
-  // 2. Update localStorage mirror after Supabase save
   try {
     const localStr = localStorage.getItem("NUCLEO_PRODUCTS");
     let list: CatalogProduct[] = localStr ? JSON.parse(localStr) : [];
@@ -3952,17 +4390,22 @@ export async function dbSaveCatalogProduct(userId: string, product: CatalogProdu
     localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(list));
   } catch (e) {}
 
-  notifyRealtimeSync(userId, "products_updated", { product: effectiveProduct });
+  notifyRealtimeSync(companyId, "products_updated", { product: effectiveProduct });
   return true;
 }
 
 export async function dbDeleteCatalogProduct(userId: string, productId: string): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
+  const companyId = resolveCompanyId(userId);
 
   const supabase = getSupabase();
   if (supabase) {
     try {
-      const { error } = await supabase.from("produtos").delete().eq("id", productId).eq("user_id", userId);
+      let { error } = await supabase.from("produtos").delete().eq("id", productId).eq("company_id", companyId);
+      if (error && isMissingColumnError(error, "company_id")) {
+        const retry = await supabase.from("produtos").delete().eq("id", productId).eq("user_id", userId);
+        error = retry.error;
+      }
       if (error) {
         console.error("Error deleting product from 'produtos':", error.message);
         return false;
@@ -3981,21 +4424,31 @@ export async function dbDeleteCatalogProduct(userId: string, productId: string):
     }
   } catch (e) {}
 
-  notifyRealtimeSync(userId, "products_updated", { deletedId: productId });
+  notifyRealtimeSync(companyId, "products_updated", { deletedId: productId });
   return true;
 }
 
 export async function dbUpdateProductStock(ownerId: string, productId: string, newStock: number): Promise<boolean> {
   if (!ownerId || !ownerId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
+  const companyId = resolveCompanyId(ownerId);
 
   const supabase = getSupabase();
   if (supabase) {
     try {
-      const { error: bothErr } = await supabase
+      let { error: bothErr } = await supabase
         .from("produtos")
         .update({ estoque_atual: newStock, current_stock: newStock })
         .eq("id", productId)
-        .eq("user_id", ownerId);
+        .eq("company_id", companyId);
+
+      if (bothErr && isMissingColumnError(bothErr, "company_id")) {
+        const retryBoth = await supabase
+          .from("produtos")
+          .update({ estoque_atual: newStock, current_stock: newStock })
+          .eq("id", productId)
+          .eq("user_id", ownerId);
+        bothErr = retryBoth.error;
+      }
 
       if (bothErr) {
         const { error: ptError } = await supabase
@@ -4031,7 +4484,7 @@ export async function dbUpdateProductStock(ownerId: string, productId: string, n
     }
   } catch (e) {}
 
-  notifyRealtimeSync(ownerId, "products_updated", { productId, newStock });
+  notifyRealtimeSync(companyId, "products_updated", { productId, newStock });
   return true;
 }
 
@@ -4125,9 +4578,13 @@ export function isCashSessionExplicitlyClosed(row: any): boolean {
 
 export async function dbGetCashRegister(userId: string): Promise<CashRegisterState | null> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return null;
+  const companyId = resolveCompanyId(userId);
 
   const readLocalState = (): CashRegisterState => {
     try {
+      if (localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID") !== companyId) {
+        return { currentSession: null, history: [] };
+      }
       const saved = localStorage.getItem("NUCLEO_CASH_REGISTER");
       if (saved) {
         const parsed = JSON.parse(saved);
@@ -4142,7 +4599,6 @@ export async function dbGetCashRegister(userId: string): Promise<CashRegisterSta
 
   const readLocalHistory = (): CashRegisterSession[] => readLocalState().history;
 
-  // Cooldown guard right after closing the register: never let a delayed remote read reopen it
   if (isCashRegisterInCloseCooldown()) {
     return {
       currentSession: null,
@@ -4150,7 +4606,6 @@ export async function dbGetCashRegister(userId: string): Promise<CashRegisterSta
     };
   }
 
-  // Cooldown guard right after opening the register: never let a delayed remote read close it
   if (isCashRegisterInOpenCooldown()) {
     const localState = readLocalState();
     if (localState.currentSession) {
@@ -4174,15 +4629,26 @@ export async function dbGetCashRegister(userId: string): Promise<CashRegisterSta
       const candidateUserIds = Array.from(new Set([userId, effectiveUserId].filter(Boolean)));
       if (candidateUserIds.length === 0) return null;
 
-      // 1. Fetch history items from public.historico_caixas using only valid columns (user_id, data_fechamento)
+      // 1. Fetch history items from public.historico_caixas scoped by company_id
       let historyItems: CashRegisterSession[] = [];
       try {
-        const { data: histRows } = await supabase
+        let { data: histRows, error: histErr } = await supabase
           .from("historico_caixas")
           .select("*")
-          .in("user_id", candidateUserIds)
+          .eq("company_id", companyId)
           .order("data_fechamento", { ascending: false })
           .limit(50);
+
+        if ((histErr && isMissingColumnError(histErr, "company_id")) || (!histErr && (!histRows || histRows.length === 0))) {
+          const retryHist = await supabase
+            .from("historico_caixas")
+            .select("*")
+            .in("user_id", candidateUserIds)
+            .order("data_fechamento", { ascending: false })
+            .limit(50);
+          histRows = retryHist.data;
+        }
+
         if (histRows && histRows.length > 0) {
           historyItems = histRows.map((h: any) => {
             if (h.dados_completos_json && typeof h.dados_completos_json === "object") {
@@ -4213,14 +4679,25 @@ export async function dbGetCashRegister(userId: string): Promise<CashRegisterSta
         };
       }
 
-      // 2. Single source of truth: public.caixa_status across all matching IDs (newest updated_at wins)
+      // 2. Single source of truth: public.caixa_status scoped by company_id (fallback candidateUserIds)
       const lastLocalActionMs = getLastCashActionTimestamp();
-      const { data: statusRows, error: statusErr } = await supabase
+      let { data: statusRows, error: statusErr } = await supabase
         .from("caixa_status")
         .select("*")
-        .in("user_id", candidateUserIds)
+        .eq("company_id", companyId)
         .order("created_at", { ascending: false })
         .limit(10);
+
+      if ((statusErr && isMissingColumnError(statusErr, "company_id")) || (!statusErr && (!statusRows || statusRows.length === 0))) {
+        const retryStatus = await supabase
+          .from("caixa_status")
+          .select("*")
+          .in("user_id", candidateUserIds)
+          .order("created_at", { ascending: false })
+          .limit(10);
+        statusRows = retryStatus.data;
+        statusErr = retryStatus.error;
+      }
 
       if (statusErr) {
         return null;
@@ -4245,7 +4722,6 @@ export async function dbGetCashRegister(userId: string): Promise<CashRegisterSta
       const remoteTsMs = getCaixaRowTimestampMs(caixaStatusRow);
       const isStaleRemote = remoteTsMs > 0 && lastLocalActionMs > 0 && remoteTsMs < lastLocalActionMs;
       if (isStaleRemote) {
-        // Ignore remote snapshot older than the last local command
         return null;
       }
 
@@ -4297,10 +4773,10 @@ export async function dbGetCashRegister(userId: string): Promise<CashRegisterSta
 
 export async function dbSaveCashRegister(userId: string, state: CashRegisterState): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
+  const companyId = resolveCompanyId(userId);
   const nowISO = new Date().toISOString();
   const supabase = getSupabase();
 
-  // Instant local persist as immediate source-of-truth protection
   try {
     localStorage.setItem("NUCLEO_LAST_CASH_REGISTER_SYNCED_DATE", nowISO);
     localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(state));
@@ -4325,7 +4801,6 @@ export async function dbSaveCashRegister(userId: string, state: CashRegisterStat
   const targetUserId = userId || effectiveUserId;
   const candidateUserIds = Array.from(new Set([userId, effectiveUserId].filter(Boolean)));
 
-  // Direct Supabase sync: public.caixa_status, public.sessoes_caixa, public.historico_caixas
   if (supabase) {
     try {
       if (state.currentSession && state.currentSession.status === "aberto") {
@@ -4338,13 +4813,19 @@ export async function dbSaveCashRegister(userId: string, state: CashRegisterStat
         }
 
         const isUUID = typeof state.currentSession.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(state.currentSession.id);
-        await supabase.from("sessoes_caixa").upsert({
+        const sessPayload: Record<string, any> = {
           ...(isUUID ? { id: state.currentSession.id } : {}),
           user_id: targetUserId,
+          company_id: companyId,
           status: "aberto",
           valor_abertura: Number(state.currentSession.valorAbertura) || 0,
           data_abertura: state.currentSession.dataAbertura || nowISO
-        });
+        };
+        const { error: sessErr } = await supabase.from("sessoes_caixa").upsert(sessPayload);
+        if (sessErr && isMissingColumnError(sessErr, "company_id")) {
+          delete sessPayload.company_id;
+          await supabase.from("sessoes_caixa").upsert(sessPayload);
+        }
       } else if (!state.currentSession) {
         const lastClosed = state.history && state.history.length > 0 ? state.history[0] : null;
         const closingDate = lastClosed?.dataFechamento || nowISO;
@@ -4359,14 +4840,24 @@ export async function dbSaveCashRegister(userId: string, state: CashRegisterStat
           });
         }
 
-        await supabase
+        const { error: sessUpdErr } = await supabase
           .from("sessoes_caixa")
           .update({
             status: "fechado",
             data_fechamento: closingDate
           })
-          .in("user_id", candidateUserIds)
+          .eq("company_id", companyId)
           .in("status", ["aberto", "ABERTO", "aberta", "ativo", "open"]);
+        if (sessUpdErr && isMissingColumnError(sessUpdErr, "company_id")) {
+          await supabase
+            .from("sessoes_caixa")
+            .update({
+              status: "fechado",
+              data_fechamento: closingDate
+            })
+            .in("user_id", candidateUserIds)
+            .in("status", ["aberto", "ABERTO", "aberta", "ativo", "open"]);
+        }
 
         if (lastClosed && lastClosed.id) {
           const isUUID = typeof lastClosed.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lastClosed.id);
@@ -4380,9 +4871,10 @@ export async function dbSaveCashRegister(userId: string, state: CashRegisterStat
               .eq("id", lastClosed.id);
           }
 
-          await supabase.from("historico_caixas").upsert({
+          const histPayload: Record<string, any> = {
             ...(isUUID ? { id: lastClosed.id } : {}),
             user_id: targetUserId,
+            company_id: companyId,
             status: "fechado",
             data_abertura: lastClosed.dataAbertura || closingDate,
             data_fechamento: closingDate,
@@ -4390,18 +4882,23 @@ export async function dbSaveCashRegister(userId: string, state: CashRegisterStat
             total_despesas: Number((lastClosed as any).totalDespesas || 0),
             saldo_final: Number(lastClosed.valorFechamentoReal || 0),
             dados_completos_json: lastClosed
-          });
+          };
+          const { error: histErr } = await supabase.from("historico_caixas").upsert(histPayload);
+          if (histErr && isMissingColumnError(histErr, "company_id")) {
+            delete histPayload.company_id;
+            await supabase.from("historico_caixas").upsert(histPayload);
+          }
         }
       }
     } catch (sessErr) {
       console.warn("Notice: syncing sessoes_caixa/historico_caixas:", sessErr);
     }
 
-    // Keep sales metadata mirror updated (with closed currentSession: null when closed)
     try {
-      const scopedPayload = {
-        id: `cash_register_state_${targetUserId}`,
+      const scopedPayload: Record<string, any> = {
+        id: `cash_register_state_${companyId}`,
         user_id: targetUserId,
+        company_id: companyId,
         client_name: "CASH_REGISTER_SYNCED_STATE",
         client_phone: "CASH_REGISTER",
         items: state as any,
@@ -4415,12 +4912,15 @@ export async function dbSaveCashRegister(userId: string, state: CashRegisterStat
         motoboy_cost: 0,
         date: nowISO
       };
-      await supabase.from("sales").upsert(scopedPayload);
+      const { error: mirrorErr } = await supabase.from("sales").upsert(scopedPayload);
+      if (mirrorErr && isMissingColumnError(mirrorErr, "company_id")) {
+        delete scopedPayload.company_id;
+        await supabase.from("sales").upsert(scopedPayload);
+      }
     } catch (err) {}
   }
 
-  // Instant multi-terminal broadcast via notifyRealtimeSync & local event
-  notifyRealtimeSync(targetUserId, "cash_register_updated", { state, updated_at: nowISO });
+  notifyRealtimeSync(companyId, "cash_register_updated", { state, updated_at: nowISO });
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("cash_register_remote_sync", { detail: { state, updated_at: nowISO } }));
   }
@@ -4434,11 +4934,19 @@ export async function dbSaveCashRegister(userId: string, state: CashRegisterStat
 
 export async function dbGetClientes(ownerId?: string): Promise<any[] | null> {
   if (!getAuthenticatedUserIdFromStorage()) return [];
+  const companyId = resolveCompanyId(ownerId);
+
+  const isSameActiveCompany = (() => {
+    try {
+      return localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID") === companyId;
+    } catch { return false; }
+  })();
 
   const supabase = getSupabase();
   if (!supabase) {
+    if (!isSameActiveCompany) return [];
     try {
-      const localData = localStorage.getItem("NUCLEO_CLIENTS_FALLBACK_" + ownerId) || localStorage.getItem("NUCLEO_CLIENTS");
+      const localData = localStorage.getItem("NUCLEO_CLIENTS_FALLBACK_" + companyId) || localStorage.getItem("NUCLEO_CLIENTS");
       return localData ? JSON.parse(localData) : [];
     } catch (e) {
       return [];
@@ -4459,22 +4967,36 @@ export async function dbGetClientes(ownerId?: string): Promise<any[] | null> {
     let { data, error } = await supabase
       .from("clientes")
       .select("*")
-      .eq("user_id", targetUserId)
+      .eq("company_id", companyId)
       .order("created_at", { ascending: false });
 
     if (error && (error.message || "").toLowerCase().includes("created_at")) {
-      const retry = await supabase
+      const retryOrder = await supabase
         .from("clientes")
         .select("*")
-        .eq("user_id", targetUserId);
+        .eq("company_id", companyId);
+      data = retryOrder.data;
+      error = retryOrder.error;
+    }
+
+    if ((error && isMissingColumnError(error, "company_id")) || (!error && (!data || data.length === 0))) {
+      let retry = await supabase
+        .from("clientes")
+        .select("*")
+        .eq("user_id", targetUserId)
+        .order("created_at", { ascending: false });
+      if (retry.error && (retry.error.message || "").toLowerCase().includes("created_at")) {
+        retry = await supabase.from("clientes").select("*").eq("user_id", targetUserId);
+      }
       data = retry.data;
       error = retry.error;
     }
 
     if (error) {
-      console.warn("Error selecting from clientes table, falling back to local storage:", error.message);
+      console.warn("Error selecting from clientes table, falling back to scoped storage:", error.message);
+      if (!isSameActiveCompany) return [];
       try {
-        const localData = localStorage.getItem("NUCLEO_CLIENTS_FALLBACK_" + targetUserId) || localStorage.getItem("NUCLEO_CLIENTS");
+        const localData = localStorage.getItem("NUCLEO_CLIENTS_FALLBACK_" + companyId) || localStorage.getItem("NUCLEO_CLIENTS");
         return localData ? JSON.parse(localData) : [];
       } catch (e) {
         return [];
@@ -4484,21 +5006,20 @@ export async function dbGetClientes(ownerId?: string): Promise<any[] | null> {
     const list = data || [];
     try {
       localStorage.setItem("NUCLEO_CLIENTS", JSON.stringify(list));
-      if (targetUserId) {
-        localStorage.setItem("NUCLEO_CLIENTS_FALLBACK_" + targetUserId, JSON.stringify(list));
+      if (companyId) {
+        localStorage.setItem("NUCLEO_CLIENTS_FALLBACK_" + companyId, JSON.stringify(list));
       }
     } catch (e) {}
 
     return list;
   } catch (err: any) {
-    console.warn("Exception in dbGetClientes, falling back to local storage:", err);
-    try {
-      const targetUserId = ownerId || (await supabase.auth.getUser())?.data?.user?.id;
-      if (targetUserId) {
-        const localData = localStorage.getItem("NUCLEO_CLIENTS_FALLBACK_" + targetUserId) || localStorage.getItem("NUCLEO_CLIENTS");
+    console.warn("Exception in dbGetClientes:", err);
+    if (isSameActiveCompany) {
+      try {
+        const localData = localStorage.getItem("NUCLEO_CLIENTS_FALLBACK_" + companyId) || localStorage.getItem("NUCLEO_CLIENTS");
         return localData ? JSON.parse(localData) : [];
-      }
-    } catch (e) {}
+      } catch (e) {}
+    }
     return [];
   }
 }
@@ -4506,7 +5027,8 @@ export async function dbGetClientes(ownerId?: string): Promise<any[] | null> {
 export async function dbSaveCliente(cliente: any, ownerId?: string): Promise<boolean> {
   if (!getAuthenticatedUserIdFromStorage()) return false;
   const supabase = getSupabase();
-  let targetUserId = ownerId || "default";
+  let targetUserId = ownerId || resolveCompanyId() || "default";
+  const companyId = resolveCompanyId(ownerId || targetUserId);
 
   if (supabase) {
     try {
@@ -4522,6 +5044,7 @@ export async function dbSaveCliente(cliente: any, ownerId?: string): Promise<boo
       const payload: Record<string, any> = {
         ...cliente,
         user_id: targetUserId,
+        company_id: companyId,
         updated_at: new Date().toISOString()
       };
 
@@ -4552,21 +5075,20 @@ export async function dbSaveCliente(cliente: any, ownerId?: string): Promise<boo
         return false;
       }
 
-      notifyRealtimeSync(targetUserId, "clients_updated", { cliente: payload });
+      notifyRealtimeSync(companyId, "clients_updated", { cliente: payload });
     } catch (err) {
       console.error("Exception in dbSaveCliente:", err);
       return false;
     }
   }
 
-  // Update local storage mirror after Supabase save succeeds
   try {
-    const localDataStr = localStorage.getItem("NUCLEO_CLIENTS_FALLBACK_" + targetUserId) || localStorage.getItem("NUCLEO_CLIENTS");
+    const localDataStr = localStorage.getItem("NUCLEO_CLIENTS_FALLBACK_" + companyId) || localStorage.getItem("NUCLEO_CLIENTS");
     let list: any[] = localDataStr ? JSON.parse(localDataStr) : [];
     const index = list.findIndex(c => c.id === cliente.id);
-    if (index >= 0) list[index] = { ...cliente, user_id: targetUserId };
-    else list.unshift({ ...cliente, user_id: targetUserId });
-    localStorage.setItem("NUCLEO_CLIENTS_FALLBACK_" + targetUserId, JSON.stringify(list));
+    if (index >= 0) list[index] = { ...cliente, user_id: targetUserId, company_id: companyId };
+    else list.unshift({ ...cliente, user_id: targetUserId, company_id: companyId });
+    localStorage.setItem("NUCLEO_CLIENTS_FALLBACK_" + companyId, JSON.stringify(list));
     localStorage.setItem("NUCLEO_CLIENTS", JSON.stringify(list));
   } catch (e) {}
 
@@ -4577,7 +5099,8 @@ export async function dbDeleteCliente(clienteId: string, ownerId?: string): Prom
   if (!getAuthenticatedUserIdFromStorage()) return false;
 
   const supabase = getSupabase();
-  let targetUserId = ownerId || "default";
+  let targetUserId = ownerId || resolveCompanyId() || "default";
+  const companyId = resolveCompanyId(ownerId || targetUserId);
 
   if (supabase) {
     try {
@@ -4586,12 +5109,20 @@ export async function dbDeleteCliente(clienteId: string, ownerId?: string): Prom
         if (authData?.user?.id) targetUserId = authData.user.id;
       }
 
-      if (targetUserId && targetUserId !== "default") {
-        const { error } = await supabase
+      if (companyId) {
+        let { error } = await supabase
           .from("clientes")
           .delete()
           .eq("id", clienteId)
-          .eq("user_id", targetUserId);
+          .eq("company_id", companyId);
+        if (error && isMissingColumnError(error, "company_id") && targetUserId !== "default") {
+          const retry = await supabase
+            .from("clientes")
+            .delete()
+            .eq("id", clienteId)
+            .eq("user_id", targetUserId);
+          error = retry.error;
+        }
         if (error) {
           console.error("Error deleting client from Supabase:", error.message);
           return false;
@@ -4604,16 +5135,16 @@ export async function dbDeleteCliente(clienteId: string, ownerId?: string): Prom
   }
 
   try {
-    const localDataStr = localStorage.getItem("NUCLEO_CLIENTS_FALLBACK_" + targetUserId) || localStorage.getItem("NUCLEO_CLIENTS");
+    const localDataStr = localStorage.getItem("NUCLEO_CLIENTS_FALLBACK_" + companyId) || localStorage.getItem("NUCLEO_CLIENTS");
     if (localDataStr) {
       let list: any[] = JSON.parse(localDataStr);
       list = list.filter(c => c.id !== clienteId);
-      localStorage.setItem("NUCLEO_CLIENTS_FALLBACK_" + targetUserId, JSON.stringify(list));
+      localStorage.setItem("NUCLEO_CLIENTS_FALLBACK_" + companyId, JSON.stringify(list));
       localStorage.setItem("NUCLEO_CLIENTS", JSON.stringify(list));
     }
   } catch (e) {}
 
-  notifyRealtimeSync(targetUserId || "global", "clients_updated", { deletedId: clienteId });
+  notifyRealtimeSync(companyId || targetUserId, "clients_updated", { deletedId: clienteId });
   return true;
 }
 
@@ -4638,8 +5169,8 @@ export async function dbCheckGlobalCashRegister(userId: string): Promise<boolean
 
 export async function dbOpenGlobalCashRegister(userId: string, session: any): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
+  const companyId = resolveCompanyId(userId);
 
-  // Activate 30-second open cooldown and record latest local action timestamp immediately
   markCashRegisterJustOpened(30000);
 
   const supabase = getSupabase();
@@ -4657,7 +5188,6 @@ export async function dbOpenGlobalCashRegister(userId: string, session: any): Pr
   const nowISO = new Date().toISOString();
 
   if (supabase) {
-    // 1. Upsert caixa_status (status: 'aberto', aberto: true, updated_at) for all matching IDs (profile + auth UID)
     try {
       for (const uid of candidateUserIds) {
         await dbUpsertCaixaStatus(uid, "aberto", {
@@ -4668,49 +5198,54 @@ export async function dbOpenGlobalCashRegister(userId: string, session: any): Pr
       }
     } catch (e) {}
 
-    // 2. Upsert active session in public.sessoes_caixa using user_id
     try {
       const isUUID = typeof session.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(session.id);
       const sessPayload: Record<string, any> = {
         ...(isUUID ? { id: session.id } : {}),
         user_id: targetUserId,
+        company_id: companyId,
         operador: session.operador || "Operador",
         status: "aberto",
         valor_abertura: Number(session.valorAbertura) || 0,
         data_abertura: session.dataAbertura || nowISO
       };
-      const { error: sessErr } = await supabase.from("sessoes_caixa").upsert(sessPayload);
+      let { error: sessErr } = await supabase.from("sessoes_caixa").upsert(sessPayload);
+      if (sessErr && isMissingColumnError(sessErr, "company_id")) {
+        delete sessPayload.company_id;
+        const retry = await supabase.from("sessoes_caixa").upsert(sessPayload);
+        sessErr = retry.error;
+      }
       if (sessErr && sessErr.message?.includes("operador")) {
         delete sessPayload.operador;
         await supabase.from("sessoes_caixa").upsert(sessPayload);
       }
     } catch (e) {}
 
-    // 3. Best-effort update fluxo_caixa using valid columns
     try {
       const today = new Date();
       const todayStr = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(today.getDate()).padStart(2, "0")}`;
-      await supabase
+      const fluxoPayload: Record<string, any> = {
+        user_id: targetUserId,
+        company_id: companyId,
+        data: todayStr,
+        data_abertura: session.dataAbertura || nowISO,
+        valor_abertura: Number(session.valorAbertura) || 0,
+        operador: session.operador || "Operador",
+        status: "aberto"
+      };
+      const { error: flErr } = await supabase
         .from("fluxo_caixa")
-        .upsert(
-          {
-            user_id: targetUserId,
-            data: todayStr,
-            data_abertura: session.dataAbertura || nowISO,
-            valor_abertura: Number(session.valorAbertura) || 0,
-            operador: session.operador || "Operador",
-            status: "aberto"
-          },
-          { onConflict: "user_id,data" }
-        );
+        .upsert(fluxoPayload, { onConflict: "user_id,data" });
+      if (flErr && isMissingColumnError(flErr, "company_id")) {
+        delete fluxoPayload.company_id;
+        await supabase.from("fluxo_caixa").upsert(fluxoPayload, { onConflict: "user_id,data" });
+      }
     } catch (err) {}
   }
 
-  // Re-arm open cooldown after async writes complete
   markCashRegisterJustOpened(30000);
 
-  // 4. Realtime notification broadcast
-  notifyRealtimeSync(targetUserId, "cash_register_updated", { session, isOpen: true, updated_at: nowISO, state: { currentSession: session } });
+  notifyRealtimeSync(companyId, "cash_register_updated", { session, isOpen: true, updated_at: nowISO, state: { currentSession: session } });
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("cash_register_remote_sync", { detail: { session, isOpen: true, updated_at: nowISO, state: { currentSession: session } } }));
   }
@@ -4720,8 +5255,8 @@ export async function dbOpenGlobalCashRegister(userId: string, session: any): Pr
 
 export async function dbCloseGlobalCashRegister(userId: string, sessionId?: string, closingData: any = {}): Promise<boolean> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return false;
+  const companyId = resolveCompanyId(userId);
 
-  // Immediately lock background pollers/reads from reopening the register
   markCashRegisterJustClosed(20000);
 
   const supabase = getSupabase();
@@ -4740,7 +5275,6 @@ export async function dbCloseGlobalCashRegister(userId: string, sessionId?: stri
   const nowISO = new Date().toISOString();
   const safeClosingData = closingData || {};
 
-  // Immediately persist closed state in localStorage
   try {
     localStorage.removeItem("NUCLEO_CASH_REGISTER_ACTIVE");
     localStorage.setItem("NUCLEO_LAST_CASH_REGISTER_SYNCED_DATE", safeClosingData.dataFechamento || nowISO);
@@ -4759,7 +5293,6 @@ export async function dbCloseGlobalCashRegister(userId: string, sessionId?: stri
     const closingDate = safeClosingData.dataFechamento || nowISO;
     const isUUID = typeof sessionId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId);
 
-    // 1. Update caixa_status directly to fechado (onConflict: 'user_id', updated_at) for all matching IDs
     try {
       const finalObserved = safeClosingData.valorFechamentoReal ?? safeClosingData.saldo_final ?? null;
       for (const uid of candidateUserIds) {
@@ -4775,7 +5308,6 @@ export async function dbCloseGlobalCashRegister(userId: string, sessionId?: stri
       console.warn("Aviso ao fechar caixa_status em dbCloseGlobalCashRegister:", e);
     }
 
-    // 2. Close active session(s) in public.sessoes_caixa using user_id & sessionId
     if (isUUID && sessionId) {
       try {
         await supabase
@@ -4789,22 +5321,31 @@ export async function dbCloseGlobalCashRegister(userId: string, sessionId?: stri
     }
 
     try {
-      await supabase
+      const { error: sessErr } = await supabase
         .from("sessoes_caixa")
         .update({
           status: "fechado",
           data_fechamento: closingDate
         })
-        .in("user_id", candidateUserIds)
+        .eq("company_id", companyId)
         .in("status", ["aberto", "ABERTO", "aberta", "ativo", "open"]);
-      console.log("[dbCloseGlobalCashRegister] Successfully marked sessoes_caixa as fechado");
+      if (sessErr && isMissingColumnError(sessErr, "company_id")) {
+        await supabase
+          .from("sessoes_caixa")
+          .update({
+            status: "fechado",
+            data_fechamento: closingDate
+          })
+          .in("user_id", candidateUserIds)
+          .in("status", ["aberto", "ABERTO", "aberta", "ativo", "open"]);
+      }
     } catch (e) {}
 
-    // 3. Record closing in public.historico_caixas using valid columns (user_id, data_abertura, data_fechamento, status)
     try {
       const histPayload: Record<string, any> = {
         ...(isUUID ? { id: sessionId } : {}),
         user_id: targetUserId,
+        company_id: companyId,
         status: "fechado",
         data_abertura: safeClosingData.dataAbertura || closingDate,
         data_fechamento: closingDate,
@@ -4837,29 +5378,33 @@ export async function dbCloseGlobalCashRegister(userId: string, sessionId?: stri
           break;
         }
       }
-      if (!histErr) {
-        console.log("[dbCloseGlobalCashRegister] Successfully logged closing to historico_caixas");
-      }
     } catch (e) {}
 
-    // 4. Update fluxo_caixa for this user
     try {
-      await supabase
+      const { error: fluxoErr } = await supabase
         .from("fluxo_caixa")
         .update({
           status: "fechado",
           data_fechamento: closingDate
         })
-        .in("user_id", candidateUserIds)
+        .eq("company_id", companyId)
         .in("status", ["aberto", "ABERTO"]);
+      if (fluxoErr && isMissingColumnError(fluxoErr, "company_id")) {
+        await supabase
+          .from("fluxo_caixa")
+          .update({
+            status: "fechado",
+            data_fechamento: closingDate
+          })
+          .in("user_id", candidateUserIds)
+          .in("status", ["aberto", "ABERTO"]);
+      }
     } catch (err) {}
   }
 
-  // Re-arm cooldown after async writes complete
   markCashRegisterJustClosed(20000);
 
-  // 5. Realtime notification broadcast
-  notifyRealtimeSync(targetUserId, "cash_register_updated", { closed: true, sessionId });
+  notifyRealtimeSync(companyId, "cash_register_updated", { closed: true, sessionId });
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("cash_register_remote_sync", { detail: { closed: true, sessionId } }));
   }
@@ -5251,6 +5796,7 @@ export async function dbUploadSupportImage(imageBlob: Blob): Promise<string | nu
 
 export async function dbResetSystemData(userId: string): Promise<{ success: boolean; error?: string }> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return { success: false, error: "ID do usuário não fornecido" };
+  const companyId = resolveCompanyId(userId);
 
   const tablesToClean = [
     "sales",
@@ -5274,16 +5820,20 @@ export async function dbResetSystemData(userId: string): Promise<{ success: bool
 
   try {
     for (const tbl of tablesToClean) {
-      const { error } = await supabase
+      let { error } = await supabase
         .from(tbl)
         .delete()
-        .eq("user_id", userId);
+        .eq("company_id", companyId);
+      if (error && isMissingColumnError(error, "company_id")) {
+        const retry = await supabase.from(tbl).delete().eq("user_id", userId);
+        error = retry.error;
+      }
       if (error) {
         console.warn(`[dbResetSystemData] Warning cleaning table ${tbl}:`, error.message);
       }
     }
 
-    notifyRealtimeSync(userId, "system_reset", { userId });
+    notifyRealtimeSync(companyId, "system_reset", { userId, companyId });
     return { success: true };
   } catch (err: any) {
     console.error("dbResetSystemData exception:", err);

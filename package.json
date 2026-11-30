@@ -13,7 +13,7 @@
   },
   "dependencies": {
     "@google/genai": "^3.4.0",
-    "@supabase/supabase-js": "^2.106.2",
+    "@superdb/client": "^0.5.1",
     "@tailwindcss/vite": "^4.1.14",
     "@types/qrcode": "^1.5.6",
     "@vitejs/plugin-react": "^5.0.4",

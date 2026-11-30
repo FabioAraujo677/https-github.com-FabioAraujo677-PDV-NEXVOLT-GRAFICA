@@ -1,20 +1,14 @@
 import { DeletionAuditRecord } from "../types";
-import { getSupabase, isSupabaseConfigured } from "../supabase";
+import { getSupabase, isSupabaseConfigured, resolveCompanyId, isMissingColumnError } from "../supabase";
 
 const LOCAL_STORAGE_KEY_PREFIX = "NUCLEO_DELETION_AUDIT_LOG_";
 
 export function getLocalDeletionAuditRecords(ownerId: string): DeletionAuditRecord[] {
   try {
+    if (!ownerId) return [];
     const key = `${LOCAL_STORAGE_KEY_PREFIX}${ownerId}`;
     const raw = localStorage.getItem(key);
-    if (!raw) {
-      // Check legacy generic key
-      const fallback = localStorage.getItem("NUCLEO_DELETION_AUDIT_LOG");
-      if (fallback) {
-        return JSON.parse(fallback);
-      }
-      return [];
-    }
+    if (!raw) return [];
     return JSON.parse(raw);
   } catch (err) {
     console.error("Erro ao ler registros locais de exclusão:", err);
@@ -24,18 +18,15 @@ export function getLocalDeletionAuditRecords(ownerId: string): DeletionAuditReco
 
 export function saveLocalDeletionAuditRecord(record: DeletionAuditRecord, ownerId: string): DeletionAuditRecord[] {
   try {
+    if (!ownerId) return [];
     const current = getLocalDeletionAuditRecords(ownerId);
-    // Prepend new record so newest is first
     const updated = [record, ...current.filter(r => r.id !== record.id)];
     localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${ownerId}`, JSON.stringify(updated));
-    localStorage.setItem("NUCLEO_DELETION_AUDIT_LOG", JSON.stringify(updated));
 
-    // Dispatch event so any listening UI updates in real time
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("deletion-audit-updated", { detail: updated }));
     }
 
-    // Background sync to Supabase
     if (isSupabaseConfigured() && ownerId) {
       syncDeletionAuditToSupabase(ownerId, updated).catch(err => {
         console.warn("Notice: Failed background sync of deletion audit to Supabase:", err);
@@ -51,8 +42,8 @@ export function saveLocalDeletionAuditRecord(record: DeletionAuditRecord, ownerI
 
 export function clearLocalDeletionAuditRecords(ownerId: string): void {
   try {
+    if (!ownerId) return;
     localStorage.removeItem(`${LOCAL_STORAGE_KEY_PREFIX}${ownerId}`);
-    localStorage.removeItem("NUCLEO_DELETION_AUDIT_LOG");
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("deletion-audit-updated", { detail: [] }));
     }
@@ -67,17 +58,25 @@ export function clearLocalDeletionAuditRecords(ownerId: string): void {
 export async function syncDeletionAuditToSupabase(ownerId: string, records: DeletionAuditRecord[]): Promise<boolean> {
   const supabase = getSupabase();
   if (!supabase || !ownerId) return false;
+  const companyId = resolveCompanyId(ownerId);
 
   try {
-    const rowId = `deletion_audit_log_${ownerId}`;
-    const { error } = await supabase.from("sales").upsert({
+    const rowId = `deletion_audit_log_${companyId || ownerId}`;
+    const payload: any = {
       id: rowId,
       user_id: ownerId,
+      company_id: companyId || ownerId,
       client_name: "DELETION_AUDIT_LOG",
       client_phone: "AUDIT",
       items: records,
       date: new Date().toISOString()
-    });
+    };
+    let { error } = await supabase.from("sales").upsert(payload);
+    if (error && isMissingColumnError(error, "company_id")) {
+      const { company_id: _omit, ...fallbackPayload } = payload;
+      const retry = await supabase.from("sales").upsert(fallbackPayload);
+      error = retry.error;
+    }
 
     if (error) {
       console.warn("Notice syncing deletion audit to Supabase:", error.message);
@@ -93,14 +92,26 @@ export async function syncDeletionAuditToSupabase(ownerId: string, records: Dele
 export async function fetchDeletionAuditFromSupabase(ownerId: string): Promise<DeletionAuditRecord[]> {
   const supabase = getSupabase();
   if (!supabase || !ownerId) return getLocalDeletionAuditRecords(ownerId);
+  const companyId = resolveCompanyId(ownerId);
 
   try {
-    const rowId = `deletion_audit_log_${ownerId}`;
-    const { data, error } = await supabase
+    const rowId = `deletion_audit_log_${companyId || ownerId}`;
+    let { data, error } = await supabase
       .from("sales")
       .select("items")
       .eq("id", rowId)
+      .eq("company_id", companyId)
       .maybeSingle();
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await supabase
+        .from("sales")
+        .select("items")
+        .eq("id", `deletion_audit_log_${ownerId}`)
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
 
     if (error) {
       console.warn("Notice fetching deletion audit from Supabase:", error.message);
@@ -111,7 +122,6 @@ export async function fetchDeletionAuditFromSupabase(ownerId: string): Promise<D
       const remoteRecords: DeletionAuditRecord[] = data.items;
       const localRecords = getLocalDeletionAuditRecords(ownerId);
 
-      // Merge by unique ID
       const map = new Map<string, DeletionAuditRecord>();
       remoteRecords.forEach(r => map.set(r.id, r));
       localRecords.forEach(r => map.set(r.id, r));
@@ -121,7 +131,6 @@ export async function fetchDeletionAuditFromSupabase(ownerId: string): Promise<D
       );
 
       localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${ownerId}`, JSON.stringify(merged));
-      localStorage.setItem("NUCLEO_DELETION_AUDIT_LOG", JSON.stringify(merged));
       return merged;
     }
 

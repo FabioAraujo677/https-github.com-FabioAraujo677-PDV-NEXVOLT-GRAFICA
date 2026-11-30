@@ -100,9 +100,27 @@ import {
   isCashSessionExplicitlyClosed,
   dbPublishSystemStructure,
   dbGetSystemConfig,
-  downloadSystemBackupFile
+  downloadSystemBackupFile,
+  clearAllTenantBrowserCache,
+  resolveCompanyId,
+  isMissingColumnError,
+  getCurrentUserFromStorage
 } from "./supabase";
 import { subscribeRealtime, broadcastRealtime, realtimeManager } from "./realtime";
+
+const hasMatchingTenantLocalCache = (): boolean => {
+  if (typeof window === "undefined") return false;
+  try {
+    const u = getCurrentUserFromStorage();
+    if (!u || !u.id) return false;
+    const expectedCompanyId = resolveCompanyId(u);
+    if (!expectedCompanyId) return false;
+    const activeCompanyId = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
+    return activeCompanyId === expectedCompanyId;
+  } catch {
+    return false;
+  }
+};
 
 export function parseBrazilianValue(val: string): number {
   let cleaned = val.trim();
@@ -676,6 +694,7 @@ export default function App() {
   const [logisticsRightTab, setLogisticsRightTab] = useState<"checklist" | "ai">("checklist");
   const [checkedLogisticsItems, setCheckedLogisticsItems] = useState<Record<string, boolean>>(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return {};
       const saved = localStorage.getItem("NUCLEO_LOGISTICS_CHECKLIST");
       return saved ? JSON.parse(saved) : {};
     } catch {
@@ -698,6 +717,7 @@ export default function App() {
 
   const [tempGoalValue, setTempGoalValue] = useState(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return "";
       const saved = localStorage.getItem("NUCLEO_GOAL_VALUE");
       return saved && parseBrazilianValue(saved) > 0 ? saved : "";
     } catch (err) {
@@ -710,9 +730,10 @@ export default function App() {
   const [locateClientClicks, setLocateClientClicks] = useState(0);
   const [showClientSearchModal, setShowClientSearchModal] = useState(false);
   
-  // Load sales data immediately from localStorage on mount
+  // Load sales data immediately from localStorage on mount (only if tenant matches)
   const [sales, setSales] = useState<Sale[]>(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return [];
       const saved = localStorage.getItem("NUCLEO_SALES");
       return saved ? JSON.parse(saved) : [];
     } catch (err) {
@@ -721,9 +742,10 @@ export default function App() {
     }
   });
 
-  // Load budgets/estimates data immediately from localStorage on mount
+  // Load budgets/estimates data immediately from localStorage on mount (only if tenant matches)
   const [budgets, setBudgets] = useState<Sale[]>(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return [];
       const saved = localStorage.getItem("NUCLEO_BUDGETS");
       return saved ? JSON.parse(saved) : [];
     } catch (err) {
@@ -1084,9 +1106,10 @@ export default function App() {
     }
   };
 
-  // Load standalone expenses from localStorage
+  // Load standalone expenses from localStorage (only if tenant matches)
   const [expenses, setExpenses] = useState<Expense[]>(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return [];
       const saved = localStorage.getItem("NUCLEO_EXPENSES");
       return saved ? JSON.parse(saved) : [];
     } catch (err) {
@@ -1098,6 +1121,7 @@ export default function App() {
   // Elevated state for monthly bills & days worked for "Falta para Meta" live calculation
   const [bills, setBills] = useState<MonthlyBill[]>(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return [];
       const saved = localStorage.getItem("NUCLEO_MONTHLY_BILLS");
       return saved ? JSON.parse(saved) : [];
     } catch (err) {
@@ -1108,6 +1132,7 @@ export default function App() {
 
   const [daysWorked, setDaysWorked] = useState<number>(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return 26;
       const saved = localStorage.getItem("NUCLEO_MONTHLY_WORKDAYS");
       return saved ? parseInt(saved, 10) : 26;
     } catch (err) {
@@ -1117,6 +1142,7 @@ export default function App() {
 
   const [hideMetaValues, setHideMetaValues] = useState<boolean>(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return false;
       const saved = localStorage.getItem("NUCLEO_HIDE_META_VALUES");
       return saved === "true";
     } catch (err) {
@@ -1125,20 +1151,26 @@ export default function App() {
   });
 
   useEffect(() => {
+    if (!currentUser?.id) return;
     localStorage.setItem("NUCLEO_MONTHLY_BILLS", JSON.stringify(bills));
-  }, [bills]);
+  }, [bills, currentUser?.id]);
 
   useEffect(() => {
+    if (!currentUser?.id) return;
     localStorage.setItem("NUCLEO_MONTHLY_WORKDAYS", String(daysWorked));
-  }, [daysWorked]);
+  }, [daysWorked, currentUser?.id]);
 
   useEffect(() => {
+    if (!currentUser?.id) return;
     localStorage.setItem("NUCLEO_HIDE_META_VALUES", String(hideMetaValues));
-  }, [hideMetaValues]);
+  }, [hideMetaValues, currentUser?.id]);
 
 
-  // Load company profile data immediately from localStorage on mount
+  // Load company profile data immediately from localStorage on mount (only if tenant matches)
   const [company, setCompany] = useState<CompanyProfile>(() => {
+    if (!hasMatchingTenantLocalCache()) {
+      return { ...cleanDefaultCompanyProfile };
+    }
     const saved = localStorage.getItem("NUCLEO_COMPANY_PROFILE");
     if (saved) {
       try {
@@ -1148,26 +1180,16 @@ export default function App() {
         console.error("Error parsing stored company profile:", err);
       }
     }
-    return {
-      tradingName: "",
-      phone: "",
-      cep: "",
-      address: "",
-      number: "",
-      neighborhood: "",
-      city: "",
-      state: "",
-      cnpjCpf: "",
-      logo: null,
-    };
+    return { ...cleanDefaultCompanyProfile };
   });
 
   const [isSyncing, setIsSyncing] = useState(false);
   const isSyncingRef = useRef<boolean>(false);
-  const companyLoadedForUserId = useRef<string | null>(currentUser?.id || null);
+  const companyLoadedForUserId = useRef<string | null>(currentUser ? resolveCompanyId(currentUser) : null);
 
-  // Debounced LocalStorage Persistence to reduce main thread blocking
+  // Debounced LocalStorage Persistence to reduce main thread blocking (only when authenticated)
   useEffect(() => {
+    if (!currentUser?.id) return;
     const timer = setTimeout(() => {
       try {
         localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(company));
@@ -1176,29 +1198,30 @@ export default function App() {
       }
     }, 1000);
     return () => clearTimeout(timer);
-  }, [company]);
+  }, [company, currentUser?.id]);
 
   useEffect(() => {
+    if (!currentUser?.id) return;
     const timer = setTimeout(() => {
       try {
         localStorage.setItem("NUCLEO_SALES", JSON.stringify(sales));
       } catch (e) {}
     }, 2000);
     return () => clearTimeout(timer);
-  }, [sales]);
+  }, [sales, currentUser?.id]);
 
-  // Load local heavy cached company logo from IndexedDB asynchronously on mount
+  // Load local heavy cached company logo from IndexedDB asynchronously ONLY when tenant matches
   useEffect(() => {
+    if (!currentUser?.id || !hasMatchingTenantLocalCache()) return;
     const loadCompanyLogoFromIndexedDb = async () => {
       try {
         const { getIndexedDbItem } = await import("./utils/indexedDb");
-        const cached = await getIndexedDbItem<{data: string, updatedAt: string}>("NUCLEO_COMPANY_LOGO");
-        
-        if (cached && cached.data) {
+        const cached = await getIndexedDbItem<{data: string, updatedAt: string} | string>("NUCLEO_COMPANY_LOGO");
+        const logoData = typeof cached === "string" ? cached : cached?.data;
+        if (logoData) {
           setCompany((prev) => {
-            // Se o logo já estiver carregado e for igual, não faz nada
-            if (prev.logo === cached.data) return prev;
-            return { ...prev, logo: cached.data };
+            if (prev.logo === logoData) return prev;
+            return { ...prev, logo: logoData };
           });
         }
       } catch (err) {
@@ -1206,7 +1229,7 @@ export default function App() {
       }
     };
     loadCompanyLogoFromIndexedDb();
-  }, []);
+  }, [currentUser?.id]);
 
   // One-time cleanup to ensure no fake/default welcome reminders trigger active alarms
   useEffect(() => {
@@ -1273,6 +1296,7 @@ export default function App() {
   });
 
   const [cashRegister, setCashRegister] = useState<CashRegisterState>(() => {
+    if (!hasMatchingTenantLocalCache()) return { currentSession: null, history: [] };
     const saved = localStorage.getItem("NUCLEO_CASH_REGISTER");
     if (saved) {
       try {
@@ -1373,19 +1397,31 @@ export default function App() {
           } catch (e) {}
         }
 
+        const targetCompanyId = resolveCompanyId(currentUser);
         const candidateEmpresas = Array.from(new Set([
           companyId,
           currentUser?.id,
           authUserId
         ].filter(Boolean))) as string[];
 
-        // Consulta exclusiva na tabela caixa_status (último comando vence)
-        const { data: statusRows, error: statusErr } = await supabase
+        // Consulta exclusiva na tabela caixa_status filtrando por company_id (com fallback para user_id)
+        let { data: statusRows, error: statusErr } = await supabase
           .from("caixa_status")
           .select("*")
-          .in("user_id", candidateEmpresas)
+          .eq("company_id", targetCompanyId)
           .order("created_at", { ascending: false })
           .limit(10);
+
+        if (statusErr && isMissingColumnError(statusErr, "company_id")) {
+          const retry = await supabase
+            .from("caixa_status")
+            .select("*")
+            .in("user_id", candidateEmpresas)
+            .order("created_at", { ascending: false })
+            .limit(10);
+          statusRows = retry.data;
+          statusErr = retry.error;
+        }
 
         if (!isMounted) return;
         if (isCloseCooldownActive()) {
@@ -1528,17 +1564,29 @@ export default function App() {
     const supabase = getSupabase();
     if (!supabase) return;
     const companyOwnerId = currentUser.owner_id || currentUser.id;
-    if (!companyOwnerId) return;
+    const targetCompanyId = resolveCompanyId(currentUser);
+    if (!companyOwnerId && !targetCompanyId) return;
 
-    // 1. Initial query directly from company_profile
+    // 1. Initial query directly from company_profile scoped by company_id
     (async () => {
       try {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
           .from("company_profile")
           .select("*")
-          .eq("user_id", companyOwnerId)
+          .eq("company_id", targetCompanyId)
           .limit(1)
           .maybeSingle();
+
+        if (error && isMissingColumnError(error, "company_id")) {
+          const retry = await supabase
+            .from("company_profile")
+            .select("*")
+            .eq("user_id", companyOwnerId)
+            .limit(1)
+            .maybeSingle();
+          data = retry.data;
+          error = retry.error;
+        }
 
         if (!error && data) {
           const name = data.trading_name || data.nome;
@@ -1567,13 +1615,23 @@ export default function App() {
           return;
         }
 
-        // Secondary fallback to empresa_config
-        const { data: empData } = await supabase
+        // Secondary fallback to empresa_config scoped by company_id
+        let { data: empData, error: empErr } = await supabase
           .from("empresa_config")
           .select("*")
-          .eq("user_id", companyOwnerId)
+          .eq("company_id", targetCompanyId)
           .limit(1)
           .maybeSingle();
+
+        if (empErr && isMissingColumnError(empErr, "company_id")) {
+          const retryEmp = await supabase
+            .from("empresa_config")
+            .select("*")
+            .eq("user_id", companyOwnerId)
+            .limit(1)
+            .maybeSingle();
+          empData = retryEmp.data;
+        }
 
         if (empData) {
           const name = empData.nome || empData.trading_name;
@@ -1591,7 +1649,7 @@ export default function App() {
 
     // 2. Realtime listener for company_profile table
     const channel = supabase
-      .channel(`rt_company_profile_app_${companyOwnerId}_${Date.now()}`)
+      .channel(`rt_company_profile_app_${targetCompanyId || companyOwnerId}_${Date.now()}`)
       .on(
         "postgres_changes",
         {
@@ -1602,6 +1660,7 @@ export default function App() {
         },
         (payload: any) => {
           if (payload.new) {
+            if (payload.new.company_id && String(payload.new.company_id) !== String(targetCompanyId)) return;
             const name = payload.new.trading_name || payload.new.nome;
             const logo =
               (payload.new.logo_url && String(payload.new.logo_url).startsWith("http") ? payload.new.logo_url : null) ||
@@ -1626,6 +1685,7 @@ export default function App() {
         },
         (payload: any) => {
           if (payload.new) {
+            if (payload.new.company_id && String(payload.new.company_id) !== String(targetCompanyId)) return;
             const name = payload.new.nome || payload.new.trading_name;
             const logo = payload.new.logo;
             setCompany((prev) => ({
@@ -1687,18 +1747,30 @@ export default function App() {
             } catch (e) {}
           }
 
+          const targetCompanyId = resolveCompanyId(currentUser);
           const candidateEmpresas = Array.from(new Set([
             companyOwnerId,
             currentUser?.id,
             authUserId
           ].filter(Boolean))) as string[];
 
-          const { data: statusRows, error: statusErr } = await supabase
+          let { data: statusRows, error: statusErr } = await supabase
             .from("caixa_status")
             .select("*")
-            .in("user_id", candidateEmpresas)
+            .eq("company_id", targetCompanyId)
             .order("created_at", { ascending: false })
             .limit(10);
+
+          if (statusErr && isMissingColumnError(statusErr, "company_id")) {
+            const retry = await supabase
+              .from("caixa_status")
+              .select("*")
+              .in("user_id", candidateEmpresas)
+              .order("created_at", { ascending: false })
+              .limit(10);
+            statusRows = retry.data;
+            statusErr = retry.error;
+          }
 
           if (isCloseCooldownActive()) {
             setIsGlobalRegisterOpen(false);
@@ -2062,9 +2134,10 @@ export default function App() {
     }
   };
 
-  // Load goal configurations from localStorage
+  // Load goal configurations from localStorage (only if tenant matches)
   const [goalValue, setGoalValue] = useState<number>(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return 0;
       const saved = localStorage.getItem("NUCLEO_GOAL_VALUE");
       return saved ? parseBrazilianValue(saved) : 0;
     } catch {
@@ -2074,6 +2147,7 @@ export default function App() {
 
   const [goalType, setGoalType] = useState<"daily" | "overall">(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return "daily";
       const saved = localStorage.getItem("NUCLEO_GOAL_TYPE");
       return (saved as "daily" | "overall") || "daily";
     } catch {
@@ -2083,6 +2157,7 @@ export default function App() {
 
   const [notifiedGoalValue, setNotifiedGoalValue] = useState<number>(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return -1;
       const saved = localStorage.getItem("NUCLEO_NOTIFIED_GOAL_VALUE");
       return saved ? parseFloat(saved) : -1;
     } catch {
@@ -2092,6 +2167,7 @@ export default function App() {
 
   const [notifiedGoalDate, setNotifiedGoalDate] = useState<string>(() => {
     try {
+      if (!hasMatchingTenantLocalCache()) return "";
       return localStorage.getItem("NUCLEO_NOTIFIED_GOAL_DATE") || "";
     } catch {
       return "";
@@ -2153,8 +2229,17 @@ export default function App() {
             sessionUser.is_admin = true;
           }
 
+          const targetCompanyId = resolveCompanyId(sessionUser);
+          const prevActiveCompany = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
+          if (prevActiveCompany && prevActiveCompany !== targetCompanyId) {
+            clearAllTenantBrowserCache({ keepAuthSession: true });
+          }
+          if (targetCompanyId) {
+            localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", targetCompanyId);
+          }
+
           setCurrentUser((prev) => {
-            if (prev && prev.id === sessionUser.id && prev.status === sessionUser.status && prev.role === sessionUser.role) {
+            if (prev && prev.id === sessionUser.id && prev.status === sessionUser.status && prev.role === sessionUser.role && prev.company_id === sessionUser.company_id) {
               return prev;
             }
             return sessionUser;
@@ -2186,8 +2271,17 @@ export default function App() {
               activeUser.is_admin = true;
             }
 
+            const targetCompanyId = resolveCompanyId(activeUser);
+            const prevActiveCompany = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
+            if (prevActiveCompany && prevActiveCompany !== targetCompanyId) {
+              clearAllTenantBrowserCache({ keepAuthSession: true });
+            }
+            if (targetCompanyId) {
+              localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", targetCompanyId);
+            }
+
             setCurrentUser((prev) => {
-              if (prev && prev.id === activeUser.id && prev.status === activeUser.status && prev.role === activeUser.role) {
+              if (prev && prev.id === activeUser.id && prev.status === activeUser.status && prev.role === activeUser.role && prev.company_id === activeUser.company_id) {
                 return prev;
               }
               return activeUser;
@@ -2368,82 +2462,97 @@ export default function App() {
       }
 
       const activeUserId = activeUser.id;
-      const isNewUserContext = !isBackground && companyLoadedForUserId.current !== null && companyLoadedForUserId.current !== activeUserId;
+      const targetCompanyId = resolveCompanyId(activeUser);
+      const companyOwnerId = activeUser.owner_id || activeUserId;
+      const prevActiveCompanyId = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
+      const isNewCompanyContext =
+        (companyLoadedForUserId.current !== null && companyLoadedForUserId.current !== targetCompanyId) ||
+        (prevActiveCompanyId !== null && prevActiveCompanyId !== targetCompanyId);
+
       if (!companyLoadedForUserId.current) {
-        companyLoadedForUserId.current = activeUserId;
+        companyLoadedForUserId.current = targetCompanyId;
       }
-      
-      if (isNewUserContext) {
-        console.log(`[Data Isolation] Context shift detected (${companyLoadedForUserId.current} -> ${activeUserId}). Wiping local state for total isolation.`);
-        
-        // 1. Force wipe React states immediately to prevent old data flicker (preserve open cash register)
+      if (targetCompanyId && prevActiveCompanyId !== targetCompanyId) {
+        localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", targetCompanyId);
+      }
+
+      if (isNewCompanyContext) {
+        console.log(`[Data Isolation] Tenant shift detected (${companyLoadedForUserId.current} -> ${targetCompanyId}). Wiping local state for total isolation.`);
         setSales([]);
         setBudgets([]);
         setExpenses([]);
         setCatalogProducts([]);
         setBills([]);
-        setCompany(cleanDefaultCompanyProfile);
-        
-        // 2. Clear critical localStorage keys to prevent "Protected Sync" from merging old data (preserve cash register keys)
-        const localKeysToWipe = [
-          "NUCLEO_SALES", "NUCLEO_BUDGETS", "NUCLEO_EXPENSES", "NUCLEO_PRODUCTS", 
-          "NUCLEO_MONTHLY_BILLS", "NUCLEO_CLIENTS", 
-          "NUCLEO_COMPANY_PROFILE", "NUCLEO_GOAL_VALUE", "NUCLEO_GOAL_TYPE"
-        ];
-        localKeysToWipe.forEach(key => localStorage.removeItem(key));
-        
-        // Update the ref to the new user immediately
-        companyLoadedForUserId.current = activeUserId;
+        setCompany({ ...cleanDefaultCompanyProfile });
+        setCashRegister({ currentSession: null, history: [] });
+        setIsGlobalRegisterOpen(false);
+        setGoalValue(0);
+        setTempGoalValue("");
+        clearAllTenantBrowserCache({ keepAuthSession: true });
+        if (targetCompanyId) {
+          localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", targetCompanyId);
+        }
+        companyLoadedForUserId.current = targetCompanyId;
         salesRef.current = [];
         budgetsRef.current = [];
+        cashRegisterRef.current = { currentSession: null, history: [] };
       }
 
-      console.log(`Starting ${isBackground ? "background" : "foreground"} remote sync with Supabase (forceAll: ${forceAll || isNewUserContext})...`);
-
-      const companyOwnerId = activeUser.owner_id || activeUserId; // CRITICAL: Resolve the tenant/company owner ID!
+      console.log(`Starting ${isBackground ? "background" : "foreground"} remote sync with Supabase (forceAll: ${forceAll || isNewCompanyContext})...`);
 
       // Fetch lightweight metadata first for sales and expenses (including cash register row in sales)
       let shouldSyncSales = true;
       let shouldSyncExpenses = true;
       let shouldSyncCashRegister = true;
 
-      // Prepare an array of promises for parallel execution to maximize speed
       const initialPromises: Promise<any>[] = [];
       let metadataPromiseIndex = -1;
       let staticPromiseIndex = -1;
 
       // 1. Fetch sales and expenses metadata in parallel (if not forcing all)
-      if (!forceAll) {
+      if (!forceAll && !isNewCompanyContext) {
         const supabase = getSupabase();
         if (supabase) {
           metadataPromiseIndex = initialPromises.length;
           initialPromises.push(
             Promise.all([
-              supabase
-                .from("sales")
-                .select("id, date, total_value, client_name")
-                .eq("user_id", companyOwnerId),
-              supabase
-                .from("expenses")
-                .select("id, date, value, description")
-                .eq("user_id", companyOwnerId),
+              (async () => {
+                let res = await supabase.from("sales").select("id, date, total_value, client_name").eq("company_id", targetCompanyId);
+                if (res.error && isMissingColumnError(res.error, "company_id")) {
+                  res = await supabase.from("sales").select("id, date, total_value, client_name").eq("user_id", companyOwnerId);
+                }
+                return res;
+              })(),
+              (async () => {
+                let res = await supabase.from("expenses").select("id, date, value, description").eq("company_id", targetCompanyId);
+                if (res.error && isMissingColumnError(res.error, "company_id")) {
+                  res = await supabase.from("expenses").select("id, date, value, description").eq("user_id", companyOwnerId);
+                }
+                return res;
+              })(),
             ])
           );
         }
       }
 
       // 2. Fetch static/configuration tables (Company Profile, Goals, Bills, Product Catalog) in parallel
-      // We only sync these if we are in the foreground, forceAll is active, or they haven't been loaded yet.
-      const shouldSyncStatic = !isBackground || forceAll || companyLoadedForUserId.current !== activeUser.id || !company?.tradingName;
+      const shouldSyncStatic = !isBackground || forceAll || isNewCompanyContext || companyLoadedForUserId.current !== targetCompanyId || !company?.tradingName;
       if (shouldSyncStatic) {
         const supabase = getSupabase();
         staticPromiseIndex = initialPromises.length;
         initialPromises.push(
           Promise.all([
-            dbGetCompanyProfile(companyOwnerId),
-            dbGetGoals(companyOwnerId),
-            supabase ? supabase.from("gastos_mensais").select("*").eq("user_id", companyOwnerId).order("created_at", { ascending: true }) : Promise.resolve({ data: [], error: null }),
-            dbGetCatalogProducts(companyOwnerId),
+            dbGetCompanyProfile(targetCompanyId || companyOwnerId),
+            dbGetGoals(targetCompanyId || companyOwnerId),
+            (async () => {
+              if (!supabase) return { data: [], error: null };
+              let res = await supabase.from("gastos_mensais").select("*").eq("company_id", targetCompanyId).order("created_at", { ascending: true });
+              if (res.error && isMissingColumnError(res.error, "company_id")) {
+                res = await supabase.from("gastos_mensais").select("*").eq("user_id", companyOwnerId).order("created_at", { ascending: true });
+              }
+              return res;
+            })(),
+            dbGetCatalogProducts(targetCompanyId || companyOwnerId),
           ])
         );
       }
@@ -2460,7 +2569,7 @@ export default function App() {
           if (salesMetaRes && !salesMetaRes.error && salesMetaRes.data) {
             const remoteSalesMeta = salesMetaRes.data;
             const actualSalesMeta = remoteSalesMeta.filter(
-              (r: any) => !r.id.startsWith("cash_register_state") && r.id !== "quick_sales_config" && !r.id.startsWith("deletion_audit_log")
+              (r: any) => !String(r.id).startsWith("cash_register_state") && !String(r.id).startsWith("quick_sales_config") && !String(r.id).startsWith("deletion_audit_log")
             );
             const localSalesCombined = [...salesRef.current, ...budgetsRef.current];
 
@@ -2499,7 +2608,7 @@ export default function App() {
               shouldSyncCashRegister = false;
             } else {
               const remoteRegisterRow = remoteSalesMeta.find(
-                (r: any) => r.id === `cash_register_state_${companyOwnerId}` || r.id === "cash_register_state" || (typeof r.id === "string" && r.id.startsWith("cash_register_state"))
+                (r: any) => r.id === `cash_register_state_${targetCompanyId}` || r.id === `cash_register_state_${companyOwnerId}`
               );
               const localSyncedRegisterDate = localStorage.getItem("NUCLEO_LAST_CASH_REGISTER_SYNCED_DATE") || "";
               const localHasOpen = cashRegisterRef.current?.currentSession?.status === "aberto";
@@ -2561,39 +2670,12 @@ export default function App() {
         if (staticRes) {
           const [remoteCompany, remoteGoals, staticBillsRes, staticProductsRes] = staticRes;
 
-          // 2.1 Company Profile
-          // 2.1 Company Profile Reconciliation
-          let targetCompany = remoteCompany;
-          const localSavedRaw = localStorage.getItem("NUCLEO_COMPANY_PROFILE");
-          let localParsed: any = null;
-          if (localSavedRaw) {
-            try {
-              localParsed = JSON.parse(localSavedRaw);
-            } catch (e) {}
-          }
-
-          // Case A: Remote exists and is valid -> Use remote (source of truth)
-          if (targetCompany && targetCompany.tradingName) {
-            console.log("[Sync] Using remote company profile as source of truth.");
-          } 
-          // Case B: Remote is empty but local exists -> Use local and upload to remote
-          else if (localParsed && localParsed.tradingName) {
-            console.log("[Sync] Remote profile empty, using local and syncing to cloud...");
-            targetCompany = localParsed;
-            dbSaveCompanyProfile(companyOwnerId, localParsed).catch(() => {});
-          }
-          // Case C: Remote empty, local empty -> Fallback to state or defaults
-          else if (company && company.tradingName) {
-             targetCompany = company;
-             dbSaveCompanyProfile(companyOwnerId, company).catch(() => {});
-          } else {
-             targetCompany = cleanDefaultCompanyProfile;
-          }
+          // 2.1 Company Profile (NEVER upload stale localStorage over empty remote for new accounts)
+          const targetCompany = (remoteCompany && (remoteCompany.tradingName || remoteCompany.cnpjCpf || remoteCompany.phone || remoteCompany.logo))
+            ? remoteCompany
+            : { ...cleanDefaultCompanyProfile };
 
           setCompany((prev) => {
-            if (prev.tradingName && (!targetCompany || !targetCompany.tradingName)) {
-              return prev;
-            }
             if (JSON.stringify(prev) === JSON.stringify(targetCompany)) return prev;
             try {
               localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(targetCompany));
@@ -2634,30 +2716,34 @@ export default function App() {
           }
 
           // 2.4 Product Catalog
-          const incomingProducts: CatalogProduct[] = (staticProductsRes && Array.isArray(staticProductsRes) && staticProductsRes.length > 0)
-            ? staticProductsRes
-            : (staticProductsRes && !staticProductsRes.error && staticProductsRes.data)
-              ? staticProductsRes.data.map((d: any) => {
-                  const cost = Number(d.cost_price ?? d.costPrice ?? d.preco_custo ?? d.valor_custo ?? 0);
-                  const sale = Number(d.sale_price ?? d.salePrice ?? d.preco_venda ?? d.valor_venda ?? 0);
-                  return {
-                    id: d.id,
-                    description: d.description || d.name || d.nome || d.descricao || "",
-                    costPrice: cost,
-                    salePrice: sale,
-                    profit: sale - cost,
-                    minStock: Number(d.min_stock ?? d.minStock ?? d.estoque_minimo ?? 0),
-                    currentStock: Number(d.current_stock ?? d.currentStock ?? d.estoque_atual ?? 0)
-                  };
-                })
-              : [];
-          if (incomingProducts.length > 0) {
+          if (Array.isArray(staticProductsRes)) {
             setCatalogProducts((prev) => {
-              if (prev.length === incomingProducts.length && prev.every((p, i) => p.id === incomingProducts[i].id && p.currentStock === incomingProducts[i].currentStock && p.salePrice === incomingProducts[i].salePrice)) {
+              if (prev.length === staticProductsRes.length && prev.every((p, i) => p.id === staticProductsRes[i].id && p.currentStock === staticProductsRes[i].currentStock && p.salePrice === staticProductsRes[i].salePrice)) {
                 return prev;
               }
-              try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(incomingProducts)); } catch (e) {}
-              return incomingProducts;
+              try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(staticProductsRes)); } catch (e) {}
+              return staticProductsRes;
+            });
+          } else if (staticProductsRes && !staticProductsRes.error && Array.isArray(staticProductsRes.data)) {
+            const mappedProds: CatalogProduct[] = staticProductsRes.data.map((d: any) => {
+              const cost = Number(d.cost_price ?? d.costPrice ?? d.preco_custo ?? d.valor_custo ?? 0);
+              const sale = Number(d.sale_price ?? d.salePrice ?? d.preco_venda ?? d.valor_venda ?? 0);
+              return {
+                id: d.id,
+                description: d.description || d.name || d.nome || d.descricao || "",
+                costPrice: cost,
+                salePrice: sale,
+                profit: sale - cost,
+                minStock: Number(d.min_stock ?? d.minStock ?? d.estoque_minimo ?? 0),
+                currentStock: Number(d.current_stock ?? d.currentStock ?? d.estoque_atual ?? 0)
+              };
+            });
+            setCatalogProducts((prev) => {
+              if (prev.length === mappedProds.length && prev.every((p, i) => p.id === mappedProds[i].id && p.currentStock === mappedProds[i].currentStock && p.salePrice === mappedProds[i].salePrice)) {
+                return prev;
+              }
+              try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(mappedProds)); } catch (e) {}
+              return mappedProds;
             });
           }
         }
@@ -3058,16 +3144,27 @@ export default function App() {
     if (!supabase) return;
 
     const companyOwnerId = currentUser?.owner_id || currentUser?.id;
+    const targetCompanyId = resolveCompanyId(currentUser);
+    const belongsToTenant = (row: any): boolean => {
+      if (!row || typeof row !== "object") return false;
+      if (row.company_id) return String(row.company_id) === String(targetCompanyId);
+      if (row.empresa_id) return String(row.empresa_id) === String(targetCompanyId) || String(row.empresa_id) === String(companyOwnerId);
+      if (row.user_id) return String(row.user_id) === String(companyOwnerId) || String(row.user_id) === String(currentUser.id);
+      if (row.usuario_id) return String(row.usuario_id) === String(companyOwnerId) || String(row.usuario_id) === String(currentUser.id);
+      return false;
+    };
 
     console.log("[Supabase Realtime] Registrando canais de sincronização em tempo real...");
 
     // Subscribes to insert, update and delete events on 'sales' and 'expenses' in real-time
     const channel = supabase
-      .channel("multi-terminal-sync")
+      .channel(`multi-terminal-sync-${targetCompanyId || companyOwnerId}`)
       .on(
         "postgres_changes",
         { event: "*", schema: "public", table: "sales" },
         (payload) => {
+          const targetRow = payload.new || payload.old;
+          if (!belongsToTenant(targetRow)) return;
           console.log("[Supabase Realtime] Mudança detectada na tabela 'sales':", payload.eventType);
 
           // Se for atualização do estado do caixa compartilhado (gravado como item de controle)
@@ -3137,7 +3234,7 @@ export default function App() {
           // Se for exclusão de venda no Supabase, remover imediatamente da memória local
           if (payload.eventType === "DELETE" && payload.old && (payload.old as any).id) {
             const deletedId = String((payload.old as any).id);
-            if (!deletedId.startsWith("cash_register_state") && deletedId !== "quick_sales_config") {
+            if (!deletedId.startsWith("cash_register_state") && !deletedId.startsWith("quick_sales_config") && !deletedId.startsWith("deletion_audit_log")) {
               setSales((prev) => prev.filter((s) => s.id !== deletedId));
               setBudgets((prev) => prev.filter((b) => b.id !== deletedId));
             }
@@ -3151,6 +3248,8 @@ export default function App() {
         "postgres_changes",
         { event: "*", schema: "public", table: "produtos" },
         (payload) => {
+          const targetRow = payload.new || payload.old;
+          if (!belongsToTenant(targetRow)) return;
           console.log("[Supabase Realtime] Mudança detectada na tabela real 'produtos':", payload.eventType);
           // 1. Atualização instantânea em memória se for inserção ou atualização
           if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
@@ -3205,6 +3304,8 @@ export default function App() {
         "postgres_changes",
         { event: "*", schema: "public", table: "expenses" },
         (payload) => {
+          const targetRow = payload.new || payload.old;
+          if (!belongsToTenant(targetRow)) return;
           console.log("[Supabase Realtime] Mudança detectada na tabela 'expenses':", payload.eventType);
           fetchExpenses();
         }
@@ -3217,13 +3318,8 @@ export default function App() {
           table: "caixa_status"
         },
         (payload) => {
-          const companyOwnerId = currentUser?.owner_id || currentUser?.id;
           const targetRow = (payload.new || payload.old) as any;
-          if (companyOwnerId && targetRow) {
-            if (targetRow.user_id && targetRow.user_id !== companyOwnerId && targetRow.user_id !== currentUser?.id) {
-              return;
-            }
-          }
+          if (!belongsToTenant(targetRow)) return;
 
           const remoteTsMs = getCaixaRowTimestampMs(targetRow);
           const localLastMs = getLastCashActionTimestamp();
@@ -3284,11 +3380,11 @@ export default function App() {
         "postgres_changes",
         { event: "*", schema: "public", table: "historico_caixas" },
         (payload) => {
+          const targetRow = (payload.new || payload.old) as any;
+          if (!belongsToTenant(targetRow)) return;
           console.log("[Supabase Realtime] Mudança detectada na tabela 'historico_caixas':", payload.eventType);
-          const companyOwnerId = currentUser?.owner_id || currentUser?.id;
-          if (companyOwnerId) {
-            // Apenas atualiza histórico sem interferir no status aberto/fechado (que é exclusivo de caixa_status)
-            dbGetCashRegister(companyOwnerId).then((latestState) => {
+          if (targetCompanyId || companyOwnerId) {
+            dbGetCashRegister(targetCompanyId || companyOwnerId).then((latestState) => {
               if (latestState?.history) {
                 setCashRegister((prev) => {
                   const updated = {
@@ -3310,13 +3406,15 @@ export default function App() {
         "postgres_changes",
         { event: "*", schema: "public" },
         (payload) => {
+          const targetRow = (payload.new || payload.old) as any;
+          if (!belongsToTenant(targetRow)) return;
+
           if (
             (payload.table === "fluxo_caixa" || payload.table === "fluxo_de_caixa") &&
             payload.new
           ) {
-            const companyOwnerId = currentUser?.owner_id || currentUser?.id;
-            if (companyOwnerId && !isCloseCooldownActive()) {
-              checkGlobalRegisterStatus(companyOwnerId);
+            if ((targetCompanyId || companyOwnerId) && !isCloseCooldownActive()) {
+              checkGlobalRegisterStatus(targetCompanyId || companyOwnerId);
             }
           }
 
@@ -3347,6 +3445,8 @@ export default function App() {
         "postgres_changes",
         { event: "*", schema: "public", table: "configuracoes_sistema" },
         (payload) => {
+          const targetRow = (payload.new || payload.old) as any;
+          if (!belongsToTenant(targetRow)) return;
           console.log("[Supabase Realtime] Evento direto em configuracoes_sistema:", payload.eventType, payload.new);
           handleApplyRemoteSystemStructure(payload.new || payload);
         }
@@ -3435,7 +3535,8 @@ export default function App() {
   useEffect(() => {
     if (!currentUser?.id) return;
     const companyOwnerId = currentUser.owner_id || currentUser.id;
-    if (!companyOwnerId) return;
+    const targetCompanyId = resolveCompanyId(currentUser);
+    if (!companyOwnerId && !targetCompanyId) return;
 
     // 1. Window custom event listener for cash register sync
     const handleCashRegisterSync = (evt: any) => {
@@ -3552,7 +3653,7 @@ export default function App() {
     window.addEventListener("backup_restored_sync" as any, handleBackupRestored);
 
     // 3. Real-Time Engine (WebSocket + SSE) for instant synchronization across all open links and terminals
-    realtimeManager.setCompanyId(companyOwnerId);
+    realtimeManager.setCompanyId(targetCompanyId || companyOwnerId);
 
     const handleRealtimeDispatch = (evType: string, data: any = {}) => {
       try {
@@ -4432,23 +4533,27 @@ export default function App() {
     }
   };
 
-  // Auto-sync sales changes to localized storage
+  // Auto-sync sales changes to localized storage (only when authenticated)
   useEffect(() => {
+    if (!currentUser?.id) return;
     localStorage.setItem("NUCLEO_SALES", JSON.stringify(sales));
-  }, [sales]);
+  }, [sales, currentUser?.id]);
 
-  // Auto-sync budgets changes to localized storage
+  // Auto-sync budgets changes to localized storage (only when authenticated)
   useEffect(() => {
+    if (!currentUser?.id) return;
     localStorage.setItem("NUCLEO_BUDGETS", JSON.stringify(budgets));
-  }, [budgets]);
+  }, [budgets, currentUser?.id]);
 
-  // Auto-sync expenses changes to localized storage
+  // Auto-sync expenses changes to localized storage (only when authenticated)
   useEffect(() => {
+    if (!currentUser?.id) return;
     localStorage.setItem("NUCLEO_EXPENSES", JSON.stringify(expenses));
-  }, [expenses]);
+  }, [expenses, currentUser?.id]);
 
-  // Auto-sync company profile changes to localized storage
+  // Auto-sync company profile changes to localized storage (only when authenticated)
   useEffect(() => {
+    if (!currentUser?.id) return;
     // 1. Defend localStorage quota from huge Base64 strings to completely prevent QuotaExceededError
     const companyToSave = { ...company };
     if (companyToSave.logo && companyToSave.logo.startsWith("data:")) {
@@ -4466,7 +4571,7 @@ export default function App() {
         removeIndexedDbItem("NUCLEO_COMPANY_LOGO");
       }).catch(err => console.error("Error deleting logo from IndexedDB:", err));
     }
-  }, [company]);
+  }, [company, currentUser?.id]);
 
   // O caixa permanece aberto até que o operador clique no botão de fechar manualmente.
   useEffect(() => {
@@ -5927,8 +6032,8 @@ export default function App() {
   if (!currentUser || !currentUser.id) {
     return (
       <AuthScreen
-        companyLogo={company.logo}
-        companyName={company.tradingName}
+        companyLogo={null}
+        companyName={""}
         onLoginSuccess={(user) => {
           if (user.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com") {
             user.role = "master";
@@ -5937,6 +6042,31 @@ export default function App() {
             user.status = "ativo";
             user.status_sistema = "ativo";
             user.status_assinatura = "ativo";
+          }
+          const newCompanyId = resolveCompanyId(user);
+          const prevCompanyId = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
+          if (prevCompanyId !== newCompanyId) {
+            clearAllTenantBrowserCache({ keepAuthSession: true });
+            setSales([]);
+            setBudgets([]);
+            setExpenses([]);
+            setCatalogProducts([]);
+            setBills([]);
+            setCompany({ ...cleanDefaultCompanyProfile });
+            setCashRegister({ currentSession: null, history: [] });
+            setIsGlobalRegisterOpen(false);
+            setGoalValue(0);
+            setTempGoalValue("");
+            setCheckedLogisticsItems({});
+            setDeletionAuditRecords([]);
+            salesRef.current = [];
+            budgetsRef.current = [];
+            cashRegisterRef.current = { currentSession: null, history: [] };
+            companyLoadedForUserId.current = null;
+            initialSyncDoneForUserRef.current = null;
+          }
+          if (newCompanyId) {
+            localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", newCompanyId);
           }
           if (isSupabaseConfigured()) {
             setIsCheckingCashStatus(true);
@@ -5947,7 +6077,7 @@ export default function App() {
           setSalesDateFilter("today");
           // Emit login announcement beep!
           playLoginBeep();
-          addToast(`Bem-vindo de volta, ${user.name}! Sessão iniciada. 🚪🔥`, "success");
+          addToast(`Bem-vindo, ${user.name}! Sessão iniciada. 🚪🔥`, "success");
         }}
       />
     );
@@ -5958,47 +6088,37 @@ export default function App() {
   };
 
   const executeActualLogout = () => {
-    // Preservar dados de estado operacional do caixa e da empresa na estação de trabalho
-    const PRESERVED_KEYS = new Set([
-      "NUCLEO_CASH_REGISTER",
-      "NUCLEO_CASH_REGISTER_ACTIVE",
-      "NUCLEO_LAST_CASH_REGISTER_SYNCED_DATE",
-      "NUCLEO_COMPANY_PROFILE",
-      "NUCLEO_COMPANY_LOGO",
-      "NUCLEO_COMPANY_SETTINGS",
-      "VITE_SUPABASE_URL",
-      "VITE_SUPABASE_ANON_KEY"
-    ]);
+    // 1. Purge ALL tenant data from localStorage, sessionStorage, and IndexedDB on logout
+    clearAllTenantBrowserCache({ keepAuthSession: false });
 
-    try {
-      const keysToRemove: string[] = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const key = localStorage.key(i);
-        if (key && !PRESERVED_KEYS.has(key) && (
-          key.startsWith("NUCLEO_") || 
-          key.startsWith("sb-") || 
-          key.includes("supabase")
-        )) {
-          keysToRemove.push(key);
-        }
-      }
-      keysToRemove.forEach((key) => localStorage.removeItem(key));
-      sessionStorage.clear();
-    } catch (e) {
-      console.warn("Logout cleanup failed:", e);
-    }
-    
-    // 3. Clear current user state
+    // 2. Reset all in-memory React states
+    setSales([]);
+    setBudgets([]);
+    setExpenses([]);
+    setCatalogProducts([]);
+    setBills([]);
+    setCompany({ ...cleanDefaultCompanyProfile });
+    setCashRegister({ currentSession: null, history: [] });
+    setIsGlobalRegisterOpen(false);
+    setGoalValue(0);
+    setTempGoalValue("");
+    setCheckedLogisticsItems({});
+    setDeletionAuditRecords([]);
+    salesRef.current = [];
+    budgetsRef.current = [];
+    cashRegisterRef.current = { currentSession: null, history: [] };
+    companyLoadedForUserId.current = null;
+    initialSyncDoneForUserRef.current = null;
     setCurrentUser(null);
-    
-    // 4. Perform Supabase sign out in the background
+
+    // 3. Perform Supabase sign out in the background
     if (isSupabaseConfigured()) {
       dbSignOut().catch((err) => {
         console.error("Error signing out from Supabase:", err);
       });
     }
 
-    // 5. Force complete reload to clear browser RAM state and redirect cleanly
+    // 4. Force complete reload to clear browser RAM state and redirect cleanly
     window.location.replace("/");
   };
 
@@ -6610,9 +6730,9 @@ export default function App() {
                     company={company}
                     onSaveCompany={async (updatedCompany, skipRemoteSave = false) => {
                       if (!skipRemoteSave && currentUser) {
-                        const companyOwnerId = currentUser.owner_id || currentUser.id;
-                        companyLoadedForUserId.current = currentUser.id;
-                        const success = await dbSaveCompanyProfile(companyOwnerId, updatedCompany);
+                        const targetCompanyId = resolveCompanyId(currentUser);
+                        companyLoadedForUserId.current = targetCompanyId;
+                        const success = await dbSaveCompanyProfile(targetCompanyId, updatedCompany);
                         if (!success) {
                           addToast("❌ Erro ao salvar dados da empresa no Supabase.", "error");
                           return false;

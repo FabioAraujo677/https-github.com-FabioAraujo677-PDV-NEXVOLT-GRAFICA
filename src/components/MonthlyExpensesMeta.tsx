@@ -18,7 +18,7 @@ import {
   StickyNote
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { getSupabase, notifyRealtimeSync } from "../supabase";
+import { getSupabase, notifyRealtimeSync, resolveCompanyId, isMissingColumnError } from "../supabase";
 import { User } from "../types";
 
 export interface MonthlyBill {
@@ -112,18 +112,29 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
   };
 
   const companyOwnerId = currentUser?.owner_id || currentUser?.id || "";
+  const targetCompanyId = resolveCompanyId(currentUser) || companyOwnerId;
 
   const fetchMonthlyBills = async () => {
     const supabase = getSupabase();
-    if (!supabase || !companyOwnerId) return;
+    if (!supabase || (!targetCompanyId && !companyOwnerId)) return;
 
     setLoading(true);
     try {
-      const { data, error } = await supabase
+      let { data, error } = await supabase
         .from("gastos_mensais")
         .select("*")
-        .eq("user_id", companyOwnerId)
+        .eq("company_id", targetCompanyId)
         .order("created_at", { ascending: true });
+
+      if (error && isMissingColumnError(error, "company_id")) {
+        const retry = await supabase
+          .from("gastos_mensais")
+          .select("*")
+          .eq("user_id", companyOwnerId)
+          .order("created_at", { ascending: true });
+        data = retry.data;
+        error = retry.error;
+      }
 
       if (error) {
         console.error("Erro ao carregar os dados do Supabase:", error);
@@ -178,11 +189,13 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
   const dbSaveMonthlyBill = async (billId: string, name: string, value: number, category: string, dueDate: string, observation: string, userId: string): Promise<boolean> => {
     const supabase = getSupabase();
     if (!supabase) return false;
+    const activeCompanyId = targetCompanyId || resolveCompanyId(userId) || userId;
 
     // A. EN-Snake payload (no camelCase, since camelCase fails on PostgREST if column is missing)
-    const enPayload = {
+    const enPayload: any = {
       id: billId,
       user_id: userId,
+      company_id: activeCompanyId,
       name: name,
       description: name,
       value: value,
@@ -192,9 +205,15 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     };
 
     try {
-      const { error } = await supabase
+      let { error } = await supabase
         .from("gastos_mensais")
         .upsert(enPayload);
+
+      if (error && isMissingColumnError(error, "company_id")) {
+        const { company_id: _omit, ...enFallback } = enPayload;
+        const retry = await supabase.from("gastos_mensais").upsert(enFallback);
+        error = retry.error;
+      }
 
       if (!error) {
         console.log("Gasto mensal salvo com sucesso (formato EN-snake_case)");
@@ -206,9 +225,10 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     }
 
     // B. PT-Snake payload
-    const ptPayload = {
+    const ptPayload: any = {
       id: billId,
       user_id: userId,
+      company_id: activeCompanyId,
       nome: name,
       valor: value,
       categoria: category,
@@ -217,9 +237,15 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     };
 
     try {
-      const { error } = await supabase
+      let { error } = await supabase
         .from("gastos_mensais")
         .upsert(ptPayload);
+
+      if (error && isMissingColumnError(error, "company_id")) {
+        const { company_id: _omit, ...ptFallback } = ptPayload;
+        const retry = await supabase.from("gastos_mensais").upsert(ptFallback);
+        error = retry.error;
+      }
 
       if (!error) {
         console.log("Gasto mensal salvo com sucesso (formato PT-snake_case)");
@@ -374,27 +400,35 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     setBillToDelete(bill);
   };
 
-  const handleConfirmDelete = () => {
+  const handleConfirmDelete = async () => {
     if (!billToDelete) return;
     const name = billToDelete.name;
     const deletedId = billToDelete.id;
 
-    // Delete remotely from Supabase
-    if (companyOwnerId) {
+    // Delete remotely from Supabase scoped by company_id (with user_id fallback)
+    if (companyOwnerId || targetCompanyId) {
       const supabase = getSupabase();
       if (supabase) {
-        supabase
+        let { error } = await supabase
           .from("gastos_mensais")
           .delete()
           .eq("id", deletedId)
-          .eq("user_id", companyOwnerId)
-          .then(({ error }) => {
-            if (error) {
-              console.error("Erro ao deletar gasto mensal de Supabase:", error);
-            } else {
-              notifyRealtimeSync(companyOwnerId, "gastos_mensais_updated", { deletedId });
-            }
-          });
+          .eq("company_id", targetCompanyId);
+
+        if (error && isMissingColumnError(error, "company_id")) {
+          const retry = await supabase
+            .from("gastos_mensais")
+            .delete()
+            .eq("id", deletedId)
+            .eq("user_id", companyOwnerId);
+          error = retry.error;
+        }
+
+        if (error) {
+          console.error("Erro ao deletar gasto mensal de Supabase:", error);
+        } else {
+          notifyRealtimeSync(targetCompanyId || companyOwnerId, "gastos_mensais_updated", { deletedId });
+        }
       }
     }
 

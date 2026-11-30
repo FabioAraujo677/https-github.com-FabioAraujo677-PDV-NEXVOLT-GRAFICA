@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { X, Wallet, ShieldAlert, CheckCircle, Info, Calculator, FileText, ArrowRightLeft, Landmark, Users, Printer, Check, Loader2 } from "lucide-react";
 import { CashRegisterState, Sale, CashRegisterSession, Expense, getSaleOperationCost, getSaleOrderDate } from "../types";
-import { getSupabase, dbUpsertCaixaStatus } from "../supabase";
+import { getSupabase, dbUpsertCaixaStatus, resolveCompanyId, isMissingColumnError } from "../supabase";
 
 interface CashRegisterModalProps {
   isOpen: boolean;
@@ -64,7 +64,11 @@ export function CashRegisterModal({
   ) && !adminUnlocked;
   // Opening states
   const [openCashInput, setOpenCashInput] = useState<string>("100.00");
-  const [operatorInput, setOperatorInput] = useState<string>(activeOperatorName && activeOperatorName !== "Operador" ? activeOperatorName : (currentUser?.email || "grafica.designer16@gmail.com"));
+  const [operatorInput, setOperatorInput] = useState<string>(
+    activeOperatorName && activeOperatorName !== "Operador"
+      ? activeOperatorName
+      : (currentUser?.name || currentUser?.username || currentUser?.email || "Operador")
+  );
 
   // Closing states
   const [observedCashInput, setObservedCashInput] = useState<string>("");
@@ -101,71 +105,84 @@ export function CashRegisterModal({
     const supabase = getSupabase();
     if (!supabase) return;
     const companyId = currentUser.owner_id || currentUser.id;
-    if (!companyId) return;
+    const targetCompanyId = resolveCompanyId(currentUser) || companyId;
+    if (!companyId && !targetCompanyId) return;
 
-    const todayDate = getLocalDateFromISO(new Date().toISOString());
+    // 1. Initial query from caixa_status directly scoped by company_id
+    (async () => {
+      let { data, error } = await supabase
+        .from("caixa_status")
+        .select("*")
+        .eq("company_id", targetCompanyId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
 
-    // 1. Initial query from caixa_status directly
-    supabase
-      .from("caixa_status")
-      .select("*")
-      .in("user_id", [companyId, currentUser.id].filter(Boolean))
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle()
-      .then(({ data }) => {
-        if (data && data.status) {
-          const st = String(data.status).toUpperCase();
-          if (st === "ABERTO") {
+      if (error && isMissingColumnError(error, "company_id")) {
+        const retry = await supabase
+          .from("caixa_status")
+          .select("*")
+          .in("user_id", [companyId, currentUser.id].filter(Boolean))
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+        data = retry.data;
+      }
+
+      if (data && data.status) {
+        const st = String(data.status).toUpperCase();
+        if (st === "ABERTO") {
+          setCaixaDbStatus("ABERTO");
+          return;
+        } else if (st === "FECHADO") {
+          const cur = cashRegister.currentSession;
+          if (cur && cur.status === "aberto") {
             setCaixaDbStatus("ABERTO");
             return;
-          } else if (st === "FECHADO") {
-            const cur = cashRegister.currentSession;
-            if (cur && cur.status === "aberto") {
-              setCaixaDbStatus("ABERTO");
-              return;
-            }
-            setCaixaDbStatus("FECHADO");
-            return;
           }
+          setCaixaDbStatus("FECHADO");
+          return;
         }
+      }
 
-        // Fallback: check sessoes_caixa
-        supabase
+      // Fallback: check sessoes_caixa scoped by company_id / empresa_id
+      let { data: sessaoData, error: sessErr } = await supabase
+        .from("sessoes_caixa")
+        .select("id, status, data_abertura, data_fechamento")
+        .eq("company_id", targetCompanyId)
+        .order("data_abertura", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (sessErr && isMissingColumnError(sessErr, "company_id")) {
+        const retrySess = await supabase
           .from("sessoes_caixa")
           .select("id, status, data_abertura, data_fechamento")
           .eq("empresa_id", companyId)
           .order("data_abertura", { ascending: false })
           .limit(1)
-          .maybeSingle()
-          .then(({ data: sessaoData }) => {
-            if (sessaoData) {
-              const st = String(sessaoData.status || "").toLowerCase().trim();
-              const isOpen = st === "aberto" && !sessaoData.data_fechamento;
-              if (isOpen) {
-                setCaixaDbStatus("ABERTO");
-              } else {
-                const cur = cashRegister.currentSession;
-                if (cur && cur.status === "aberto") {
-                  setCaixaDbStatus("ABERTO");
-                } else {
-                  setCaixaDbStatus("FECHADO");
-                }
-              }
-            } else {
-              const cur = cashRegister.currentSession;
-              if (cur && cur.status === "aberto") {
-                setCaixaDbStatus("ABERTO");
-              } else {
-                setCaixaDbStatus("FECHADO");
-              }
-            }
-          });
-      });
+          .maybeSingle();
+        sessaoData = retrySess.data;
+      }
 
-    // 2. Realtime listener on cash-register-sync
+      if (sessaoData) {
+        const st = String(sessaoData.status || "").toLowerCase().trim();
+        const isOpen = st === "aberto" && !sessaoData.data_fechamento;
+        if (isOpen) {
+          setCaixaDbStatus("ABERTO");
+        } else {
+          const cur = cashRegister.currentSession;
+          setCaixaDbStatus(cur && cur.status === "aberto" ? "ABERTO" : "FECHADO");
+        }
+      } else {
+        const cur = cashRegister.currentSession;
+        setCaixaDbStatus(cur && cur.status === "aberto" ? "ABERTO" : "FECHADO");
+      }
+    })();
+
+    // 2. Realtime listener on cash-register-sync (filtered strictly to current tenant)
     const channel = supabase
-      .channel("cash-register-sync")
+      .channel(`cash-register-sync-${targetCompanyId}`)
       .on(
         "postgres_changes",
         {
@@ -175,6 +192,8 @@ export function CashRegisterModal({
         },
         (payload: any) => {
           const row = (payload.new || payload.old) as any;
+          if (row?.company_id && String(row.company_id) !== String(targetCompanyId)) return;
+          if (row?.empresa_id && String(row.empresa_id) !== String(companyId) && String(row.empresa_id) !== String(targetCompanyId)) return;
           const status = String(row?.status || "").toLowerCase().trim();
           if (payload.eventType === "DELETE" || status === "fechado" || row?.data_fechamento) {
             const currentSessionId = cashRegister.currentSession?.id;
@@ -197,6 +216,7 @@ export function CashRegisterModal({
         },
         (payload: any) => {
           const row = payload.new || payload.old;
+          if (row?.company_id && String(row.company_id) !== String(targetCompanyId)) return;
           const rowUserId = row?.user_id;
           if (rowUserId && rowUserId !== companyId && rowUserId !== currentUser.id) return;
 
@@ -571,6 +591,7 @@ export function CashRegisterModal({
     setIsSubmitting(true);
     try {
       const companyId = currentUser?.owner_id || currentUser?.id;
+      const targetCompanyId = resolveCompanyId(currentUser) || companyId;
       if (!companyId) throw new Error("ID da empresa não identificado.");
       const supabase = getSupabase();
       const closingDate = new Date().toISOString();
@@ -579,34 +600,52 @@ export function CashRegisterModal({
         // 1. UPDATE definitivo na tabela sessoes_caixa pelo id e company_id
         if (activeSession?.id) {
           try {
+            let { error: sessIdErr } = await supabase
+              .from("sessoes_caixa")
+              .update({
+                status: "fechado",
+                data_fechamento: closingDate
+              })
+              .eq("id", activeSession.id)
+              .eq("company_id", targetCompanyId);
+            if (sessIdErr && isMissingColumnError(sessIdErr, "company_id")) {
+              await supabase
+                .from("sessoes_caixa")
+                .update({ status: "fechado", data_fechamento: closingDate })
+                .eq("id", activeSession.id);
+            }
+          } catch (e) {}
+        }
+
+        try {
+          let { error: sessCompErr } = await supabase
+            .from("sessoes_caixa")
+            .update({
+              status: "fechado",
+              data_fechamento: closingDate
+            })
+            .eq("company_id", targetCompanyId)
+            .eq("status", "aberto");
+          if (sessCompErr && isMissingColumnError(sessCompErr, "company_id")) {
             await supabase
               .from("sessoes_caixa")
               .update({
                 status: "fechado",
                 data_fechamento: closingDate
               })
-              .eq("id", activeSession.id);
-          } catch (e) {}
-        }
-
-        try {
-          await supabase
-            .from("sessoes_caixa")
-            .update({
-              status: "fechado",
-              data_fechamento: closingDate
-            })
-            .eq("empresa_id", companyId)
-            .eq("status", "aberto");
+              .eq("empresa_id", companyId)
+              .eq("status", "aberto");
+          }
         } catch (e) {}
 
         // 2. Gravar no historico_caixas com o valor físico contado e observações
         try {
           const isUUID = typeof activeSession?.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeSession.id);
-          await supabase.from("historico_caixas").upsert({
+          const histPayload: any = {
             ...(isUUID ? { id: activeSession.id } : {}),
             usuario_id: companyId,
             empresa_id: companyId,
+            company_id: targetCompanyId,
             data_fechamento: closingDate,
             total_vendas: Number(sessionStats.totalSales || 0),
             total_despesas: Number(sessionStats.expensesTotal || 0),
@@ -620,7 +659,12 @@ export function CashRegisterModal({
               valorFechamentoEsperado: sessionStats.expectedInDrawer,
               observacoes: notesInput
             }
-          });
+          };
+          const { error: histErr } = await supabase.from("historico_caixas").upsert(histPayload);
+          if (histErr && isMissingColumnError(histErr, "company_id")) {
+            const { company_id: _omit, ...histFallback } = histPayload;
+            await supabase.from("historico_caixas").upsert(histFallback);
+          }
         } catch (err) {}
 
         // 3. Atualizar caixa_status para FECHADO (resiliente ao schema)

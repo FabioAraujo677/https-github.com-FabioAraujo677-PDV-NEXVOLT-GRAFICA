@@ -1551,7 +1551,7 @@ export function SaleForm({
 
     const recipientName = clientName.trim() || "Cliente";
 
-    const companyName = company?.tradingName || "Sistema de Vendas Núcleo";
+    const companyName = company?.tradingName || "Nossa Empresa";
     const docId = activeEditingSale?.id || `V-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
     const formattedTotal = new Intl.NumberFormat("pt-BR", {
       style: "currency",
@@ -2028,7 +2028,7 @@ export function SaleForm({
       doc.setFont("helvetica", "normal");
       doc.setFontSize(6.5);
       doc.setTextColor(71, 85, 105);
-      doc.text(`Beneficiário: ${company?.tradingName || "Núcleo Comunicação Visual"}`, 13, effectivePixBoxY + 14.5);
+      doc.text(`Beneficiário: ${company?.tradingName || "Empresa"}`, 13, effectivePixBoxY + 14.5);
 
       if (company?.cnpjCpf) {
         doc.text(`CNPJ/CPF: ${company.cnpjCpf}`, 13, effectivePixBoxY + 18.5);
@@ -2359,7 +2359,7 @@ export function SaleForm({
                   Chave PIX: {latestReceiptModalData.pixKey}
                 </div>
                 <div className="text-slate-400 text-[11px]">
-                  Beneficiário: {company?.tradingName || "Núcleo Comunicação Visual"}
+                  Beneficiário: {company?.tradingName || "Empresa"}
                 </div>
                 {company?.cnpjCpf && (
                   <div className="text-slate-500 text-[10px]">

@@ -17,7 +17,7 @@ import {
   Inbox,
   ArrowRight
 } from "lucide-react";
-import { isSupabaseConfigured, dbSignIn, dbSignUp, normalizeUserString } from "../supabase";
+import { isSupabaseConfigured, dbSignIn, dbSignUp, normalizeUserString, clearAllTenantBrowserCache, generateTenantUUID, resolveCompanyId } from "../supabase";
 import { NexvoltLogo } from "./NexvoltLogo";
 
 interface AuthScreenProps {
@@ -129,11 +129,17 @@ export function AuthScreen({
 
     if (isSupabaseConfigured()) {
       try {
+        const prevCompanyId = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
         const { user, error: loginError } = await dbSignIn(trimmedUser, password);
         setLoading(false);
         if (loginError) {
           setError(loginError);
         } else if (user) {
+          const nextCompanyId = resolveCompanyId(user);
+          if (prevCompanyId !== nextCompanyId) {
+            clearAllTenantBrowserCache({ keepAuthSession: true });
+          }
+          localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", nextCompanyId);
           onLoginSuccess(user);
         } else {
           setError("Erro inesperado ao realizar login.");
@@ -168,6 +174,12 @@ export function AuthScreen({
 
     setLoading(false);
     if (foundUser) {
+      const prevCompanyId = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
+      const nextCompanyId = resolveCompanyId(foundUser);
+      if (prevCompanyId !== nextCompanyId) {
+        clearAllTenantBrowserCache({ keepAuthSession: false });
+      }
+      localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", nextCompanyId);
       onLoginSuccess(foundUser);
     } else {
       setError("Usuário ou senha incorretos. Tente novamente.");
@@ -204,12 +216,14 @@ export function AuthScreen({
 
     if (isSupabaseConfigured()) {
       try {
+        // Clear any previous tenant state before creating a brand-new primary company account
+        clearAllTenantBrowserCache({ keepAuthSession: false });
         const { user, error: registerError } = await dbSignUp(trimmedName, trimmedUser, trimmedEmail, password);
         setLoading(false);
         if (registerError) {
           setError(registerError);
         } else if (user) {
-          const finalEmail = trimmedEmail || user.email || `${trimmedUser}@grafica.com`;
+          const finalEmail = trimmedEmail || user.email || `${trimmedUser}@empresa.local`;
           setRegisteredEmailNotice(finalEmail);
           setRegisteredUsernameNotice(trimmedUser);
 
@@ -224,7 +238,7 @@ export function AuthScreen({
 
           setShowEmailConfirmNotice(true);
         } else {
-          setError("Erro inesperado ao registrar funcionário.");
+          setError("Erro inesperado ao registrar empresa.");
         }
         return;
       } catch (err: any) {
@@ -246,24 +260,20 @@ export function AuthScreen({
       return;
     }
 
-    // Helper to generate a valid RFC4122 v4 UUID
-    const generateUserUUID = (): string => {
-      if (typeof window !== "undefined" && window.crypto && typeof window.crypto.randomUUID === "function") {
-        return window.crypto.randomUUID();
-      }
-      return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-        const r = (Math.random() * 16) | 0;
-        const v = c === "x" ? r : (r & 0x3) | 0x8;
-        return v.toString(16);
-      });
-    };
+    clearAllTenantBrowserCache({ keepAuthSession: false });
+    const newUserId = generateTenantUUID();
+    const newCompanyId = generateTenantUUID();
 
     const newUser: User = {
-      id: generateUserUUID(),
+      id: newUserId,
+      owner_id: newUserId,
+      company_id: newCompanyId,
       name: trimmedName,
       username: lowercaseUser,
       email: trimmedEmail || undefined,
       password: password,
+      role: "administrador",
+      is_admin: true,
       status_assinatura: "trial",
       created_at: new Date().toISOString()
     };
@@ -274,7 +284,7 @@ export function AuthScreen({
     setLoading(false);
 
     // Salva os dados para exibição na tela de confirmação de e-mail
-    const finalEmail = trimmedEmail || `${lowercaseUser}@grafica.com`;
+    const finalEmail = trimmedEmail || `${lowercaseUser}@empresa.local`;
     setRegisteredEmailNotice(finalEmail);
     setRegisteredUsernameNotice(trimmedUser);
 

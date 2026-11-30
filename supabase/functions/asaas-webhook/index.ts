@@ -1,4 +1,4 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "https://esm.sh/@superdb/client";
 
 Deno.serve(async (req) => {
   // CORS Headers
@@ -46,18 +46,19 @@ Deno.serve(async (req) => {
       });
     }
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const supabaseUrl = Deno.env.get("SUPERDB_URL") || Deno.env.get("SUPABASE_URL") || "https://auth.superdb.com.br";
+    const supabaseKey = Deno.env.get("SUPERDB_SERVICE_ROLE_KEY") || Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || Deno.env.get("SUPERDB_ANON_KEY") || "";
+    const supabaseProject = Deno.env.get("SUPERDB_PROJECT") || "p_a53c69f4d3";
 
     if (!supabaseUrl || !supabaseKey) {
-      console.error("[Asaas Webhook] SUPABASE_URL ou SUPABASE_SERVICE_ROLE_KEY ausente na Edge Function.");
-      return new Response(JSON.stringify({ error: "Configuração do Supabase ausente" }), {
+      console.error("[Asaas Webhook] SUPERDB_URL ou SUPERDB_SERVICE_ROLE_KEY ausente na Edge Function.");
+      return new Response(JSON.stringify({ error: "Configuração do SuperDB ausente" }), {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" }
       });
     }
 
-    const supabase = createClient(supabaseUrl, supabaseKey);
+    const supabase = createClient(supabaseUrl, supabaseKey, { project: supabaseProject });
 
     const isConfirmed = 
       event === "PAYMENT_RECEIVED" || 

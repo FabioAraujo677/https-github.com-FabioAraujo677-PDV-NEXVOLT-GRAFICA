@@ -1,6 +1,6 @@
 /**
  * Real-Time Client Synchronization Engine
- * Operates purely client-side via official @supabase/supabase-js channels.
+ * Operates purely client-side via official @superdb/client channels.
  * Zero custom backend WebSockets and zero server-side streaming endpoints (Vercel Serverless safe).
  */
 

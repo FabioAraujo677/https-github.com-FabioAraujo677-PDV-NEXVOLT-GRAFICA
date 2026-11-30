@@ -238,12 +238,12 @@ export function AuthScreen({
 
           setShowEmailConfirmNotice(true);
         } else {
-          setError("Erro inesperado ao registrar empresa.");
+          setError("Falha ao registrar empresa: o servidor não retornou os dados do usuário.");
         }
         return;
       } catch (err: any) {
-        console.error("Supabase sign up failed:", err);
-        setError(err.message || "Erro de conexão com o Supabase.");
+        console.error("SuperDB sign up failed:", err);
+        setError(err?.message || String(err) || "Falha de conexão com a rota /api/auth/register.");
         setLoading(false);
         return;
       }
@@ -579,10 +579,10 @@ export function AuthScreen({
                   <motion.div
                     initial={{ scale: 0.95, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
-                    className="flex items-start gap-2.5 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-405 font-medium text-xs text-balance"
+                    className="flex items-start gap-2.5 p-3 rounded-xl bg-red-500/10 border border-red-500/20 text-red-400 font-medium text-xs"
                   >
                     <AlertCircle className="h-4 w-4 shrink-0 text-red-500 mt-0.5" />
-                    <span>{error}</span>
+                    <span className="break-words">{error}</span>
                   </motion.div>
                 )}
 

@@ -9,7 +9,7 @@ import { createClient } from "@superdb/client";
 import QRCode from "qrcode";
 import dotenv from "dotenv";
 
-dotenv.config();
+dotenv.config({ override: !process.env.VERCEL });
 
 // Sincronização em tempo real tratada diretamente pelo cliente via SuperDB Realtime (@superdb/client)
 // Em ambiente Serverless (Vercel), conexões WebSocket contínuas e streams não são suportadas.
@@ -248,18 +248,38 @@ function registerApiRoutes(app: express.Express) {
   const DEFAULT_SERVER_ANON_KEY =
     "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA";
 
+  const isValidSuperdbJwt = (token?: string, expectedRole?: string): boolean => {
+    const clean = cleanEnvValue(token);
+    if (!clean || clean.includes("your_")) return false;
+    const parts = clean.split(".");
+    if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return false;
+    try {
+      let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+      while (b64.length % 4) b64 += "=";
+      const payload = JSON.parse(Buffer.from(b64, "base64").toString("utf-8"));
+      const iss = String(payload?.iss || "").toLowerCase();
+      const aud = String(payload?.aud || "").toLowerCase();
+      const schema = String(payload?.project_schema || "").toLowerCase();
+      const isSuperdb = iss.includes("superdb") || aud.includes("superdb") || schema.startsWith("proj_");
+      if (!isSuperdb) return false;
+      if (expectedRole && payload?.role !== expectedRole) return false;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const getResolvedSuperdbKey = () => {
-    const raw = cleanEnvValue(
-      process.env.VITE_SUPERDB_ANON_KEY ||
-      process.env.NEXT_PUBLIC_SUPERDB_ANON_KEY ||
-      process.env.SUPERDB_ANON_KEY ||
-      process.env.SUPABASE_SERVICE_ROLE_KEY ||
-      process.env.VITE_SUPABASE_ANON_KEY ||
-      process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-      process.env.SUPABASE_ANON_KEY
-    );
-    if (!raw || raw.includes("your_")) return DEFAULT_SERVER_ANON_KEY;
-    return raw;
+    const candidates = [
+      process.env.VITE_SUPERDB_ANON_KEY,
+      process.env.NEXT_PUBLIC_SUPERDB_ANON_KEY,
+      process.env.SUPERDB_ANON_KEY
+    ];
+    for (const c of candidates) {
+      const cleaned = cleanEnvValue(c);
+      if (isValidSuperdbJwt(cleaned)) return cleaned;
+    }
+    return DEFAULT_SERVER_ANON_KEY;
   };
 
   const getSuperdbProject = (key?: string) => {
@@ -329,10 +349,22 @@ function registerApiRoutes(app: express.Express) {
     }
   };
 
-  // Helper to get SuperDB Admin client (requires service_role)
+  const getValidServiceRoleKey = (): string => {
+    const candidates = [
+      process.env.SUPERDB_SERVICE_ROLE_KEY,
+      process.env.SUPABASE_SERVICE_ROLE_KEY
+    ];
+    for (const c of candidates) {
+      const cleaned = cleanEnvValue(c);
+      if (isValidSuperdbJwt(cleaned, "service_role")) return cleaned;
+    }
+    return "";
+  };
+
+  // Helper to get SuperDB Admin client (requires valid SuperDB service_role, falls back safely to anon key)
   const getSupabaseAdminClient = (): any => {
     const url = getSuperdbUrl();
-    const key = cleanEnvValue(process.env.SUPERDB_SERVICE_ROLE_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY) || getResolvedSuperdbKey();
+    const key = getValidServiceRoleKey() || getResolvedSuperdbKey();
     const project = getSuperdbProject(key);
     if (!url || !key) {
       return null;
@@ -342,6 +374,125 @@ function registerApiRoutes(app: express.Express) {
     } catch {
       return null;
     }
+  };
+
+  // Helper to get SuperDB client authenticated with a specific data_plane_token (or valid SuperDB service_role if configured)
+  const getDbClientWithToken = (dataPlaneToken?: string | null, fallbackClient?: any): any => {
+    const url = getSuperdbUrl();
+    const validServiceKey = getValidServiceRoleKey();
+    if (validServiceKey) {
+      const adminClient = getSupabaseAdminClient();
+      if (adminClient) return adminClient;
+    }
+    const key = getResolvedSuperdbKey();
+    const project = getSuperdbProject(key);
+    if (dataPlaneToken && url && key) {
+      try {
+        return createClient(url, key, {
+          project,
+          restUrl: getSuperdbRestUrl(),
+          fetch: (input: RequestInfo | URL, init?: RequestInit) => {
+            const headers = new Headers(init?.headers || {});
+            headers.set("Authorization", `Bearer ${dataPlaneToken}`);
+            return fetch(input, { ...init, headers });
+          }
+        }) as any;
+      } catch {}
+    }
+    return fallbackClient || getSupabaseClient();
+  };
+
+  const formatRawMessage = (raw: string): string => {
+    const trimmed = String(raw || "").trim();
+    if (!trimmed) return "";
+    // Convert Zod JSON array errors like [{"code":"too_small","minimum":8,"path":["password"],"message":"..."}] into readable text while keeping exact detail
+    if (trimmed.startsWith("[") && trimmed.endsWith("]")) {
+      try {
+        const arr = JSON.parse(trimmed);
+        if (Array.isArray(arr) && arr.length > 0 && arr[0]?.message) {
+          return arr
+            .map((item: any) => {
+              const pathStr = Array.isArray(item?.path) && item.path.length > 0 ? `${item.path.join(".")}: ` : "";
+              return `${pathStr}${item?.message || JSON.stringify(item)}`;
+            })
+            .join("; ");
+        }
+      } catch {}
+    }
+    return trimmed;
+  };
+
+  const extractExactErrorDetails = (
+    payloadOrErr: any,
+    status?: number,
+    rawTextFallback?: string
+  ): { message: string; code?: string; details?: string; hint?: string } => {
+    let parsed = payloadOrErr;
+    if (typeof payloadOrErr === "string") {
+      try {
+        parsed = JSON.parse(payloadOrErr);
+      } catch {
+        parsed = { message: payloadOrErr };
+      }
+    }
+
+    const code =
+      parsed?.code ||
+      parsed?.error?.code ||
+      parsed?.cause?.code ||
+      undefined;
+
+    const details =
+      parsed?.details ||
+      parsed?.detail ||
+      parsed?.error?.details ||
+      parsed?.error?.detail ||
+      (parsed?.cause?.message ? String(parsed.cause.message) : undefined);
+
+    const hint = parsed?.hint || parsed?.error?.hint || undefined;
+
+    const rawCandidates = [
+      typeof parsed?.error === "string" ? parsed.error : undefined,
+      parsed?.error?.message,
+      parsed?.error_description,
+      parsed?.message,
+      parsed?.msg,
+      parsed?.detail,
+      rawTextFallback
+    ];
+
+    let baseMessage = "";
+    for (const candidate of rawCandidates) {
+      if (typeof candidate === "string" && candidate.trim()) {
+        const cleaned = candidate.includes("<html") || candidate.includes("<!DOCTYPE")
+          ? candidate.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim().slice(0, 350)
+          : formatRawMessage(candidate);
+        if (cleaned) {
+          baseMessage = cleaned;
+          break;
+        }
+      }
+    }
+
+    if (!baseMessage) {
+      baseMessage = status ? `Erro HTTP ${status} no servidor SuperDB.` : "Erro desconhecido no banco de dados SuperDB.";
+    }
+
+    const parts: string[] = [];
+    parts.push(code && !baseMessage.includes(String(code)) ? `[${code}] ${baseMessage}` : baseMessage);
+    if (details && typeof details === "string" && !baseMessage.includes(details)) {
+      parts.push(`Detalhes: ${details}`);
+    }
+    if (hint && typeof hint === "string" && !baseMessage.includes(hint)) {
+      parts.push(`Dica: ${hint}`);
+    }
+
+    return {
+      message: parts.join(" — "),
+      code: code ? String(code) : undefined,
+      details: details ? String(details) : undefined,
+      hint: hint ? String(hint) : undefined
+    };
   };
 
   // ==========================================
@@ -363,7 +514,7 @@ function registerApiRoutes(app: express.Express) {
         upstreamBase = getSuperdbStorageUrl();
         upstreamPath = subUrl.slice("/storage".length) || "/";
       } else {
-        return res.status(404).json({ error: "SuperDB proxy target not found." });
+        return res.status(404).json({ error: "SuperDB proxy target not found.", message: "SuperDB proxy target not found." });
       }
 
       const targetUrl = `${upstreamBase}${upstreamPath.startsWith("/") ? upstreamPath : `/${upstreamPath}`}`;
@@ -419,12 +570,55 @@ function registerApiRoutes(app: express.Express) {
       }
 
       const buf = Buffer.from(await upstreamRes.arrayBuffer());
+
+      // Normalize upstream error responses (>= 400) so exact DB/Auth errors are always returned as structured JSON
+      if (upstreamRes.status >= 400) {
+        const rawText = buf.toString("utf-8");
+        let parsed: any = null;
+        try {
+          parsed = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          parsed = null;
+        }
+
+        const extracted = extractExactErrorDetails(parsed ?? rawText, upstreamRes.status, rawText);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          const isAuthObjError = parsed.error && typeof parsed.error === "object";
+          const normalizedPayload: Record<string, any> = {
+            ...parsed,
+            message: parsed.message || extracted.message,
+            details: parsed.details ?? extracted.details,
+            hint: parsed.hint ?? extracted.hint,
+            code: parsed.code ?? extracted.code,
+            status: upstreamRes.status,
+            error: isAuthObjError
+              ? { ...parsed.error, message: parsed.error.message || extracted.message }
+              : extracted.message,
+            error_message: extracted.message
+          };
+          return res.status(upstreamRes.status).json(normalizedPayload);
+        }
+
+        return res.status(upstreamRes.status).json({
+          error: extracted.message,
+          message: extracted.message,
+          code: extracted.code,
+          details: extracted.details,
+          hint: extracted.hint,
+          status: upstreamRes.status,
+          raw: rawText ? rawText.slice(0, 500) : undefined
+        });
+      }
+
       return res.status(upstreamRes.status).send(buf);
     } catch (err: any) {
-      console.error("[SuperDB Backend Proxy Error]:", err?.message || err);
+      const extracted = extractExactErrorDetails(err, 502, err?.message);
+      console.error("[SuperDB Backend Proxy Error]:", extracted.message);
       return res.status(502).json({
-        error: "Erro ao comunicar com o servidor SuperDB.",
-        message: err?.message || "Upstream request failed"
+        error: extracted.message,
+        message: extracted.message,
+        code: extracted.code,
+        details: extracted.details
       });
     }
   });
@@ -2997,82 +3191,159 @@ ${JSON.stringify(sales, null, 2)}
     );
   };
 
-  const safeSyncUserRowOnServer = async (supabase: any, user: Record<string, any>): Promise<boolean> => {
-    if (!supabase || !user?.id) return false;
+  const safeSyncUserRowOnServer = async (
+    supabase: any,
+    user: Record<string, any>,
+    dataPlaneToken?: string | null
+  ): Promise<{ ok: boolean; error?: string; code?: string; details?: string; hint?: string; status?: number }> => {
+    const dbClient = getDbClientWithToken(dataPlaneToken, supabase);
+    if (!dbClient || !user?.id) {
+      return { ok: false, error: "Cliente SuperDB ou ID do usuário ausente.", status: 500 };
+    }
+
     const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
     const cleanId = uuidRegex.test(String(user.id)) ? String(user.id) : crypto.randomUUID();
     const finalOwnerId = user.owner_id || cleanId;
     const finalCompanyId = user.company_id || finalOwnerId || cleanId;
     const finalStatus = user.status_assinatura || user.status || "trial";
-    const finalCreatedAt = user.created_at || new Date().toISOString();
+    const nowIso = new Date().toISOString();
+    const finalCreatedAt = user.created_at || nowIso;
+    const defaultTrialEnd = user.trial_end || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const finalRole = user.role || "administrador";
+    const finalCargo = user.cargo || finalRole;
+    const finalName = user.name || "Administrador";
+    const finalUsername = user.username || null;
 
-    const tryUpsert = async (initialPayload: Record<string, any>): Promise<boolean> => {
-      const payload = { ...initialPayload };
-      for (let retry = 0; retry < 8; retry++) {
-        try {
-          const { error } = await supabase.from("users").upsert(payload);
-          if (!error) return true;
-          const errMsg = String(error.message || "");
-          const colMatch =
-            errMsg.match(/Could not find the '([^']+)' column of 'users' in the schema cache/i) ||
-            errMsg.match(/column "([^"]+)" of relation "users" does not exist/i) ||
-            errMsg.match(/column ([^\s]+) of relation "users" does not exist/i);
-          if (colMatch && colMatch[1] && payload[colMatch[1]] !== undefined) {
-            delete payload[colMatch[1]];
-            continue;
-          }
-          const removable = ["company_id", "tipo", "cargo", "role", "status_assinatura", "owner_id", "password"];
-          const nextToRemove = removable.find((k) => payload[k] !== undefined);
-          if (nextToRemove) {
-            delete payload[nextToRemove];
-            continue;
-          }
-          return false;
-        } catch {
-          return false;
+    const isMissingColumnOnly = (errObj: any, tableName: string): string | null => {
+      const errMsg = String(errObj?.message || "");
+      const code = String(errObj?.code || "");
+      const colMatch =
+        errMsg.match(new RegExp(`Could not find the '([^']+)' column of '${tableName}' in the schema cache`, "i")) ||
+        errMsg.match(new RegExp(`column "([^"]+)" of relation "${tableName}" does not exist`, "i")) ||
+        errMsg.match(new RegExp(`column ([^\\s]+) of relation "${tableName}" does not exist`, "i"));
+      if (colMatch && colMatch[1]) return colMatch[1].replace(/^["']|["']$/g, "");
+      if (code === "PGRST204" || code === "42703") {
+        const genericMatch = errMsg.match(/'([^']+)'/) || errMsg.match(/"([^"]+)"/);
+        if (genericMatch && genericMatch[1] && genericMatch[1] !== tableName) {
+          return genericMatch[1];
         }
       }
-      return false;
+      return null;
     };
 
-    if (
-      await tryUpsert({
-        id: cleanId,
-        name: user.name,
-        username: user.username,
-        email: user.email || null,
-        owner_id: finalOwnerId,
-        company_id: finalCompanyId,
-        role: user.role || null,
-        status_assinatura: finalStatus,
-        created_at: finalCreatedAt
-      })
-    ) {
-      return true;
-    }
+    const tryTableUpsert = async (
+      tableName: string,
+      initialPayload: Record<string, any>
+    ): Promise<{ ok: boolean; error?: string; code?: string; details?: string; hint?: string; status?: number }> => {
+      const payload = { ...initialPayload };
+      let lastResult: any = null;
 
-    if (
-      await tryUpsert({
-        id: cleanId,
-        nome: user.name,
-        usuario: user.username,
-        email: user.email || null,
-        owner_id: finalOwnerId,
-        company_id: finalCompanyId,
-        cargo: user.role || null,
-        status_assinatura: finalStatus,
-        created_at: finalCreatedAt
-      })
-    ) {
-      return true;
-    }
+      for (let retry = 0; retry < 12; retry++) {
+        try {
+          const res = await dbClient.from(tableName).upsert(payload, { onConflict: "id" });
+          if (!res?.error) {
+            return { ok: true };
+          }
+          lastResult = res;
+          const missingCol = isMissingColumnOnly(res.error, tableName);
+          if (missingCol && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
+            delete payload[missingCol];
+            continue;
+          }
+          // Real DB error (RLS 42501, unique 23505, not-null 23502, missing relation 42P01, etc.) -> return exact error
+          const extracted = extractExactErrorDetails(res.error, res.status || 500);
+          return {
+            ok: false,
+            error: extracted.message,
+            code: extracted.code,
+            details: extracted.details,
+            hint: extracted.hint,
+            status: res.status && res.status >= 400 ? res.status : 500
+          };
+        } catch (err: any) {
+          const extracted = extractExactErrorDetails(err, 500);
+          return {
+            ok: false,
+            error: extracted.message,
+            code: extracted.code,
+            details: extracted.details,
+            hint: extracted.hint,
+            status: 500
+          };
+        }
+      }
 
-    return tryUpsert({
+      const fallbackErr = extractExactErrorDetails(lastResult?.error, lastResult?.status || 500);
+      return {
+        ok: false,
+        error: fallbackErr.message,
+        code: fallbackErr.code,
+        details: fallbackErr.details,
+        hint: fallbackErr.hint,
+        status: lastResult?.status && lastResult.status >= 400 ? lastResult.status : 500
+      };
+    };
+
+    // Insert into exact columns of 'users' table
+    const usersPayload: Record<string, any> = {
       id: cleanId,
-      name: user.name,
-      username: user.username,
-      email: user.email || null
-    });
+      company_id: finalCompanyId,
+      owner_id: finalOwnerId,
+      user_id: cleanId,
+      name: finalName,
+      nome: finalName,
+      username: finalUsername,
+      usuario: finalUsername,
+      email: user.email || null,
+      password: typeof user.password === "string" ? user.password : "",
+      role: finalRole,
+      cargo: finalCargo,
+      tipo: user.tipo || (user.is_admin ? "admin" : finalRole),
+      is_admin: user.is_admin ?? true,
+      permissions: Array.isArray(user.permissions) ? user.permissions : [],
+      status: user.status || "trial",
+      status_sistema: user.status_sistema || "ativo",
+      status_assinatura: finalStatus,
+      plano: user.plano || "trial",
+      trial_end: user.trial_end || defaultTrialEnd,
+      data_expiracao: user.data_expiracao || defaultTrialEnd,
+      created_at: finalCreatedAt,
+      updated_at: nowIso
+    };
+
+    const usersRes = await tryTableUpsert("users", usersPayload);
+    if (!usersRes.ok) {
+      return usersRes;
+    }
+
+    // Also keep 'profiles' table synchronized (best effort)
+    try {
+      const profilesPayload: Record<string, any> = {
+        id: cleanId,
+        company_id: finalCompanyId,
+        user_id: cleanId,
+        owner_id: finalOwnerId,
+        name: finalName,
+        nome: finalName,
+        email: user.email || null,
+        password: "",
+        role: finalRole,
+        status: user.status || "trial",
+        status_sistema: user.status_sistema || "ativo",
+        status_assinatura: finalStatus,
+        plano: user.plano || "trial",
+        trial_end: user.trial_end || defaultTrialEnd,
+        data_expiracao: user.data_expiracao || defaultTrialEnd,
+        created_at: finalCreatedAt,
+        updated_at: nowIso
+      };
+      const profRes = await tryTableUpsert("profiles", profilesPayload);
+      if (!profRes.ok) {
+        console.warn("[Server Profile Sync Warning]:", profRes.error);
+      }
+    } catch {}
+
+    return { ok: true };
   };
 
   const enrichAuthUserFromDb = async (supabase: any, authUser: any) => {
@@ -3455,7 +3726,7 @@ ${JSON.stringify(sales, null, 2)}
 
       if (!authError && authData?.user) {
         const enriched = await enrichAuthUserFromDb(supabase, authData.user);
-        await safeSyncUserRowOnServer(supabase, enriched.user).catch(() => false);
+        await safeSyncUserRowOnServer(supabase, enriched.user, authData.session?.data_plane_token).catch(() => null);
         return res.json({
           success: true,
           user: enriched.user,
@@ -3491,65 +3762,162 @@ ${JSON.stringify(sales, null, 2)}
       const password = String(body.password || "");
 
       if (!fullName || !cleanUser || !password) {
-        return res.status(400).json({ success: false, error: "Preencha nome completo, usuário e senha." });
+        return res.status(400).json({
+          success: false,
+          error: "Preencha nome completo, usuário e senha.",
+          message: "Preencha nome completo, usuário e senha."
+        });
       }
 
       const supabase = getSupabaseClient();
       if (!supabase) {
-        return res.status(503).json({ success: false, error: "Conexão com SuperDB não configurada." });
+        return res.status(503).json({
+          success: false,
+          error: "Conexão com SuperDB não configurada no servidor.",
+          message: "Conexão com SuperDB não configurada no servidor."
+        });
       }
 
       const finalEmail = emailOptional || `${cleanUser}@empresa.local`;
       const newCompanyId = crypto.randomUUID();
+      const key = getResolvedSuperdbKey();
+      const project = getSuperdbProject(key);
+      const authEndpoint = `${getSuperdbUrl()}/auth/v1/signup`;
 
-      const { data, error } = await supabase.auth.signUp({
-        email: finalEmail,
-        password,
-        options: {
-          data: {
+      // Call SuperDB Auth signup directly so exact upstream HTTP status and DB/Auth error payloads are preserved
+      const authRes = await fetch(authEndpoint, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: key,
+          ...(project ? { "X-SuperDB-Project": project } : {})
+        },
+        body: JSON.stringify({
+          email: finalEmail,
+          password,
+          user_metadata: {
             name: fullName,
             username: cleanUser,
             company_id: newCompanyId,
             role: "administrador"
           }
-        }
+        })
       });
 
-      if (error) {
-        return res.status(400).json({ success: false, error: error.message || "Erro ao registrar usuário." });
+      const authRawText = await authRes.text();
+      let authPayload: any = null;
+      try {
+        authPayload = authRawText ? JSON.parse(authRawText) : null;
+      } catch {
+        authPayload = null;
       }
 
-      if (!data?.user) {
-        return res.status(400).json({ success: false, error: "Não foi possível registrar o usuário no sistema." });
+      if (!authRes.ok) {
+        const extracted = extractExactErrorDetails(authPayload ?? authRawText, authRes.status, authRawText);
+        console.error(`[Server /api/auth/register] SuperDB Auth HTTP ${authRes.status}:`, extracted.message);
+        return res.status(authRes.status).json({
+          success: false,
+          error: extracted.message,
+          message: extracted.message,
+          code: extracted.code,
+          details: extracted.details,
+          hint: extracted.hint
+        });
       }
 
+      const createdAuthUser = authPayload?.user;
+      if (!createdAuthUser?.id) {
+        const extracted = extractExactErrorDetails(
+          authPayload ?? authRawText,
+          500,
+          authRawText || "SuperDB Auth não retornou os dados do usuário cadastrado."
+        );
+        return res.status(500).json({
+          success: false,
+          error: extracted.message,
+          message: extracted.message,
+          code: extracted.code,
+          details: extracted.details,
+          hint: extracted.hint
+        });
+      }
+
+      const expiresIn = typeof authPayload?.expires_in === "number" ? authPayload.expires_in : 3600;
+      const session = authPayload?.access_token
+        ? {
+            access_token: authPayload.access_token,
+            refresh_token: authPayload.refresh_token,
+            data_plane_token: authPayload.data_plane_token ?? null,
+            expires_in: expiresIn,
+            expires_at: Date.now() + expiresIn * 1000,
+            token_type: "bearer",
+            user: createdAuthUser
+          }
+        : null;
+
+      const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      const nowIso = new Date().toISOString();
       const registeredUser = {
-        id: data.user.id,
+        id: createdAuthUser.id,
+        user_id: createdAuthUser.id,
         name: fullName,
+        nome: fullName,
         username: cleanUser,
+        usuario: cleanUser,
         email: finalEmail,
         password: "",
-        owner_id: data.user.id,
+        owner_id: createdAuthUser.id,
         company_id: newCompanyId,
         role: "administrador",
         cargo: "administrador",
+        tipo: "admin",
         is_admin: true,
+        permissions: [],
         status: "trial",
         status_assinatura: "trial",
         status_sistema: "ativo",
-        created_at: new Date().toISOString()
+        plano: "trial",
+        trial_end: trialEndIso,
+        data_expiracao: trialEndIso,
+        created_at: nowIso,
+        updated_at: nowIso
       };
 
-      await safeSyncUserRowOnServer(supabase, registeredUser).catch(() => false);
+      const syncResult = await safeSyncUserRowOnServer(
+        supabase,
+        registeredUser,
+        authPayload?.data_plane_token || null
+      );
+
+      if (!syncResult.ok) {
+        console.error("[Server /api/auth/register] Erro ao gravar usuário na tabela 'users':", syncResult.error);
+        const dbStatus = syncResult.status && syncResult.status >= 400 ? syncResult.status : 500;
+        return res.status(dbStatus).json({
+          success: false,
+          error: syncResult.error || "Erro ao gravar registro na tabela 'users' do SuperDB.",
+          message: syncResult.error || "Erro ao gravar registro na tabela 'users' do SuperDB.",
+          code: syncResult.code,
+          details: syncResult.details,
+          hint: syncResult.hint,
+          table: "users"
+        });
+      }
 
       return res.json({
         success: true,
         user: registeredUser,
-        session: data.session || null
+        session
       });
     } catch (err: any) {
-      console.error("[Server /api/auth/register Exception]:", err);
-      return res.status(500).json({ success: false, error: err?.message || "Erro inesperado ao criar registro." });
+      const extracted = extractExactErrorDetails(err, 500, err?.message);
+      console.error("[Server /api/auth/register Exception]:", extracted.message, err);
+      return res.status(500).json({
+        success: false,
+        error: extracted.message,
+        message: extracted.message,
+        code: extracted.code,
+        details: extracted.details
+      });
     }
   };
 
@@ -5835,6 +6203,20 @@ ${JSON.stringify(sales, null, 2)}
 
   app.put(rootItemDetailRoutes, handleUpdate);
   app.patch(rootItemDetailRoutes, handleUpdate);
+
+  // Scoped JSON error handler for all /api/* routes so uncaught middleware/body errors never return opaque HTML 500
+  app.use("/api", (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (res.headersSent) return next(err);
+    const extracted = extractExactErrorDetails(err, err?.status || err?.statusCode || 500, err?.message);
+    const status = Number(err?.status || err?.statusCode) || 500;
+    return res.status(status).json({
+      success: false,
+      error: extracted.message,
+      message: extracted.message,
+      code: extracted.code,
+      details: extracted.details
+    });
+  });
 }
 
 // Register all API routes synchronously so serverless functions (Vercel) have routes immediately available

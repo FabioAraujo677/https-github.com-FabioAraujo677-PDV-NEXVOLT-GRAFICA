@@ -66,26 +66,53 @@ const getEnvVar = (keys: string[], fallback = ""): string => {
   return fallback;
 };
 
+const isValidSuperdbJwt = (token?: string): boolean => {
+  const clean = cleanClientEnv(token || "");
+  if (!clean || clean.includes("your_")) return false;
+  const parts = clean.split(".");
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return false;
+  try {
+    let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const jsonStr = typeof atob !== "undefined"
+      ? atob(b64)
+      : typeof Buffer !== "undefined"
+        ? Buffer.from(b64, "base64").toString("utf-8")
+        : "";
+    if (!jsonStr) return false;
+    const payload = JSON.parse(jsonStr);
+    const iss = String(payload?.iss || "").toLowerCase();
+    const aud = String(payload?.aud || "").toLowerCase();
+    const schema = String(payload?.project_schema || "").toLowerCase();
+    return iss.includes("superdb") || aud.includes("superdb") || schema.startsWith("proj_");
+  } catch {
+    return false;
+  }
+};
+
 export const getSuperDbUrl = (): string => {
-  return getEnvVar([
+  const url = getEnvVar([
     "VITE_SUPERDB_URL",
     "NEXT_PUBLIC_SUPERDB_URL",
-    "SUPERDB_URL",
-    "VITE_SUPABASE_URL",
-    "NEXT_PUBLIC_SUPABASE_URL",
-    "SUPABASE_URL"
+    "SUPERDB_URL"
   ], DEFAULT_SUPERDB_URL).replace(/\/+$/, "");
+  if (!url || url.includes("your_") || url.includes("supabase.co")) {
+    return DEFAULT_SUPERDB_URL;
+  }
+  return url;
 };
 
 export const getSuperDbAnonKey = (): string => {
-  return getEnvVar([
+  const keysToTry = [
     "VITE_SUPERDB_ANON_KEY",
     "NEXT_PUBLIC_SUPERDB_ANON_KEY",
-    "SUPERDB_ANON_KEY",
-    "VITE_SUPABASE_ANON_KEY",
-    "NEXT_PUBLIC_SUPABASE_ANON_KEY",
-    "SUPABASE_ANON_KEY"
-  ], DEFAULT_SUPERDB_ANON_KEY);
+    "SUPERDB_ANON_KEY"
+  ];
+  for (const k of keysToTry) {
+    const val = getEnvVar([k], "");
+    if (isValidSuperdbJwt(val)) return val;
+  }
+  return DEFAULT_SUPERDB_ANON_KEY;
 };
 
 export const getSuperDbProject = (anonKey?: string): string => {
@@ -464,6 +491,40 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
   return { user: null, error: apiErrorMessage || "Usuário ou senha incorretos." };
 }
 
+const extractClientApiError = (payload: any, rawText: string, status: number): string => {
+  const parts: string[] = [];
+  const pushUnique = (val?: unknown) => {
+    if (typeof val !== "string") return;
+    const s = val.trim();
+    if (s && !parts.includes(s)) parts.push(s);
+  };
+
+  if (payload && typeof payload === "object") {
+    if (typeof payload.error === "string") {
+      pushUnique(payload.error);
+    } else if (payload.error && typeof payload.error === "object") {
+      pushUnique(payload.error.message);
+      pushUnique(payload.error.details);
+      pushUnique(payload.error.hint);
+    }
+    pushUnique(payload.message);
+    pushUnique(payload.error_description);
+    pushUnique(payload.details);
+    pushUnique(payload.hint);
+    if (payload.code && parts.length > 0 && !parts[0].includes(String(payload.code))) {
+      parts[0] = `[${payload.code}] ${parts[0]}`;
+    }
+  }
+
+  if (parts.length === 0 && rawText && rawText.trim()) {
+    const cleaned = rawText.replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    if (cleaned) pushUnique(cleaned.slice(0, 400));
+  }
+
+  if (parts.length > 0) return parts.join(" — ");
+  return `Erro HTTP ${status} no endpoint /api/auth/register.`;
+};
+
 export async function dbSignUp(fullName: string, username: string, emailOptional: string, password: string): Promise<{ user: User | null; error: string | null }> {
   try {
     // 1. Wipe all stale browser storage before registering a new company account
@@ -480,9 +541,16 @@ export async function dbSignUp(fullName: string, username: string, emailOptional
       })
     });
 
-    const data = await res.json().catch(() => ({}));
+    const rawText = await res.text();
+    let data: any = null;
+    try {
+      data = rawText ? JSON.parse(rawText) : null;
+    } catch {
+      data = null;
+    }
+
     if (!res.ok || !data?.success || !data?.user) {
-      return { user: null, error: data?.error || "Não foi possível registrar o usuário no sistema." };
+      return { user: null, error: extractClientApiError(data, rawText, res.status) };
     }
 
     if (data.session) {
@@ -492,7 +560,7 @@ export async function dbSignUp(fullName: string, username: string, emailOptional
     return { user: data.user, error: null };
   } catch (err: any) {
     console.error("Registration Exception in /api/auth/register:", err);
-    return { user: null, error: err.message || "Erro inesperado ao criar registro." };
+    return { user: null, error: err?.message || String(err) || "Falha de conexão com /api/auth/register." };
   }
 }
 

@@ -96,7 +96,21 @@ export default async function handler(req, res) {
       }
     }
 
-    const restTable = upstreamBase === getSuperdbRestUrl()
+    const isRestRequest = upstreamBase === getSuperdbRestUrl();
+    const schema = `proj_${project}`.replace(/^proj_proj_/, "proj_") || "proj_p_a53c69f4d3";
+
+    if (isRestRequest) {
+      forwardHeaders["accept-profile"] = schema;
+      forwardHeaders["content-profile"] = schema;
+    }
+
+    const rawAccept = String(forwardHeaders["accept"] || req.headers?.["accept"] || "").trim();
+    const isSingleObjectRequest = rawAccept.toLowerCase().includes("application/vnd.pgrst.object+json");
+    if (isRestRequest) {
+      forwardHeaders["accept"] = isSingleObjectRequest ? rawAccept : "application/json";
+    }
+
+    const restTable = isRestRequest
       ? upstreamPath.split("?")[0].replace(/^\/+/, "").split("/")[0].toLowerCase()
       : "";
     const clientAuthToken = String(forwardHeaders["authorization"] || "").replace(/^Bearer\s+/i, "").trim();
@@ -133,6 +147,16 @@ export default async function handler(req, res) {
     }
 
     const buf = Buffer.from(await upstreamRes.arrayBuffer());
+
+    if (isRestRequest && upstreamRes.status === 406) {
+      const rawText = buf.toString("utf-8").toLowerCase();
+      const isMultipleRowsError =
+        rawText.includes("multiple") && !rawText.includes("0 rows") && !rawText.includes("contains 0");
+      if (!isMultipleRowsError) {
+        res.setHeader("Content-Type", "application/json; charset=utf-8");
+        return sendJson(res, 200, isSingleObjectRequest ? null : []);
+      }
+    }
 
     if (upstreamRes.status >= 400) {
       const rawText = buf.toString("utf-8");

@@ -241,10 +241,11 @@ export function Header({
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
-          const userReminders = (Array.isArray(parsed) ? parsed : []).filter(
+          const safeParsed = Array.isArray(parsed) ? parsed : [];
+          const userReminders = safeParsed.filter(
             (item: any) => item.id !== "welcome-reminder" && !item.title?.includes("Boas-vindas à Gráfica") && !item.title?.includes("Bem-vindo ao nosso sistema")
           );
-          if (userReminders.length !== parsed.length) {
+          if (userReminders.length !== safeParsed.length) {
             const jsonStr = JSON.stringify(userReminders);
             lastSavedRaw = jsonStr;
             localStorage.setItem("NUCLEO_CUSTOM_REMINDERS", jsonStr);
@@ -268,7 +269,7 @@ export function Header({
     };
   }, []);
 
-  const pendingReminders = reminders.filter((r) => !r.completed);
+  const pendingReminders = (Array.isArray(reminders) ? reminders : []).filter((r) => !r.completed);
 
   const handleToggleCompleted = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
@@ -276,7 +277,8 @@ export function Header({
     if (current) {
       try {
         const parsed = JSON.parse(current);
-        const updated = parsed.map((r: any) => r.id === id ? { ...r, completed: !r.completed } : r);
+        const safeParsed = Array.isArray(parsed) ? parsed : [];
+        const updated = safeParsed.map((r: any) => r.id === id ? { ...r, completed: !r.completed } : r);
         localStorage.setItem("NUCLEO_CUSTOM_REMINDERS", JSON.stringify(updated));
         setReminders(updated);
         window.dispatchEvent(new Event("storage"));
@@ -292,7 +294,8 @@ export function Header({
     if (current) {
       try {
         const parsed = JSON.parse(current);
-        const updated = parsed.filter((r: any) => r.id !== id);
+        const safeParsed = Array.isArray(parsed) ? parsed : [];
+        const updated = safeParsed.filter((r: any) => r.id !== id);
         localStorage.setItem("NUCLEO_CUSTOM_REMINDERS", JSON.stringify(updated));
         setReminders(updated);
         window.dispatchEvent(new Event("storage"));
@@ -826,7 +829,7 @@ export function Header({
                 </div>
                 
                 <div className="space-y-2 max-h-56 overflow-y-auto custom-scrollbar pr-1">
-                  {pendingReminders.slice(0, 5).map((rem) => (
+                  {(Array.isArray(pendingReminders) ? pendingReminders : []).slice(0, 5).map((rem) => (
                     <div key={rem.id} className="p-2.5 rounded-xl bg-slate-900 border border-slate-850 hover:border-slate-800 transition-all space-y-1">
                       <p className="text-xs font-bold text-slate-200 break-words leading-tight">
                         {rem.title}

@@ -120,7 +120,8 @@ export function ProductCatalogManager({
   const [deletedProducts, setDeletedProducts] = useState<CatalogProduct[]>(() => {
     try {
       const saved = localStorage.getItem("NUCLEO_DELETED_PRODUCTS");
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -169,7 +170,8 @@ export function ProductCatalogManager({
         const localStr = localStorage.getItem("NUCLEO_PRODUCTS");
         if (localStr) {
           try {
-            setCatalogProducts(JSON.parse(localStr));
+            const parsedLocal = JSON.parse(localStr);
+            setCatalogProducts(Array.isArray(parsedLocal) ? parsedLocal : []);
           } catch (e) {}
         }
       }
@@ -222,7 +224,7 @@ export function ProductCatalogManager({
     }
 
     setCatalogProducts(prev =>
-      prev.map(p => (p.id === productId ? updatedProduct : p))
+      (Array.isArray(prev) ? prev : []).map(p => (p.id === productId ? updatedProduct : p))
     );
 
     addToast("Estoque ajustado rapidamente! 📦⚡", "success");
@@ -288,7 +290,7 @@ export function ProductCatalogManager({
       const limitedItems = rawItems.slice(0, 10);
 
       // Map to the draft importedItems state, leaving only sale price (Preço de Venda) for the user to preencher/fill out
-      const draftItems = limitedItems.map((item: any) => {
+      const draftItems = (Array.isArray(limitedItems) ? limitedItems : []).map((item: any) => {
         const id = generateProductUUID();
         const nome = (item.nome || item.description || "Sem descrição").trim();
         const costPrice = String(item.preco_custo || item.costPrice || "0.00");
@@ -319,13 +321,14 @@ export function ProductCatalogManager({
   };
 
   const handleSaveAllImported = () => {
-    const invalidItem = importedItems.find(p => !p.salePrice || parseFloat(p.salePrice) <= 0);
+    const safeImported = Array.isArray(importedItems) ? importedItems : [];
+    const invalidItem = safeImported.find(p => !p.salePrice || parseFloat(p.salePrice) <= 0);
     if (invalidItem) {
       addToast("Por favor, defina um preço de venda válido para todos os itens da nota fiscal.", "warning");
       return;
     }
 
-    const newProducts: CatalogProduct[] = importedItems.map(item => {
+    const newProducts: CatalogProduct[] = safeImported.map(item => {
       const cost = parseFloat(item.costPrice) || 0;
       const sale = parseFloat(item.salePrice) || 0;
       const minS = parseInt(item.minStock) || 5;
@@ -420,7 +423,7 @@ export function ProductCatalogManager({
         addToast("Produto restaurado e atualizado com sucesso! 📦✨", "success");
       } else {
         setCatalogProducts(prev =>
-          prev.map(p => p.id === editingId ? updatedProd : p)
+          (Array.isArray(prev) ? prev : []).map(p => p.id === editingId ? updatedProd : p)
         );
         addToast("Produto atualizado com sucesso! 📦✨", "success");
       }
@@ -464,14 +467,17 @@ export function ProductCatalogManager({
   };
 
   // Metrics Dashboard Computations
-  const totalItems = catalogProducts.length;
-  const totalCostAsset = catalogProducts.reduce((sum, p) => sum + (Number(p.costPrice) || 0) * (Number(p.currentStock) || 0), 0);
-  const totalSalesAsset = catalogProducts.reduce((sum, p) => sum + (Number(p.salePrice) || 0) * (Number(p.currentStock) || 0), 0);
-  const criticalItemsCount = catalogProducts.filter(p => p.currentStock <= p.minStock).length;
+  const safeCatalogProducts = Array.isArray(catalogProducts) ? catalogProducts : [];
+  const safeDeletedProducts = Array.isArray(deletedProducts) ? deletedProducts : [];
+
+  const totalItems = safeCatalogProducts.length;
+  const totalCostAsset = safeCatalogProducts.reduce((sum, p) => sum + (Number(p.costPrice) || 0) * (Number(p.currentStock) || 0), 0);
+  const totalSalesAsset = safeCatalogProducts.reduce((sum, p) => sum + (Number(p.salePrice) || 0) * (Number(p.currentStock) || 0), 0);
+  const criticalItemsCount = safeCatalogProducts.filter(p => p.currentStock <= p.minStock).length;
 
   // Filter Catalog Items
-  const filteredProductsBySearch = catalogProducts.filter(p =>
-    p.description.toLowerCase().includes(searchTerm.toLowerCase())
+  const filteredProductsBySearch = safeCatalogProducts.filter(p =>
+    (p.description || "").toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   const filteredProducts = filteredProductsBySearch.filter(p => {
@@ -491,8 +497,8 @@ export function ProductCatalogManager({
   }
 
   // Filter Deleted Items
-  const displayDeletedProducts = deletedProducts.filter(p =>
-    p.description.toLowerCase().includes(searchTerm.toLowerCase())
+  const displayDeletedProducts = safeDeletedProducts.filter(p =>
+    (p.description || "").toLowerCase().includes(searchTerm.toLowerCase())
   );
 
   return (
@@ -597,7 +603,7 @@ export function ProductCatalogManager({
                 </div>
 
                 <div className="space-y-3 max-h-[350px] overflow-y-auto pr-1">
-                  {importedItems.map((item, idx) => {
+                  {(Array.isArray(importedItems) ? importedItems : []).map((item, idx) => {
                     const priceValue = parseFloat(item.salePrice) || 0;
                     const isPriceMissing = priceValue <= 0;
                     return (
@@ -609,7 +615,7 @@ export function ProductCatalogManager({
                           <button
                             type="button"
                             onClick={() => {
-                              setImportedItems(prev => prev.filter(p => p.id !== item.id));
+                              setImportedItems(prev => (Array.isArray(prev) ? prev : []).filter(p => p.id !== item.id));
                             }}
                             className="text-slate-500 hover:text-red-400 p-0.5 rounded hover:bg-slate-850 cursor-pointer"
                             title="Remover esta item da lista"
@@ -628,7 +634,7 @@ export function ProductCatalogManager({
                             value={item.description}
                             onChange={(e) => {
                               const v = e.target.value;
-                              setImportedItems(prev => prev.map(p => p.id === item.id ? { ...p, description: v } : p));
+                              setImportedItems(prev => (Array.isArray(prev) ? prev : []).map(p => p.id === item.id ? { ...p, description: v } : p));
                             }}
                             className="w-full bg-slate-950 border border-slate-850 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-brand-magenta transition-all"
                           />
@@ -648,7 +654,7 @@ export function ProductCatalogManager({
                                 value={item.costPrice}
                                 onChange={(e) => {
                                   const v = e.target.value;
-                                  setImportedItems(prev => prev.map(p => p.id === item.id ? { ...p, costPrice: v } : p));
+                                  setImportedItems(prev => (Array.isArray(prev) ? prev : []).map(p => p.id === item.id ? { ...p, costPrice: v } : p));
                                 }}
                                 className="w-full bg-slate-950 border border-slate-855 rounded-xl py-1.5 pl-8 pr-1 text-xs font-mono text-white focus:outline-none focus:border-brand-magenta"
                               />
@@ -669,7 +675,7 @@ export function ProductCatalogManager({
                                 value={item.salePrice}
                                 onChange={(e) => {
                                   const v = e.target.value;
-                                  setImportedItems(prev => prev.map(p => p.id === item.id ? { ...p, salePrice: v } : p));
+                                  setImportedItems(prev => (Array.isArray(prev) ? prev : []).map(p => p.id === item.id ? { ...p, salePrice: v } : p));
                                 }}
                                 className={`w-full border rounded-xl py-1.5 pl-8 pr-1 text-xs font-mono transition-all outline-none ${
                                   isPriceMissing
@@ -985,7 +991,7 @@ export function ProductCatalogManager({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-850/40 text-xs">
-                      {displayDeletedProducts.map((p) => (
+                      {(Array.isArray(displayDeletedProducts) ? displayDeletedProducts : []).map((p) => (
                         <tr key={p.id} className="hover:bg-slate-900/35 transition-colors bg-red-500/[0.005]">
                           <td className="py-2.5 px-2.5 md:py-4 md:px-4 text-slate-200 font-medium font-sans">
                             <span className="flex items-center gap-1.5">
@@ -1053,7 +1059,7 @@ export function ProductCatalogManager({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-850/40 text-xs">
-                    {displayProducts.map((p) => {
+                    {(Array.isArray(displayProducts) ? displayProducts : []).map((p) => {
                       const isLowStock = p.currentStock <= p.minStock;
                       const isOutOfStock = p.currentStock === 0;
                       return (

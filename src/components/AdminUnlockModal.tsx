@@ -201,7 +201,7 @@ export function AdminUnlockModal({
                 onChange={(e) => setSelectedAdminId(e.target.value)}
                 className="w-full bg-slate-950 border border-slate-850 focus:border-brand-magenta rounded-xl py-2.5 px-3 outline-none text-slate-105 text-xs transition-all font-bold"
               >
-                {adminUsers.map(a => (
+                {(Array.isArray(adminUsers) ? adminUsers : []).map(a => (
                   <option key={a.id} value={a.id}>
                     {a.name} (@{a.username})
                   </option>

@@ -57,6 +57,9 @@ export function CashRegisterModal({
   isCashRegisterOpen,
   onRefreshRegister
 }: CashRegisterModalProps) {
+  const safeSales = useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
+  const safeExpenses = useMemo(() => (Array.isArray(expenses) ? expenses : []), [expenses]);
+
   const isAttendant = currentUser && (
     currentUser.role === "atendente" ||
     currentUser.role === "seller" ||
@@ -228,7 +231,8 @@ export function CashRegisterModal({
     try {
       const savedBills = localStorage.getItem("NUCLEO_MONTHLY_BILLS");
       const savedDays = localStorage.getItem("NUCLEO_MONTHLY_WORKDAYS");
-      const bills = savedBills ? JSON.parse(savedBills) : [];
+      const parsedBills = savedBills ? JSON.parse(savedBills) : [];
+      const bills = Array.isArray(parsedBills) ? parsedBills : [];
       const days = savedDays ? parseInt(savedDays, 10) : 26;
       const totalBillsValue = bills.reduce((sum: number, b: any) => sum + (Number(b.value) || 0), 0);
       return days > 0 ? totalBillsValue / days : 0;
@@ -310,7 +314,7 @@ export function CashRegisterModal({
       "personaliz", "estamp"
     ];
 
-    sales.forEach((sale) => {
+    safeSales.forEach((sale) => {
       if (sale.isBudget) return;
       
       const orderDateStr = getSaleOrderDate(sale);
@@ -323,7 +327,7 @@ export function CashRegisterModal({
         }
 
         // Sum individual items that qualify as services
-        if (sale.items && sale.items.length > 0) {
+        if (Array.isArray(sale.items) && sale.items.length > 0) {
           sale.items.forEach(item => {
             const desc = (item.description || "").toLowerCase().trim();
             const isService = serviceKeywords.some(keyword => desc.includes(keyword));
@@ -335,7 +339,7 @@ export function CashRegisterModal({
       }
 
       // Sum payment methods by the actual time of payment!
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach((p) => {
           const amt = Number(p.amount) || 0;
           const method = String(p.method || "dinheiro").toLowerCase();
@@ -398,7 +402,7 @@ export function CashRegisterModal({
       return { cleanDesc: trimmed, method: "dinheiro" };
     };
 
-    expenses.forEach((expense) => {
+    safeExpenses.forEach((expense) => {
       if (!expense.date) return;
       if (isDateInSession(expense.date, session)) {
         const val = Number(expense.value) || 0;
@@ -433,11 +437,11 @@ export function CashRegisterModal({
       entradasServico,
       expectedInDrawer
     };
-  }, [activeSession, sales, expenses]);
+  }, [activeSession, safeSales, safeExpenses]);
 
   const renderHistorySection = () => {
     if (isAttendant) return null;
-    const history = cashRegister.history || [];
+    const history = Array.isArray(cashRegister?.history) ? cashRegister.history : [];
     if (history.length === 0) return null;
 
     return (
@@ -709,7 +713,7 @@ export function CashRegisterModal({
       return { cleanDesc: trimmed, method: "dinheiro" };
     };
 
-    sales.forEach((sale) => {
+    safeSales.forEach((sale) => {
       if (sale.isBudget) return;
       
       const orderDateStr = getSaleOrderDate(sale);
@@ -718,7 +722,7 @@ export function CashRegisterModal({
       let paidOnThisDay = 0;
       const methodsPaid: { [key: string]: number } = { dinheiro: 0, pix: 0, cartao: 0 };
       
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach((payment) => {
           if (isDateInSession(payment.date || sale.date, session)) {
             const amt = Number(payment.amount) || 0;
@@ -761,7 +765,7 @@ export function CashRegisterModal({
       }
     });
 
-    expenses.forEach((expense) => {
+    safeExpenses.forEach((expense) => {
       if (!expense.date) return;
       if (isDateInSession(expense.date, session)) {
         const { cleanDesc, method } = parseExpenseDescription(expense.description);

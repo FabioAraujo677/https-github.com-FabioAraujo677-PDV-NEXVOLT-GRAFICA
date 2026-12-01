@@ -102,21 +102,23 @@ export function AttendantAuditReport({ sales, company }: AttendantAuditReportPro
     }
   };
 
+  const safeSales = useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
+
   // Extract unique operator names from sales
   const uniqueOperators = useMemo(() => {
     const set = new Set<string>();
-    sales.forEach((s) => {
+    safeSales.forEach((s) => {
       if (s.sellerName) set.add(s.sellerName.trim());
       if (s.deliveredBy) set.add(s.deliveredBy.trim());
-      (s.payments || []).forEach((p) => {
+      (Array.isArray(s.payments) ? s.payments : []).forEach((p) => {
         if (p.recordedBy) set.add(p.recordedBy.trim());
       });
-      (s.auditLog || []).forEach((a) => {
+      (Array.isArray(s.auditLog) ? s.auditLog : []).forEach((a) => {
         if (a.userName) set.add(a.userName.trim());
       });
     });
     return Array.from(set).sort();
-  }, [sales]);
+  }, [safeSales]);
 
   // Build audit activity timeline for the selected day
   const dailyActivities = useMemo(() => {
@@ -142,7 +144,7 @@ export function AttendantAuditReport({ sales, company }: AttendantAuditReportPro
       saleRef: Sale;
     }[] = [];
 
-    sales.forEach((sale) => {
+    safeSales.forEach((sale) => {
       if (sale.isBudget) return;
 
       const saleDay = getLocalDateFromISO(sale.date);
@@ -150,7 +152,7 @@ export function AttendantAuditReport({ sales, company }: AttendantAuditReportPro
       const opRole: "atendente" | "administrador" = sale.sellerRole || (isAttendant ? "atendente" : "administrador");
       const opName = sale.sellerName || (isAttendant ? "Atendente" : "Administrador");
 
-      const itemsDesc = (sale.items || [])
+      const itemsDesc = (Array.isArray(sale.items) ? sale.items : [])
         .map((it) => `${it.quantity}x ${it.description}`)
         .join(", ") || "Venda balcão";
 
@@ -191,7 +193,7 @@ export function AttendantAuditReport({ sales, company }: AttendantAuditReportPro
       }
 
       // 2. Check subsequent payments recorded on this day
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach((payment, pIdx) => {
           const payDay = getLocalDateFromISO(payment.date);
           // Skip if this payment is identical to the creation downpayment already recorded
@@ -258,11 +260,11 @@ export function AttendantAuditReport({ sales, company }: AttendantAuditReportPro
 
     // Sort descending by timestamp
     return list.sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
-  }, [sales, selectedDate]);
+  }, [safeSales, selectedDate]);
 
   // Filtered activities based on filters
   const filteredActivities = useMemo(() => {
-    return dailyActivities.filter((act) => {
+    return (Array.isArray(dailyActivities) ? dailyActivities : []).filter((act) => {
       if (selectedOperator !== "all" && act.operatorName !== selectedOperator) {
         return false;
       }
@@ -559,7 +561,7 @@ export function AttendantAuditReport({ sales, company }: AttendantAuditReportPro
               className="bg-slate-900 border border-slate-800 text-xs text-white rounded-lg px-2.5 py-1.5 font-bold focus:outline-none focus:border-brand-cyan"
             >
               <option value="all">👥 Todos os Operadores</option>
-              {uniqueOperators.map((op) => (
+              {(Array.isArray(uniqueOperators) ? uniqueOperators : []).map((op) => (
                 <option key={op} value={op}>
                   👤 {op}
                 </option>
@@ -938,7 +940,7 @@ export function AttendantAuditReport({ sales, company }: AttendantAuditReportPro
               {/* Items List */}
               <div className="bg-slate-950 p-3 rounded-xl border border-slate-850 space-y-1.5">
                 <span className="text-[10px] text-slate-500 uppercase font-bold block">Itens Vendidos</span>
-                {(viewingReceiptSale.items || []).map((it, idx) => (
+                {(Array.isArray(viewingReceiptSale.items) ? viewingReceiptSale.items : []).map((it, idx) => (
                   <div key={idx} className="flex justify-between items-center text-slate-300 font-mono text-[11px] gap-2">
                     <span>
                       {it.quantity}x {it.description}

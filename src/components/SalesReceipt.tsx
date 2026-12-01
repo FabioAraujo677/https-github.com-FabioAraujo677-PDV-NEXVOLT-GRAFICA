@@ -247,7 +247,7 @@ export const SalesReceipt: React.FC<SalesReceiptProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {sale.items && sale.items.length > 0 ? (
+                {Array.isArray(sale.items) && sale.items.length > 0 ? (
                   sale.items.map((item, index) => (
                     <tr key={item.id || index} className="hover:bg-slate-50/50">
                       <td className="p-2.5 font-medium text-slate-900 truncate max-w-[160px]" title={item.description}>

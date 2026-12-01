@@ -95,22 +95,22 @@ export function SalesHistory({
   onRequestAdminUnlock
 }: SalesHistoryProps) {
   // Local reactive state synchronized with props for instantaneous optimistic UI updates
-  const [localSales, setLocalSales] = useState<Sale[]>(sales);
-  const [localBudgets, setLocalBudgets] = useState<Sale[]>(budgets || []);
+  const [localSales, setLocalSales] = useState<Sale[]>(Array.isArray(sales) ? sales : []);
+  const [localBudgets, setLocalBudgets] = useState<Sale[]>(Array.isArray(budgets) ? budgets : []);
 
   React.useEffect(() => {
-    setLocalSales(sales);
+    setLocalSales(Array.isArray(sales) ? sales : []);
   }, [sales]);
 
   React.useEffect(() => {
     if (budgets) {
-      setLocalBudgets(budgets);
+      setLocalBudgets(Array.isArray(budgets) ? budgets : []);
     }
   }, [budgets]);
 
   // Synchronous optimistic updater to ensure badges flip state without page reload
   const updateSaleLocally = (updated: Sale) => {
-    setLocalSales((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+    setLocalSales((prev) => (Array.isArray(prev) ? prev : []).map((s) => (s.id === updated.id ? updated : s)));
     if (onSaveSale) {
       onSaveSale(updated);
     }
@@ -384,7 +384,8 @@ export function SalesHistory({
   // Calculate statistics per attendant for active view and current filters
   const attendantsStats = useMemo(() => {
     const map = new Map<string, { name: string; count: number; total: number; role?: string }>();
-    const items = currentView === "sales" ? localSales : localBudgets;
+    const rawItems = currentView === "sales" ? localSales : localBudgets;
+    const items = Array.isArray(rawItems) ? rawItems : [];
 
     const baseItems = items.filter((item) => {
       const matchesSearch = 
@@ -472,14 +473,14 @@ export function SalesHistory({
   }, [localSales, localBudgets, currentView, searchTerm, activeStatusFilter, activeDateFilter, activeStartDate, activeEndDate, activeSelectedDate]);
 
   const totalAttendantsItemsCount = useMemo(() => {
-    return attendantsStats.reduce((acc, curr) => acc + curr.count, 0);
+    return (Array.isArray(attendantsStats) ? attendantsStats : []).reduce((acc, curr) => acc + curr.count, 0);
   }, [attendantsStats]);
 
   const totalAttendantsItemsSum = useMemo(() => {
-    return attendantsStats.reduce((acc, curr) => acc + curr.total, 0);
+    return (Array.isArray(attendantsStats) ? attendantsStats : []).reduce((acc, curr) => acc + curr.total, 0);
   }, [attendantsStats]);
 
-  const filteredSales = localSales.filter((sale) => {
+  const filteredSales = (Array.isArray(localSales) ? localSales : []).filter((sale) => {
     // 1. Text Search filtering
     const matchesSearch = 
       sale.clientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -562,7 +563,7 @@ export function SalesHistory({
     return timeB - timeA;
   });
 
-  const filteredBudgets = localBudgets.filter((budget) => {
+  const filteredBudgets = (Array.isArray(localBudgets) ? localBudgets : []).filter((budget) => {
     // 1. Text Search filtering
     const matchesSearch = 
       budget.clientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -681,7 +682,7 @@ export function SalesHistory({
     const parsedImages = parseClientImages(sale.clientImage);
     const preloadedBase64s = await (async () => {
       try {
-        const promises = parsedImages.map(async (url) => {
+        const promises = (Array.isArray(parsedImages) ? parsedImages : []).map(async (url) => {
           return new Promise<string>((resolve) => {
             if (url.startsWith("data:image/")) {
               resolve(url);
@@ -1509,7 +1510,7 @@ export function SalesHistory({
               </span>
             </button>
 
-            {attendantsStats.map((att) => (
+            {(Array.isArray(attendantsStats) ? attendantsStats : []).map((att) => (
               <button
                 key={att.name}
                 type="button"
@@ -1558,7 +1559,7 @@ export function SalesHistory({
               </thead>
               <tbody className="divide-y divide-slate-850/60 bg-slate-950/20 font-medium">
                 <AnimatePresence mode="popLayout">
-                  {filteredSales.map((sale, index) => {
+                  {(Array.isArray(filteredSales) ? filteredSales : []).map((sale, index) => {
                     const realProfit = sale.downPayment - sale.operationCost;
                     const isProfitable = sale.netProfit > 0;
                     
@@ -1846,7 +1847,7 @@ export function SalesHistory({
               </thead>
               <tbody className="divide-y divide-slate-850/60 bg-slate-950/20 font-medium">
                 <AnimatePresence mode="popLayout">
-                  {filteredBudgets.map((budget, index) => {
+                  {(Array.isArray(filteredBudgets) ? filteredBudgets : []).map((budget, index) => {
                     return (
                       <motion.tr
                         key={budget.id}
@@ -2020,7 +2021,7 @@ export function SalesHistory({
               </div>
               <div className="p-3.5 md:p-6 bg-slate-950 max-h-[75dvh] md:max-h-[75vh] overflow-y-auto space-y-4">
                 <div className={`grid gap-3 md:gap-4 ${parsedImgs.length === 1 ? "grid-cols-1" : "grid-cols-1 md:grid-cols-2"}`}>
-                  {parsedImgs.map((imgUrl, idx) => (
+                  {(Array.isArray(parsedImgs) ? parsedImgs : []).map((imgUrl, idx) => (
                     <div key={idx} className="relative group border border-slate-800 rounded-xl overflow-hidden bg-slate-900 flex items-center justify-center p-2 min-h-[200px] md:min-h-[250px]">
                       <img
                         src={imgUrl}
@@ -2397,7 +2398,7 @@ export function SalesHistory({
                       ITENS DO ORÇAMENTO ({budgetToExecute.items.length}):
                     </span>
                     <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
-                      {budgetToExecute.items.map((item, idx) => (
+                      {(Array.isArray(budgetToExecute.items) ? budgetToExecute.items : []).map((item, idx) => (
                         <div key={idx} className="flex justify-between items-center text-[11px] bg-slate-900/60 px-2 py-1 rounded border border-slate-850/50">
                           <span className="text-slate-300 font-medium truncate max-w-[240px]">
                             {item.quantity}x {item.description}

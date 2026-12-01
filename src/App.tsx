@@ -893,11 +893,13 @@ export default function App() {
 
   // Compile all orders for AI context beautifully and compactly
   const allOrdersForAi = React.useMemo(() => {
-    const combinedSales = sales.map(s => ({
+    const safeSales = Array.isArray(sales) ? sales : [];
+    const safeBudgets = Array.isArray(budgets) ? budgets : [];
+    const combinedSales = safeSales.map(s => ({
       id: s.id,
       clientName: s.clientName,
       clientPhone: s.clientPhone || "Não informado",
-      items: s.items?.map(it => ({ description: it.description, quantity: it.quantity })) || [],
+      items: (Array.isArray(s.items) ? s.items : []).map(it => ({ description: it.description, quantity: it.quantity })),
       deliveryDate: s.deliveryDate || "Sem data informada",
       totalValue: s.totalValue,
       balanceDue: s.balanceDue,
@@ -905,11 +907,11 @@ export default function App() {
       status: s.balanceDue > 0 ? "Pendente" : "Concluído"
     }));
 
-    const combinedBudgets = budgets.map(b => ({
+    const combinedBudgets = safeBudgets.map(b => ({
       id: b.id,
       clientName: b.clientName,
       clientPhone: b.clientPhone || "Não informado",
-      items: b.items?.map(it => ({ description: it.description, quantity: it.quantity })) || [],
+      items: (Array.isArray(b.items) ? b.items : []).map(it => ({ description: it.description, quantity: it.quantity })),
       deliveryDate: b.deliveryDate || "Sem data informada",
       totalValue: b.totalValue,
       balanceDue: b.balanceDue,
@@ -2244,7 +2246,7 @@ export default function App() {
         if (savedUsers) {
           try {
             const parsed: User[] = JSON.parse(savedUsers);
-            const updated = parsed.map((u) => 
+            const updated = (Array.isArray(parsed) ? parsed : []).map((u) => 
               u.id === currentUser.id || u.username.toLowerCase() === currentUser.username.toLowerCase()
                 ? { ...u, id: migratedId }
                 : u
@@ -2382,7 +2384,7 @@ export default function App() {
         if (metadataRes) {
           const [salesMetaRes, expensesMetaRes] = metadataRes;
 
-          if (salesMetaRes && !salesMetaRes.error && salesMetaRes.data) {
+          if (salesMetaRes && !salesMetaRes.error && Array.isArray(salesMetaRes.data)) {
             const remoteSalesMeta = salesMetaRes.data;
             const actualSalesMeta = remoteSalesMeta.filter(
               (r: any) => !String(r.id).startsWith("cash_register_state") && !String(r.id).startsWith("quick_sales_config") && !String(r.id).startsWith("deletion_audit_log")
@@ -2444,7 +2446,7 @@ export default function App() {
             }
           }
 
-          if (expensesMetaRes && !expensesMetaRes.error && expensesMetaRes.data) {
+          if (expensesMetaRes && !expensesMetaRes.error && Array.isArray(expensesMetaRes.data)) {
             const remoteExpensesMeta = expensesMetaRes.data;
             let expensesMismatched = false;
             if (remoteExpensesMeta.length !== expenses.length) {
@@ -2513,7 +2515,7 @@ export default function App() {
           }
 
           // 2.3 Monthly Bills
-          if (staticBillsRes && !staticBillsRes.error && staticBillsRes.data) {
+          if (staticBillsRes && !staticBillsRes.error && Array.isArray(staticBillsRes.data)) {
             const mappedBills: MonthlyBill[] = staticBillsRes.data.map((d: any) => ({
               id: d.id,
               name: d.name || d.description || d.titulo || d.nome || "",
@@ -2861,7 +2863,7 @@ export default function App() {
 
   const pendingDraftsCount = useMemo(() => {
     if (currentUser?.email?.toLowerCase().trim() !== "sistemadevendaadm@gmail.com") return 0;
-    return catalogProducts.filter((p) => p.status === "rascunho" || p.is_draft).length;
+    return (Array.isArray(catalogProducts) ? catalogProducts : []).filter((p) => p.status === "rascunho" || p.is_draft).length;
   }, [currentUser, catalogProducts]);
 
   // Handler para receber e aplicar estrutura global do sistema publicada pelo administrador em tempo real
@@ -2917,7 +2919,7 @@ export default function App() {
 
     setIsApplyingStructure(true);
     try {
-      const activeProducts = catalogProducts.map((p) => ({
+      const activeProducts = (Array.isArray(catalogProducts) ? catalogProducts : []).map((p) => ({
         ...p,
         status: "ativo",
         is_draft: false
@@ -3460,8 +3462,9 @@ export default function App() {
   }, [sales, currentUser]);
 
   const todaysMaterialsCount = React.useMemo(() => {
-    return todaysDeliveries.reduce((sum, sale) => {
-      if (!sale.items) return sum;
+    const safeDeliveries = Array.isArray(todaysDeliveries) ? todaysDeliveries : [];
+    return safeDeliveries.reduce((sum, sale) => {
+      if (!Array.isArray(sale.items)) return sum;
       return sum + sale.items.reduce((s, item) => s + item.quantity, 0);
     }, 0);
   }, [todaysDeliveries]);
@@ -3554,7 +3557,8 @@ export default function App() {
     oneWeekAgo.setHours(0, 0, 0, 0);
     oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
 
-    return sales.filter((sale) => {
+    const safeSales = Array.isArray(sales) ? sales : [];
+    return safeSales.filter((sale) => {
       if (!sale.date) return false;
 
       // Filter by status if salesStatusFilter is active
@@ -3610,7 +3614,8 @@ export default function App() {
     oneWeekAgo.setHours(0, 0, 0, 0);
     oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
 
-    return expenses.filter((exp) => {
+    const safeExpenses = Array.isArray(expenses) ? expenses : [];
+    return safeExpenses.filter((exp) => {
       if (!exp.date) return false;
       const expLocalDate = getLocalDateFromISO(exp.date);
       if (filterPeriod === "today") {
@@ -3656,9 +3661,12 @@ export default function App() {
       return true;
     };
 
-    sales.forEach(sale => {
+    const safeSales = Array.isArray(sales) ? sales : [];
+    const safeFilteredExpenses = Array.isArray(filteredExpenses) ? filteredExpenses : [];
+
+    safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (isDateInPeriod(payment.date)) {
             totalInflow += payment.amount;
@@ -3671,7 +3679,7 @@ export default function App() {
       }
     });
 
-    const totalSaleOperationCost = sales
+    const totalSaleOperationCost = safeSales
       .filter((s) => !s.isBudget)
       .reduce((sum, sale) => {
         const orderDate = getSaleOrderDate(sale);
@@ -3681,7 +3689,7 @@ export default function App() {
         return sum;
       }, 0);
 
-    const totalSpent = filteredExpenses.reduce((acc, e) => acc + e.value, 0) + totalSaleOperationCost;
+    const totalSpent = safeFilteredExpenses.reduce((acc, e) => acc + e.value, 0) + totalSaleOperationCost;
     return totalInflow - totalSpent;
   }, [sales, filteredExpenses, filterPeriod, customDate, customStartDate, customEndDate]);
 
@@ -3694,12 +3702,14 @@ export default function App() {
 
     // Detailed audit list for debugging inside browser terminal
     const auditSaleEntries: any[] = [];
+    const safeSales = Array.isArray(sales) ? sales : [];
+    const safeExpenses = Array.isArray(expenses) ? expenses : [];
 
     // 1. Total payments received today (cash basis)
     let todayRevenueReceived = 0;
-    sales.forEach(sale => {
+    safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (getLocalDateFromISO(payment.date) === todayStr) {
             todayRevenueReceived += payment.amount;
@@ -3714,7 +3724,7 @@ export default function App() {
 
     // 2. Direct costs of sales created today
     let todaySalesCosts = 0;
-    sales.forEach(sale => {
+    safeSales.forEach(sale => {
       if (sale.isBudget) return;
       if (getLocalDateFromISO(getSaleOrderDate(sale)) === todayStr) {
         const saleCost = getSaleOperationCost(sale);
@@ -3738,7 +3748,7 @@ export default function App() {
 
     // Standalone expenses of today, excluding withdrawals/sangrias (description contains "retirada" or "sangria")
     const auditExpensesEntries: any[] = [];
-    const todayExpenses = expenses
+    const todayExpenses = safeExpenses
       .filter((e) => {
         const isToday = e.date && getLocalDateFromISO(e.date) === todayStr;
         const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
@@ -3772,8 +3782,10 @@ export default function App() {
   const totalNetProfitLive = React.useMemo(() => {
     let totalSalesNetProfit = 0;
     const auditSalesTotal: any[] = [];
+    const safeSales = Array.isArray(sales) ? sales : [];
+    const safeExpenses = Array.isArray(expenses) ? expenses : [];
 
-    sales.forEach(sale => {
+    safeSales.forEach(sale => {
       if (sale.isBudget) return;
       
       const saleCost = getSaleOperationCost(sale);
@@ -3793,7 +3805,7 @@ export default function App() {
       });
     });
 
-    const totalExpensesValue = expenses.reduce((sum, e) => sum + e.value, 0);
+    const totalExpensesValue = safeExpenses.reduce((sum, e) => sum + e.value, 0);
     const accumulatedNetProfit = totalSalesNetProfit - totalExpensesValue;
 
     console.group("📊 [AUDITORIA] LUCRO LÍQUIDO HISTÓRICO ACUMULADO (COMPETÊNCIA DE VENDAS)");
@@ -3808,7 +3820,7 @@ export default function App() {
 
   // Calculations for "Falta para Meta" (worked days vs monthly expenses)
   const totalBillsValue = React.useMemo(() => {
-    return bills.reduce((sum, b) => sum + b.value, 0);
+    return (Array.isArray(bills) ? bills : []).reduce((sum, b) => sum + b.value, 0);
   }, [bills]);
 
   const [customWeekdayGoals, setCustomWeekdayGoals] = React.useState<{ [key: number]: number }>(() => {
@@ -4057,7 +4069,7 @@ export default function App() {
   // Automatically save active ringing reminder IDs to localStorage to persist across reloads
   useEffect(() => {
     try {
-      const ids = ringingReminders.map(r => r.id);
+      const ids = (Array.isArray(ringingReminders) ? ringingReminders : []).map(r => r.id);
       localStorage.setItem("NUCLEO_RINGING_REMINDER_IDS", JSON.stringify(ids));
     } catch (e) {
       console.error("Error saving ringing reminder IDs:", e);
@@ -4066,7 +4078,7 @@ export default function App() {
 
   // Sound loop player for active alarms - ONLY runs when user is logged in
   useEffect(() => {
-    if (!currentUser || ringingReminders.length === 0) return;
+    if (!currentUser || !Array.isArray(ringingReminders) || ringingReminders.length === 0) return;
 
     // Play sound initially
     playReminderSound();
@@ -4080,13 +4092,13 @@ export default function App() {
   }, [currentUser, ringingReminders, soundEnabled]);
 
   const handleAcceptRingingReminder = (reminderId: string) => {
-    setRingingReminders((prev) => prev.filter((r) => r.id !== reminderId));
+    setRingingReminders((prev) => (Array.isArray(prev) ? prev : []).filter((r) => r.id !== reminderId));
 
     const savedRemindersRaw = localStorage.getItem("NUCLEO_CUSTOM_REMINDERS");
     if (savedRemindersRaw) {
       try {
         const list: CustomReminder[] = JSON.parse(savedRemindersRaw);
-        const updatedList = list.map((rem) => {
+        const updatedList = (Array.isArray(list) ? list : []).map((rem) => {
           if (rem.id === reminderId) {
             if (rem.type === "date") {
               return { ...rem, completed: true, notified: true };
@@ -4105,14 +4117,14 @@ export default function App() {
   };
 
   const handleAcceptAllRingingReminders = () => {
-    const idsToAccept = ringingReminders.map(r => r.id);
+    const idsToAccept = (Array.isArray(ringingReminders) ? ringingReminders : []).map(r => r.id);
     setRingingReminders([]);
 
     const savedRemindersRaw = localStorage.getItem("NUCLEO_CUSTOM_REMINDERS");
     if (savedRemindersRaw) {
       try {
         const list: CustomReminder[] = JSON.parse(savedRemindersRaw);
-        const updatedList = list.map((rem) => {
+        const updatedList = (Array.isArray(list) ? list : []).map((rem) => {
           if (idsToAccept.includes(rem.id)) {
             if (rem.type === "date") {
               return { ...rem, completed: true, notified: true };
@@ -4180,11 +4192,12 @@ export default function App() {
         if (savedRemindersRaw) {
           let dirty = false;
           const rawList: CustomReminder[] = JSON.parse(savedRemindersRaw);
+          const safeRawList = Array.isArray(rawList) ? rawList : [];
           // Clean up any fake default welcome reminders
-          const remindersList = (Array.isArray(rawList) ? rawList : []).filter(
+          const remindersList = safeRawList.filter(
             (rem) => rem.id !== "welcome-reminder" && !rem.title?.includes("Bem-vindo ao nosso sistema") && !rem.title?.includes("Boas-vindas à Gráfica")
           );
-          if (remindersList.length !== rawList.length) {
+          if (remindersList.length !== safeRawList.length) {
             dirty = true;
           }
           
@@ -5119,7 +5132,7 @@ export default function App() {
     // 3. Decrement stock of matched catalog products OR auto-register new items in 'produtos' on a new sale
     if (!exists) {
       const processedDescriptions = new Set(
-        catalogProducts.map((p) => String(p.description).trim().toLowerCase())
+        (Array.isArray(catalogProducts) ? catalogProducts : []).map((p) => String(p.description).trim().toLowerCase())
       );
 
       for (const item of newSale.items) {
@@ -5290,7 +5303,7 @@ export default function App() {
           totalValue: Number(budgetToDelete.totalValue) || 0,
           paidValue: 0,
           paymentMethod: budgetToDelete.paymentMethod || "orçamento",
-          productsSummary: budgetToDelete.items?.map(i => `${i.quantity}x ${i.description}`).join(", ") || "Sem itens detalhados",
+          productsSummary: (Array.isArray(budgetToDelete.items) ? budgetToDelete.items : []).map(i => `${i.quantity}x ${i.description}`).join(", ") || "Sem itens detalhados",
           details: `Orçamento lançado em ${getLocalDateFromISO(budgetToDelete.date) || budgetToDelete.date} excluído definitivamente`,
           deletedByUserId: currentUser?.id || "",
           deletedByName: currentUser?.name || "Administrador",
@@ -5373,7 +5386,7 @@ export default function App() {
           totalValue: Number(saleToDelete.totalValue) || 0,
           paidValue: Number(saleToDelete.downPayment) || 0,
           paymentMethod: saleToDelete.paymentMethod || "não especificado",
-          productsSummary: saleToDelete.items?.map(i => `${i.quantity}x ${i.description}`).join(", ") || "Sem itens detalhados",
+          productsSummary: (Array.isArray(saleToDelete.items) ? saleToDelete.items : []).map(i => `${i.quantity}x ${i.description}`).join(", ") || "Sem itens detalhados",
           details: `Venda lançada em ${getLocalDateFromISO(saleToDelete.date) || saleToDelete.date} excluída do sistema`,
           deletedByUserId: currentUser?.id || "",
           deletedByName: currentUser?.name || "Administrador",
@@ -6767,7 +6780,7 @@ export default function App() {
                   <span className="text-brand-cyan select-none">💡</span>
                   <span>Toque em um cliente para mudar a entrega ou registrar o motivo.</span>
                 </div>
-                {todaysDeliveries.map((sale) => (
+                {(Array.isArray(todaysDeliveries) ? todaysDeliveries : []).map((sale) => (
                   <div 
                     key={sale.id}
                     onClick={() => setReschedulingSale(sale)}
@@ -6791,7 +6804,7 @@ export default function App() {
                       </div>
                       
                       <div className="text-[11px] text-slate-400 leading-relaxed font-medium truncate sm:max-w-xs md:max-w-md">
-                        {sale.items.map((it) => `${it.quantity}x ${it.description}`).join(", ")}
+                        {(Array.isArray(sale.items) ? sale.items : []).map((it) => `${it.quantity}x ${it.description}`).join(", ")}
                       </div>
 
                       {sale.clientPhone && (
@@ -7087,7 +7100,7 @@ export default function App() {
                         <span>Use os botões de ação abaixo de cada cliente para reagendar a entrega ou registrar a baixa do saldo.</span>
                       </div>
 
-                      {todaysDeliveries.map((sale) => (
+                      {(Array.isArray(todaysDeliveries) ? todaysDeliveries : []).map((sale) => (
                         <div 
                           key={sale.id}
                           className="p-5 bg-slate-950/50 rounded-xl border border-slate-850/70 hover:border-brand-cyan/45 hover:shadow-[0_0_15px_rgba(34,211,238,0.03)] transition-all flex flex-col justify-between gap-4 relative group text-left animate-fade-in"
@@ -7122,7 +7135,7 @@ export default function App() {
                             </div>
                             
                             <div className="text-xs text-slate-350 leading-relaxed font-semibold">
-                              {sale.items?.map((it) => `${it.quantity}x ${it.description}`).join(", ") || "Sem itens informados"}
+                              {(Array.isArray(sale.items) ? sale.items : []).map((it) => `${it.quantity}x ${it.description}`).join(", ") || "Sem itens informados"}
                             </div>
 
                             <div className="flex items-center gap-x-4 gap-y-1 flex-wrap pt-1 text-[10px] text-slate-500 font-mono">
@@ -7316,7 +7329,7 @@ export default function App() {
                 <div className="text-[10px] text-slate-500 uppercase tracking-widest font-bold">Cliente</div>
                 <div className="text-sm font-extrabold text-white uppercase leading-none">{reschedulingSale.clientName}</div>
                 <div className="text-[11px] text-slate-400 leading-relaxed font-semibold">
-                  {reschedulingSale.items?.map((it) => `${it.quantity}x ${it.description}`).join(", ") || "Sem itens"}
+                  {(Array.isArray(reschedulingSale.items) ? reschedulingSale.items : []).map((it) => `${it.quantity}x ${it.description}`).join(", ") || "Sem itens"}
                 </div>
               </div>
 
@@ -7453,7 +7466,7 @@ export default function App() {
       {/* Toast Notification Container stack */}
       <div className="fixed bottom-3 right-3 left-3 md:left-auto md:bottom-6 md:right-6 z-[99999] flex flex-col gap-2 md:gap-2.5 md:max-w-sm md:w-full pointer-events-none">
         <AnimatePresence>
-          {toasts.map((toast) => {
+          {(Array.isArray(toasts) ? toasts : []).map((toast) => {
             const getColorsAndIcons = () => {
               switch (toast.type) {
                 case "goal":
@@ -7576,7 +7589,7 @@ export default function App() {
 
                 {/* Reminders List inside modal */}
                 <div className="w-full max-h-[260px] overflow-y-auto space-y-3 bg-slate-950/90 p-4 rounded-2xl border-2 border-slate-900 custom-scrollbar text-left mt-2">
-                  {ringingReminders.map((rem) => (
+                  {(Array.isArray(ringingReminders) ? ringingReminders : []).map((rem) => (
                     <div key={rem.id} className="p-4 bg-slate-900/90 border border-slate-800 hover:border-brand-magenta/45 rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 transition-all hover:bg-slate-900 shadow-md">
                       <div className="flex gap-3.5 items-center min-w-0">
                         <div className="p-2.5 bg-brand-magenta/15 border border-brand-magenta/30 rounded-lg text-brand-magenta shrink-0 animate-pulse">

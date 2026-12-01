@@ -257,13 +257,13 @@ export function CalculatorModal({ isOpen, onClose }: CalculatorModalProps) {
         </div>
 
         {/* History Log */}
-        {history.length > 0 && (
+        {Array.isArray(history) && history.length > 0 && (
           <div className="p-3 bg-slate-950/60 border-t border-slate-850/50">
             <div className="text-[9px] uppercase tracking-wider text-slate-500 font-bold mb-1 font-mono">
               Histórico Recente
             </div>
             <div className="space-y-1 max-h-[64px] overflow-y-auto">
-              {history.map((entry, idx) => (
+              {(Array.isArray(history) ? history : []).map((entry, idx) => (
                 <div key={idx} className="text-[10px] font-mono text-slate-400 text-right truncate">
                   {entry}
                 </div>

@@ -90,7 +90,8 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     try {
       const saved = localStorage.getItem("NUCLEO_USERS");
       if (saved) {
-        localUsers = JSON.parse(saved);
+        const parsedLocal = JSON.parse(saved);
+        localUsers = Array.isArray(parsedLocal) ? parsedLocal : [];
       }
     } catch (e) {
       console.error("Failed to parse local users", e);
@@ -114,7 +115,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     if (isSuperDbConfigured()) {
       try {
         const dbUsers = await dbGetUsers(currentUser.id);
-        if (dbUsers) {
+        if (Array.isArray(dbUsers)) {
           const dbUserRecord = dbUsers.find(u => 
             u.id === currentUser.id ||
             u.username.toLowerCase() === currentUser.username.toLowerCase() ||
@@ -199,9 +200,10 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
   }, []);
 
   // Filtered list
-  const filteredUsers = users.filter(user => 
-    user.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
-    user.username.toLowerCase().includes(searchTerm.toLowerCase()) ||
+  const safeUsers = Array.isArray(users) ? users : [];
+  const filteredUsers = safeUsers.filter(user => 
+    (user.name || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+    (user.username || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
     (user.email && user.email.toLowerCase().includes(searchTerm.toLowerCase()))
   );
 
@@ -355,10 +357,11 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       
       // Update local state
       let updatedUsersList: User[] = [];
+      const currentUsersArr = Array.isArray(users) ? users : [];
       if (isEditing) {
-        updatedUsersList = users.map(u => u.id === savedUser.id ? savedUser : u);
+        updatedUsersList = currentUsersArr.map(u => u.id === savedUser.id ? savedUser : u);
       } else {
-        updatedUsersList = [...users, savedUser];
+        updatedUsersList = [...currentUsersArr, savedUser];
       }
       setUsers(updatedUsersList);
       localStorage.setItem("NUCLEO_USERS", JSON.stringify(updatedUsersList));
@@ -728,7 +731,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
               </div>
             ) : (
               <div className="divide-y divide-slate-850 max-h-[500px] overflow-y-auto">
-                {filteredUsers.map((user) => {
+                {(Array.isArray(filteredUsers) ? filteredUsers : []).map((user) => {
                   const isCurrent = user.id === currentUser.id;
                   return (
                     <div 
@@ -739,7 +742,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="h-10 w-10 flex-shrink-0 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center font-bold text-sm text-slate-350 select-none">
-                          {user.name.split(" ").slice(0, 2).map(w => w[0]?.toUpperCase()).join("")}
+                          {(user.name || "U").split(" ").slice(0, 2).map(w => w[0]?.toUpperCase()).join("")}
                         </div>
                         <div className="min-w-0">
                           <div className="flex items-center gap-2 flex-wrap">
@@ -895,7 +898,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
                 <div>
                   <span className="text-slate-500 block mb-1">Permissões Concedidas:</span>
                   <div className="flex flex-wrap gap-1.5 pt-1">
-                    {newlyCreatedCredentials.permissions.map(p => (
+                    {(Array.isArray(newlyCreatedCredentials.permissions) ? newlyCreatedCredentials.permissions : []).map(p => (
                       <span key={p} className="px-2 py-0.5 bg-brand-cyan/10 border border-brand-cyan/20 text-brand-cyan rounded text-[10px]">
                         ✓ {p.replace(/_/g, " ")}
                       </span>

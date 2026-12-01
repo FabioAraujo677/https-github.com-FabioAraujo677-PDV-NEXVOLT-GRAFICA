@@ -242,6 +242,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
     setError(null);
     try {
       const fetched = await dbGetUsers();
+      const safeFetched = Array.isArray(fetched) ? fetched : [];
       const superdb = getSuperdb();
 
       if (superdb) {
@@ -250,12 +251,11 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
             .from("profiles")
             .select("id, data_expiracao, status_assinatura, status");
 
-          if (profilesData && profilesData.length > 0) {
+          if (Array.isArray(profilesData) && profilesData.length > 0) {
             const profileMap = new Map<string, any>();
             profilesData.forEach((p: any) => profileMap.set(p.id, p));
 
-            const baseList = fetched || [];
-            const merged = baseList.map(u => {
+            const merged = safeFetched.map(u => {
               const prof = profileMap.get(u.id);
               if (prof) {
                 return {
@@ -275,7 +275,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
         }
       }
 
-      if (fetched) {
+      if (Array.isArray(fetched)) {
         setUsers(fetched);
       } else {
         setError("Não foi possível carregar os usuários. Verifique a conexão.");
@@ -504,8 +504,10 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
     }
   };
 
+  const safeUsers = useMemo(() => (Array.isArray(users) ? users : []), [users]);
+
   const filteredUsers = useMemo(() => {
-    return users.filter(user => {
+    return safeUsers.filter(user => {
       const status = getSubscriptionStatus(user);
       const matchesStatus = statusFilter === "all" || status === statusFilter;
       
@@ -517,16 +519,16 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
 
       return matchesStatus && matchesQuery;
     });
-  }, [users, searchQuery, statusFilter]);
+  }, [safeUsers, searchQuery, statusFilter]);
 
   const stats = useMemo(() => {
-    const total = users.length;
+    const total = safeUsers.length;
     let active = 0;
     let trial = 0;
     let expired = 0;
     let blocked = 0;
 
-    users.forEach(user => {
+    safeUsers.forEach(user => {
       const status = getSubscriptionStatus(user);
       if (status === "ativo") active++;
       else if (status === "trial") trial++;
@@ -535,7 +537,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
     });
 
     return { total, active, trial, expired, blocked };
-  }, [users]);
+  }, [safeUsers]);
 
   if (!isUserAdmin) {
     return (
@@ -774,7 +776,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-850/40">
-                  {filteredUsers.map((user) => {
+                  {(Array.isArray(filteredUsers) ? filteredUsers : []).map((user) => {
                     const status = getSubscriptionStatus(user);
                     const trialDays = getTrialDaysRemaining(user.created_at, user.data_expiracao);
                     const formattedDate = user.created_at 
@@ -1203,7 +1205,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
                         : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
-                    Não Respondidas ({allFeedbacks.filter(f => !f.resposta_admin).length})
+                    Não Respondidas ({(Array.isArray(allFeedbacks) ? allFeedbacks : []).filter(f => !f.resposta_admin).length})
                   </button>
                   <button
                     onClick={() => setFeedbackFilter("all")}
@@ -1213,7 +1215,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
                         : "text-slate-400 hover:text-slate-200"
                     }`}
                   >
-                    Todas ({allFeedbacks.length})
+                    Todas ({Array.isArray(allFeedbacks) ? allFeedbacks.length : 0})
                   </button>
                 </div>
 
@@ -1236,7 +1238,8 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
               </div>
             ) : (
               (() => {
-                const filtered = allFeedbacks.filter(fb => {
+                const safeAllFb = Array.isArray(allFeedbacks) ? allFeedbacks : [];
+                const filtered = safeAllFb.filter(fb => {
                   if (feedbackFilter === "unanswered") return !fb.resposta_admin;
                   return true;
                 });
@@ -1258,7 +1261,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
 
                 return (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3 md:gap-4">
-                    {filtered.map((fb) => {
+                    {(Array.isArray(filtered) ? filtered : []).map((fb) => {
                       const isTextMessage = fb.message || fb.audio_url?.startsWith("text:");
                       const textContent = fb.message || (fb.audio_url?.startsWith("text:") ? fb.audio_url.substring(5) : "");
                       const replyVal = replyTexts[fb.id] || "";
@@ -1401,7 +1404,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
                   <RefreshCw className="h-6 w-6 text-violet-500 animate-spin" />
                   <span className="text-xs text-slate-500">Buscando mensagens gravadas...</span>
                 </div>
-              ) : userFeedbacks.length === 0 ? (
+              ) : !Array.isArray(userFeedbacks) || userFeedbacks.length === 0 ? (
                 <div className="py-12 text-center flex flex-col items-center justify-center gap-2 text-slate-500">
                   <MessageSquare className="h-8 w-8 text-slate-700 mb-1" />
                   <span className="text-xs font-bold">Nenhum feedback gravado para este cliente</span>

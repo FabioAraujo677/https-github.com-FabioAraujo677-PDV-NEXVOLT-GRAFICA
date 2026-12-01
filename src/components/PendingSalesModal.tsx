@@ -23,12 +23,14 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [editingPayment, setEditingPayment] = useState<{ saleId: string; paymentId: string; amount: string; method: 'dinheiro' | 'cartão' | 'pix' } | null>(null);
 
+  const safeSales = Array.isArray(sales) ? sales : [];
+
   const handleDeletePayment = (sale: Sale, paymentId: string) => {
     if (!confirm("Tem certeza que deseja excluir/cancelar este recebimento? O valor pendente do cliente será atualizado.")) {
       return;
     }
 
-    const currentPayments = sale.payments && sale.payments.length > 0 
+    const currentPayments = Array.isArray(sale.payments) && sale.payments.length > 0 
       ? sale.payments 
       : (sale.downPayment > 0 
           ? [{
@@ -74,7 +76,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       return;
     }
 
-    const currentPayments = sale.payments && sale.payments.length > 0 
+    const currentPayments = Array.isArray(sale.payments) && sale.payments.length > 0 
       ? sale.payments 
       : (sale.downPayment > 0 
           ? [{
@@ -124,7 +126,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
   const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
 
   // Filter sales that are pending payment clearance ("dar baixa") or material pickup
-  const pendingSales = sales.filter((sale) => {
+  const pendingSales = safeSales.filter((sale) => {
     const isPending = isPendingRetiradaOrBaixa(sale);
 
     if (pendingSettlementFilter === "balance_due") {
@@ -145,7 +147,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     return isPending && matchesSearch;
   });
 
-  const totalPendingAmount = sales.filter(s => {
+  const totalPendingAmount = safeSales.filter(s => {
     return !s.isBudget && 
            !isQuickSaleClient(s.clientName) && 
            (s.balanceDue || 0) > 0.001;
@@ -278,7 +280,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     const parsedImages = parseClientImages(sale.clientImage);
     const preloadedBase64s = await (async () => {
       try {
-        const promises = parsedImages.map(async (url) => {
+        const promises = (Array.isArray(parsedImages) ? parsedImages : []).map(async (url) => {
           return new Promise<string>((resolve) => {
             if (url.startsWith("data:image/")) {
               resolve(url);
@@ -343,7 +345,8 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       }
       return String(rawId).padStart(5, "0");
     })();
-    const subtotal = sale.items.reduce((acc, current) => acc + current.totalValue, 0);
+    const safeItems = Array.isArray(sale.items) ? sale.items : [];
+    const subtotal = safeItems.reduce((acc, current) => acc + current.totalValue, 0);
 
     const drawReceiptCopy = (yOffset: number, label: "VIA DO CLIENTE" | "VIA DA EMPRESA") => {
       doc.setFillColor(15, 23, 42); // slate-900
@@ -448,7 +451,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.5);
 
-      const itemsToRender = sale.items.slice(0, 4);
+      const itemsToRender = safeItems.slice(0, 4);
       itemsToRender.forEach((item, idx) => {
         if (idx % 2 === 0) {
           doc.setFillColor(248, 250, 252);
@@ -464,13 +467,13 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
         itemY += 5;
       });
 
-      if (sale.items.length > 4) {
+      if (safeItems.length > 4) {
         doc.setFillColor(254, 242, 242);
         doc.rect(10, itemY, 190, 4.5, "F");
         doc.setFont("helvetica", "bold");
         doc.setFontSize(7);
         doc.setTextColor(220, 38, 38);
-        doc.text(`* ${sale.items.length - 4} mais itens resumidos no totalizador *`, 13, itemY + 3);
+        doc.text(`* ${safeItems.length - 4} mais itens resumidos no totalizador *`, 13, itemY + 3);
         itemY += 4.5;
       }
 
@@ -722,23 +725,23 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
   // Print a daily summary of all picked up or checked off orders today
   const handlePrintDailyReport = () => {
-    const todaySalesWithActivity = sales.filter((sale) => {
+    const todaySalesWithActivity = safeSales.filter((sale) => {
       if (sale.isBudget) return false;
 
       // 1. Check if delivered today
       const isDeliveredToday = sale.materialEntregue && getLocalYMD(sale.deliveryDate) === todayStr;
 
       // 2. Check if payment today
-      const hasPaymentToday = sale.payments && sale.payments.some(p => getLocalYMD(p.date) === todayStr);
+      const hasPaymentToday = Array.isArray(sale.payments) && sale.payments.some(p => getLocalYMD(p.date) === todayStr);
 
       return isDeliveredToday || hasPaymentToday;
     });
 
-    const reportData = todaySalesWithActivity.map((sale) => {
+    const reportData = (Array.isArray(todaySalesWithActivity) ? todaySalesWithActivity : []).map((sale) => {
       let paidToday = 0;
       const methodsToday: Record<string, number> = { dinheiro: 0, pix: 0, cartão: 0 };
 
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach((p) => {
           if (getLocalYMD(p.date) === todayStr) {
             paidToday += p.amount;
@@ -776,7 +779,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
         paidToday,
         methodsToday,
         deliveredToday,
-        items: sale.items
+        items: Array.isArray(sale.items) ? sale.items : []
       };
     });
 
@@ -791,7 +794,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
     const formattedDate = todayStr.split("-").reverse().join("/");
 
-    const itemsHtml = reportData.map((d) => {
+    const itemsHtml = (Array.isArray(reportData) ? reportData : []).map((d) => {
       const methodsStr = Object.entries(d.methodsToday)
         .filter(([_, val]) => val > 0)
         .map(([m, val]) => `${m.toUpperCase()}: ${formatBRL(val)}`)
@@ -800,7 +803,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       return `
         <tr>
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; font-weight: bold;">${d.clientName}</td>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px;">${d.items.map(i => `${i.quantity}x ${i.description}`).join("<br/>")}</td>
+          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px;">${(Array.isArray(d.items) ? d.items : []).map(i => `${i.quantity}x ${i.description}`).join("<br/>")}</td>
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; text-align: center;">
             ${d.deliveredToday 
               ? '<span style="color: #16a34a; font-weight: bold; background-color: #f0fdf4; padding: 2px 6px; border-radius: 4px;">SIM</span>' 
@@ -1038,7 +1041,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
               <p className="text-[11px] text-slate-500">Todas as notinhas foram entregues e quitadas.</p>
             </div>
           ) : (
-            pendingSales.map((sale) => {
+            (Array.isArray(pendingSales) ? pendingSales : []).map((sale) => {
               const typedPayNow = paymentAmounts[sale.id] ?? "";
               const shouldUpdateDate = updateDates[sale.id] !== false;
               
@@ -1148,7 +1151,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                     <div className="border-t border-slate-900 pt-1.5">
                       <span className="text-[9px] text-slate-500 font-bold block uppercase tracking-wider">Itens Solicitados:</span>
                       <ul className="text-[11px] text-slate-300 space-y-0.5 mt-0.5 max-h-20 overflow-y-auto">
-                        {sale.items.map((item, idx) => (
+                        {(Array.isArray(sale.items) ? sale.items : []).map((item, idx) => (
                           <li key={idx} className="flex justify-between items-center text-slate-350">
                             <span>• {item.quantity}x {item.description}</span>
                             <span className="font-mono">{formatBRL(item.totalValue)}</span>
@@ -1159,7 +1162,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
                     {/* Receipts History */}
                     {(() => {
-                      const listPayments = sale.payments && sale.payments.length > 0 
+                      const listPayments = Array.isArray(sale.payments) && sale.payments.length > 0 
                         ? sale.payments 
                         : (sale.downPayment > 0 
                             ? [{
@@ -1180,7 +1183,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                             <span>Histórico de Recebimentos / Sinais:</span>
                           </span>
                           <div className="space-y-1 max-h-28 overflow-y-auto pr-1">
-                            {listPayments.map((p, pIdx) => {
+                            {(Array.isArray(listPayments) ? listPayments : []).map((p, pIdx) => {
                               const isEditingThis = editingPayment && editingPayment.saleId === sale.id && editingPayment.paymentId === p.id;
                               
                               return (

@@ -248,7 +248,7 @@ export function SupportPanel({ currentUser, addToast }: SupportPanelProps) {
       const fbs = isAdmin 
         ? await dbGetSupportFeedbacks() 
         : await dbGetSupportFeedbacks(currentUser.id);
-      setFeedbacks(fbs);
+      setFeedbacks(Array.isArray(fbs) ? fbs : []);
     } catch (e) {
       console.error("Error loading feedbacks:", e);
     } finally {
@@ -1004,7 +1004,7 @@ export function SupportPanel({ currentUser, addToast }: SupportPanelProps) {
               </div>
             ) : (
               <div className="space-y-4 overflow-y-auto max-h-[500px] pr-1.5 scrollbar-thin">
-                {filteredFeedbacks.map((item) => {
+                {(Array.isArray(filteredFeedbacks) ? filteredFeedbacks : []).map((item) => {
                   const sentDate = new Date(item.created_at).toLocaleString("pt-BR", {
                     day: "2-digit",
                     month: "2-digit",

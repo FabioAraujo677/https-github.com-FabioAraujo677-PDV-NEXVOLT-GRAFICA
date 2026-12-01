@@ -26,7 +26,7 @@ import {
 } from "recharts";
 
 const CustomTooltip = ({ active, payload, label }: any) => {
-  if (active && payload && payload.length) {
+  if (active && Array.isArray(payload) && payload.length) {
     return (
       <div className="bg-slate-950 border border-slate-850 p-3 rounded-xl shadow-2xl font-mono text-xs text-left">
         <p className="text-slate-300 font-bold mb-1 border-b border-slate-800 pb-1">{label}</p>
@@ -79,12 +79,15 @@ export function DashboardCharts({
   customEndDate = ""
 }: DashboardChartsProps) {
 
+  const safeSales = Array.isArray(sales) ? sales : [];
+  const safeExpenses = Array.isArray(expenses) ? expenses : [];
+
   // helper to group and sort sales by month for the line chart
   const getMonthlyRevenueData = () => {
     const groups: { [key: string]: { monthKey: string; faturamento: number; lucro: number } } = {};
     
     // Process all sales to make a proper monthly evolution based on actual payment entries instead of order totals
-    sales.forEach((sale) => {
+    safeSales.forEach((sale) => {
       if (sale.isBudget) return;
       
       // First, operation costs are deducted from the month of the sale date
@@ -103,7 +106,7 @@ export function DashboardCharts({
       }
 
       // Record payments into their correct payment month
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (!payment.date) return;
           const d = new Date(payment.date);
@@ -197,7 +200,7 @@ export function DashboardCharts({
     oneWeekAgo.setHours(0, 0, 0, 0);
     oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
 
-    return sales.filter((sale) => {
+    return safeSales.filter((sale) => {
       if (!sale.date) return false;
       const saleLocalDate = getLocalDateFromISO(sale.date);
       if (filterPeriod === "today") {
@@ -251,9 +254,9 @@ export function DashboardCharts({
 
   // 1. FATURAMENTO TOTAL: sums only the cash-inflow payment amounts in the period
   let totalSales = 0;
-  sales.forEach(sale => {
+  safeSales.forEach(sale => {
     if (sale.isBudget) return;
-    if (sale.payments && sale.payments.length > 0) {
+    if (Array.isArray(sale.payments) && sale.payments.length > 0) {
       sale.payments.forEach(payment => {
         if (isDateInSelectedPeriod(payment.date)) {
           totalSales += payment.amount;
@@ -266,7 +269,7 @@ export function DashboardCharts({
     }
   });
 
-  const totalExpenses = sales
+  const totalExpenses = safeSales
     .filter((s) => !s.isBudget)
     .reduce((sum, s) => {
       const orderDate = getSaleOrderDate(s);
@@ -277,7 +280,7 @@ export function DashboardCharts({
     }, 0);
   const totalNetProfit = totalSales - totalExpenses;
   const totalReceived = totalSales;
-  const totalPending = sales.filter(s => !s.isBudget && !isQuickSaleClient(s.clientName)).reduce((sum, s) => sum + (s.balanceDue || 0), 0);
+  const totalPending = safeSales.filter(s => !s.isBudget && !isQuickSaleClient(s.clientName)).reduce((sum, s) => sum + (s.balanceDue || 0), 0);
 
   // Average ticket (ticket médio)
   const averageTicket = activeSales.length > 0 ? totalSales / activeSales.length : 0;
@@ -292,11 +295,11 @@ export function DashboardCharts({
   let todayRevenueReceived = 0;
   let todaySalesCosts = 0;
 
-  sales.forEach(sale => {
+  safeSales.forEach(sale => {
     if (sale.isBudget) return;
     
     // 1. Sum payments received today
-    if (sale.payments && sale.payments.length > 0) {
+    if (Array.isArray(sale.payments) && sale.payments.length > 0) {
       sale.payments.forEach(payment => {
         if (getLocalDateFromISO(payment.date) === todayStr) {
           todayRevenueReceived += payment.amount;
@@ -320,15 +323,15 @@ export function DashboardCharts({
   const todaySalesNetProfit = todayRevenueReceived - todaySalesCosts;
 
   // Calculate today's general/standalone expenses excluding withdrawals/sangrias
-  const todayExpensesValue = expenses
-    ? expenses.filter(e => e.date && getLocalDateFromISO(e.date) === todayStr && !(e.description && /retirada|sangria/i.test(e.description))).reduce((sum, e) => sum + e.value, 0)
-    : 0;
+  const todayExpensesValue = safeExpenses
+    .filter(e => e.date && getLocalDateFromISO(e.date) === todayStr && !(e.description && /retirada|sangria/i.test(e.description)))
+    .reduce((sum, e) => sum + e.value, 0);
 
   const todayNetProfit = todaySalesNetProfit - todayExpensesValue;
 
   // Calculate raw sales all-time total net profit (Competence / Accrual basis)
   let totalSalesNetProfit = 0;
-  sales.forEach(sale => {
+  safeSales.forEach(sale => {
     if (sale.isBudget) return;
     const saleCost = getSaleOperationCost(sale);
     const motoboyCost = sale.useMotoboy ? (sale.motoboyCost || 0) : 0;
@@ -336,7 +339,7 @@ export function DashboardCharts({
     totalSalesNetProfit += profit;
   });
 
-  const totalExpensesValue = expenses ? expenses.reduce((sum, e) => sum + e.value, 0) : 0;
+  const totalExpensesValue = safeExpenses.reduce((sum, e) => sum + e.value, 0);
   const allTimeNetProfit = totalSalesNetProfit - totalExpensesValue;
 
   // Goal analytics parameters

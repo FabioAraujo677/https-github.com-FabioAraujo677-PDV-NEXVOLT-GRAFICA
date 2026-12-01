@@ -579,7 +579,31 @@ function registerApiRoutes(app: express.Express) {
           forwardHeaders[hName] = val;
         }
       }
-      if (!forwardHeaders["apikey"] && key) {
+      const isRestRequest = upstreamBase === getSuperdbRestUrl();
+      const schema = `proj_${project}`.replace(/^proj_proj_/, "proj_") || "proj_p_a53c69f4d3";
+      if (isRestRequest) {
+        forwardHeaders["accept-profile"] = schema;
+        forwardHeaders["content-profile"] = schema;
+      }
+
+      const rawAccept = String(forwardHeaders["accept"] || req.headers["accept"] || "").trim();
+      const isSingleObjectRequest = rawAccept.toLowerCase().includes("application/vnd.pgrst.object+json");
+      if (isRestRequest) {
+        forwardHeaders["accept"] = isSingleObjectRequest ? rawAccept : "application/json";
+      }
+
+      const restTable = isRestRequest
+        ? upstreamPath.split("?")[0].replace(/^\/+/, "").split("/")[0].toLowerCase()
+        : "";
+      const AUTH_LOOKUP_TABLES = new Set(["users", "usuarios", "atendentes", "sub_usuarios", "profiles"]);
+      const clientAuthToken = String(forwardHeaders["authorization"] || "").replace(/^Bearer\s+/i, "").trim();
+      const hasUserSessionToken = !!clientAuthToken && clientAuthToken !== key;
+      const serviceRoleKey = getValidServiceRoleKey();
+
+      if (serviceRoleKey && restTable && AUTH_LOOKUP_TABLES.has(restTable) && !hasUserSessionToken) {
+        forwardHeaders["apikey"] = serviceRoleKey;
+        forwardHeaders["authorization"] = `Bearer ${serviceRoleKey}`;
+      } else if (!forwardHeaders["apikey"] && key) {
         forwardHeaders["apikey"] = key;
       }
       if (upstreamBase === getSuperdbUrl() && !forwardHeaders["x-superdb-project"] && project) {
@@ -607,6 +631,16 @@ function registerApiRoutes(app: express.Express) {
       }
 
       const buf = Buffer.from(await upstreamRes.arrayBuffer());
+
+      if (isRestRequest && upstreamRes.status === 406) {
+        const rawText = buf.toString("utf-8").toLowerCase();
+        const isMultipleRowsError =
+          rawText.includes("multiple") && !rawText.includes("0 rows") && !rawText.includes("contains 0");
+        if (!isMultipleRowsError) {
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          return res.status(200).json(isSingleObjectRequest ? null : []);
+        }
+      }
 
       // Normalize upstream error responses (>= 400) so exact DB/Auth errors are always returned as structured JSON
       if (upstreamRes.status >= 400) {

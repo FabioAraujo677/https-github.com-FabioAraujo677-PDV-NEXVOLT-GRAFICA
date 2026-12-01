@@ -124,6 +124,9 @@ export function WeeklyGoalModal({
     return {};
   });
 
+  const safeSales = useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
+  const safeExpenses = useMemo(() => (Array.isArray(expenses) ? expenses : []), [expenses]);
+
   const activeWeekdayGoals = customWeekdayGoals || localGoals;
   const updateWeekdayGoal = (dayOfWeek: number, value: number) => {
     const nextGoals = { ...activeWeekdayGoals, [dayOfWeek]: value };
@@ -154,8 +157,10 @@ export function WeeklyGoalModal({
     };
     
     const formattedDate = dateStr.split("-").reverse().join("/");
+    const safeSalesList = Array.isArray(dayData?.salesList) ? dayData.salesList : [];
+    const safeExpensesList = Array.isArray(dayData?.expensesList) ? dayData.expensesList : [];
     
-    const salesHtml = dayData.salesList.map((s: any) => `
+    const salesHtml = safeSalesList.map((s: any) => `
       <tr>
         <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${s.id.substring(0, 8)}</td>
         <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: bold;">${s.clientName}</td>
@@ -165,7 +170,7 @@ export function WeeklyGoalModal({
       </tr>
     `).join("");
     
-    const expensesHtml = dayData.expensesList.map((e: any) => `
+    const expensesHtml = safeExpensesList.map((e: any) => `
       <tr>
         <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${e.description}</td>
         <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${e.category || "Geral"}</td>
@@ -228,7 +233,7 @@ export function WeeklyGoalModal({
           </div>
           
           <div class="section-title">Vendas & Recebimentos do Dia</div>
-          ${dayData.salesList.length > 0 ? `
+          ${safeSalesList.length > 0 ? `
             <table>
               <thead>
                 <tr>
@@ -246,7 +251,7 @@ export function WeeklyGoalModal({
           ` : `<p style="font-size: 13px; color: #64748b; font-style: italic; text-align: center; padding: 20px; border: 1px dashed #cbd5e1; border-radius: 8px;">Nenhuma venda ou recebimento registrado neste dia.</p>`}
           
           <div class="section-title">Despesas do Dia</div>
-          ${dayData.expensesList.length > 0 ? `
+          ${safeExpensesList.length > 0 ? `
             <table>
               <thead>
                 <tr>
@@ -274,11 +279,11 @@ export function WeeklyGoalModal({
     const daySalesList: any[] = [];
     let realPaymentsReceived = 0;
     
-    sales.forEach(sale => {
+    safeSales.forEach(sale => {
       if (sale.isBudget) return;
       
       let paidOnThisDay = 0;
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (getLocalDateFromISO(payment.date) === dateStr) {
             paidOnThisDay += payment.amount;
@@ -310,7 +315,7 @@ export function WeeklyGoalModal({
 
     let daySaleOperationCost = 0;
     let dayMotoboyCost = 0;
-    sales.forEach(sale => {
+    safeSales.forEach(sale => {
       if (sale.isBudget) return;
       if (getLocalDateFromISO(getSaleOrderDate(sale)) === dateStr) {
         daySaleOperationCost += getSaleOperationCost(sale);
@@ -320,7 +325,7 @@ export function WeeklyGoalModal({
       }
     });
 
-    const dayExpensesList = expenses.filter(e => {
+    const dayExpensesList = safeExpenses.filter(e => {
       const isTargetDate = e.date && getLocalDateFromISO(e.date) === dateStr;
       const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
       return isTargetDate && !isWithdrawal;
@@ -449,16 +454,17 @@ export function WeeklyGoalModal({
 
   // Compute stats for each day inside the chosen active period
   const reportData = useMemo(() => {
-    return daysInSelectedPeriod.map((dateObj) => {
+    const safePeriod = Array.isArray(daysInSelectedPeriod) ? daysInSelectedPeriod : [];
+    return safePeriod.map((dateObj) => {
       const year = dateObj.getFullYear();
       const month = String(dateObj.getMonth() + 1).padStart(2, '0');
       const day = String(dateObj.getDate()).padStart(2, '0');
       const dateStr = `${year}-${month}-${day}`;
 
       let realPaymentsReceived = 0;
-      sales.forEach(sale => {
+      safeSales.forEach(sale => {
         if (sale.isBudget) return;
-        if (sale.payments && sale.payments.length > 0) {
+        if (Array.isArray(sale.payments) && sale.payments.length > 0) {
           sale.payments.forEach(payment => {
             if (getLocalDateFromISO(payment.date) === dateStr) {
               realPaymentsReceived += payment.amount;
@@ -476,7 +482,7 @@ export function WeeklyGoalModal({
       let faturamento = 0;
       let salesCount = 0;
       
-      sales.forEach((sale) => {
+      safeSales.forEach((sale) => {
         if (sale.isBudget) return;
         const oDate = getSaleOrderDate(sale);
         const lDate = getLocalDateFromISO(oDate);
@@ -490,7 +496,7 @@ export function WeeklyGoalModal({
         }
       });
 
-      const dayExpenses = expenses
+      const dayExpenses = safeExpenses
         .filter((e) => {
           const isTargetDate = e.date && getLocalDateFromISO(e.date) === dateStr;
           const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
@@ -523,11 +529,12 @@ export function WeeklyGoalModal({
         dailyMetaGoal: weekdayGoal
       };
     });
-  }, [daysInSelectedPeriod, sales, expenses, dailyMetaGoal, activeWeekdayGoals]);
+  }, [daysInSelectedPeriod, safeSales, safeExpenses, dailyMetaGoal, activeWeekdayGoals]);
 
   // Dynamically filter reportData based on the interactive filterStatus state
   const filteredReportData = useMemo(() => {
-    return reportData.filter((d) => {
+    const safeReport = Array.isArray(reportData) ? reportData : [];
+    return safeReport.filter((d) => {
       if (filterStatus === "all") return true;
       if (filterStatus === "met") {
         return d.dailyMetaGoal > 0 && d.netProfit >= d.dailyMetaGoal;
@@ -541,7 +548,7 @@ export function WeeklyGoalModal({
 
   // Compute Monday to Saturday stats specifically for the weekly performance widget
   const weeklyPerformanceDays = useMemo(() => {
-    const baseDate = daysInSelectedPeriod[0] || new Date();
+    const baseDate = (Array.isArray(daysInSelectedPeriod) ? daysInSelectedPeriod[0] : undefined) || new Date();
     const current = new Date(baseDate);
     const day = current.getDay();
     const diff = current.getDate() - day + (day === 0 ? -6 : 1);
@@ -558,9 +565,9 @@ export function WeeklyGoalModal({
       const dateStr = `${year}-${month}-${dayStr}`;
 
       let realPaymentsReceived = 0;
-      sales.forEach(sale => {
+      safeSales.forEach(sale => {
         if (sale.isBudget) return;
-        if (sale.payments && sale.payments.length > 0) {
+        if (Array.isArray(sale.payments) && sale.payments.length > 0) {
           sale.payments.forEach(payment => {
             if (getLocalDateFromISO(payment.date) === dateStr) {
               realPaymentsReceived += payment.amount;
@@ -578,7 +585,7 @@ export function WeeklyGoalModal({
       let faturamento = 0;
       let salesCount = 0;
       
-      sales.forEach((sale) => {
+      safeSales.forEach((sale) => {
         if (sale.isBudget) return;
         const oDate = getSaleOrderDate(sale);
         const lDate = getLocalDateFromISO(oDate);
@@ -592,7 +599,7 @@ export function WeeklyGoalModal({
         }
       });
 
-      const dayExpenses = expenses
+      const dayExpenses = safeExpenses
         .filter((e) => {
           const isTargetDate = e.date && getLocalDateFromISO(e.date) === dateStr;
           const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
@@ -623,7 +630,7 @@ export function WeeklyGoalModal({
       });
     }
     return arr;
-  }, [daysInSelectedPeriod, sales, expenses, dailyMetaGoal, activeWeekdayGoals]);
+  }, [daysInSelectedPeriod, safeSales, safeExpenses, dailyMetaGoal, activeWeekdayGoals]);
 
   // Compute high precision interactive filters
   const stats = useMemo(() => {
@@ -1046,7 +1053,7 @@ export function WeeklyGoalModal({
             </div>
             
             <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5 md:gap-3">
-              {weeklyPerformanceDays.map((day) => {
+              {(Array.isArray(weeklyPerformanceDays) ? weeklyPerformanceDays : []).map((day) => {
                 const isToday = new Date().toISOString().split("T")[0] === day.dateStr;
                 return (
                   <button
@@ -1421,7 +1428,7 @@ export function WeeklyGoalModal({
                   </div>
                   
                   <div className="space-y-2.5">
-                    {filteredReportData.map((d, index) => {
+                    {(Array.isArray(filteredReportData) ? filteredReportData : []).map((d, index) => {
                       const isToday = new Date().toISOString().split("T")[0] === d.dateStr;
 
                       return (
@@ -1593,9 +1600,9 @@ export function WeeklyGoalModal({
                 <div className="space-y-2">
                   <h4 className="text-[10px] font-black text-slate-300 uppercase tracking-wider font-mono flex items-center gap-1.5">
                     <DollarSign className="h-3.5 w-3.5 text-emerald-450" />
-                    <span>Pedidos e Recebimentos do Dia ({selectedDayDetails.salesList.length})</span>
+                    <span>Pedidos e Recebimentos do Dia ({Array.isArray(selectedDayDetails.salesList) ? selectedDayDetails.salesList.length : 0})</span>
                   </h4>
-                  {selectedDayDetails.salesList.length > 0 ? (
+                  {Array.isArray(selectedDayDetails.salesList) && selectedDayDetails.salesList.length > 0 ? (
                     <div className="border border-slate-850 rounded-xl overflow-x-auto bg-slate-950/15 max-h-48 overflow-y-auto">
                       <table className="w-full text-left text-[11px]">
                         <thead className="bg-slate-950/70 text-slate-400 uppercase font-mono text-[8px] border-b border-slate-850 sticky top-0">
@@ -1607,7 +1614,7 @@ export function WeeklyGoalModal({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-850/50">
-                          {selectedDayDetails.salesList.map((s: any, idx: number) => (
+                          {(Array.isArray(selectedDayDetails.salesList) ? selectedDayDetails.salesList : []).map((s: any, idx: number) => (
                             <tr key={idx} className="hover:bg-slate-900/30">
                               <td className="p-2 md:p-2.5 font-bold text-slate-200">
                                 {s.clientName}
@@ -1642,9 +1649,9 @@ export function WeeklyGoalModal({
                 <div className="space-y-2">
                   <h4 className="text-[10px] font-black text-slate-300 uppercase tracking-wider font-mono flex items-center gap-1.5">
                     <TrendingDown className="h-3.5 w-3.5 text-rose-455" />
-                    <span>Despesas Gerais ({selectedDayDetails.expensesList.length})</span>
+                    <span>Despesas Gerais ({Array.isArray(selectedDayDetails.expensesList) ? selectedDayDetails.expensesList.length : 0})</span>
                   </h4>
-                  {selectedDayDetails.expensesList.length > 0 ? (
+                  {Array.isArray(selectedDayDetails.expensesList) && selectedDayDetails.expensesList.length > 0 ? (
                     <div className="border border-slate-850 rounded-xl overflow-x-auto bg-slate-950/15 max-h-40 overflow-y-auto">
                       <table className="w-full text-left text-[11px]">
                         <thead className="bg-slate-950/70 text-slate-400 uppercase font-mono text-[8px] border-b border-slate-850 sticky top-0">
@@ -1655,7 +1662,7 @@ export function WeeklyGoalModal({
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-850/50">
-                          {selectedDayDetails.expensesList.map((e: any, idx: number) => (
+                          {(Array.isArray(selectedDayDetails.expensesList) ? selectedDayDetails.expensesList : []).map((e: any, idx: number) => (
                             <tr key={idx} className="hover:bg-slate-900/30">
                               <td className="p-2 md:p-2.5 text-slate-200 font-medium">{e.description}</td>
                               <td className="p-2 md:p-2.5 text-slate-400">{e.category || "Geral"}</td>

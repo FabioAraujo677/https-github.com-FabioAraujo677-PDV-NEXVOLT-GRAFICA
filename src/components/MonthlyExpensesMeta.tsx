@@ -138,7 +138,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
 
       if (error) {
         console.error("Erro ao carregar os dados do SuperDB:", error);
-      } else if (data) {
+      } else if (Array.isArray(data)) {
         const mappedBills: MonthlyBill[] = data.map((d: any) => ({
           id: d.id,
           name: d.name || d.description || d.titulo || d.nome || "",
@@ -446,9 +446,10 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     setFunnyMsgIndex(nextIdx);
   };
 
+  const safeBills = Array.isArray(bills) ? bills : [];
   const filteredBills = categoryFilter === "Todos" 
-    ? bills 
-    : bills.filter((b) => b.category === categoryFilter);
+    ? safeBills 
+    : safeBills.filter((b) => b.category === categoryFilter);
 
   return (
     <div className="space-y-3.5 md:space-y-6 max-w-full overflow-x-hidden">
@@ -750,7 +751,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 font-medium">
-                {filteredBills.map((bill) => (
+                {(Array.isArray(filteredBills) ? filteredBills : []).map((bill) => (
                   <tr key={bill.id} className="hover:bg-slate-850/30 transition-colors group">
                     <td className="p-4 pl-6 text-slate-205 font-bold">
                       {bill.name}

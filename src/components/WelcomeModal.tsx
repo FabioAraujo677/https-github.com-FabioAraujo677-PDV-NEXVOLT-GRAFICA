@@ -249,7 +249,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
                   Recursos Profissionais Inclusos
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-2.5 md:gap-3">
-                  {features.map((feature, idx) => {
+                  {(Array.isArray(features) ? features : []).map((feature, idx) => {
                     const Icon = feature.icon;
                     return (
                       <div

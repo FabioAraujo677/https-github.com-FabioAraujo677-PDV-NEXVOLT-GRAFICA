@@ -168,7 +168,8 @@ export function SaleForm({
   const [items, setItems] = useState<any[]>(() => {
     try {
       const saved = localStorage.getItem("NUCLEO_CART_ITEMS");
-      return saved ? JSON.parse(saved) : [
+      const parsed = saved ? JSON.parse(saved) : null;
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : [
         { id: "1", description: "", quantity: "1", unitValue: "0", totalValue: 0, unitCost: "0" }
       ];
     } catch {
@@ -353,7 +354,8 @@ export function SaleForm({
   const [costBreakdownItems, setCostBreakdownItems] = useState<CostItem[]>(() => {
     try {
       const saved = localStorage.getItem("NUCLEO_CART_COST_BREAKDOWN_ITEMS");
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : null;
+      return Array.isArray(parsed) ? parsed : [];
     } catch {
       return [];
     }
@@ -437,13 +439,16 @@ export function SaleForm({
 
   // Automatically sum up individual product costs into the total operation cost of the sale
   useEffect(() => {
+    const safeItems = Array.isArray(items) ? items : [];
+    const safeCatalog = Array.isArray(catalogProducts) ? catalogProducts : [];
+    const safeCosts = Array.isArray(costBreakdownItems) ? costBreakdownItems : [];
     // 1. Check if any item is matching a catalog product and doesn't have a unitCost set yet
     let itemsChanged = false;
-    const updatedItems = items.map(item => {
+    const updatedItems = safeItems.map(item => {
       const desc = String(item.description).trim().toLowerCase();
       if (!desc) return item;
 
-      const matchedProd = catalogProducts?.find(
+      const matchedProd = safeCatalog.find(
         p => String(p.description).trim().toLowerCase() === desc
       );
 
@@ -464,9 +469,9 @@ export function SaleForm({
     }
 
     // 2. Sum up total cost of all items in the list
-    const hasSomeUnitCost = items.some(item => Number(item.unitCost) > 0);
+    const hasSomeUnitCost = safeItems.some(item => Number(item.unitCost) > 0);
     if (hasSomeUnitCost) {
-      const totalItemsCost = items.reduce((sum, item) => {
+      const totalItemsCost = safeItems.reduce((sum, item) => {
         const qty = Number(item.quantity) || 0;
         const unitC = Number(item.unitCost) || 0;
         return sum + (qty * unitC);
@@ -475,9 +480,9 @@ export function SaleForm({
       setOperationCostInput(prev => Math.abs(Number(prev) - totalItemsCost) > 0.01 ? String(totalItemsCost) : prev);
     } else {
       // If none of the items has a unit cost but there was an automatic sum before, reset it
-      if (!activeEditingSale && items.length > 0 && items.every(item => Number(item.unitCost) === 0)) {
+      if (!activeEditingSale && safeItems.length > 0 && safeItems.every(item => Number(item.unitCost) === 0)) {
         // Only reset if cost items are empty (to preserve manual or detailed costs)
-        if (costBreakdownItems.length === 0) {
+        if (safeCosts.length === 0) {
           setOperationCostInput(prev => Number(prev) > 0 ? "0" : prev);
         }
       }
@@ -627,7 +632,8 @@ export function SaleForm({
         gradient: newQSGradient
       };
       
-      const updatedList = quickSales.map(q => q.id === editingQSId ? updatedItem : q);
+      const baseQS = Array.isArray(quickSales) ? quickSales : [];
+      const updatedList = baseQS.map(q => q.id === editingQSId ? updatedItem : q);
       setQuickSales(updatedList);
       
       if (currentUser) {
@@ -714,11 +720,12 @@ export function SaleForm({
   };
 
   const previousClients = React.useMemo(() => {
-    if (!existingSales || existingSales.length === 0) return [];
+    const safeExistingSales = Array.isArray(existingSales) ? existingSales : [];
+    if (safeExistingSales.length === 0) return [];
     
     const map = new Map<string, { name: string; phone: string; lastOrderDate?: string; orderCount: number }>();
     
-    const sorted = [...existingSales].sort((a, b) => {
+    const sorted = [...safeExistingSales].sort((a, b) => {
       const dateA = a.orderDate || a.date || "";
       const dateB = b.orderDate || b.date || "";
       return dateB.localeCompare(dateA);
@@ -744,9 +751,10 @@ export function SaleForm({
   }, [existingSales]);
 
   const filteredClientsForSearch = React.useMemo(() => {
-    if (!clientSearchTerm) return previousClients;
+    const safePrev = Array.isArray(previousClients) ? previousClients : [];
+    if (!clientSearchTerm) return safePrev;
     const term = clientSearchTerm.toLowerCase().trim();
-    return previousClients.filter(c => 
+    return safePrev.filter(c => 
       c.name.toLowerCase().includes(term) || 
       c.phone.includes(term)
     );
@@ -765,7 +773,8 @@ export function SaleForm({
     if (activeEditingSale) {
       setClientName(activeEditingSale.clientName);
       setClientPhone(activeEditingSale.clientPhone);
-      setItems(activeEditingSale.items.length > 0 ? activeEditingSale.items.map(it => ({
+      const editingItems = Array.isArray(activeEditingSale.items) ? activeEditingSale.items : [];
+      setItems(editingItems.length > 0 ? editingItems.map(it => ({
         id: it.id,
         description: it.description,
         quantity: String(it.quantity),
@@ -780,11 +789,12 @@ export function SaleForm({
       setDiscountInput(String(activeEditingSale.discount || 0));
       setDownPaymentInput(String(activeEditingSale.downPayment || 0));
       setOperationCostInput(String(activeEditingSale.operationCost || 0));
-      setCostBreakdownItems(activeEditingSale.costItems || []);
-      setShowCostBreakdown(!!activeEditingSale.costItems && activeEditingSale.costItems.length > 0);
+      const editingCosts = Array.isArray(activeEditingSale.costItems) ? activeEditingSale.costItems : [];
+      setCostBreakdownItems(editingCosts);
+      setShowCostBreakdown(editingCosts.length > 0);
       
       const parsed = parseClientImages(activeEditingSale.clientImage);
-      setImageItems(parsed.map((url, index) => ({
+      setImageItems((Array.isArray(parsed) ? parsed : []).map((url, index) => ({
         id: `existing-${index}-${Date.now()}`,
         url
       })));
@@ -894,7 +904,8 @@ export function SaleForm({
       }
       return;
     }
-    const updated = items.map((item) => {
+    const safeItems = Array.isArray(items) ? items : [];
+    const updated = safeItems.map((item) => {
       if (item.id === id) {
         const updatedItem = { ...item };
         if (field === "description") {
@@ -925,7 +936,7 @@ export function SaleForm({
   const operationCost = Math.max(0, Number(operationCostInput) || 0);
   const motoboyCost = Math.max(0, Number(motoboyCostInput) || 0);
 
-  const subtotalProducts = items.reduce((sum, item) => {
+  const subtotalProducts = (Array.isArray(items) ? items : []).reduce((sum, item) => {
     const qty = Number(item.quantity) || 0;
     const unit = Number(item.unitValue) || 0;
     return sum + (qty * unit);
@@ -1083,7 +1094,7 @@ export function SaleForm({
   };
 
   const handleCostItemChange = (id: string, field: "description" | "value", val: any) => {
-    const updated = costBreakdownItems.map(item => {
+    const updated = (Array.isArray(costBreakdownItems) ? costBreakdownItems : []).map(item => {
       if (item.id === id) {
         return { ...item, [field]: val };
       }
@@ -2522,7 +2533,7 @@ export function SaleForm({
               </div>
 
               {/* Grid Compacto de Previsualização */}
-              {imageItems.length > 0 && (
+              {Array.isArray(imageItems) && imageItems.length > 0 && (
                 <div className="grid grid-cols-4 sm:grid-cols-6 gap-2 mt-2 pt-2 border-t border-slate-900">
                   {imageItems.map((img) => (
                     <div key={img.id} className="relative group aspect-square rounded overflow-hidden bg-slate-900 border border-slate-850">
@@ -2574,7 +2585,7 @@ export function SaleForm({
 
             {/* Dynamic Items list */}
             <div className="space-y-2.5 md:space-y-3">
-              {items.map((item, index) => (
+              {(Array.isArray(items) ? items : []).map((item, index) => (
                 <div
                   key={item.id}
                   className="bg-slate-950/55 p-2.5 md:p-3 rounded-xl border border-slate-850 grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-3 items-center"
@@ -2686,7 +2697,7 @@ export function SaleForm({
             </div>
 
             {/* Quick Catalog Item Injection Selector */}
-            {catalogProducts && catalogProducts.length > 0 && (
+            {Array.isArray(catalogProducts) && catalogProducts.length > 0 && (
               <div className="mt-4 p-3 bg-slate-900/60 border border-slate-850 rounded-xl space-y-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-350 uppercase tracking-wide">
                   <Boxes className="h-3.5 w-3.5 text-brand-cyan" />
@@ -2709,7 +2720,7 @@ export function SaleForm({
                       }
                       const val = e.target.value;
                       if (val) {
-                        const prod = catalogProducts.find(p => p.id === val);
+                        const prod = (Array.isArray(catalogProducts) ? catalogProducts : []).find(p => p.id === val);
                         if (prod) {
                           handleAddCatalogProductToSale(prod);
                         }
@@ -2884,9 +2895,9 @@ export function SaleForm({
 
                 {/* List of current quick sales for deletion */}
                 <div className="space-y-2">
-                  <h4 className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider font-mono">Botões Ativos ({quickSales.length})</h4>
+                  <h4 className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider font-mono">Botões Ativos ({Array.isArray(quickSales) ? quickSales.length : 0})</h4>
                   <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1 border border-slate-900 rounded-xl p-2 bg-slate-950/20">
-                    {quickSales.length === 0 ? (
+                    {!Array.isArray(quickSales) || quickSales.length === 0 ? (
                       <div className="text-center py-4 text-slate-500 text-xs">Nenhum botão cadastrado ainda.</div>
                     ) : (
                       quickSales.map((qs) => (
@@ -2930,7 +2941,7 @@ export function SaleForm({
                   Clique nos botões gradientes para escolher a quantidade do item. O valor e a soma serão gerados automaticamente para salvar ou imprimir de forma ultra-rápida!
                 </p>
 
-                {quickSales.length === 0 ? (
+                {!Array.isArray(quickSales) || quickSales.length === 0 ? (
                   <div className="py-6 px-4 text-center rounded-xl bg-slate-950/40 border border-dashed border-slate-800 text-slate-500 text-xs">
                     Nenhum botão de venda rápida configurado. Clique em &quot;Personalizar Botões&quot; para adicionar.
                   </div>
@@ -3510,7 +3521,7 @@ export function SaleForm({
                     </div>
                   ) : (
                     <div className="space-y-2">
-                      {costBreakdownItems.length === 0 ? (
+                      {!Array.isArray(costBreakdownItems) || costBreakdownItems.length === 0 ? (
                         <div className="text-center py-2 px-1 bg-slate-950/40 rounded-lg border border-slate-850/40 text-[10px] text-slate-400 italic">
                           Nenhum gasto detalhado ainda.
                         </div>
@@ -3958,7 +3969,7 @@ export function SaleForm({
                   <p className="text-sm">Nenhum cliente registrado no sistema ainda.</p>
                   <p className="text-xs text-slate-600">Salve uma venda ou orçamento para cadastrar.</p>
                 </div>
-              ) : filteredClientsForSearch.length === 0 ? (
+              ) : !Array.isArray(filteredClientsForSearch) || filteredClientsForSearch.length === 0 ? (
                 <div className="text-center py-8 text-slate-500 space-y-1">
                   <Search className="h-8 w-8 mx-auto text-slate-700 stroke-[1.5]" />
                   <p className="text-sm">Nenhum cliente encontrado para "{clientSearchTerm}"</p>
@@ -4070,7 +4081,7 @@ export function SaleForm({
             <span>Item / Qtd</span>
             <span>Total</span>
           </div>
-          {items.map((it, idx) => (
+          {(Array.isArray(items) ? items : []).map((it, idx) => (
             <div key={idx} className="flex justify-between text-[10px] py-0.5">
               <span className="max-w-[70%] truncate">
                 {it.quantity}x {it.description}

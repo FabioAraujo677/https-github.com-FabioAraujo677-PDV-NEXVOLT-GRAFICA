@@ -265,6 +265,30 @@ const createBrowserSuperDbFetch = (): typeof fetch => {
         ? await nativeFetch(new Request(rewrittenUrl, input), init)
         : await nativeFetch(rewrittenUrl, init);
 
+    const isRestCall = rewrittenUrl.includes("/api/superdb/rest");
+    if (isRestCall && response.status === 406) {
+      const cloned406 = response.clone();
+      const text406 = (await cloned406.text().catch(() => "")).toLowerCase();
+      const isMultipleRows =
+        text406.includes("multiple") && !text406.includes("0 rows") && !text406.includes("contains 0");
+      if (!isMultipleRows) {
+        let acceptHeader = "";
+        if (init?.headers instanceof Headers) {
+          acceptHeader = init.headers.get("accept") || "";
+        } else if (init?.headers && typeof init.headers === "object") {
+          const hObj = init.headers as Record<string, string>;
+          acceptHeader = hObj["accept"] || hObj["Accept"] || "";
+        } else if (typeof Request !== "undefined" && input instanceof Request) {
+          acceptHeader = input.headers.get("accept") || "";
+        }
+        const isSingleObj = acceptHeader.toLowerCase().includes("application/vnd.pgrst.object+json");
+        return new Response(JSON.stringify(isSingleObj ? null : []), {
+          status: 200,
+          headers: { "Content-Type": "application/json; charset=utf-8" }
+        });
+      }
+    }
+
     const contentType = String(response.headers.get("content-type") || "").toLowerCase();
     if (contentType.includes("text/html") || response.status >= 400) {
       const cloned = response.clone();

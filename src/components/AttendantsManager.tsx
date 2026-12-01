@@ -93,6 +93,10 @@ export function AttendantsManager({
   const [attendantEndDate, setAttendantEndDate] = useState<string>("");
   const [attendantActionFilter, setAttendantActionFilter] = useState<"todas" | "vendas" | "recebimentos" | "entregas" | "orcamentos" | "exclusoes">("todas");
 
+  const safeSales = useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
+  const safeBudgets = useMemo(() => (Array.isArray(budgets) ? budgets : []), [budgets]);
+  const safeDeletionRecords = useMemo(() => (Array.isArray(deletionRecords) ? deletionRecords : []), [deletionRecords]);
+
   // Load attendants
   const loadUsers = async () => {
     setLoadingUsers(true);
@@ -101,7 +105,8 @@ export function AttendantsManager({
     try {
       const saved = localStorage.getItem("NUCLEO_USERS");
       if (saved) {
-        usersList = JSON.parse(saved);
+        const parsed = JSON.parse(saved);
+        usersList = Array.isArray(parsed) ? parsed : [];
       }
     } catch (e) {
       console.warn("Failed to parse local users:", e);
@@ -110,7 +115,7 @@ export function AttendantsManager({
     if (isSuperDbConfigured()) {
       try {
         const dbUsers = await dbGetUsers(currentUser.id);
-        if (dbUsers && dbUsers.length > 0) {
+        if (Array.isArray(dbUsers) && dbUsers.length > 0) {
           dbUsers.forEach(u => {
             if (!usersList.some(existing => existing.id === u.id)) {
               usersList.push(u);
@@ -122,7 +127,7 @@ export function AttendantsManager({
       }
     }
 
-    setAllUsers(usersList);
+    setAllUsers(Array.isArray(usersList) ? usersList : []);
     setLoadingUsers(false);
   };
 
@@ -134,7 +139,7 @@ export function AttendantsManager({
   const ownerId = currentUser.owner_id || currentUser.id;
   const companyId = currentUser.company_id || currentUser.owner_id || currentUser.id;
   const attendantsList = useMemo(() => {
-    return allUsers.filter(u => {
+    return (Array.isArray(allUsers) ? allUsers : []).filter(u => {
       // Must belong to this company/owner
       const isMyTeam = (u.company_id && u.company_id === companyId) || u.owner_id === ownerId || u.id === ownerId;
       // Is an attendant (role === 'atendente' or not the main admin owner)
@@ -243,7 +248,7 @@ export function AttendantsManager({
       let deletionsCount = 0;
 
       // Check all sales
-      sales.forEach(s => {
+      safeSales.forEach(s => {
         const byThisAtt = isSaleByAttendant(s, att);
         if (byThisAtt && !s.isBudget) {
           salesCount++;
@@ -277,7 +282,7 @@ export function AttendantsManager({
       });
 
       // Check deletions
-      deletionRecords.forEach(d => {
+      safeDeletionRecords.forEach(d => {
         if (isDeletionByAttendant(d, att)) {
           deletionsCount++;
         }
@@ -295,19 +300,19 @@ export function AttendantsManager({
     });
 
     return map;
-  }, [attendantsList, sales, deletionRecords]);
+  }, [attendantsList, safeSales, safeDeletionRecords]);
 
   // Total de arquivos apagados em todo o sistema
-  const totalDeletedFilesCount = deletionRecords.length;
+  const totalDeletedFilesCount = safeDeletionRecords.length;
   const totalDeletedValue = useMemo(() => {
-    return deletionRecords.reduce((acc, curr) => acc + (Number(curr.totalValue) || 0), 0);
-  }, [deletionRecords]);
+    return safeDeletionRecords.reduce((acc, curr) => acc + (Number(curr.totalValue) || 0), 0);
+  }, [safeDeletionRecords]);
 
   // ==========================================
   // EXCLUSIONS FILTERED LIST
   // ==========================================
   const filteredExclusions = useMemo(() => {
-    return deletionRecords.filter(rec => {
+    return safeDeletionRecords.filter(rec => {
       // Attendant filter
       if (exclusionFilterUser !== "todos") {
         const matchesId = rec.deletedByUserId === exclusionFilterUser;
@@ -365,7 +370,7 @@ export function AttendantsManager({
 
       return true;
     });
-  }, [deletionRecords, exclusionFilterUser, exclusionFilterType, exclusionSearch, exclusionPeriod, exclusionCustomStart, exclusionCustomEnd]);
+  }, [safeDeletionRecords, exclusionFilterUser, exclusionFilterType, exclusionSearch, exclusionPeriod, exclusionCustomStart, exclusionCustomEnd]);
 
   // ==========================================
   // INDIVIDUAL ATTENDANT DETAILED REPORT
@@ -462,7 +467,7 @@ export function AttendantsManager({
     let periodDeletionsCount = 0;
 
     // 1. Sales
-    sales.forEach(s => {
+    safeSales.forEach(s => {
       const sTime = new Date(s.date).getTime();
       const inPeriod = sTime >= targetStartMs && sTime <= targetEndMs;
       const byAtt = isSaleByAttendant(s, selectedAttendant);
@@ -483,7 +488,7 @@ export function AttendantsManager({
           amount: Number(s.totalValue) || 0,
           paidAmount: Number(s.downPayment) || 0,
           paymentMethod: s.paymentMethod,
-          details: s.items?.map(i => `${i.quantity}x ${i.description}`).join(", ") || "Itens diversos",
+          details: (Array.isArray(s.items) ? s.items : []).map(i => `${i.quantity}x ${i.description}`).join(", ") || "Itens diversos",
           badgeColor: "bg-emerald-500/15 text-emerald-400 border-emerald-500/30"
         });
       }
@@ -549,7 +554,7 @@ export function AttendantsManager({
     });
 
     // 4. Budgets
-    budgets.forEach(b => {
+    safeBudgets.forEach(b => {
       const bTime = new Date(b.date).getTime();
       const inPeriod = bTime >= targetStartMs && bTime <= targetEndMs;
       if (isSaleByAttendant(b, selectedAttendant) && inPeriod) {
@@ -564,14 +569,14 @@ export function AttendantsManager({
           clientPhone: b.clientPhone,
           amount: Number(b.totalValue) || 0,
           paidAmount: 0,
-          details: b.items?.map(i => `${i.quantity}x ${i.description}`).join(", ") || "Itens sob consulta",
+          details: (Array.isArray(b.items) ? b.items : []).map(i => `${i.quantity}x ${i.description}`).join(", ") || "Itens sob consulta",
           badgeColor: "bg-amber-500/15 text-amber-400 border-amber-500/30"
         });
       }
     });
 
     // 5. Deletions
-    deletionRecords.forEach(del => {
+    safeDeletionRecords.forEach(del => {
       const delTime = new Date(del.deletedAt).getTime();
       const inPeriod = delTime >= targetStartMs && delTime <= targetEndMs;
       if (isDeletionByAttendant(del, selectedAttendant) && inPeriod) {
@@ -629,9 +634,9 @@ export function AttendantsManager({
     attendantStartDate,
     attendantEndDate,
     attendantActionFilter,
-    sales,
-    budgets,
-    deletionRecords
+    safeSales,
+    safeBudgets,
+    safeDeletionRecords
   ]);
 
   // Handle create attendant
@@ -703,7 +708,7 @@ export function AttendantsManager({
       };
 
       // Save locally
-      const currentList = [...allUsers.filter(u => u.id !== newAttendantObj.id), newAttendantObj];
+      const currentList = [...(Array.isArray(allUsers) ? allUsers : []).filter(u => u.id !== newAttendantObj.id), newAttendantObj];
       localStorage.setItem("NUCLEO_USERS", JSON.stringify(currentList));
 
       // Ensure SuperDB client fallback if /api/sub-users didn't persist
@@ -1566,7 +1571,7 @@ export function AttendantsManager({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 text-xs">
-                    {attendantDetailedData.activities.map((act) => (
+                    {(Array.isArray(attendantDetailedData.activities) ? attendantDetailedData.activities : []).map((act) => (
                       <tr key={act.id} className="hover:bg-slate-850/50 transition-colors">
                         <td className="py-3 px-4 font-mono text-slate-300 whitespace-nowrap">
                           {formatDateTime(act.date)}
@@ -1670,7 +1675,7 @@ export function AttendantsManager({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
-              {attendantsList
+              {(Array.isArray(attendantsList) ? attendantsList : [])
                 .filter(att => {
                   if (!searchTerm.trim()) return true;
                   const q = searchTerm.toLowerCase();
@@ -1863,7 +1868,7 @@ export function AttendantsManager({
                   className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
                 >
                   <option value="todos">Todos os Usuários / Atendentes</option>
-                  {attendantsList.map(att => (
+                  {(Array.isArray(attendantsList) ? attendantsList : []).map(att => (
                     <option key={att.id} value={att.id}>
                       👤 {att.name} (@{att.username})
                     </option>
@@ -1982,7 +1987,7 @@ export function AttendantsManager({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 text-xs">
-                    {filteredExclusions.map((rec) => (
+                    {(Array.isArray(filteredExclusions) ? filteredExclusions : []).map((rec) => (
                       <tr key={rec.id} className="hover:bg-slate-850/50 transition-colors">
                         <td className="py-3 px-4 font-mono text-red-300/90 whitespace-nowrap">
                           <div className="font-bold flex items-center gap-1.5">

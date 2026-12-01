@@ -176,7 +176,9 @@ export function ClientSearchModal({
 
   // Combine all sales and budgets
   const allOrders = useMemo(() => {
-    return [...sales, ...budgets];
+    const safeSales = Array.isArray(sales) ? sales : [];
+    const safeBudgets = Array.isArray(budgets) ? budgets : [];
+    return [...safeSales, ...safeBudgets];
   }, [sales, budgets]);
 
   // Available unique months from all orders for dropdown
@@ -1239,7 +1241,7 @@ export function ClientSearchModal({
                             Serviço(s) & Itens do Pedido:
                           </span>
                           <div className="bg-slate-900/60 border border-slate-850 rounded-xl p-3.5 space-y-2 font-mono text-xs">
-                            {sale.items && sale.items.length > 0 ? (
+                            {Array.isArray(sale.items) && sale.items.length > 0 ? (
                               sale.items.map((item, i) => {
                                 const itemTotal = Number(item.totalValue || item.unitValue * item.quantity);
                                 return (

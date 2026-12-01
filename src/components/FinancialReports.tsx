@@ -141,15 +141,18 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   };
 
   // Filter lists based on boundaries
-  const filteredSales = sales.filter((s) => !s.isBudget && isWithinRange(s.date));
-  const filteredExpenses = expenses.filter((e) => isWithinRange(e.date));
+  const safeSales = React.useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
+  const safeExpenses = React.useMemo(() => (Array.isArray(expenses) ? expenses : []), [expenses]);
+
+  const filteredSales = React.useMemo(() => safeSales.filter((s) => !s.isBudget && isWithinRange(s.date)), [safeSales, startDate, endDate]);
+  const filteredExpenses = React.useMemo(() => safeExpenses.filter((e) => isWithinRange(e.date)), [safeExpenses, startDate, endDate]);
 
   // Real cash inflow received within the filtered period ("Entradas / Sinais")
   const totalRevenuePaid = React.useMemo(() => {
     let totalInflow = 0;
-    sales.forEach(sale => {
+    safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (isWithinRange(payment.date)) {
             totalInflow += payment.amount;
@@ -162,17 +165,17 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       }
     });
     return totalInflow;
-  }, [sales, activePreset, startDate, endDate]);
+  }, [safeSales, activePreset, startDate, endDate]);
 
   // Calculations for KPI numbers
   const faturamentoTotal = React.useMemo(() => {
-    return filteredSales.reduce((acc, s) => acc + s.totalValue, 0);
+    return (Array.isArray(filteredSales) ? filteredSales : []).reduce((acc, s) => acc + s.totalValue, 0);
   }, [filteredSales]);
   const totalSinalRecebido = totalRevenuePaid; // signal received matches total revenues paid in period
-  const totalSaldoDevedor = sales.filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName)).reduce((acc, s) => acc + (s.balanceDue || 0), 0); // Cumulative outstanding balance of identified client sales
+  const totalSaldoDevedor = safeSales.filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName)).reduce((acc, s) => acc + (s.balanceDue || 0), 0); // Cumulative outstanding balance of identified client sales
   
   const totalDescontoConcedido = React.useMemo(() => {
-    return sales
+    return safeSales
       .filter((s) => !s.isBudget)
       .reduce((acc, s) => {
         const orderDate = getSaleOrderDate(s);
@@ -181,11 +184,11 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
         }
         return acc;
       }, 0);
-  }, [sales, activePreset, startDate, endDate]);
+  }, [safeSales, activePreset, startDate, endDate]);
 
   // Saídas (Costs/Outflows)
   const totalCustosOp = React.useMemo(() => {
-    return sales
+    return safeSales
       .filter((s) => !s.isBudget)
       .reduce((acc, s) => {
         const orderDate = getSaleOrderDate(s);
@@ -194,9 +197,9 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
         }
         return acc;
       }, 0);
-  }, [sales, activePreset, startDate, endDate]);
+  }, [safeSales, activePreset, startDate, endDate]);
 
-  const totalDespesasGerais = filteredExpenses.reduce((acc, e) => acc + e.value, 0);
+  const totalDespesasGerais = (Array.isArray(filteredExpenses) ? filteredExpenses : []).reduce((acc, e) => acc + e.value, 0);
   const totalSaidasGeral = totalCustosOp + totalDespesasGerais;
 
   // Real Net Profit
@@ -266,13 +269,13 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   }, [faturamentoTotal, totalSaidasGeral, lucroLiquidoReal, margemLucro, proporcaoGastosVendas, ticketMedio, totalVendasCount]);
 
   const faturamentoVendasRapidas = React.useMemo(() => {
-    return filteredSales
+    return (Array.isArray(filteredSales) ? filteredSales : [])
       .filter((s) => s.clientName === "Venda Rápida")
       .reduce((acc, s) => acc + s.totalValue, 0);
   }, [filteredSales]);
 
   const faturamentoVendasPadrao = React.useMemo(() => {
-    return filteredSales
+    return (Array.isArray(filteredSales) ? filteredSales : [])
       .filter((s) => s.clientName !== "Venda Rápida")
       .reduce((acc, s) => acc + s.totalValue, 0);
   }, [filteredSales]);
@@ -281,8 +284,8 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   const topProducts = React.useMemo(() => {
     const productMap: Record<string, { description: string; quantity: number; totalValue: number; salesCount: number }> = {};
     
-    filteredSales.forEach(sale => {
-      if (sale.items && sale.items.length > 0) {
+    (Array.isArray(filteredSales) ? filteredSales : []).forEach(sale => {
+      if (Array.isArray(sale.items) && sale.items.length > 0) {
         sale.items.forEach(item => {
           const desc = item.description ? item.description.trim().toUpperCase() : "";
           if (!desc) return;
@@ -314,9 +317,9 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   // Memo for Entries list
   const entriesList = React.useMemo(() => {
     const list: { id: string; date: string; clientName: string; method: string; amount: number; saleId: string }[] = [];
-    sales.forEach(sale => {
+    safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach((payment, idx) => {
           if (listIsWithinRange(payment.date)) {
             list.push({
@@ -343,14 +346,14 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       }
     });
     return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [sales, startDate, endDate]);
+  }, [safeSales, startDate, endDate]);
 
   // Memo for Expenses list
   const expensesList = React.useMemo(() => {
     const list: { id: string; date: string; description: string; category: string; value: number }[] = [];
     
     // Add administrative expenses
-    filteredExpenses.forEach(exp => {
+    (Array.isArray(filteredExpenses) ? filteredExpenses : []).forEach(exp => {
       list.push({
         id: exp.id,
         date: exp.date,
@@ -361,7 +364,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     });
 
     // Add operational costs of standard sales
-    filteredSales.forEach(sale => {
+    (Array.isArray(filteredSales) ? filteredSales : []).forEach(sale => {
       const opCost = getSaleOperationCost(sale);
       if (opCost > 0) {
         list.push({
@@ -388,7 +391,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
 
   // Memo for Profit list
   const profitList = React.useMemo(() => {
-    return filteredSales.map(sale => {
+    return (Array.isArray(filteredSales) ? filteredSales : []).map(sale => {
       const opCost = getSaleOperationCost(sale) + (sale.useMotoboy ? sale.motoboyCost : 0);
       const profit = sale.totalValue - opCost;
       return {
@@ -404,7 +407,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
 
   // Memo for Sales list
   const salesList = React.useMemo(() => {
-    return filteredSales.map(sale => ({
+    return (Array.isArray(filteredSales) ? filteredSales : []).map(sale => ({
       id: sale.id,
       date: sale.date,
       clientName: sale.clientName,
@@ -516,7 +519,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     const groups: { [key: string]: { label: string; key: string; faturamento: number; despesas: number; lucro: number } } = {};
     
     // Record operation costs in the month/day of the order date
-    sales.forEach((sale) => {
+    safeSales.forEach((sale) => {
       if (sale.isBudget) return;
       const orderDate = getSaleOrderDate(sale);
       if (!isWithinRange(orderDate)) return;
@@ -538,9 +541,9 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     });
 
     // Record faturamento based on payment dates
-    sales.forEach((sale) => {
+    safeSales.forEach((sale) => {
       if (sale.isBudget) return;
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (isWithinRange(payment.date)) {
             const d = new Date(payment.date);
@@ -577,7 +580,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       }
     });
 
-    filteredExpenses.forEach((exp) => {
+    (Array.isArray(filteredExpenses) ? filteredExpenses : []).forEach((exp) => {
       const d = new Date(exp.date);
       if (isNaN(d.getTime())) return;
       const key = useMonthly 
@@ -645,8 +648,8 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       return targetDate >= activeStart && targetDate <= activeEnd;
     };
 
-    const pdfSales = sales.filter((s) => !s.isBudget && isWithinCustomRange(s.date));
-    const pdfExpenses = expenses.filter((e) => isWithinCustomRange(e.date));
+    const pdfSales = safeSales.filter((s) => !s.isBudget && isWithinCustomRange(s.date));
+    const pdfExpenses = safeExpenses.filter((e) => isWithinCustomRange(e.date));
 
     // Calculations for KPI numbers inside PDF
     const pdfFaturamentoTotal = pdfSales.reduce((acc, s) => acc + s.totalValue, 0);
@@ -658,9 +661,9 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     let pdfTotalRevenuePaid = 0;
     const pdfEntries: { date: string; clientName: string; method: string; amount: number }[] = [];
 
-    sales.forEach(sale => {
+    safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      if (sale.payments && sale.payments.length > 0) {
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (isWithinCustomRange(payment.date)) {
             pdfTotalRevenuePaid += payment.amount;
@@ -688,7 +691,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     // Sort PDF entries by date oldest first
     pdfEntries.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-    const pdfTotalCustosOp = sales
+    const pdfTotalCustosOp = safeSales
       .filter((s) => !s.isBudget)
       .reduce((acc, s) => {
         const orderDate = getSaleOrderDate(s);
@@ -1189,7 +1192,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     if (cashRegister?.currentSession) {
       allSessions.push(cashRegister.currentSession);
     }
-    if (cashRegister?.history) {
+    if (Array.isArray(cashRegister?.history)) {
       allSessions.push(...cashRegister.history);
     }
 
@@ -1234,11 +1237,12 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   };
 
   const CustomChartTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
+    const safePayload = Array.isArray(payload) ? payload : [];
+    if (active && safePayload.length > 0) {
       return (
         <div className="bg-slate-950 border border-slate-850 p-3 rounded-xl shadow-2xl font-sans text-[11px] text-left">
           <p className="text-slate-350 font-bold mb-1 border-b border-slate-800 pb-1 uppercase tracking-wider">{label}</p>
-          {payload.map((entry: any, index: number) => (
+          {safePayload.map((entry: any, index: number) => (
             <p key={index} style={{ color: entry.color }} className="flex justify-between gap-6 py-0.5">
               <span className="font-semibold">{entry.name}:</span>
               <span className="font-mono font-bold">{formatBRL(entry.value)}</span>
@@ -1736,7 +1740,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-                {topProducts.slice(0, 9).map((prod, index) => {
+                {(Array.isArray(topProducts) ? topProducts : []).slice(0, 9).map((prod, index) => {
                   const totalQuantity = topProducts.reduce((acc, p) => acc + p.quantity, 0);
                   const percentage = totalQuantity > 0 ? (prod.quantity / totalQuantity) * 100 : 0;
                   
@@ -1811,7 +1815,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                         paddingAngle={5}
                         dataKey="value"
                       >
-                        {pieChartData.map((entry, index) => (
+                        {(Array.isArray(pieChartData) ? pieChartData : []).map((entry, index) => (
                           <Cell key={`cell-${index}`} fill={entry.color} stroke="#020617" strokeWidth={3} />
                         ))}
                       </Pie>
@@ -1891,7 +1895,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                 {filteredSales.length === 0 ? (
                   <p className="text-[11px] text-slate-500 font-mono pt-4 text-center italic">Não foram encontradas vendas faturadas.</p>
                 ) : (
-                  filteredSales.map((sale) => (
+                  (Array.isArray(filteredSales) ? filteredSales : []).map((sale) => (
                     <div key={sale.id} className="p-2.5 bg-slate-950/85 border border-slate-850 rounded-lg flex items-center justify-between text-xs font-mono">
                       <div className="text-left space-y-0.5">
                         <span className="text-[10px] text-slate-500 block">{new Date(sale.date).toLocaleDateString("pt-BR")}</span>
@@ -1921,7 +1925,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                 {filteredExpenses.length === 0 ? (
                   <p className="text-[11px] text-slate-500 font-mono pt-4 text-center italic">Não foram encontradas despesas avulsas.</p>
                 ) : (
-                  filteredExpenses.map((exp) => (
+                  (Array.isArray(filteredExpenses) ? filteredExpenses : []).map((exp) => (
                     <div key={exp.id} className="p-2.5 bg-slate-950/85 border border-slate-850 rounded-lg flex items-center justify-between text-xs font-mono">
                       <div className="text-left space-y-0.5">
                         <span className="text-[10px] text-slate-500 block">{new Date(exp.date + "T12:00:00").toLocaleDateString("pt-BR")}</span>
@@ -1993,7 +1997,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                       </td>
                     </tr>
                   ) : (
-                    entriesList.map((entry) => (
+                    (Array.isArray(entriesList) ? entriesList : []).map((entry) => (
                       <tr key={entry.id} className="hover:bg-slate-900/20 transition-all">
                         <td className="py-3 px-2 text-slate-400">
                           {new Date(entry.date).toLocaleDateString("pt-BR")}
@@ -2076,7 +2080,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                       </td>
                     </tr>
                   ) : (
-                    expensesList.map((expense) => (
+                    (Array.isArray(expensesList) ? expensesList : []).map((expense) => (
                       <tr key={expense.id} className="hover:bg-slate-900/20 transition-all">
                         <td className="py-3 px-2 text-slate-400">
                           {new Date(expense.date + (expense.date.includes("T") ? "" : "T12:00:00")).toLocaleDateString("pt-BR")}
@@ -2171,7 +2175,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                       </td>
                     </tr>
                   ) : (
-                    profitList.map((item) => (
+                    (Array.isArray(profitList) ? profitList : []).map((item) => (
                       <tr key={item.id} className="hover:bg-slate-900/20 transition-all">
                         <td className="py-3 px-2 text-slate-400">
                           {new Date(item.date).toLocaleDateString("pt-BR")}
@@ -2255,7 +2259,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                       </td>
                     </tr>
                   ) : (
-                    salesList.map((sale) => (
+                    (Array.isArray(salesList) ? salesList : []).map((sale) => (
                       <tr key={sale.id} className="hover:bg-slate-900/20 transition-all">
                         <td className="py-3 px-2 text-slate-400">
                           {new Date(sale.date).toLocaleDateString("pt-BR")}
@@ -2337,7 +2341,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                     if (cashRegister?.currentSession) {
                       allSessions.push(cashRegister.currentSession);
                     }
-                    if (cashRegister?.history) {
+                    if (Array.isArray(cashRegister?.history)) {
                       allSessions.push(...cashRegister.history);
                     }
                     
@@ -2354,7 +2358,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                       );
                     }
 
-                    return allSessions.map((session) => {
+                    return (Array.isArray(allSessions) ? allSessions : []).map((session) => {
                       const isActive = session.status === "aberto";
                       return (
                         <tr key={session.id} className="hover:bg-slate-900/30 transition-all">

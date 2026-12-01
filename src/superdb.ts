@@ -284,7 +284,8 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
   try {
     const saved = localStorage.getItem("NUCLEO_USERS");
     if (saved) {
-      const localList: User[] = JSON.parse(saved);
+      const parsedLocal = JSON.parse(saved);
+      const localList: User[] = Array.isArray(parsedLocal) ? parsedLocal : [];
       const targetClean = normalizeUserString(cleanUsername);
       const found = localList.find((u) => {
         const uLogin = normalizeUserString(u.username || "");
@@ -517,11 +518,23 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
     }
 
     if (!error && Array.isArray(data)) {
+      const parseSafeArr = (val: any): any[] => {
+        if (Array.isArray(val)) return val;
+        if (typeof val === "string") {
+          try {
+            const p = JSON.parse(val);
+            return Array.isArray(p) ? p : [];
+          } catch {
+            return [];
+          }
+        }
+        return [];
+      };
       return data.map((row: any) => ({
         id: row.id || `sale_${Date.now()}`,
         clientName: row.client_name || row.clientName || "Cliente",
         clientPhone: row.client_phone || row.clientPhone || "",
-        items: typeof row.items === "string" ? JSON.parse(row.items) : (row.items || []),
+        items: parseSafeArr(row.items),
         total: Number(row.total || 0),
         discount: Number(row.discount || 0),
         shippingFee: Number(row.shipping_fee || row.shippingFee || 0),
@@ -532,7 +545,7 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
         paidInstallments: row.paid_installments || row.paidInstallments || 1,
         balanceDue: Number(row.balance_due || row.balanceDue || 0),
         amountPaid: Number(row.amount_paid || row.amountPaid || row.total || 0),
-        paymentHistory: typeof row.payment_history === "string" ? JSON.parse(row.payment_history) : (row.payment_history || []),
+        paymentHistory: parseSafeArr(row.payment_history ?? row.paymentHistory),
         userId: row.user_id || row.userId || userId,
         companyId: row.company_id || row.companyId || companyId
       }));
@@ -1142,7 +1155,19 @@ export async function dbGetUsers(ownerId?: string): Promise<User[]> {
           email: row.email || "",
           password: row.password || row.senha || row.senha_hash || "",
           role: row.role || row.cargo || row.cargo_funcao || "atendente",
-          permissions: Array.isArray(row.permissions) ? row.permissions : (row.permissoes ? JSON.parse(typeof row.permissoes === "string" ? row.permissoes : JSON.stringify(row.permissoes)) : []),
+          permissions: (() => {
+            const rawPerms = row.permissions ?? row.permissoes;
+            if (Array.isArray(rawPerms)) return rawPerms;
+            if (typeof rawPerms === "string") {
+              try {
+                const parsedPerms = JSON.parse(rawPerms);
+                return Array.isArray(parsedPerms) ? parsedPerms : [];
+              } catch {
+                return [];
+              }
+            }
+            return [];
+          })(),
           owner_id: row.owner_id || row.usuario_principal_id || ownerId,
           company_id: row.company_id || row.empresa_id || companyId,
           status: row.status || "ativo",

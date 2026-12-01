@@ -260,9 +260,12 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
 
     const seen = new Map<string, number>();
 
+    const safeClientes = Array.isArray(clientes) ? clientes : [];
+    const safeSales = Array.isArray(sales) ? sales : [];
+
     // Add all officially registered clients
-    clientes.forEach((c) => {
-      const nameKey = c.name.toLowerCase().trim();
+    safeClientes.forEach((c) => {
+      const nameKey = (c.name || "").toLowerCase().trim();
       seen.set(nameKey, unified.length);
       unified.push({
         ...c,
@@ -274,7 +277,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
     });
 
     // Add/Update using sales list
-    sales.forEach((s) => {
+    safeSales.forEach((s) => {
       if (!s.clientName) return;
       const cleanName = s.clientName.trim();
       const cleanPhone = (s.clientPhone || "").trim();
@@ -318,7 +321,8 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
 
   // Real-time filtering (local search) over unified list
   const filteredClientes = React.useMemo(() => {
-    return allUnifiedClientes.filter(c => {
+    const safeUnified = Array.isArray(allUnifiedClientes) ? allUnifiedClientes : [];
+    return safeUnified.filter(c => {
       const term = searchTerm.toLowerCase().trim();
       if (!term) return true;
       return (
@@ -335,7 +339,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
 
   // Calculate matching sales/budgets for a client
   const getClientSales = (cliente: Cliente) => {
-    if (!sales) return [];
+    if (!Array.isArray(sales)) return [];
     return sales.filter(s => {
       const sName = (s.clientName || "").toLowerCase().trim();
       const cName = (cliente.name || "").toLowerCase().trim();
@@ -352,11 +356,11 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
 
   // Get all unique service descriptions performed for a client
   const getClientServices = (cliente: Cliente) => {
-    if (!sales) return [];
+    if (!Array.isArray(sales)) return [];
     const clientSales = getClientSales(cliente);
     const servicesSet = new Set<string>();
     clientSales.forEach(s => {
-      if (s.items) {
+      if (Array.isArray(s.items)) {
         s.items.forEach((item: any) => {
           if (item.description) {
             servicesSet.add(item.description.trim());
@@ -910,7 +914,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
             </div>
           ) : (
             <div className="flex flex-col gap-1.5">
-              {filteredClientes.map((cliente) => {
+              {(Array.isArray(filteredClientes) ? filteredClientes : []).map((cliente) => {
                 const totalMatchingSales = getClientSales(cliente).length;
                 return (
                   <div 
@@ -1143,7 +1147,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                       </div>
                     </div>
                   ) : (
-                    clientSales.map((sale) => {
+                    (Array.isArray(clientSales) ? clientSales : []).map((sale) => {
                       const isBudget = !!sale.isBudget;
                       const hasBalanceDue = (sale.balanceDue || 0) > 0;
                       
@@ -1186,7 +1190,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                           <div className="space-y-2">
                             <div className="text-[10px] text-slate-500 uppercase tracking-widest font-mono font-bold">Serviço(s) Realizado(s):</div>
                             <div className="space-y-1 bg-slate-900/60 border border-slate-850/65 p-3.5 rounded-xl font-mono text-xs text-slate-400">
-                              {sale.items && sale.items.length > 0 ? (
+                              {Array.isArray(sale.items) && sale.items.length > 0 ? (
                                 sale.items.map((item: any, idx: number) => (
                                   <div key={item.id || idx} className="flex justify-between gap-3 text-slate-300">
                                     <span className="truncate">

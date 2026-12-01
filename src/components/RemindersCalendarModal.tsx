@@ -51,10 +51,11 @@ export function RemindersCalendarModal({ isOpen, onClose }: RemindersCalendarMod
       const saved = localStorage.getItem("NUCLEO_CUSTOM_REMINDERS");
       if (saved) {
         const parsed = JSON.parse(saved);
-        const userReminders = (Array.isArray(parsed) ? parsed : []).filter(
+        const safeParsed = Array.isArray(parsed) ? parsed : [];
+        const userReminders = safeParsed.filter(
           (item: any) => item.id !== "welcome-reminder" && !item.title?.includes("Boas-vindas à Gráfica") && !item.title?.includes("Bem-vindo ao nosso sistema")
         );
-        if (userReminders.length !== parsed.length) {
+        if (userReminders.length !== safeParsed.length) {
           localStorage.setItem("NUCLEO_CUSTOM_REMINDERS", JSON.stringify(userReminders));
         }
         setReminders(userReminders);
@@ -93,14 +94,16 @@ export function RemindersCalendarModal({ isOpen, onClose }: RemindersCalendarMod
   };
 
   const handleToggleChecked = (id: string) => {
-    const updated = reminders.map((rem) => 
+    const safeReminders = Array.isArray(reminders) ? reminders : [];
+    const updated = safeReminders.map((rem) => 
       rem.id === id ? { ...rem, completed: !rem.completed } : rem
     );
     syncAndStoreReminders(updated);
   };
 
   const handleDelete = (id: string) => {
-    const updated = reminders.filter((rem) => rem.id !== id);
+    const safeReminders = Array.isArray(reminders) ? reminders : [];
+    const updated = safeReminders.filter((rem) => rem.id !== id);
     syncAndStoreReminders(updated);
   };
 
@@ -159,7 +162,8 @@ export function RemindersCalendarModal({ isOpen, onClose }: RemindersCalendarMod
     const dateObj = new Date(year, month, day);
     const dayOfWeek = dateObj.getDay();
 
-    return reminders.filter((r) => {
+    const safeReminders = Array.isArray(reminders) ? reminders : [];
+    return safeReminders.filter((r) => {
       if (r.type === "date") {
         return r.date === dStr;
       } else if (r.type === "weekly") {
@@ -425,7 +429,7 @@ export function RemindersCalendarModal({ isOpen, onClose }: RemindersCalendarMod
                   </div>
                 ) : (
                   <div className="space-y-2 max-h-[300px] overflow-y-auto lg:pr-1 custom-scrollbar">
-                    {activeRemindersForSelectedDay.map((rem) => {
+                    {(Array.isArray(activeRemindersForSelectedDay) ? activeRemindersForSelectedDay : []).map((rem) => {
                       const weekdays = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
                       const formattedTimeText = rem.isAllDay ? "O Dia Todo 🌅" : `Horário: ${rem.time} ⏰`;
                       const frequencyText = rem.type === "weekly" ? `Toda ${weekdays[rem.dayOfWeek]}` : "Aviso Único";

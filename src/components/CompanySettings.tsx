@@ -287,7 +287,7 @@ export function CompanySettings({
       notified: false
     };
 
-    setReminders((prev) => [...prev, newRem]);
+    setReminders((prev) => [...(Array.isArray(prev) ? prev : []), newRem]);
     setNewReminderTitle("");
     setNewReminderIsAllDay(false);
   };
@@ -311,7 +311,7 @@ export function CompanySettings({
     }
 
     setReminders((prev) =>
-      prev.map((r) =>
+      (Array.isArray(prev) ? prev : []).map((r) =>
         r.id === editingReminderId
           ? {
               ...r,
@@ -342,7 +342,7 @@ export function CompanySettings({
 
   const handleToggleReminderCompleted = (id: string) => {
     setReminders((prev) =>
-      prev.map((r) => (r.id === id ? { ...r, completed: !r.completed } : r))
+      (Array.isArray(prev) ? prev : []).map((r) => (r.id === id ? { ...r, completed: !r.completed } : r))
     );
   };
 
@@ -350,7 +350,7 @@ export function CompanySettings({
     if (editingReminderId === id) {
       handleCancelEdit();
     }
-    setReminders((prev) => prev.filter((r) => r.id !== id));
+    setReminders((prev) => (Array.isArray(prev) ? prev : []).filter((r) => r.id !== id));
   };
 
   interface BackupPreviewData {
@@ -2339,7 +2339,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             <div className="border-b border-slate-900 pb-2 flex items-center justify-between">
               <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">📅 Lembretes Personalizados</span>
               <span className="text-[10px] font-mono font-semibold bg-brand-magenta/15 text-brand-magenta px-2 py-0.5 rounded border border-brand-magenta/20">
-                {reminders.filter(r => !r.completed).length} Ativos
+                {(Array.isArray(reminders) ? reminders : []).filter(r => !r.completed).length} Ativos
               </span>
             </div>
 
@@ -2370,12 +2370,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             </div>
 
             <div className="max-h-[160px] overflow-y-auto space-y-2 pr-1">
-              {reminders.length === 0 ? (
+              {(!Array.isArray(reminders) || reminders.length === 0) ? (
                 <div className="py-6 text-center text-slate-500 text-xs font-mono border border-dashed border-slate-900 rounded-lg">
                   Nenhum lembrete cadastrado.
                 </div>
               ) : (
-                reminders.map((rem) => (
+                (Array.isArray(reminders) ? reminders : []).map((rem) => (
                   <div key={rem.id} className="p-2.5 bg-slate-950 border border-slate-850 rounded-xl flex items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5">
                       <button
@@ -2673,20 +2673,20 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
                     <Database className="h-3.5 w-3.5 text-emerald-400" />
-                    Cópias Automáticas Salvas Localmente ({dailyBackupHistory.length})
+                    Cópias Automáticas Salvas Localmente ({Array.isArray(dailyBackupHistory) ? dailyBackupHistory.length : 0})
                   </span>
                   <span className="text-[11px] text-slate-400">
                     Retenção local dos últimos 7 dias no navegador
                   </span>
                 </div>
 
-                {dailyBackupHistory.length === 0 ? (
+                {(!Array.isArray(dailyBackupHistory) || dailyBackupHistory.length === 0) ? (
                   <div className="p-4 text-center text-xs text-slate-500 font-mono bg-slate-950/60 border border-dashed border-slate-850 rounded-xl">
                     Nenhuma cópia diária salva localmente ainda. Ative acima ou clique em "Executar Agora".
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 max-h-[180px] overflow-y-auto pr-1">
-                    {dailyBackupHistory.map((snap) => (
+                    {(Array.isArray(dailyBackupHistory) ? dailyBackupHistory : []).map((snap) => (
                       <div
                         key={snap.id}
                         className="p-3 bg-slate-950 border border-slate-800 rounded-xl flex items-center justify-between gap-2"
@@ -2834,7 +2834,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                 <h4 className="text-sm font-extrabold text-white uppercase tracking-wider flex items-center gap-2">
                   Histórico de Cópias Salvas na Nuvem
                   <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
-                    {cloudBackups.length}
+                    {Array.isArray(cloudBackups) ? cloudBackups.length : 0}
                   </span>
                 </h4>
                 <p className="text-xs text-slate-400">
@@ -2855,12 +2855,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           </div>
 
           <div className="max-h-[260px] overflow-y-auto space-y-2 pr-1 custom-scrollbar">
-            {cloudBackups.length === 0 ? (
+            {(!Array.isArray(cloudBackups) || cloudBackups.length === 0) ? (
               <div className="p-8 text-center text-slate-500 text-xs font-mono border border-dashed border-slate-850 rounded-xl bg-slate-950">
                 Nenhum arquivo de backup encontrado na nuvem. Ao clicar em "BAIXAR BACKUP DO SISTEMA", uma cópia também é sincronizada automaticamente na nuvem.
               </div>
             ) : (
-              cloudBackups.map((item) => (
+              (Array.isArray(cloudBackups) ? cloudBackups : []).map((item) => (
                 <div
                   key={item.id}
                   className="p-3 bg-slate-900/90 border border-slate-800 hover:border-slate-700 rounded-xl flex items-center justify-between gap-3 transition-colors shadow-sm"

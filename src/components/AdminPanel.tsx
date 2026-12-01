@@ -176,7 +176,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
         setProfiles(combined);
       } else if (usersErr) {
         const { data: fallbackProfiles } = await client.from("profiles").select("*");
-        setProfiles(fallbackProfiles || []);
+        setProfiles(Array.isArray(fallbackProfiles) ? fallbackProfiles : []);
       } else {
         setProfiles([]);
       }
@@ -192,7 +192,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
     setLoadingFeedbacks(true);
     try {
       const fbs = await dbGetSupportFeedbacks();
-      setSupportFeedbacks(fbs);
+      setSupportFeedbacks(Array.isArray(fbs) ? fbs : []);
     } catch (err) {
       console.error("Erro ao carregar mensagens de suporte:", err);
     } finally {
@@ -664,7 +664,8 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
   };
 
   const filteredProfiles = useMemo(() => {
-    return profiles.filter((p) => {
+    const safeProfiles = Array.isArray(profiles) ? profiles : [];
+    return safeProfiles.filter((p) => {
       const email = (p.email || "").toLowerCase();
       const name = (p.name || p.nome || "").toLowerCase();
       const username = (p.username || "").toLowerCase();
@@ -690,13 +691,14 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
   }, [profiles, search, statusFilter, planFilter]);
 
   const stats = useMemo(() => {
-    const total = profiles.length;
+    const safeProfiles = Array.isArray(profiles) ? profiles : [];
+    const total = safeProfiles.length;
     let active = 0;
     let blocked = 0;
     let lifetime = 0;
     let trial = 0;
 
-    profiles.forEach((p) => {
+    safeProfiles.forEach((p) => {
       const status = (p.status_sistema || p.status || p.status_assinatura || "ativo").toLowerCase().trim();
       if (status === "blocked" || status === "bloqueado") {
         blocked++;
@@ -1004,7 +1006,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
                       </td>
                     </tr>
                   ) : (
-                    filteredProfiles.map((p) => {
+                    (Array.isArray(filteredProfiles) ? filteredProfiles : []).map((p) => {
                       const isMaster = (p.email || "").toString().toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
                       const sysStatus = (p.status_sistema || p.status || "ativo").toLowerCase().trim();
                       const isSysBlocked = sysStatus === "blocked" || sysStatus === "bloqueado";
@@ -1254,7 +1256,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
                 <p className="text-slate-600 font-mono text-[10px] tracking-[0.3em] md:tracking-[0.5em] uppercase">NO SIGNAL DETECTED IN THIS FREQUENCY.</p>
               </div>
             ) : (
-              supportFeedbacks
+              (Array.isArray(supportFeedbacks) ? supportFeedbacks : [])
                 .filter(f => feedbackFilter === "all" || !f.resposta_admin)
                 .map((f) => (
                   <motion.div 

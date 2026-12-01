@@ -718,7 +718,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       }
     };
 
-    return expenses.filter((exp) => {
+    const safeExpenses = Array.isArray(expenses) ? expenses : [];
+    return safeExpenses.filter((exp) => {
       // Exibe exclusivamente despesas operacionais / comprovantes (exclui custos automáticos de venda)
       const tipo = exp.tipo_gasto || "operacional_comprovante";
       if (tipo !== "operacional_comprovante") return false;
@@ -769,7 +770,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       }
     };
 
-    return sales.filter((sale) => {
+    const safeSales = Array.isArray(sales) ? sales : [];
+    return safeSales.filter((sale) => {
       const orderDate = getSaleOrderDate(sale);
       if (!orderDate) return false;
       const saleDate = getLocalDateFromISO(orderDate);
@@ -788,9 +790,13 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
   // Combined expenses mapping for list display based on period & activeCardFilter
   const displayedExpenses = useMemo(() => {
+    const safeFilteredExpenses = Array.isArray(filteredExpensesByPeriod) ? filteredExpensesByPeriod : [];
+    const safeFilteredSales = Array.isArray(filteredSalesByPeriod) ? filteredSalesByPeriod : [];
+    const safeExpenses = Array.isArray(expenses) ? expenses : [];
+
     // 0. Registered Monthly Bills / Goals
     if (activeCardFilter === "bills") {
-      const bList = bills || [];
+      const bList = Array.isArray(bills) ? bills : [];
       return bList.map((b) => ({
         id: b.id,
         description: `${b.name} (Gasto de Meta Fixa)`,
@@ -805,7 +811,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
     // 1. Operational / Receipt expenses (tipo_gasto === 'operacional_comprovante')
     if (activeCardFilter === "standalone") {
-      return filteredExpensesByPeriod.map((e) => ({
+      return safeFilteredExpenses.map((e) => ({
         id: e.id,
         description: e.description,
         value: e.value,
@@ -821,7 +827,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     // 2. Direct operational cost from sales (includes 'custo_venda' rows if any)
     if (activeCardFilter === "sales") {
       const list: Array<Expense & { isSaleCost: boolean }> = [];
-      expenses
+      safeExpenses
         .filter((e) => e.tipo_gasto === "custo_venda")
         .forEach((e) => {
           list.push({
@@ -836,10 +842,10 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             isSaleCost: true,
           });
         });
-      filteredSalesByPeriod.forEach((sale) => {
+      safeFilteredSales.forEach((sale) => {
         const orderDate = getSaleOrderDate(sale);
         if (getSaleOperationCost(sale) > 0) {
-          if (sale.costItems && sale.costItems.length > 0) {
+          if (Array.isArray(sale.costItems) && sale.costItems.length > 0) {
             sale.costItems.forEach((bItem, idx) => {
               list.push({
                 id: `${sale.id}-cost-${idx}`,
@@ -883,7 +889,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
     // 3. Consolidated - Both combined
     const list: Array<Expense & { isSaleCost: boolean }> = [];
-    filteredExpensesByPeriod.forEach((e) => {
+    safeFilteredExpenses.forEach((e) => {
       list.push({
         id: e.id,
         description: e.description,
@@ -897,10 +903,10 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       });
     });
 
-    filteredSalesByPeriod.forEach((sale) => {
+    safeFilteredSales.forEach((sale) => {
       const orderDate = getSaleOrderDate(sale);
       if (getSaleOperationCost(sale) > 0) {
-        if (sale.costItems && sale.costItems.length > 0) {
+        if (Array.isArray(sale.costItems) && sale.costItems.length > 0) {
           sale.costItems.forEach((bItem, idx) => {
             list.push({
               id: `${sale.id}-cost-${idx}`,
@@ -946,9 +952,11 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   // Combine both standalone expenses AND sale-specific costs for absolute accuracy
   const combinedAnalyticsExpenses = useMemo(() => {
     const list: Array<{ id: string; description: string; value: number; date: string; category: string }> = [];
+    const safeExpenses = Array.isArray(expenses) ? expenses : [];
+    const safeSales = Array.isArray(sales) ? sales : [];
     
     // 1. Standalone registered expenses
-    expenses.forEach((e) => {
+    safeExpenses.forEach((e) => {
       list.push({
         id: e.id,
         description: e.description,
@@ -959,11 +967,11 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     });
 
     // 2. Direct operational costs inside completed sales
-    sales.forEach((sale) => {
+    safeSales.forEach((sale) => {
       const orderDate = getSaleOrderDate(sale);
       if (getSaleOperationCost(sale) > 0) {
         // If has breakdown items, let's use them
-        if (sale.costItems && sale.costItems.length > 0) {
+        if (Array.isArray(sale.costItems) && sale.costItems.length > 0) {
           sale.costItems.forEach((bItem, idx) => {
             list.push({
               id: `${sale.id}-cost-${idx}`,
@@ -1000,7 +1008,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
   // Filter analytics data based on selected period
   const filteredAnalyticsData = useMemo(() => {
-    return combinedAnalyticsExpenses.filter((item) => {
+    const safeCombined = Array.isArray(combinedAnalyticsExpenses) ? combinedAnalyticsExpenses : [];
+    return safeCombined.filter((item) => {
       const itemDate = item.date.slice(0, 10);
 
       if (reportPeriod === "day") {
@@ -1094,7 +1103,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   }, [standaloneCount, salesCostsCount]);
 
   const totalMonthlyBills = useMemo(() => {
-    return (bills || []).reduce((sum, b) => sum + b.value, 0);
+    return (Array.isArray(bills) ? bills : []).reduce((sum, b) => sum + b.value, 0);
   }, [bills]);
 
   const dailyMetaGoalValue = useMemo(() => {
@@ -1661,7 +1670,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                   </button>
                 </div>
                 <ul className="space-y-1 max-h-40 overflow-y-auto pr-1 text-[11px] text-slate-300">
-                  {extractedItems.map((itemObj, idx) => (
+                  {(Array.isArray(extractedItems) ? extractedItems : []).map((itemObj, idx) => (
                     <li
                       key={`${idx}-${itemObj.produto.slice(0, 16)}`}
                       className="flex items-center justify-between gap-2 bg-slate-900/70 border border-slate-800/80 rounded-lg px-2.5 py-1.5"
@@ -1787,7 +1796,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-850/40">
-                  {displayedExpenses.map((expense) => {
+                  {(Array.isArray(displayedExpenses) ? displayedExpenses : []).map((expense) => {
                     const { cleanDesc, method } = parseExpenseDescription(expense.description);
                     const detailedItems = Array.isArray((expense as any).itens_detalhados)
                       ? (expense as any).itens_detalhados
@@ -2082,7 +2091,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                               paddingAngle={3}
                               dataKey="value"
                             >
-                              {categoryChartData.map((entry, index) => (
+                              {(Array.isArray(categoryChartData) ? categoryChartData : []).map((entry, index) => (
                                 <Cell key={`cell-${index}`} fill={entry.color} />
                               ))}
                             </Pie>
@@ -2097,7 +2106,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
                       {/* Category list rank custom legend */}
                       <div className="space-y-1 bg-slate-900/60 p-2.5 rounded-xl border border-slate-850 max-h-32 overflow-y-auto">
-                        {categoryChartData.map((item) => (
+                        {(Array.isArray(categoryChartData) ? categoryChartData : []).map((item) => (
                           <div key={item.name} className="flex items-center justify-between text-[11px] font-mono">
                             <div className="flex items-center gap-1.5">
                               <span style={{ backgroundColor: item.color }} className="h-2 w-2 rounded-full shrink-0"></span>
@@ -2132,7 +2141,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                               formatter={(v: number) => formatBRL(v)}
                             />
                             <Bar dataKey="value" fill="#ef4444" radius={[0, 4, 4, 0]}>
-                              {itemsChartData.map((entry, index) => (
+                              {(Array.isArray(itemsChartData) ? itemsChartData : []).map((entry, index) => (
                                 <Cell key={`cell-${index}`} fill={index === 0 ? "#ef4444" : index < 3 ? "#f43f5e" : "#fb7185"} />
                               ))}
                             </Bar>
@@ -2168,7 +2177,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-850/30">
-                          {filteredAnalyticsData.map((item) => (
+                          {(Array.isArray(filteredAnalyticsData) ? filteredAnalyticsData : []).map((item) => (
                             <tr key={item.id} className="hover:bg-slate-900/60 transition-colors">
                               <td className="p-2.5 font-sans font-medium text-slate-100 flex items-center gap-1.5">
                                 {item.id.includes("-cost") || item.id.includes("-direct") ? (
@@ -2313,7 +2322,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                   onChange={(e) => startCamera(e.target.value)}
                   className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-300"
                 >
-                  {availableCameras.map((cam, idx) => (
+                  {(Array.isArray(availableCameras) ? availableCameras : []).map((cam, idx) => (
                     <option key={cam.deviceId || idx} value={cam.deviceId}>
                       {cam.label || `Câmera ${idx + 1}`}
                     </option>
@@ -2519,7 +2528,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-slate-900">
-                            {detailedItems.map((it, idx) => (
+                            {(Array.isArray(detailedItems) ? detailedItems : []).map((it, idx) => (
                               <tr key={`${idx}-${it.produto}`}>
                                 <td className="py-2 pr-2 font-mono font-bold text-amber-400 whitespace-nowrap">
                                   {it.qtd}x

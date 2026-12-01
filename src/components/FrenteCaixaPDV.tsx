@@ -210,9 +210,11 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
   // ============================================================================
   // 2. CÁLCULOS FINANCEIROS
   // ============================================================================
+  const safeItens = useMemo(() => (Array.isArray(itens) ? itens : []), [itens]);
+
   const valorTotalBruto = useMemo(() => {
-    return itens.reduce((acc, curr) => acc + curr.subtotal, 0);
-  }, [itens]);
+    return safeItens.reduce((acc, curr) => acc + (Number(curr.subtotal) || 0), 0);
+  }, [safeItens]);
 
   const valorLiquido = useMemo(() => {
     const liq = valorTotalBruto - (Number(desconto) || 0);
@@ -251,7 +253,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
       subtotal: itemQtd * itemPreco,
     };
 
-    setItens((prev) => [...prev, novoItem]);
+    setItens((prev) => [...(Array.isArray(prev) ? prev : []), novoItem]);
     setItemDescricao("");
     setItemQtd(1);
     setItemPreco(0);
@@ -259,7 +261,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
   };
 
   const removerItem = (id: string) => {
-    setItens((prev) => prev.filter((i) => i.id !== id));
+    setItens((prev) => (Array.isArray(prev) ? prev : []).filter((i) => i.id !== id));
   };
 
   const limparCarrinho = () => {
@@ -284,7 +286,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
       return;
     }
 
-    if (itens.length === 0) {
+    if (safeItens.length === 0) {
       setMensagemErro("Adicione ao menos um item ao carrinho antes de fechar a venda.");
       return;
     }
@@ -340,7 +342,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
       const transacaoId = transacaoGravada.id;
 
       // 2. Grava os itens individuais da transação
-      const itensParaInserir = itens.map((item) => ({
+      const itensParaInserir = safeItens.map((item) => ({
         transacao_id: transacaoId,
         descricao: item.descricao,
         quantidade: item.quantidade,
@@ -547,9 +549,9 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
           <div className="p-3 md:p-4 rounded-xl bg-slate-900 border border-slate-800 shadow-sm space-y-3">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2">
               <span className="text-xs font-bold text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                <ShoppingCart className="h-4 w-4 text-brand-magenta" /> Itens no Carrinho ({itens.length})
+                <ShoppingCart className="h-4 w-4 text-brand-magenta" /> Itens no Carrinho ({safeItens.length})
               </span>
-              {itens.length > 0 && (
+              {safeItens.length > 0 && (
                 <button
                   type="button"
                   onClick={limparCarrinho}
@@ -560,7 +562,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
               )}
             </div>
 
-            {itens.length === 0 ? (
+            {safeItens.length === 0 ? (
               <div className="p-8 text-center text-slate-500 border border-dashed border-slate-800 rounded-lg">
                 <ShoppingCart className="h-8 w-8 mx-auto mb-2 opacity-40 text-slate-400" />
                 <p className="text-xs">Nenhum produto adicionado nesta venda.</p>
@@ -579,7 +581,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-800/60 font-mono">
-                    {itens.map((item) => (
+                    {safeItens.map((item) => (
                       <tr key={item.id} className="hover:bg-slate-800/30">
                         <td className="py-2.5 text-slate-200 font-sans font-medium">{item.descricao}</td>
                         <td className="py-2.5 text-center text-slate-300">{item.quantidade}</td>
@@ -736,10 +738,10 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
             {/* BOTÃO PRINCIPAL: FECHAR VENDA */}
             <button
               type="button"
-              disabled={processandoVenda || !sessaoAtiva || itens.length === 0}
+              disabled={processandoVenda || !sessaoAtiva || safeItens.length === 0}
               onClick={handleFecharVenda}
               className={`w-full py-3.5 px-4 rounded-xl font-black text-sm tracking-wider uppercase flex items-center justify-center gap-2 transition-all shadow-lg cursor-pointer ${
-                !sessaoAtiva || itens.length === 0
+                !sessaoAtiva || safeItens.length === 0
                   ? "bg-slate-800 text-slate-500 cursor-not-allowed border border-slate-700"
                   : "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/30 hover:shadow-emerald-900/50"
               }`}

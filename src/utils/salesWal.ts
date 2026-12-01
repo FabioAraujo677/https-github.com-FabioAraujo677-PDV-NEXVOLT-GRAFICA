@@ -79,10 +79,11 @@ export function writeToSalesWal(
   const currentWal = getAllSalesWal();
 
   // If a DELETE_SALE is logged for a sale that has a pending SAVE_SALE in the log, remove or supersede the previous SAVE_SALE
-  let updatedWal = currentWal;
+  const safeCurrentWal = Array.isArray(currentWal) ? currentWal : [];
+  let updatedWal = safeCurrentWal;
   if (action === "DELETE_SALE" && typeof payload === "string") {
     const targetSaleId = payload;
-    updatedWal = currentWal.filter((entry) => {
+    updatedWal = safeCurrentWal.filter((entry) => {
       if (entry.action === "SAVE_SALE" && typeof entry.payload === "object" && entry.payload?.id === targetSaleId) {
         console.log(`[Sales WAL] Superseding pending SAVE_SALE for ${targetSaleId} due to DELETE_SALE action.`);
         return false; // Remove pending SAVE_SALE
@@ -92,7 +93,7 @@ export function writeToSalesWal(
   } else if (action === "SAVE_SALE" && typeof payload === "object" && payload?.id) {
     // If a new SAVE_SALE comes in for the same sale ID, replace the previous pending SAVE_SALE for that ID
     const saleId = payload.id;
-    updatedWal = currentWal.filter((entry) => {
+    updatedWal = safeCurrentWal.filter((entry) => {
       if (entry.action === "SAVE_SALE" && typeof entry.payload === "object" && entry.payload?.id === saleId) {
         return false;
       }
@@ -115,7 +116,8 @@ export function updateSalesWalEntryStatus(
   errorMsg?: string
 ): void {
   const currentWal = getAllSalesWal();
-  const nextWal = currentWal.map((entry) => {
+  const safeCurrentWal = Array.isArray(currentWal) ? currentWal : [];
+  const nextWal = safeCurrentWal.map((entry) => {
     if (entry.id === id) {
       return {
         ...entry,
@@ -137,7 +139,8 @@ export function updateSalesWalEntryStatus(
  */
 export function removeSalesWalEntry(id: string): void {
   const currentWal = getAllSalesWal();
-  const cleanWal = currentWal.filter((e) => e.id !== id);
+  const safeCurrentWal = Array.isArray(currentWal) ? currentWal : [];
+  const cleanWal = safeCurrentWal.filter((e) => e.id !== id);
   saveAllSalesWal(cleanWal);
 }
 

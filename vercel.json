@@ -6,6 +6,10 @@
   },
   "rewrites": [
     {
+      "source": "/api/auth/email",
+      "destination": "/api/auth/email.mjs"
+    },
+    {
       "source": "/api/superdb/(.*)",
       "destination": "/api/superdb/proxy?subpath=$1"
     },

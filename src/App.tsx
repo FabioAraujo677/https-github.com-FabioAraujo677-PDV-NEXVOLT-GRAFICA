@@ -11,6 +11,7 @@ import { SalesHistory } from "./components/SalesHistory";
 import { DashboardCharts } from "./components/DashboardCharts";
 import { PendingSalesModal } from "./components/PendingSalesModal";
 import { ClientSearchModal } from "./components/ClientSearchModal";
+import { ArtQueueModal, playArtReminderChime } from "./components/ArtQueueModal";
 import { MonthlyBill } from "./components/MonthlyExpensesMeta";
 
 const CompanySettings = React.lazy(() => import("./components/CompanySettings").then(m => ({ default: m.CompanySettings })));
@@ -35,7 +36,7 @@ const LazyLoader = () => (
     </p>
   </div>
 );
-import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours } from "./types";
+import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
 import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSuperDB } from "./utils/deletionAudit";
 import { writeToSalesWal, updateSalesWalEntryStatus, flushSalesWalQueue, getPendingWalCount } from "./utils/salesWal";
 import { extractSettingsFromBusinessHours } from "./utils/companySettingsSerializer";
@@ -104,7 +105,13 @@ import {
   clearAllTenantBrowserCache,
   resolveCompanyId,
   isMissingColumnError,
-  getCurrentUserFromStorage
+  getCurrentUserFromStorage,
+  dbGetArtQueue,
+  dbSaveArtQueueItem,
+  dbUpdateArtQueueItem,
+  dbDeleteArtQueueItem,
+  getLocalArtQueueCache,
+  sortArtQueueItems
 } from "./superdb";
 import { subscribeRealtime, broadcastRealtime, realtimeManager } from "./realtime";
 
@@ -676,6 +683,18 @@ export default function App() {
     };
   }, [currentUser, isStandbyActive]);
   const [showPendingModal, setShowPendingModal] = useState(false);
+  const [showArtQueueModal, setShowArtQueueModal] = useState(false);
+  const [artQueueLoading, setArtQueueLoading] = useState(false);
+  const [artQueueItems, setArtQueueItems] = useState<ArtQueueItem[]>(() => {
+    try {
+      if (!hasMatchingTenantLocalCache()) return [];
+      return sortArtQueueItems(getLocalArtQueueCache());
+    } catch {
+      return [];
+    }
+  });
+  const [activeArtAlarmItem, setActiveArtAlarmItem] = useState<ArtQueueItem | null>(null);
+  const lastRungArtAlarmKeyRef = useRef<string | null>(null);
   const [showDailyGoalPrompt, setShowDailyGoalPrompt] = useState(false);
   const [showCongratsOverlay, setShowCongratsOverlay] = useState(false);
   const [showDeliveryDueOverlay, setShowDeliveryDueOverlay] = useState(false);
@@ -1139,7 +1158,7 @@ export default function App() {
 
   // Track active editing invoice reference
   const [activeEditingSale, setActiveEditingSale] = useState<Sale | null>(null);
-  const [preselectedClient, setPreselectedClient] = useState<{ name: string; phone?: string } | null>(null);
+  const [preselectedClient, setPreselectedClient] = useState<{ name: string; phone?: string; serviceDescription?: string; notes?: string } | null>(null);
 
   interface ToastItem {
     id: string;
@@ -2606,6 +2625,160 @@ export default function App() {
       triggerRemoteSync(currentUser, true, true);
     }
   }, [currentUser?.id]);
+
+  // --- Fila de Artes & Lembretes: load + 15-second alarm polling ---
+  const refreshArtQueue = useCallback(async () => {
+    if (!currentUser?.id) return;
+    const ownerOrCompany = resolveCompanyId(currentUser);
+    if (!ownerOrCompany) return;
+    setArtQueueLoading(true);
+    try {
+      const list = await dbGetArtQueue(ownerOrCompany);
+      setArtQueueItems(Array.isArray(list) ? list : []);
+    } catch (err) {
+      console.warn("[ArtQueue] Erro ao carregar fila:", err);
+    } finally {
+      setArtQueueLoading(false);
+    }
+  }, [currentUser?.id, currentUser?.owner_id]);
+
+  useEffect(() => {
+    if (!currentUser?.id) {
+      setArtQueueItems([]);
+      setActiveArtAlarmItem(null);
+      lastRungArtAlarmKeyRef.current = null;
+      return;
+    }
+    refreshArtQueue();
+  }, [currentUser?.id, refreshArtQueue]);
+
+  useEffect(() => {
+    if (!currentUser?.id) return;
+
+    const evaluateArtAlarms = () => {
+      const nowMs = Date.now();
+      const dueItems = sortArtQueueItems(
+        (Array.isArray(artQueueItems) ? artQueueItems : []).filter(
+          (item) =>
+            item.status === "pendente" &&
+            item.horario_aviso &&
+            !Number.isNaN(new Date(item.horario_aviso).getTime()) &&
+            new Date(item.horario_aviso).getTime() <= nowMs
+        )
+      );
+
+      if (dueItems.length > 0) {
+        const nextDue = dueItems[0];
+        setActiveArtAlarmItem(nextDue);
+        const alarmKey = `${nextDue.id}:${nextDue.horario_aviso}`;
+        if (lastRungArtAlarmKeyRef.current !== alarmKey) {
+          lastRungArtAlarmKeyRef.current = alarmKey;
+          if (soundEnabled) {
+            playArtReminderChime();
+          }
+        }
+      } else {
+        setActiveArtAlarmItem(null);
+      }
+    };
+
+    evaluateArtAlarms();
+    const timer = setInterval(evaluateArtAlarms, 15000);
+    return () => clearInterval(timer);
+  }, [currentUser?.id, artQueueItems, soundEnabled]);
+
+  const handleAddArtQueueItem = async (payload: {
+    cliente: string;
+    servico: string;
+    observacao?: string;
+    horario_aviso: string;
+  }): Promise<boolean> => {
+    const ownerOrCompany = resolveCompanyId(currentUser);
+    const res = await dbSaveArtQueueItem(
+      {
+        cliente: payload.cliente,
+        servico: payload.servico,
+        observacao: payload.observacao,
+        horario_aviso: payload.horario_aviso,
+        status: "pendente",
+        created_by: currentUser?.name || currentUser?.username || ""
+      },
+      currentUser?.id || ownerOrCompany
+    );
+    setArtQueueItems((prev) =>
+      sortArtQueueItems([...(Array.isArray(prev) ? prev : []).filter((x) => x.id !== res.item.id), res.item])
+    );
+    if (!res.success && res.error) {
+      addToast(`Arte salva localmente (aviso SuperDB: ${res.error})`, "warning");
+    } else {
+      addToast(`Arte de "${res.item.cliente}" adicionada à fila!`, "success");
+    }
+    return true;
+  };
+
+  const handleChangeArtQueueStatus = async (id: string, status: ArtQueueStatus): Promise<void> => {
+    const ownerOrCompany = resolveCompanyId(currentUser);
+    setArtQueueItems((prev) =>
+      sortArtQueueItems(
+        (Array.isArray(prev) ? prev : []).map((it) =>
+          it.id === id ? { ...it, status, updated_at: new Date().toISOString() } : it
+        )
+      )
+    );
+    if (activeArtAlarmItem?.id === id && status !== "pendente") {
+      setActiveArtAlarmItem(null);
+      lastRungArtAlarmKeyRef.current = null;
+    }
+    const res = await dbUpdateArtQueueItem(id, { status }, currentUser?.id || ownerOrCompany);
+    if (!res.success && res.error) {
+      addToast(`Status atualizado localmente (${res.error})`, "warning");
+    }
+  };
+
+  const handleSnoozeArtAlarm15Min = async (item: ArtQueueItem): Promise<void> => {
+    const ownerOrCompany = resolveCompanyId(currentUser);
+    const nextIso = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    setActiveArtAlarmItem(null);
+    lastRungArtAlarmKeyRef.current = null;
+    setArtQueueItems((prev) =>
+      sortArtQueueItems(
+        (Array.isArray(prev) ? prev : []).map((it) =>
+          it.id === item.id ? { ...it, horario_aviso: nextIso, updated_at: new Date().toISOString() } : it
+        )
+      )
+    );
+    await dbUpdateArtQueueItem(item.id, { horario_aviso: nextIso }, currentUser?.id || ownerOrCompany);
+    addToast(`Lembrete de "${item.cliente}" adiado em 15 minutos.`, "info");
+  };
+
+  const handleDeleteArtQueueItem = async (id: string): Promise<void> => {
+    const ownerOrCompany = resolveCompanyId(currentUser);
+    setArtQueueItems((prev) => (Array.isArray(prev) ? prev : []).filter((it) => it.id !== id));
+    if (activeArtAlarmItem?.id === id) {
+      setActiveArtAlarmItem(null);
+      lastRungArtAlarmKeyRef.current = null;
+    }
+    await dbDeleteArtQueueItem(id, currentUser?.id || ownerOrCompany);
+  };
+
+  const handleSendArtToPdv = (item: ArtQueueItem) => {
+    setPreselectedClient({
+      name: item.cliente,
+      serviceDescription: item.servico,
+      notes: item.observacao
+    });
+    setShowArtQueueModal(false);
+    handleSwitchTab("sale");
+    addToast(`"${item.cliente} - ${item.servico}" preenchido no PDV!`, "success");
+  };
+
+  const artQueuePendingCount = useMemo(
+    () =>
+      (Array.isArray(artQueueItems) ? artQueueItems : []).filter(
+        (item) => item.status === "pendente" || item.status === "enviada"
+      ).length,
+    [artQueueItems]
+  );
 
   // Write-Ahead Logging (WAL) Flush Worker: Guarantees zero data loss even after power outage or network drop
   useEffect(() => {
@@ -5501,6 +5674,9 @@ export default function App() {
     setTempGoalValue("");
     setCheckedLogisticsItems({});
     setDeletionAuditRecords([]);
+    setArtQueueItems([]);
+    setActiveArtAlarmItem(null);
+    lastRungArtAlarmKeyRef.current = null;
     salesRef.current = [];
     budgetsRef.current = [];
     cashRegisterRef.current = { currentSession: null, history: [] };
@@ -5803,6 +5979,43 @@ export default function App() {
 
   return (
     <div className="min-h-[100dvh] md:min-h-screen max-w-[100vw] overflow-x-hidden bg-brand-dark-navy text-slate-100 flex flex-col justify-between">
+      {/* Fixed Top Banner for Fila de Artes Alarm */}
+      {activeArtAlarmItem && (
+        <div className="fixed top-0 inset-x-0 z-[9998] bg-red-950/95 border-b border-red-500/60 backdrop-blur-md px-3 sm:px-6 py-2.5 shadow-2xl">
+          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span className="text-base sm:text-lg shrink-0" aria-hidden="true">⏰</span>
+              <div className="min-w-0">
+                <p className="text-xs sm:text-sm font-black text-white break-words">
+                  Lembrete de Arte: {activeArtAlarmItem.cliente} - {activeArtAlarmItem.servico}
+                </p>
+                {activeArtAlarmItem.observacao && activeArtAlarmItem.observacao.trim() !== "" && (
+                  <p className="text-[11px] text-red-200 truncate">
+                    Obs: {activeArtAlarmItem.observacao}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => handleSnoozeArtAlarm15Min(activeArtAlarmItem)}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Adiar 15 min
+              </button>
+              <button
+                type="button"
+                onClick={() => handleChangeArtQueueStatus(activeArtAlarmItem.id, "enviada")}
+                className="px-3 py-1.5 rounded-lg text-xs font-bold bg-sky-500 hover:bg-sky-400 text-slate-950 transition-colors cursor-pointer whitespace-nowrap"
+              >
+                Marcar como Enviada
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       
       {isInitialLoading && (
         <div className="fixed inset-0 z-[9999] bg-[#090d16] flex flex-col items-center justify-center p-4 md:p-6 select-none font-sans">
@@ -5926,6 +6139,8 @@ export default function App() {
         onCashRegisterClick={() => setShowCashRegisterModal(true)}
         dbSyncing={dbSyncing}
         onOpenCheckout={() => setShowAsaasCheckoutModal(true)}
+        artQueueCount={artQueuePendingCount}
+        onArtQueueClick={() => setShowArtQueueModal(true)}
       />
 
       {readOnlyMode && (
@@ -6436,6 +6651,19 @@ export default function App() {
         }}
         onEditSale={handleEditSale}
         onSaveSale={handleSaleSaved}
+      />
+
+      {/* Modal for Fila de Artes & Lembretes */}
+      <ArtQueueModal
+        isOpen={showArtQueueModal}
+        onClose={() => setShowArtQueueModal(false)}
+        items={artQueueItems}
+        loading={artQueueLoading}
+        onRefresh={refreshArtQueue}
+        onAddItem={handleAddArtQueueItem}
+        onChangeStatus={handleChangeArtQueueStatus}
+        onDeleteItem={handleDeleteArtQueueItem}
+        onSendToPdv={handleSendArtToPdv}
       />
 
       {/* Interactive prompt to suggest registering daily goal on login */}

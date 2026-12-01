@@ -1,4 +1,4 @@
-import { ClipboardList, LayoutDashboard, Building2, TrendingDown, LogOut, User as UserIcon, Cloud, CloudOff, Users, UserCheck, BarChart3, Boxes, Calculator, Clock, Calendar, Fingerprint, Package, Lock, Bell, Trash2, Check, X, Search, ShieldAlert, Trophy, Wallet, RefreshCw, Sun, Moon, Headphones, Coffee, Maximize, Minimize } from "lucide-react";
+import { ClipboardList, LayoutDashboard, Building2, TrendingDown, LogOut, User as UserIcon, Cloud, CloudOff, Users, UserCheck, BarChart3, Boxes, Calculator, Clock, Calendar, Fingerprint, Package, Lock, Bell, Trash2, Check, X, Search, ShieldAlert, Trophy, Wallet, RefreshCw, Sun, Moon, Headphones, Coffee, Maximize, Minimize, Palette } from "lucide-react";
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { User } from "../types";
@@ -32,6 +32,8 @@ interface HeaderProps {
   dbSyncing?: boolean;
   onOpenStandby?: () => void;
   onOpenCheckout?: () => void;
+  artQueueCount?: number;
+  onArtQueueClick?: () => void;
 }
 
 function FuturisticHeaderClock() {
@@ -133,7 +135,9 @@ export function Header({
   onCashRegisterClick,
   dbSyncing = false,
   onOpenStandby,
-  onOpenCheckout
+  onOpenCheckout,
+  artQueueCount = 0,
+  onArtQueueClick
 }: HeaderProps) {
   const isGeneralAdmin = currentUser?.email === "sistemadevendaadm@gmail.com" || currentUser?.email === "sistemavendaadm@gmail.com" || currentUser?.email === "vendas.impactodigital2@gmail.com";
 
@@ -977,6 +981,28 @@ export function Header({
             >
               <Search className="h-3.5 w-3.5 shrink-0" />
               <span>Buscar Cliente & Pedidos</span>
+            </button>
+          )}
+
+          {/* 1.5 Fila de Artes Button */}
+          {onArtQueueClick && (
+            <button
+              type="button"
+              onClick={onArtQueueClick}
+              className="px-3 py-1.5 bg-slate-900/75 hover:bg-slate-900 rounded-xl border border-rose-500/35 hover:border-rose-400/60 flex items-center gap-2 text-slate-100 transition-colors cursor-pointer text-xs font-bold shrink-0 h-9 whitespace-nowrap"
+              title="Abrir Fila de Artes & Lembretes"
+            >
+              <Palette className="h-4 w-4 text-rose-400 shrink-0" />
+              <span>Fila de Artes</span>
+              <span
+                className={`min-w-[20px] h-5 px-1.5 rounded-md font-mono tabular-nums font-black text-[11px] flex items-center justify-center shrink-0 ${
+                  artQueueCount > 0
+                    ? "bg-red-600 text-white shadow-sm"
+                    : "bg-red-600/20 text-red-300 border border-red-500/35"
+                }`}
+              >
+                {artQueueCount}
+              </span>
             </button>
           )}
 

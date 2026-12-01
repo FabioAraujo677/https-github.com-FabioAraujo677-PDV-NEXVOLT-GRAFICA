@@ -12,7 +12,7 @@ import {
   extractProjectFromJwt,
   isValidSuperdbJwt
 } from "./services/superdb";
-import { User, CompanyProfile, Sale, Expense, CashRegisterState, CashRegisterSession, SupportFeedback, SupportConfig, CatalogProduct } from "./types";
+import { User, CompanyProfile, Sale, Expense, CashRegisterState, CashRegisterSession, SupportFeedback, SupportConfig, CatalogProduct, ArtQueueItem, ArtQueueStatus } from "./types";
 import { broadcastRealtime } from "./realtime";
 import { extractSettingsFromBusinessHours, packBusinessHoursWithSettings } from "./utils/companySettingsSerializer";
 
@@ -2093,4 +2093,237 @@ export async function dbSaveGoals(
 
 export function notifyRealtimeSync(): void {}
 
+// --- Fila de Artes & Lembretes (tabela artes_fila via proxy /api/superdb/rest/artes_fila) ---
+
+const getArtQueueCacheKey = (companyId: string) => `NUCLEO_ARTES_FILA_${companyId || "default"}`;
+
+export function getLocalArtQueueCache(companyId?: string): ArtQueueItem[] {
+  if (typeof window === "undefined") return [];
+  const cid = resolveCompanyId(companyId);
+  if (!cid) return [];
+  try {
+    const raw = localStorage.getItem(getArtQueueCacheKey(cid));
+    const parsed = raw ? JSON.parse(raw) : [];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+export function setLocalArtQueueCache(companyId: string, items: ArtQueueItem[]): void {
+  if (typeof window === "undefined" || !companyId) return;
+  try {
+    localStorage.setItem(getArtQueueCacheKey(companyId), JSON.stringify(Array.isArray(items) ? items : []));
+  } catch {}
+}
+
+const normalizeArtQueueStatus = (raw: any): ArtQueueStatus => {
+  const st = String(raw || "").trim().toLowerCase();
+  if (st === "enviada" || st === "arte_enviada") return "enviada";
+  if (st === "aprovada" || st === "ja_foi" || st === "concluida" || st === "concluido") return "aprovada";
+  return "pendente";
+};
+
+const normalizeArtQueueRow = (row: any, fallbackCompanyId: string): ArtQueueItem => ({
+  id: String(row?.id || generateTenantUUID()),
+  company_id: String(row?.company_id || row?.companyId || fallbackCompanyId),
+  user_id: row?.user_id || row?.userId || undefined,
+  cliente: String(row?.cliente || row?.client_name || row?.clientName || "").trim(),
+  servico: String(row?.servico || row?.descricao || row?.description || "").trim(),
+  observacao: row?.observacao ? String(row.observacao) : (row?.notes ? String(row.notes) : ""),
+  horario_aviso: row?.horario_aviso || row?.horarioAviso || row?.created_at || new Date().toISOString(),
+  status: normalizeArtQueueStatus(row?.status),
+  created_by: row?.created_by ? String(row.created_by) : undefined,
+  created_at: row?.created_at || new Date().toISOString(),
+  updated_at: row?.updated_at || row?.created_at || new Date().toISOString()
+});
+
+export function sortArtQueueItems(items: ArtQueueItem[]): ArtQueueItem[] {
+  return [...(Array.isArray(items) ? items : [])].sort((a, b) => {
+    const ta = new Date(a.horario_aviso || a.created_at || 0).getTime() || 0;
+    const tb = new Date(b.horario_aviso || b.created_at || 0).getTime() || 0;
+    return ta - tb;
+  });
+}
+
+export async function dbGetArtQueue(userId?: string): Promise<ArtQueueItem[]> {
+  const companyId = resolveCompanyId(userId);
+  if (!companyId) return [];
+  const localCached = getLocalArtQueueCache(companyId);
+
+  const client = getSuperdb();
+  if (!client) return sortArtQueueItems(localCached);
+
+  try {
+    let { data, error } = await client
+      .from("artes_fila")
+      .select("*")
+      .eq("company_id", companyId)
+      .order("horario_aviso", { ascending: true });
+
+    if (error && isMissingColumnError(error, "horario_aviso")) {
+      const retryNoOrder = await client
+        .from("artes_fila")
+        .select("*")
+        .eq("company_id", companyId);
+      data = retryNoOrder.data;
+      error = retryNoOrder.error;
+    }
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retryUser = await client
+        .from("artes_fila")
+        .select("*")
+        .eq("user_id", userId || companyId);
+      data = retryUser.data;
+      error = retryUser.error;
+    }
+
+    if (!error && Array.isArray(data)) {
+      const normalized = sortArtQueueItems(data.map((r: any) => normalizeArtQueueRow(r, companyId)));
+      setLocalArtQueueCache(companyId, normalized);
+      return normalized;
+    }
+  } catch (err) {
+    console.warn("[dbGetArtQueue] Fallback to local cache:", err);
+  }
+
+  return sortArtQueueItems(localCached);
+}
+
+export async function dbSaveArtQueueItem(
+  item: Omit<ArtQueueItem, "id" | "company_id"> & { id?: string; company_id?: string },
+  userId?: string
+): Promise<{ success: boolean; item: ArtQueueItem; error?: string }> {
+  const companyId = resolveCompanyId(userId || item.company_id);
+  const nowIso = new Date().toISOString();
+  const normalizedItem: ArtQueueItem = {
+    id: item.id || generateTenantUUID(),
+    company_id: companyId || item.company_id || "",
+    user_id: item.user_id || userId || companyId || undefined,
+    cliente: String(item.cliente || "").trim(),
+    servico: String(item.servico || "").trim(),
+    observacao: item.observacao ? String(item.observacao).trim() : "",
+    horario_aviso: item.horario_aviso || nowIso,
+    status: normalizeArtQueueStatus(item.status),
+    created_by: item.created_by || undefined,
+    created_at: item.created_at || nowIso,
+    updated_at: nowIso
+  };
+
+  if (companyId) {
+    const existing = getLocalArtQueueCache(companyId);
+    const next = sortArtQueueItems([
+      ...existing.filter((x) => x.id !== normalizedItem.id),
+      normalizedItem
+    ]);
+    setLocalArtQueueCache(companyId, next);
+  }
+
+  const client = getSuperdb();
+  if (!client || !companyId) {
+    return { success: true, item: normalizedItem };
+  }
+
+  try {
+    const payload: Record<string, any> = {
+      id: normalizedItem.id,
+      company_id: companyId,
+      user_id: normalizedItem.user_id || companyId,
+      cliente: normalizedItem.cliente,
+      servico: normalizedItem.servico,
+      observacao: normalizedItem.observacao || "",
+      horario_aviso: normalizedItem.horario_aviso,
+      status: normalizedItem.status,
+      created_by: normalizedItem.created_by || "",
+      created_at: normalizedItem.created_at,
+      updated_at: normalizedItem.updated_at
+    };
+
+    const { error } = await safeTableUpsert(client, "artes_fila", payload);
+    if (error) {
+      return { success: false, item: normalizedItem, error: error.message || "Erro ao salvar arte no banco." };
+    }
+    return { success: true, item: normalizedItem };
+  } catch (err: any) {
+    return { success: false, item: normalizedItem, error: err?.message || "Erro ao salvar arte no banco." };
+  }
+}
+
+export async function dbUpdateArtQueueItem(
+  id: string,
+  updates: Partial<Pick<ArtQueueItem, "status" | "horario_aviso" | "observacao" | "cliente" | "servico">>,
+  userId?: string
+): Promise<{ success: boolean; error?: string }> {
+  const companyId = resolveCompanyId(userId);
+  const nowIso = new Date().toISOString();
+
+  if (companyId) {
+    const existing = getLocalArtQueueCache(companyId);
+    const next = sortArtQueueItems(
+      existing.map((it) => (it.id === id ? { ...it, ...updates, updated_at: nowIso } : it))
+    );
+    setLocalArtQueueCache(companyId, next);
+  }
+
+  const client = getSuperdb();
+  if (!client) return { success: true };
+
+  try {
+    const payload: Record<string, any> = {
+      ...updates,
+      updated_at: nowIso
+    };
+
+    let q = client.from("artes_fila").update(payload).eq("id", id);
+    if (companyId) {
+      q = q.eq("company_id", companyId);
+    }
+    let { error } = await q;
+
+    if (error && (isMissingColumnError(error, "updated_at") || isMissingColumnError(error, "company_id"))) {
+      const cleanPayload = { ...updates };
+      const retry = await client.from("artes_fila").update(cleanPayload).eq("id", id);
+      error = retry.error;
+    }
+
+    if (error) {
+      return { success: false, error: error.message || "Erro ao atualizar status da arte." };
+    }
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao atualizar status da arte." };
+  }
+}
+
+export async function dbDeleteArtQueueItem(id: string, userId?: string): Promise<{ success: boolean; error?: string }> {
+  const companyId = resolveCompanyId(userId);
+  if (companyId) {
+    const existing = getLocalArtQueueCache(companyId);
+    setLocalArtQueueCache(companyId, existing.filter((it) => it.id !== id));
+  }
+
+  const client = getSuperdb();
+  if (!client) return { success: true };
+
+  try {
+    let q = client.from("artes_fila").delete().eq("id", id);
+    if (companyId) {
+      q = q.eq("company_id", companyId);
+    }
+    let { error } = await q;
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await client.from("artes_fila").delete().eq("id", id);
+      error = retry.error;
+    }
+    if (error) {
+      return { success: false, error: error.message || "Erro ao excluir item da fila de artes." };
+    }
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao excluir item da fila de artes." };
+  }
+}
+
 export default superdb;
+

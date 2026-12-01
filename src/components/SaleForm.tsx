@@ -65,7 +65,7 @@ interface SaleFormProps {
   currentUser: User | null;
   adminUnlocked?: boolean;
   onRequestAdminUnlock?: (callback: () => void, message?: string) => void;
-  preselectedClient?: { name: string; phone?: string } | null;
+  preselectedClient?: { name: string; phone?: string; serviceDescription?: string; notes?: string } | null;
   clearPreselectedClient?: () => void;
   cashRegister?: CashRegisterState;
   isGlobalRegisterOpen?: boolean;
@@ -805,7 +805,7 @@ export function SaleForm({
     }
   }, [activeEditingSale]);
 
-  // Watch for preselected client (for Novo Pedido from Clientes tab)
+  // Watch for preselected client (for Novo Pedido from Clientes tab or Fila de Artes)
   useEffect(() => {
     if (preselectedClient) {
       setClientName(preselectedClient.name);
@@ -813,6 +813,25 @@ export function SaleForm({
         handlePhoneChange(preselectedClient.phone);
       } else {
         setClientPhone("");
+      }
+      if (preselectedClient.serviceDescription && preselectedClient.serviceDescription.trim()) {
+        const desc = preselectedClient.serviceDescription.trim();
+        setItems((prevItems) => {
+          const list = Array.isArray(prevItems) ? prevItems : [];
+          const hasEmptyFirstRow =
+            list.length === 1 &&
+            (!list[0]?.description || list[0].description.trim() === "") &&
+            (list[0]?.unitValue === "0" || list[0]?.unitValue === "" || Number(list[0]?.unitValue) === 0);
+          const newItem = {
+            id: Math.random().toString(36).substring(2, 9),
+            description: desc,
+            quantity: "1",
+            unitValue: "0",
+            totalValue: 0,
+            unitCost: "0",
+          };
+          return hasEmptyFirstRow ? [newItem] : [...list, newItem];
+        });
       }
       if (clearPreselectedClient) {
         clearPreselectedClient();

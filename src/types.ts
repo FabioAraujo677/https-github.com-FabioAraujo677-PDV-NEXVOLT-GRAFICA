@@ -380,6 +380,22 @@ export function isPendingRetiradaOrBaixa(sale: Sale): boolean {
   return !sale.materialEntregue;
 }
 
+export type ArtQueueStatus = "pendente" | "enviada" | "aprovada";
+
+export interface ArtQueueItem {
+  id: string;
+  company_id: string;
+  user_id?: string;
+  cliente: string;
+  servico: string;
+  observacao?: string;
+  horario_aviso: string;
+  status: ArtQueueStatus;
+  created_by?: string;
+  created_at?: string;
+  updated_at?: string;
+}
+
 
 
 

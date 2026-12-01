@@ -820,8 +820,9 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         paymentMethod: e.paymentMethod,
         tipo_gasto: e.tipo_gasto || "operacional_comprovante",
         itens_detalhados: Array.isArray(e.itens_detalhados) ? e.itens_detalhados : [],
+        created_at: (e as any).created_at || e.date,
         isSaleCost: false,
-      })).sort((a, b) => b.date.localeCompare(a.date));
+      })).sort((a: any, b: any) => (new Date(b.created_at || b.date || 0).getTime() || 0) - (new Date(a.created_at || a.date || 0).getTime() || 0));
     }
 
     // 2. Direct operational cost from sales (includes 'custo_venda' rows if any)
@@ -884,7 +885,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
           });
         }
       });
-      return list.sort((a, b) => b.date.localeCompare(a.date));
+      return list.sort((a: any, b: any) => (new Date(b.created_at || b.date || 0).getTime() || 0) - (new Date(a.created_at || a.date || 0).getTime() || 0));
     }
 
     // 3. Consolidated - Both combined
@@ -899,6 +900,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         paymentMethod: e.paymentMethod,
         tipo_gasto: e.tipo_gasto || "operacional_comprovante",
         itens_detalhados: Array.isArray(e.itens_detalhados) ? e.itens_detalhados : [],
+        created_at: (e as any).created_at || e.date,
         isSaleCost: false,
       });
     });
@@ -946,7 +948,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       }
     });
 
-    return list.sort((a, b) => b.date.localeCompare(a.date));
+    return list.sort((a: any, b: any) => (new Date(b.created_at || b.date || 0).getTime() || 0) - (new Date(a.created_at || a.date || 0).getTime() || 0));
   }, [filteredExpensesByPeriod, filteredSalesByPeriod, activeCardFilter, bills, expenses]);
 
   // Combine both standalone expenses AND sale-specific costs for absolute accuracy

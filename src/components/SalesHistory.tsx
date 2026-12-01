@@ -481,10 +481,16 @@ export function SalesHistory({
   }, [attendantsStats]);
 
   const filteredSales = (Array.isArray(localSales) ? localSales : []).filter((sale) => {
+    const cname = String(sale?.clientName || "").trim().toUpperCase();
+    const sid = String(sale?.id || "").trim().toLowerCase();
+    if (cname === "CASH_REGISTER_SYNCED_STATE" || cname.startsWith("CASH_REGISTER") || sid.startsWith("cash_register_state")) {
+      return false;
+    }
+
     // 1. Text Search filtering
     const matchesSearch = 
-      sale.clientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      sale.clientPhone.replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
+      (sale.clientName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (sale.clientPhone || "").replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
     
     if (!matchesSearch) return false;
 
@@ -558,16 +564,22 @@ export function SalesHistory({
 
     return true; // "all"
   }).sort((a, b) => {
-    const timeA = new Date(a.date).getTime() || 0;
-    const timeB = new Date(b.date).getTime() || 0;
+    const timeA = new Date((a as any).created_at || a.date || 0).getTime() || 0;
+    const timeB = new Date((b as any).created_at || b.date || 0).getTime() || 0;
     return timeB - timeA;
   });
 
   const filteredBudgets = (Array.isArray(localBudgets) ? localBudgets : []).filter((budget) => {
+    const cname = String(budget?.clientName || "").trim().toUpperCase();
+    const sid = String(budget?.id || "").trim().toLowerCase();
+    if (cname === "CASH_REGISTER_SYNCED_STATE" || cname.startsWith("CASH_REGISTER") || sid.startsWith("cash_register_state")) {
+      return false;
+    }
+
     // 1. Text Search filtering
     const matchesSearch = 
-      budget.clientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      budget.clientPhone.replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
+      (budget.clientName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+      (budget.clientPhone || "").replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
     
     if (!matchesSearch) return false;
 
@@ -608,8 +620,8 @@ export function SalesHistory({
 
     return true; // "all"
   }).sort((a, b) => {
-    const timeA = new Date(a.date || a.orderDate || 0).getTime() || 0;
-    const timeB = new Date(b.date || b.orderDate || 0).getTime() || 0;
+    const timeA = new Date((a as any).created_at || a.date || a.orderDate || 0).getTime() || 0;
+    const timeB = new Date((b as any).created_at || b.date || b.orderDate || 0).getTime() || 0;
     return timeB - timeA;
   });
 

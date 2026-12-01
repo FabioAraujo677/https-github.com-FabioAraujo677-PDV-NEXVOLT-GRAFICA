@@ -735,7 +735,15 @@ export default function App() {
     try {
       if (!hasMatchingTenantLocalCache()) return [];
       const saved = localStorage.getItem("NUCLEO_SALES");
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((s: any) => {
+          const cname = String(s?.clientName || "").trim().toUpperCase();
+          const sid = String(s?.id || "").trim().toLowerCase();
+          return cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER") && !sid.startsWith("cash_register_state");
+        })
+        .sort((a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0));
     } catch (err) {
       console.warn("NUCLEO_SALES parse failed", err);
       return [];
@@ -747,7 +755,15 @@ export default function App() {
     try {
       if (!hasMatchingTenantLocalCache()) return [];
       const saved = localStorage.getItem("NUCLEO_BUDGETS");
-      return saved ? JSON.parse(saved) : [];
+      const parsed = saved ? JSON.parse(saved) : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter((s: any) => {
+          const cname = String(s?.clientName || "").trim().toUpperCase();
+          const sid = String(s?.id || "").trim().toLowerCase();
+          return cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER") && !sid.startsWith("cash_register_state");
+        })
+        .sort((a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0));
     } catch (err) {
       console.warn("NUCLEO_BUDGETS parse failed", err);
       return [];
@@ -1235,7 +1251,7 @@ export default function App() {
 
     setIsCheckingCashStatus(true);
 
-    // 2. Consulta inicial imediata exclusivamente na tabela caixa_status (fonte única da verdade)
+    // 2. Consulta inicial imediata exclusivamente na tabela caixa_status via rota server-side (SUPERDB_SERVICE_ROLE_KEY)
     const checkInitialSession = async () => {
       try {
         if (isCloseCooldownActive()) {
@@ -1247,39 +1263,8 @@ export default function App() {
           return;
         }
 
-        let authUserId: string | null = null;
-        if (superdb.auth) {
-          try {
-            const { data: authData } = await superdb.auth.getUser();
-            if (authData?.user?.id) authUserId = authData.user.id;
-          } catch (e) {}
-        }
-
-        const targetCompanyId = resolveCompanyId(currentUser);
-        const candidateEmpresas = Array.from(new Set([
-          companyId,
-          currentUser?.id,
-          authUserId
-        ].filter(Boolean))) as string[];
-
-        // Consulta exclusiva na tabela caixa_status filtrando por company_id (com fallback para user_id)
-        let { data: statusRows, error: statusErr } = await superdb
-          .from("caixa_status")
-          .select("*")
-          .eq("company_id", targetCompanyId)
-          .order("created_at", { ascending: false })
-          .limit(10);
-
-        if (statusErr && isMissingColumnError(statusErr, "company_id")) {
-          const retry = await superdb
-            .from("caixa_status")
-            .select("*")
-            .in("user_id", candidateEmpresas)
-            .order("created_at", { ascending: false })
-            .limit(10);
-          statusRows = retry.data;
-          statusErr = retry.error;
-        }
+        const targetCompanyId = resolveCompanyId(currentUser) || companyId;
+        const remoteCash = await dbCheckGlobalCashRegister(targetCompanyId);
 
         if (!isMounted) return;
         if (isCloseCooldownActive()) {
@@ -1291,25 +1276,20 @@ export default function App() {
           return;
         }
 
-        const statusRow = !statusErr && statusRows && statusRows.length > 0
-          ? pickNewestCaixaStatusRow(statusRows)
-          : null;
-
-        if (statusRow) {
-          const remoteTsMs = getCaixaRowTimestampMs(statusRow);
+        if (remoteCash && remoteCash._hasRecord) {
+          const remoteTsMs = remoteCash._updatedAt ? (new Date(remoteCash._updatedAt).getTime() || 0) : 0;
           const localLastActionMs = getLastCashActionTimestamp();
           const isStaleRemote = remoteTsMs > 0 && localLastActionMs > 0 && remoteTsMs < localLastActionMs;
 
           if (!isStaleRemote) {
-            const st = String(statusRow.status || "").toLowerCase().trim();
-            const isExplicitlyClosed = st === "fechado" || st === "closed" || statusRow.aberto === false;
-            const isExplicitlyOpen = !isExplicitlyClosed && (st === "aberto" || st === "open" || statusRow.aberto === true);
-
-            if (isExplicitlyClosed) {
+            if (remoteCash._explicitlyClosed) {
               if (remoteTsMs > 0) recordLastCashActionTimestamp(remoteTsMs);
               setIsGlobalRegisterOpen(false);
               setCashRegister((prev) => {
-                const updated = { ...prev, currentSession: null };
+                const updated = {
+                  currentSession: null,
+                  history: Array.isArray(remoteCash.history) && remoteCash.history.length > 0 ? remoteCash.history : (prev?.history || [])
+                };
                 cashRegisterRef.current = updated;
                 try {
                   localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(updated));
@@ -1320,26 +1300,25 @@ export default function App() {
               return;
             }
 
-            if (isExplicitlyOpen) {
+            if (remoteCash._isOpen && remoteCash.currentSession) {
               if (remoteTsMs > 0) recordLastCashActionTimestamp(remoteTsMs);
               setIsGlobalRegisterOpen(true);
               setShowCashRegisterModal(false);
 
               const activeSession: CashRegisterSession = {
-                id: statusRow.id || "session_" + Date.now(),
+                id: remoteCash.currentSession.id || "session_" + Date.now(),
                 status: "aberto",
-                valorAbertura: Number(statusRow.valor_abertura) || 0,
-                dataAbertura: statusRow.data_abertura || statusRow.created_at || new Date().toISOString(),
-                operador: currentUser?.name || (currentUser as any)?.nome || "Operador"
+                valorAbertura: Number(remoteCash.currentSession.valorAbertura) || 0,
+                dataAbertura: remoteCash.currentSession.dataAbertura || remoteCash._updatedAt || new Date().toISOString(),
+                operador: remoteCash.currentSession.operador || currentUser?.name || (currentUser as any)?.nome || "Operador"
               };
 
               setCashRegister((prev) => {
                 const currentSession = prev?.currentSession;
-                const isAlreadyOpen = currentSession && currentSession.status === "aberto";
-
+                const isAlreadyOpen = currentSession && isCashSessionActiveOrOpen(currentSession);
                 const updated = {
-                  ...prev,
-                  currentSession: isAlreadyOpen ? currentSession : activeSession
+                  currentSession: isAlreadyOpen ? currentSession : activeSession,
+                  history: Array.isArray(remoteCash.history) && remoteCash.history.length > 0 ? remoteCash.history : (prev?.history || [])
                 };
                 cashRegisterRef.current = updated;
                 try {
@@ -1353,23 +1332,33 @@ export default function App() {
           }
         }
 
-        // Sem registro em caixa_status (ex.: navegador novo / primeira sessão): nunca assume aberto por padrão
-        if (!statusErr && (!statusRows || statusRows.length === 0)) {
-          setIsGlobalRegisterOpen(false);
+        // Sem registro explícito de FECHADO em caixa_status ou erro de rede: NUNCA sobrescreve sessão aberta no localStorage!
+        const currentLocal = cashRegisterRef.current || cashRegister;
+        let localSession = currentLocal?.currentSession;
+        if (!localSession) {
+          try {
+            const rawLocal = localStorage.getItem("NUCLEO_CASH_REGISTER");
+            if (rawLocal) {
+              const parsedLocal = JSON.parse(rawLocal);
+              if (parsedLocal?.currentSession && isCashSessionActiveOrOpen(parsedLocal.currentSession)) {
+                localSession = parsedLocal.currentSession;
+              }
+            }
+          } catch {}
+        }
+        if (localSession && isCashSessionActiveOrOpen(localSession)) {
+          setIsGlobalRegisterOpen(true);
           setCashRegister((prev) => {
-            if (!prev?.currentSession) return prev;
-            const updated = { ...prev, currentSession: null };
+            if (prev?.currentSession && isCashSessionActiveOrOpen(prev.currentSession)) return prev;
+            const updated = { ...prev, currentSession: localSession! };
             cashRegisterRef.current = updated;
-            try {
-              localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(updated));
-              localStorage.removeItem("NUCLEO_CASH_REGISTER_ACTIVE");
-            } catch (e) {}
             return updated;
           });
-          return;
+        } else {
+          setIsGlobalRegisterOpen(false);
         }
-
-        // Em caso de erro de rede ou snapshot local mais recente, preserva estado local conhecido
+      } catch (err) {
+        console.warn("Aviso ao carregar status inicial de caixa_status:", err);
         const currentLocal = cashRegisterRef.current || cashRegister;
         const localSession = currentLocal?.currentSession;
         if (localSession && isCashSessionActiveOrOpen(localSession)) {
@@ -1377,8 +1366,6 @@ export default function App() {
         } else {
           setIsGlobalRegisterOpen(false);
         }
-      } catch (err) {
-        console.warn("Aviso ao carregar status inicial de caixa_status:", err);
       } finally {
         if (isMounted) {
           setIsCheckingCashStatus(false);
@@ -1420,80 +1407,23 @@ export default function App() {
     const targetCompanyId = resolveCompanyId(currentUser);
     if (!companyOwnerId && !targetCompanyId) return;
 
-    // 1. Initial query directly from company_profile scoped by company_id
+    // 1. Initial query via /api/superdb/company-profile (SUPERDB_SERVICE_ROLE_KEY)
     (async () => {
       try {
-        let { data, error } = await superdb
-          .from("company_profile")
-          .select("*")
-          .eq("company_id", targetCompanyId)
-          .limit(1)
-          .maybeSingle();
-
-        if (error && isMissingColumnError(error, "company_id")) {
-          const retry = await superdb
-            .from("company_profile")
-            .select("*")
-            .eq("user_id", companyOwnerId)
-            .limit(1)
-            .maybeSingle();
-          data = retry.data;
-          error = retry.error;
-        }
-
-        if (!error && data) {
-          const name = data.trading_name || data.nome;
-          const logo =
-            (data.logo_url && String(data.logo_url).startsWith("http") ? data.logo_url : null) ||
-            (data.logo && String(data.logo).startsWith("http") ? data.logo : null) ||
-            data.logo_url ||
-            data.logo;
-          const { cleanBusinessHours, extractedSettings } = extractSettingsFromBusinessHours(data.business_hours);
-          setCompany((prev) => ({
-            ...prev,
-            tradingName: name || prev.tradingName,
-            logo: logo !== undefined ? logo : prev.logo,
-            phone: data.phone || prev.phone,
-            cep: data.cep || prev.cep,
-            address: data.address || prev.address,
-            number: data.number || prev.number,
-            neighborhood: data.neighborhood || prev.neighborhood,
-            city: data.city || prev.city,
-            state: data.state || prev.state,
-            cnpjCpf: data.cnpj_cpf || prev.cnpjCpf,
-            pixKey: data.pix_key || prev.pixKey,
-            ...extractedSettings,
-            businessHours: cleanBusinessHours || prev.businessHours
-          }));
-          return;
-        }
-
-        // Secondary fallback to empresa_config scoped by company_id
-        let { data: empData, error: empErr } = await superdb
-          .from("empresa_config")
-          .select("*")
-          .eq("company_id", targetCompanyId)
-          .limit(1)
-          .maybeSingle();
-
-        if (empErr && isMissingColumnError(empErr, "company_id")) {
-          const retryEmp = await superdb
-            .from("empresa_config")
-            .select("*")
-            .eq("user_id", companyOwnerId)
-            .limit(1)
-            .maybeSingle();
-          empData = retryEmp.data;
-        }
-
-        if (empData) {
-          const name = empData.nome || empData.trading_name;
-          const logo = empData.logo;
-          setCompany((prev) => ({
-            ...prev,
-            ...(name ? { tradingName: name } : {}),
-            ...(logo !== undefined ? { logo } : {}),
-          }));
+        const profileData = await dbGetCompanyProfile(targetCompanyId || companyOwnerId);
+        if (profileData) {
+          setCompany((prev) => {
+            const merged = {
+              ...prev,
+              ...profileData,
+              tradingName: profileData.tradingName || prev.tradingName,
+              logo: profileData.logo !== undefined ? profileData.logo : prev.logo,
+            };
+            try {
+              localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
+            } catch {}
+            return merged;
+          });
         }
       } catch (e) {
         console.warn("Aviso ao buscar perfil da empresa:", e);
@@ -1553,127 +1483,87 @@ export default function App() {
         return true;
       }
 
-      // 0. Fonte única da verdade: tabela caixa_status no SuperDB ("Último comando vence")
-      const superdb = getSuperdb();
-      if (superdb) {
-        try {
-          let authUserId: string | null = null;
-          if (superdb.auth) {
-            try {
-              const { data: authData } = await superdb.auth.getUser();
-              if (authData?.user?.id) authUserId = authData.user.id;
-            } catch (e) {}
+      // 0. Fonte única da verdade: tabela caixa_status via /api/superdb/caixa-status (SUPERDB_SERVICE_ROLE_KEY)
+      try {
+        const targetCompanyId = resolveCompanyId(currentUser) || companyOwnerId;
+        const remoteCash = await dbCheckGlobalCashRegister(targetCompanyId);
+
+        if (isCloseCooldownActive()) {
+          setIsGlobalRegisterOpen(false);
+          return false;
+        }
+        if (isOpenCooldownActive()) {
+          setIsGlobalRegisterOpen(true);
+          return true;
+        }
+
+        if (remoteCash && remoteCash._hasRecord) {
+          const remoteTsMs = remoteCash._updatedAt ? (new Date(remoteCash._updatedAt).getTime() || 0) : 0;
+          const localLastActionMs = getLastCashActionTimestamp();
+          const isStaleRemote = remoteTsMs > 0 && localLastActionMs > 0 && remoteTsMs < localLastActionMs;
+
+          if (isStaleRemote) {
+            const currentLocal = cashRegisterRef.current || cashRegister;
+            const isLocalOpen = !!currentLocal?.currentSession && isCashSessionActiveOrOpen(currentLocal.currentSession);
+            setIsGlobalRegisterOpen(isLocalOpen);
+            return isLocalOpen;
           }
 
-          const targetCompanyId = resolveCompanyId(currentUser);
-          const candidateEmpresas = Array.from(new Set([
-            companyOwnerId,
-            currentUser?.id,
-            authUserId
-          ].filter(Boolean))) as string[];
-
-          let { data: statusRows, error: statusErr } = await superdb
-            .from("caixa_status")
-            .select("*")
-            .eq("company_id", targetCompanyId)
-            .order("created_at", { ascending: false })
-            .limit(10);
-
-          if (statusErr && isMissingColumnError(statusErr, "company_id")) {
-            const retry = await superdb
-              .from("caixa_status")
-              .select("*")
-              .in("user_id", candidateEmpresas)
-              .order("created_at", { ascending: false })
-              .limit(10);
-            statusRows = retry.data;
-            statusErr = retry.error;
-          }
-
-          if (isCloseCooldownActive()) {
-            setIsGlobalRegisterOpen(false);
-            return false;
-          }
-          if (isOpenCooldownActive()) {
+          if (remoteCash._isOpen && remoteCash.currentSession) {
+            if (remoteTsMs > 0) recordLastCashActionTimestamp(remoteTsMs);
             setIsGlobalRegisterOpen(true);
-            return true;
-          }
+            setShowCashRegisterModal(false);
 
-          const statusRow = !statusErr && statusRows && statusRows.length > 0
-            ? pickNewestCaixaStatusRow(statusRows)
-            : null;
-
-          if (statusRow) {
-            const remoteTsMs = getCaixaRowTimestampMs(statusRow);
-            const localLastActionMs = getLastCashActionTimestamp();
-            const isStaleRemote = remoteTsMs > 0 && localLastActionMs > 0 && remoteTsMs < localLastActionMs;
-
-            if (isStaleRemote) {
-              // Ignora registro remoto mais antigo que o último comando local do usuário
-              const currentLocal = cashRegisterRef.current || cashRegister;
-              const isLocalOpen = !!currentLocal?.currentSession && isCashSessionActiveOrOpen(currentLocal.currentSession);
-              setIsGlobalRegisterOpen(isLocalOpen);
-              return isLocalOpen;
-            }
-
-            const st = String(statusRow.status || "").toLowerCase().trim();
-            const isExplicitlyClosed = st === "fechado" || st === "closed" || statusRow.aberto === false;
-            const isExplicitlyOpen = !isExplicitlyClosed && (st === "aberto" || st === "open" || statusRow.aberto === true);
-
-            if (isExplicitlyOpen) {
-              if (remoteTsMs > 0) recordLastCashActionTimestamp(remoteTsMs);
-              setIsGlobalRegisterOpen(true);
-              setShowCashRegisterModal(false);
-
-              setCashRegister((prev) => {
-                const currentSession = prev?.currentSession;
-                const isAlreadyOpen = currentSession && currentSession.status === "aberto";
-
-                if (!isAlreadyOpen) {
-                  const restoredSession: CashRegisterSession = {
-                    id: statusRow.id || "session_" + Date.now(),
-                    status: "aberto",
-                    valorAbertura: Number(statusRow.valor_abertura) || 0,
-                    dataAbertura: statusRow.data_abertura || statusRow.created_at || new Date().toISOString(),
-                    operador: currentUser?.name || (currentUser as any)?.nome || "Operador"
-                  };
-                  const updated = {
-                    ...prev,
-                    currentSession: restoredSession
-                  };
-                  cashRegisterRef.current = updated;
-                  try {
-                    localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(updated));
-                    localStorage.setItem("NUCLEO_CASH_REGISTER_ACTIVE", "true");
-                  } catch (e) {}
-                  return updated;
-                }
-                return prev;
-              });
-
-              try {
-                localStorage.setItem("NUCLEO_CASH_REGISTER_ACTIVE", "true");
-              } catch (e) {}
-              return true;
-            } else if (isExplicitlyClosed) {
-              if (remoteTsMs > 0) recordLastCashActionTimestamp(remoteTsMs);
-              setIsGlobalRegisterOpen(false);
-              setCashRegister((prev) => {
-                if (!prev?.currentSession) return prev;
-                const updated = { ...prev, currentSession: null };
+            setCashRegister((prev) => {
+              const currentSession = prev?.currentSession;
+              const isAlreadyOpen = currentSession && isCashSessionActiveOrOpen(currentSession);
+              if (!isAlreadyOpen) {
+                const restoredSession: CashRegisterSession = {
+                  id: remoteCash.currentSession.id || "session_" + Date.now(),
+                  status: "aberto",
+                  valorAbertura: Number(remoteCash.currentSession.valorAbertura) || 0,
+                  dataAbertura: remoteCash.currentSession.dataAbertura || remoteCash._updatedAt || new Date().toISOString(),
+                  operador: remoteCash.currentSession.operador || currentUser?.name || (currentUser as any)?.nome || "Operador"
+                };
+                const updated = {
+                  currentSession: restoredSession,
+                  history: Array.isArray(remoteCash.history) && remoteCash.history.length > 0 ? remoteCash.history : (prev?.history || [])
+                };
                 cashRegisterRef.current = updated;
                 try {
                   localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(updated));
-                  localStorage.removeItem("NUCLEO_CASH_REGISTER_ACTIVE");
+                  localStorage.setItem("NUCLEO_CASH_REGISTER_ACTIVE", "true");
                 } catch (e) {}
                 return updated;
-              });
-              return false;
-            }
+              }
+              return prev;
+            });
+
+            try {
+              localStorage.setItem("NUCLEO_CASH_REGISTER_ACTIVE", "true");
+            } catch (e) {}
+            return true;
+          } else if (remoteCash._explicitlyClosed) {
+            if (remoteTsMs > 0) recordLastCashActionTimestamp(remoteTsMs);
+            setIsGlobalRegisterOpen(false);
+            setCashRegister((prev) => {
+              if (!prev?.currentSession) return prev;
+              const updated = {
+                currentSession: null,
+                history: Array.isArray(remoteCash.history) && remoteCash.history.length > 0 ? remoteCash.history : (prev?.history || [])
+              };
+              cashRegisterRef.current = updated;
+              try {
+                localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(updated));
+                localStorage.removeItem("NUCLEO_CASH_REGISTER_ACTIVE");
+              } catch (e) {}
+              return updated;
+            });
+            return false;
           }
-        } catch (e) {
-          console.warn("Aviso ao checar caixa_status:", e);
         }
+      } catch (e) {
+        console.warn("Aviso ao checar caixa_status:", e);
       }
 
       // Nunca feche o caixa caso a consulta em caixa_status retorne vazio (null) ou erro de rede
@@ -2386,9 +2276,17 @@ export default function App() {
 
           if (salesMetaRes && !salesMetaRes.error && Array.isArray(salesMetaRes.data)) {
             const remoteSalesMeta = salesMetaRes.data;
-            const actualSalesMeta = remoteSalesMeta.filter(
-              (r: any) => !String(r.id).startsWith("cash_register_state") && !String(r.id).startsWith("quick_sales_config") && !String(r.id).startsWith("deletion_audit_log")
-            );
+            const actualSalesMeta = remoteSalesMeta.filter((r: any) => {
+              const sid = String(r.id || "");
+              const cname = String(r.client_name || "").trim().toUpperCase();
+              return (
+                cname !== "CASH_REGISTER_SYNCED_STATE" &&
+                !cname.startsWith("CASH_REGISTER") &&
+                !sid.startsWith("cash_register_state") &&
+                !sid.startsWith("quick_sales_config") &&
+                !sid.startsWith("deletion_audit_log")
+              );
+            });
             const localSalesCombined = [...salesRef.current, ...budgetsRef.current];
 
             let salesMismatched = false;
@@ -2421,29 +2319,8 @@ export default function App() {
               console.log("Sales & budgets are already up-to-date (metadata match). Skipping full fetch!");
             }
 
-            // Check cash register state metadata (skip during close cooldown)
-            if (isCloseCooldownActive()) {
-              shouldSyncCashRegister = false;
-            } else {
-              const remoteRegisterRow = remoteSalesMeta.find(
-                (r: any) => r.id === `cash_register_state_${targetCompanyId}` || r.id === `cash_register_state_${companyOwnerId}`
-              );
-              const localSyncedRegisterDate = localStorage.getItem("NUCLEO_LAST_CASH_REGISTER_SYNCED_DATE") || "";
-              const localHasOpen = cashRegisterRef.current?.currentSession?.status === "aberto";
-              if (!localHasOpen) {
-                shouldSyncCashRegister = true;
-              } else if (remoteRegisterRow) {
-                if (remoteRegisterRow.date === localSyncedRegisterDate) {
-                  shouldSyncCashRegister = false;
-                  console.log("Cash register is already up-to-date (metadata match). Skipping full fetch!");
-                } else {
-                  localStorage.setItem("NUCLEO_LAST_CASH_REGISTER_SYNCED_DATE_PENDING", remoteRegisterRow.date);
-                  shouldSyncCashRegister = true;
-                }
-              } else {
-                shouldSyncCashRegister = true;
-              }
-            }
+            // Cash register status is synced exclusively from caixa_status, never from sales rows
+            shouldSyncCashRegister = !isCloseCooldownActive() && !isOpenCooldownActive();
           }
 
           if (expensesMetaRes && !expensesMetaRes.error && Array.isArray(expensesMetaRes.data)) {
@@ -2590,12 +2467,20 @@ export default function App() {
       if (dataPromises.length > 0) {
         const dataResults = await Promise.all(dataPromises);
 
-        // 3.1 Sync Sales & Budgets
+        // 3.1 Sync Sales & Budgets (ordered by created_at desc, excluding any cash_register rows)
         if (salesPromiseIdx !== -1) {
           const remoteSales = dataResults[salesPromiseIdx];
           if (remoteSales) {
-            const finalSales = remoteSales.filter((s: any) => !s.isBudget);
-            const finalBudgets = remoteSales.filter((s: any) => s.isBudget);
+            const cleanRemote = (Array.isArray(remoteSales) ? remoteSales : []).filter((s: any) => {
+              const cname = String(s?.clientName || "").trim().toUpperCase();
+              const sid = String(s?.id || "").trim().toLowerCase();
+              return cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER") && !sid.startsWith("cash_register_state");
+            });
+            const sortByCreatedDesc = (arr: Sale[]) =>
+              [...arr].sort((a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0));
+
+            const finalSales = sortByCreatedDesc(cleanRemote.filter((s: any) => !s.isBudget));
+            const finalBudgets = sortByCreatedDesc(cleanRemote.filter((s: any) => s.isBudget));
             
             // PROTEÇÃO CRÍTICA: Mesclar com vendas locais para NUNCA apagar vendas registradas localmente!
             setSales((prevLocalSales) => {
@@ -2603,8 +2488,11 @@ export default function App() {
               finalSales.forEach((s: Sale) => remoteMap.set(s.id, s));
 
               // Manter todas as vendas que estão na máquina local mas ainda não no retorno remoto
-              const localPendingSales = prevLocalSales.filter((s) => !remoteMap.has(s.id));
-              const merged = [...localPendingSales, ...finalSales];
+              const localPendingSales = prevLocalSales.filter((s) => {
+                const cname = String(s?.clientName || "").trim().toUpperCase();
+                return !remoteMap.has(s.id) && cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER");
+              });
+              const merged = sortByCreatedDesc([...localPendingSales, ...finalSales]);
 
               const isSame = prevLocalSales.length === merged.length && prevLocalSales.every((s, i) => s.id === merged[i]?.id && s.totalValue === merged[i]?.totalValue && s.balanceDue === merged[i]?.balanceDue && s.date === merged[i]?.date);
               if (isSame) return prevLocalSales;
@@ -2618,7 +2506,7 @@ export default function App() {
               const remoteMap = new Map<string, Sale>();
               finalBudgets.forEach((b: Sale) => remoteMap.set(b.id, b));
               const localPendingBudgets = prevLocalBudgets.filter((b) => !remoteMap.has(b.id));
-              const merged = [...localPendingBudgets, ...finalBudgets];
+              const merged = sortByCreatedDesc([...localPendingBudgets, ...finalBudgets]);
 
               const isSame = prevLocalBudgets.length === merged.length && prevLocalBudgets.every((b, i) => b.id === merged[i]?.id && b.totalValue === merged[i]?.totalValue);
               if (isSame) return prevLocalBudgets;
@@ -2630,46 +2518,59 @@ export default function App() {
           }
         }
 
-        // 3.2 Sync Expenses
+        // 3.2 Sync Expenses (ordered by created_at desc)
         if (expensesPromiseIdx !== -1) {
           const remoteExpenses = dataResults[expensesPromiseIdx];
-          if (remoteExpenses) {
+          if (Array.isArray(remoteExpenses)) {
+            const sortedExpenses = [...remoteExpenses].sort(
+              (a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0)
+            );
             setExpenses((prev) => {
-              const isSame = prev.length === remoteExpenses.length && prev.every((e, i) => e.id === remoteExpenses[i]?.id && e.value === remoteExpenses[i]?.value && e.date === remoteExpenses[i]?.date);
+              const isSame = prev.length === sortedExpenses.length && prev.every((e, i) => e.id === sortedExpenses[i]?.id && e.value === sortedExpenses[i]?.value && e.date === sortedExpenses[i]?.date);
               if (isSame) return prev;
-              localStorage.setItem("NUCLEO_EXPENSES", JSON.stringify(remoteExpenses));
-              return remoteExpenses;
+              localStorage.setItem("NUCLEO_EXPENSES", JSON.stringify(sortedExpenses));
+              return sortedExpenses;
             });
           }
         }
 
-        // 3.3 Sync Cash Register (blocked during close/open cooldowns)
+        // 3.3 Sync Cash Register (blocked during close/open cooldowns; never close from empty polling)
         if (registerPromiseIdx !== -1 && !isCloseCooldownActive() && !isOpenCooldownActive()) {
           const remote = dataResults[registerPromiseIdx];
-          if (remote) {
-            const currentLocal = cashRegisterRef.current;
-            const isRemoteActive = !!remote.currentSession && isCashSessionActiveOrOpen(remote.currentSession);
+          if (remote && remote._hasRecord) {
+            const remoteTsMs = remote._updatedAt ? (new Date(remote._updatedAt).getTime() || 0) : 0;
+            const localLastActionMs = getLastCashActionTimestamp();
+            const isStaleRemote = remoteTsMs > 0 && localLastActionMs > 0 && remoteTsMs < localLastActionMs;
 
-            if (isRemoteActive) {
-              setCashRegister(remote);
-              cashRegisterRef.current = remote;
-              setIsGlobalRegisterOpen(true);
-              try {
-                localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(remote));
-                localStorage.setItem("NUCLEO_CASH_REGISTER_ACTIVE", "true");
-              } catch (e) {}
-            } else if (!isOpenCooldownActive()) {
-              const closedState: CashRegisterState = {
-                currentSession: null,
-                history: remote.history || (currentLocal?.history || [])
-              };
-              setCashRegister(closedState);
-              cashRegisterRef.current = closedState;
-              setIsGlobalRegisterOpen(false);
-              try {
-                localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(closedState));
-                localStorage.removeItem("NUCLEO_CASH_REGISTER_ACTIVE");
-              } catch (e) {}
+            if (!isStaleRemote) {
+              const currentLocal = cashRegisterRef.current;
+              const isRemoteActive = Boolean(remote._isOpen && remote.currentSession && isCashSessionActiveOrOpen(remote.currentSession));
+
+              if (isRemoteActive) {
+                const normalizedState: CashRegisterState = {
+                  currentSession: remote.currentSession,
+                  history: Array.isArray(remote.history) && remote.history.length > 0 ? remote.history : (currentLocal?.history || [])
+                };
+                setCashRegister(normalizedState);
+                cashRegisterRef.current = normalizedState;
+                setIsGlobalRegisterOpen(true);
+                try {
+                  localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(normalizedState));
+                  localStorage.setItem("NUCLEO_CASH_REGISTER_ACTIVE", "true");
+                } catch (e) {}
+              } else if (remote._explicitlyClosed === true && !isOpenCooldownActive()) {
+                const closedState: CashRegisterState = {
+                  currentSession: null,
+                  history: Array.isArray(remote.history) ? remote.history : (currentLocal?.history || [])
+                };
+                setCashRegister(closedState);
+                cashRegisterRef.current = closedState;
+                setIsGlobalRegisterOpen(false);
+                try {
+                  localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(closedState));
+                  localStorage.removeItem("NUCLEO_CASH_REGISTER_ACTIVE");
+                } catch (e) {}
+              }
             }
           }
         }
@@ -2775,8 +2676,16 @@ export default function App() {
       try {
         const remoteSales = await dbGetSales(companyOwnerId);
         if (remoteSales) {
-          const finalSales = remoteSales.filter((s: any) => !s.isBudget);
-          const finalBudgets = remoteSales.filter((s: any) => s.isBudget);
+          const cleanRemote = (Array.isArray(remoteSales) ? remoteSales : []).filter((s: any) => {
+            const cname = String(s?.clientName || "").trim().toUpperCase();
+            const sid = String(s?.id || "").trim().toLowerCase();
+            return cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER") && !sid.startsWith("cash_register_state");
+          });
+          const sortByCreatedDesc = (arr: Sale[]) =>
+            [...arr].sort((a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0));
+
+          const finalSales = sortByCreatedDesc(cleanRemote.filter((s: any) => !s.isBudget));
+          const finalBudgets = sortByCreatedDesc(cleanRemote.filter((s: any) => s.isBudget));
 
           setSales((prevLocalSales) => {
             const isSame =
@@ -4389,7 +4298,15 @@ export default function App() {
         return false;
       }
     }
-    setExpenses((prev) => [...prev, expense]);
+    const stampedExpense = {
+      ...expense,
+      created_at: (expense as any).created_at || expense.date || new Date().toISOString()
+    };
+    setExpenses((prev) =>
+      [stampedExpense, ...prev].sort(
+        (a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0)
+      )
+    );
     playAlertSound("success");
     addToast(`Despesa registrada com sucesso: ${expense.description}! 🧾`, "success");
     return true;
@@ -5104,7 +5021,8 @@ export default function App() {
       sellerId: newSale.sellerId || operatorId,
       sellerName: newSale.sellerName || operatorName,
       sellerRole: newSale.sellerRole || operatorRole,
-    };
+      ...(((newSale as any).created_at || newSale.date) ? { created_at: (newSale as any).created_at || newSale.date } : { created_at: new Date().toISOString() })
+    } as Sale;
 
     const companyOwnerId = currentUser?.owner_id || currentUser?.id || "global";
 
@@ -5267,13 +5185,19 @@ export default function App() {
       }
     }
 
-    const exists = budgets.some((b) => b.id === attributedBudget.id);
+    const stampedBudget = {
+      ...attributedBudget,
+      created_at: (attributedBudget as any).created_at || attributedBudget.date || new Date().toISOString()
+    } as Sale;
+    const exists = budgets.some((b) => b.id === stampedBudget.id);
     setBudgets((prev) => {
-      const existsInPrev = prev.some((b) => b.id === attributedBudget.id);
-      if (existsInPrev) {
-        return prev.map((b) => (b.id === attributedBudget.id ? attributedBudget : b));
-      }
-      return [...prev, attributedBudget];
+      const existsInPrev = prev.some((b) => b.id === stampedBudget.id);
+      const next = existsInPrev
+        ? prev.map((b) => (b.id === stampedBudget.id ? stampedBudget : b))
+        : [stampedBudget, ...prev];
+      return [...next].sort(
+        (a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0)
+      );
     });
     setActiveEditingSale(null);
 

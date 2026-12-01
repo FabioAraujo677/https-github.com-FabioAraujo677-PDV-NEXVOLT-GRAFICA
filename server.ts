@@ -7,6 +7,7 @@ import { GoogleGenAI, Type } from "@google/genai";
 import { createClient } from "@superdb/client";
 import QRCode from "qrcode";
 import dotenv from "dotenv";
+import { handleCaixaStatusRoute, handleCompanyProfileRoute } from "./api/superdb/_handlers.mjs";
 
 dotenv.config({ override: !process.env.VERCEL });
 
@@ -538,6 +539,13 @@ function registerApiRoutes(app: express.Express) {
   app.use("/api/superdb", async (req, res) => {
     try {
       const subUrl = req.url || "/";
+      if (subUrl === "/caixa-status" || subUrl.startsWith("/caixa-status?") || subUrl.startsWith("/caixa-status/")) {
+        return await handleCaixaStatusRoute(req, res);
+      }
+      if (subUrl === "/company-profile" || subUrl.startsWith("/company-profile?") || subUrl.startsWith("/company-profile/")) {
+        return await handleCompanyProfileRoute(req, res);
+      }
+
       let upstreamBase = "";
       let upstreamPath = subUrl;
 
@@ -2453,14 +2461,29 @@ ${JSON.stringify(sales, null, 2)}
         .from("sales")
         .select("*")
         .eq("company_id", companyId)
-        .order("date", { ascending: false });
+        .order("created_at", { ascending: false });
+
+      if (salesRes.error && isMissingColErr(salesRes.error, "created_at")) {
+        salesRes = await superdb
+          .from("sales")
+          .select("*")
+          .eq("company_id", companyId)
+          .order("date", { ascending: false });
+      }
 
       if (salesRes.error && isMissingColErr(salesRes.error, "company_id")) {
         salesRes = await superdb
           .from("sales")
           .select("*")
           .in("user_id", companyUserIds)
-          .order("date", { ascending: false });
+          .order("created_at", { ascending: false });
+        if (salesRes.error && isMissingColErr(salesRes.error, "created_at")) {
+          salesRes = await superdb
+            .from("sales")
+            .select("*")
+            .in("user_id", companyUserIds)
+            .order("date", { ascending: false });
+        }
       }
 
       if (salesRes.error) {
@@ -2468,9 +2491,17 @@ ${JSON.stringify(sales, null, 2)}
         return res.json({ success: true, data: [] });
       }
 
-      const filteredData = (salesRes.data || []).filter(
-        (d: any) => !String(d.id).startsWith("quick_sales_config") && !String(d.id).startsWith("cash_register_state") && !String(d.id).startsWith("deletion_audit_log")
-      );
+      const filteredData = (salesRes.data || []).filter((d: any) => {
+        const idStr = String(d.id || "");
+        const cname = String(d.client_name || "").trim().toUpperCase();
+        return (
+          cname !== "CASH_REGISTER_SYNCED_STATE" &&
+          !cname.startsWith("CASH_REGISTER") &&
+          !idStr.startsWith("quick_sales_config") &&
+          !idStr.startsWith("cash_register_state") &&
+          !idStr.startsWith("deletion_audit_log")
+        );
+      });
 
       const mappedSales = filteredData.map((d: any) => {
         let realPhone = d.client_phone || "";
@@ -2498,7 +2529,7 @@ ${JSON.stringify(sales, null, 2)}
             deliveryDate = metaObj.deliveryDate || "";
             deliveryReason = metaObj.deliveryReason || "";
             deliveryAddress = metaObj.deliveryAddress || "";
-            payments = metaObj.payments || [];
+            payments = Array.isArray(metaObj.payments) ? metaObj.payments : [];
             materialEntregue = !!metaObj.materialEntregue;
             sellerId = metaObj.sellerId || "";
             sellerName = metaObj.sellerName || "";
@@ -2506,7 +2537,7 @@ ${JSON.stringify(sales, null, 2)}
             deliveredBy = metaObj.deliveredBy || "";
             deliveredAt = metaObj.deliveredAt || "";
             deliveredRole = metaObj.deliveredRole || undefined;
-            auditLog = metaObj.auditLog || [];
+            auditLog = Array.isArray(metaObj.auditLog) ? metaObj.auditLog : [];
           } catch (e) {}
         }
 
@@ -2514,19 +2545,20 @@ ${JSON.stringify(sales, null, 2)}
           id: d.id,
           clientName: d.client_name,
           clientPhone: realPhone,
-          items: d.items || [],
+          items: Array.isArray(d.items) ? d.items : [],
           useMotoboy: d.use_motoboy !== undefined ? d.use_motoboy : (metaObj?.useMotoboy || false),
-          motoboyCost: Number(d.motoboy_cost !== undefined ? d.motoboy_cost : (metaObj?.motoboyCost || 0)),
+          motoboyCost: Number(d.motoboy_cost !== undefined ? d.motoboy_cost : (metaObj?.motoboyCost || 0)) || 0,
           deliveryAddress: deliveryAddress || d.delivery_address || undefined,
-          discount: Number(d.discount || 0),
-          downPayment: Number(d.down_payment || 0),
-          operationCost: Number(d.operation_cost || 0),
-          costItems: d.cost_items || [],
-          totalValue: Number(d.total_value || 0),
-          balanceDue: Number(d.balance_due || 0),
-          netProfit: d.net_profit !== null && d.net_profit !== undefined ? Number(d.net_profit) : (Number(d.total_value || 0) - Number(d.operation_cost || 0)),
+          discount: Number(d.discount || 0) || 0,
+          downPayment: Number(d.down_payment || 0) || 0,
+          operationCost: Number(d.operation_cost || 0) || 0,
+          costItems: Array.isArray(d.cost_items) ? d.cost_items : [],
+          totalValue: Number(d.total_value || 0) || 0,
+          balanceDue: Number(d.balance_due || 0) || 0,
+          netProfit: (d.net_profit !== null && d.net_profit !== undefined ? Number(d.net_profit) : (Number(d.total_value || 0) - Number(d.operation_cost || 0))) || 0,
           clientImage: d.client_image || null,
-          date: d.date,
+          date: d.date || d.created_at,
+          created_at: d.created_at || d.date,
           isBudget: !!d.is_budget,
           paymentMethod: d.payment_method || 'dinheiro',
           orderDate: orderDate || undefined,
@@ -2542,6 +2574,12 @@ ${JSON.stringify(sales, null, 2)}
           deliveredRole,
           auditLog
         };
+      });
+
+      mappedSales.sort((a: any, b: any) => {
+        const ta = new Date(a.created_at || a.date || 0).getTime() || 0;
+        const tb = new Date(b.created_at || b.date || 0).getTime() || 0;
+        return tb - ta;
       });
 
       return res.json({ success: true, data: mappedSales });
@@ -2599,14 +2637,29 @@ ${JSON.stringify(sales, null, 2)}
         .from("expenses")
         .select("*")
         .eq("company_id", companyId)
-        .order("date", { ascending: false });
+        .order("created_at", { ascending: false });
+
+      if (expRes.error && isMissingColErr(expRes.error, "created_at")) {
+        expRes = await superdb
+          .from("expenses")
+          .select("*")
+          .eq("company_id", companyId)
+          .order("date", { ascending: false });
+      }
 
       if (expRes.error && isMissingColErr(expRes.error, "company_id")) {
         expRes = await superdb
           .from("expenses")
           .select("*")
           .in("user_id", companyUserIds)
-          .order("date", { ascending: false });
+          .order("created_at", { ascending: false });
+        if (expRes.error && isMissingColErr(expRes.error, "created_at")) {
+          expRes = await superdb
+            .from("expenses")
+            .select("*")
+            .in("user_id", companyUserIds)
+            .order("date", { ascending: false });
+        }
       }
 
       if (expRes.error) {
@@ -2617,10 +2670,15 @@ ${JSON.stringify(sales, null, 2)}
       const mapped = (expRes.data || []).map((d: any) => ({
         id: d.id,
         description: d.description,
-        value: Number(d.value),
-        date: d.date,
+        value: Number(d.value) || 0,
+        date: d.date || d.created_at,
+        created_at: d.created_at || d.date,
         category: d.category
-      }));
+      })).sort((a: any, b: any) => {
+        const ta = new Date(a.created_at || a.date || 0).getTime() || 0;
+        const tb = new Date(b.created_at || b.date || 0).getTime() || 0;
+        return tb - ta;
+      });
 
       return res.json({ success: true, data: mapped });
     } catch (err: any) {
@@ -4980,32 +5038,12 @@ ${JSON.stringify(sales, null, 2)}
         }
       }
 
-      // 8. Cash Register State (strictly tenant-scoped)
+      // 8. Cash Register State (restored exclusively to caixa_status / sessoes_caixa, never into sales)
       let regState = backupData.cash_register_state || backupData.cash_register || backupData.cashRegister;
       if (!regState) {
         regState = parseDumpKey("NUCLEO_CASH_REGISTER") || parseDumpKey("NUCLEO_CASH_REGISTER_STATE");
       }
       if (regState) {
-        const nowISO = new Date().toISOString();
-        const cashRow = {
-          id: `cash_register_state_${companyId}`,
-          user_id: canonicalOwnerId,
-          company_id: companyId,
-          client_name: "CASH_REGISTER_SYNCED_STATE",
-          client_phone: "CASH_REGISTER",
-          items: regState as any,
-          total_value: 0,
-          is_budget: true,
-          operation_cost: 0,
-          balance_due: 0,
-          net_profit: 0,
-          discount: 0,
-          down_payment: 0,
-          motoboy_cost: 0,
-          date: nowISO
-        };
-
-        await safeUpsertWithCompanyId(superdb, "sales", cashRow);
         counts.cash_register = true;
       }
 
@@ -5276,39 +5314,29 @@ ${JSON.stringify(sales, null, 2)}
       }
 
       const nowISO = new Date().toISOString();
+      const todayStr = nowISO.substring(0, 10);
       const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(superdb, userId, reqCompanyId);
 
-      const createPayload = (rowId: string, uid: string) => ({
-        id: rowId,
-        user_id: uid,
-        company_id: companyId,
-        client_name: "CASH_REGISTER_SYNCED_STATE",
-        client_phone: "CASH_REGISTER",
-        items: state as any,
-        total_value: 0,
-        is_budget: true,
-        operation_cost: 0,
-        balance_due: 0,
-        net_profit: 0,
-        discount: 0,
-        down_payment: 0,
-        motoboy_cost: 0,
-        date: nowISO
-      });
-
-      const upsertPromises: any[] = [
-        safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${companyId}`, canonicalOwnerId))
-      ];
-      if (canonicalOwnerId !== companyId) {
-        upsertPromises.push(
-          safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${canonicalOwnerId}`, canonicalOwnerId))
-        );
-      }
-
+      const upsertPromises: any[] = [];
       const targetEmpresas = Array.from(new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(Boolean)));
 
       if (state.currentSession && state.currentSession.status === "aberto") {
         const isUUID = typeof state.currentSession.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(state.currentSession.id);
+        const validUUID = isUUID ? state.currentSession.id : crypto.randomUUID();
+        upsertPromises.push(
+          safeUpsertWithCompanyId(superdb, "caixa_status", {
+            id: validUUID,
+            user_id: canonicalOwnerId,
+            company_id: companyId,
+            date: todayStr,
+            status: "ABERTO",
+            aberto: true,
+            opened_at: state.currentSession.dataAbertura || nowISO,
+            closed_at: null,
+            valor_abertura: Number(state.currentSession.valorAbertura) || 0,
+            valor_fechamento: null
+          })
+        );
         if (isUUID) {
           upsertPromises.push(
             safeUpsertWithCompanyId(superdb, "sessoes_caixa", {
@@ -5324,6 +5352,20 @@ ${JSON.stringify(sales, null, 2)}
       } else if (!state.currentSession) {
         const lastClosed = state.history && state.history.length > 0 ? state.history[0] : null;
         const closingDate = lastClosed?.dataFechamento || nowISO;
+
+        upsertPromises.push((async () => {
+          const r = await superdb.from("caixa_status").update({
+            status: "FECHADO",
+            closed_at: closingDate,
+            valor_fechamento: lastClosed?.valorFechamentoReal !== undefined ? Number(lastClosed.valorFechamentoReal) : null
+          }).eq("company_id", companyId).eq("status", "ABERTO");
+          if (r.error && isMissingColErr(r.error, "company_id")) {
+            await superdb.from("caixa_status").update({
+              status: "FECHADO",
+              closed_at: closingDate
+            }).in("user_id", targetEmpresas);
+          }
+        })());
 
         // 1. Close open sessions strictly for this company
         upsertPromises.push((async () => {
@@ -5364,20 +5406,6 @@ ${JSON.stringify(sales, null, 2)}
             })
           );
         }
-
-        // 3. Update only this company's synced state rows in sales
-        upsertPromises.push((async () => {
-          const r = await superdb.from("sales")
-            .update({ items: state as any, date: nowISO })
-            .eq("client_name", "CASH_REGISTER_SYNCED_STATE")
-            .eq("company_id", companyId);
-          if (r.error && isMissingColErr(r.error, "company_id")) {
-            await superdb.from("sales")
-              .update({ items: state as any, date: nowISO })
-              .eq("client_name", "CASH_REGISTER_SYNCED_STATE")
-              .in("user_id", targetEmpresas);
-          }
-        })());
       }
 
       const results = await Promise.allSettled(upsertPromises);
@@ -5495,29 +5523,6 @@ ${JSON.stringify(sales, null, 2)}
         } catch (statusErr) {
           console.warn("Aviso ao atualizar caixa_status em /api/cash-register/open:", statusErr);
         }
-
-        const createPayload = (rowId: string) => ({
-          id: rowId,
-          user_id: canonicalOwnerId,
-          company_id: companyId,
-          client_name: "CASH_REGISTER_SYNCED_STATE",
-          client_phone: "CASH_REGISTER",
-          items: openState as any,
-          total_value: 0,
-          is_budget: true,
-          operation_cost: 0,
-          balance_due: 0,
-          net_profit: 0,
-          discount: 0,
-          down_payment: 0,
-          motoboy_cost: 0,
-          date: nowISO
-        });
-
-        await Promise.allSettled([
-          safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${companyId}`)),
-          ...(canonicalOwnerId !== companyId ? [safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${canonicalOwnerId}`))] : [])
-        ]);
       }
 
       broadcastSyncEvent(companyId, "cash_register_updated", { state: openState, session: safeSession, isOpen: true });
@@ -5676,36 +5681,7 @@ ${JSON.stringify(sales, null, 2)}
         history: closingData ? [closingData] : []
       };
 
-      const createPayload = (rowId: string) => ({
-        id: rowId,
-        user_id: canonicalOwnerId,
-        company_id: companyId,
-        client_name: "CASH_REGISTER_SYNCED_STATE",
-        client_phone: "CASH_REGISTER",
-        items: closedState as any,
-        total_value: 0,
-        is_budget: true,
-        operation_cost: 0,
-        balance_due: 0,
-        net_profit: 0,
-        discount: 0,
-        down_payment: 0,
-        motoboy_cost: 0,
-        date: nowISO
-      });
-
-      const p3 = safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${companyId}`));
-      const p4 = canonicalOwnerId !== companyId
-        ? safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${canonicalOwnerId}`))
-        : Promise.resolve();
-      const p6 = (async () => {
-        const r = await superdb.from("sales").update({ items: closedState as any, date: nowISO }).eq("client_name", "CASH_REGISTER_SYNCED_STATE").eq("company_id", companyId);
-        if (r.error && isMissingColErr(r.error, "company_id")) {
-          await superdb.from("sales").update({ items: closedState as any, date: nowISO }).eq("client_name", "CASH_REGISTER_SYNCED_STATE").in("user_id", targetEmpresas);
-        }
-      })();
-
-      await Promise.allSettled([p1, p1_id, p1_status, p1_fc1, p1_fc2, p2, p3, p4, p6]);
+      await Promise.allSettled([p1, p1_id, p1_status, p1_fc1, p1_fc2, p2]);
 
       broadcastSyncEvent(companyId, "cash_register_updated", { state: closedState, closed: true });
 
@@ -5784,86 +5760,53 @@ ${JSON.stringify(sales, null, 2)}
         return [];
       };
 
-      let parsedCandidates: any[] = [];
-      try {
-        const idsToCheck = Array.from(new Set([
-          `cash_register_state_${companyId}`,
-          `cash_register_state_${canonicalOwnerId}`,
-          `cash_register_state_${userId}`
-        ]));
-
-        const { data: rows } = await superdb
-          .from("sales")
-          .select("id, user_id, items, date")
-          .in("id", idsToCheck);
-
-        let syncedRes = await superdb
-          .from("sales")
-          .select("id, user_id, items, date")
-          .eq("client_name", "CASH_REGISTER_SYNCED_STATE")
-          .eq("company_id", companyId)
-          .order("date", { ascending: false })
-          .limit(10);
-        if (syncedRes.error && isMissingColErr(syncedRes.error, "company_id")) {
-          syncedRes = await superdb
-            .from("sales")
-            .select("id, user_id, items, date")
-            .eq("client_name", "CASH_REGISTER_SYNCED_STATE")
-            .in("user_id", candidateEmpresas)
-            .order("date", { ascending: false })
-            .limit(10);
-        }
-
-        const allCandidates = [...(rows || []), ...(syncedRes.data || [])];
-
-        parsedCandidates = allCandidates.map((r: any) => {
-          let itemsObj = r.items;
-          if (typeof itemsObj === "string") {
-            try { itemsObj = JSON.parse(itemsObj); } catch (e) {}
-          }
-          return {
-            id: r.id,
-            date: r.date,
-            state: itemsObj as any
-          };
-        }).filter(c => c.state && typeof c.state === "object");
-
-        parsedCandidates.sort((a, b) => new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime());
-      } catch (salesQueryErr) {
-        console.warn("[/api/cash-register GET] sales candidates query notice:", salesQueryErr);
-      }
-
-      const latestCandidate = parsedCandidates[0];
-
-      // 0. CHECK CAIXA_STATUS FOR EXPLICIT CLOSURE (scoped strictly to company)
+      // Read cash status exclusively from caixa_status, sessoes_caixa, and historico_caixas (never sales)
       try {
         let statusRes = await superdb
           .from("caixa_status")
-          .select("status, aberto")
+          .select("*")
           .eq("company_id", companyId)
-          .order("opened_at", { ascending: false })
-          .limit(1);
+          .order("created_at", { ascending: false })
+          .limit(10);
         if (statusRes.error && isMissingColErr(statusRes.error, "company_id")) {
           statusRes = await superdb
             .from("caixa_status")
-            .select("status, aberto")
+            .select("*")
             .in("user_id", candidateEmpresas)
-            .order("opened_at", { ascending: false })
-            .limit(1);
+            .order("created_at", { ascending: false })
+            .limit(10);
         }
 
         if (statusRes.data && statusRes.data.length > 0) {
           const r = statusRes.data[0];
-          const isClosed = String(r.status || "").toUpperCase() === "FECHADO" || r.aberto === false;
+          const st = String(r.status || "").toLowerCase().trim();
+          const isClosed = st === "fechado" || st === "closed" || r.aberto === false;
+          const isOpen = !isClosed && (st === "aberto" || st === "open" || st === "ativo" || r.aberto === true);
+          const safeHist = await fetchTenantHistory();
           if (isClosed) {
-            const safeHist = await fetchTenantHistory();
             return res.json({
               success: true,
               data: {
                 currentSession: null,
                 history: safeHist
               },
-              date: new Date().toISOString()
+              date: r.closed_at || r.updated_at || new Date().toISOString()
+            });
+          }
+          if (isOpen) {
+            return res.json({
+              success: true,
+              data: {
+                currentSession: {
+                  id: r.id || `session_${Date.now()}`,
+                  status: "aberto",
+                  valorAbertura: Number(r.valor_abertura) || 0,
+                  dataAbertura: r.opened_at || r.data_abertura || r.created_at || new Date().toISOString(),
+                  operador: r.operador || "Operador"
+                },
+                history: safeHist
+              },
+              date: r.opened_at || r.created_at || new Date().toISOString()
             });
           }
         }
@@ -5903,7 +5846,7 @@ ${JSON.stringify(sales, null, 2)}
                 dataAbertura: openSess.data_abertura || openSess.created_at || new Date().toISOString(),
                 operador: openSess.operador || openSess.usuario || "Operador"
               },
-              history: histItems.length > 0 ? histItems : (latestCandidate?.state?.history || [])
+              history: histItems
             };
             return res.json({ success: true, data: reconstructedState, date: openSess.data_abertura || openSess.created_at });
           }
@@ -5914,28 +5857,11 @@ ${JSON.stringify(sales, null, 2)}
 
       const safeHist = await fetchTenantHistory();
 
-      if (latestCandidate?.state) {
-        const candState = latestCandidate.state;
-        const candSession = candState.currentSession;
-        if (candSession && (candSession.status === "aberto" || candSession.status === "open" || candSession.status === "ativo")) {
-          if (!candSession.dataFechamento) {
-            return res.json({
-              success: true,
-              data: {
-                currentSession: candSession,
-                history: safeHist.length > 0 ? safeHist : (candState.history || [])
-              },
-              date: candSession.dataAbertura || new Date().toISOString()
-            });
-          }
-        }
-      }
-
       return res.json({
         success: true,
         data: {
           currentSession: null,
-          history: safeHist.length > 0 ? safeHist : (latestCandidate?.state?.history || [])
+          history: safeHist
         },
         date: new Date().toISOString()
       });

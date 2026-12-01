@@ -362,9 +362,14 @@ export function isQuickSaleClient(clientName?: string): boolean {
 
 export function isPendingRetiradaOrBaixa(sale: Sale): boolean {
   if (!sale || sale.isBudget) return false;
+  const cname = String(sale.clientName || "").trim().toUpperCase();
+  const sid = String(sale.id || "").trim().toLowerCase();
+  if (cname === "CASH_REGISTER_SYNCED_STATE" || cname.startsWith("CASH_REGISTER") || sid.startsWith("cash_register_state")) {
+    return false;
+  }
   if (isQuickSaleClient(sale.clientName)) return false;
 
-  const balanceDue = sale.balanceDue || 0;
+  const balanceDue = Number(sale.balanceDue) || 0;
 
   // 1. If balance is due (> 0), it MUST be in Retiradas to receive payment ("dar baixa")
   if (balanceDue > 0.001) {

@@ -13,6 +13,7 @@ import {
   sendEmpty,
   sendJson
 } from "../_lib/superdb.mjs";
+import { handleCaixaStatusRoute, handleCompanyProfileRoute } from "./_handlers.mjs";
 
 const buildSubUrl = (req) => {
   const rawUrl = typeof req.url === "string" ? req.url : "/";
@@ -48,6 +49,13 @@ export default async function handler(req, res) {
 
   try {
     const subUrl = buildSubUrl(req);
+    if (subUrl === "/caixa-status" || subUrl.startsWith("/caixa-status?") || subUrl.startsWith("/caixa-status/")) {
+      return await handleCaixaStatusRoute(req, res);
+    }
+    if (subUrl === "/company-profile" || subUrl.startsWith("/company-profile?") || subUrl.startsWith("/company-profile/")) {
+      return await handleCompanyProfileRoute(req, res);
+    }
+
     let upstreamBase = "";
     let upstreamPath = subUrl;
 

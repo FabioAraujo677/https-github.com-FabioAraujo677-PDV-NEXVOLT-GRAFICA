@@ -14,6 +14,87 @@ interface PendingSalesModalProps {
   onDeleteSale?: (id: string) => void;
 }
 
+const toSafeNumber = (val: any): number => {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : 0;
+};
+
+const isValidNonRegisterSale = (sale: Sale | null | undefined): boolean => {
+  if (!sale) return false;
+  const cname = String(sale.clientName || "").trim().toUpperCase();
+  const sid = String(sale.id || "").trim().toLowerCase();
+  return (
+    cname !== "CASH_REGISTER_SYNCED_STATE" &&
+    !cname.startsWith("CASH_REGISTER") &&
+    !sid.startsWith("cash_register_state")
+  );
+};
+
+const sanitizePhoneDisplay = (rawPhone?: string): string => {
+  if (!rawPhone) return "";
+  let str = String(rawPhone).trim();
+  if (str.includes("::")) {
+    str = str.split("::")[0].trim();
+  }
+  if (str.startsWith("{")) {
+    try {
+      const parsed = JSON.parse(str);
+      if (parsed && typeof parsed === "object") {
+        const extracted = parsed.clientPhone || parsed.phone || parsed.telefone || parsed.celular || "";
+        return String(extracted).trim();
+      }
+    } catch {
+      return "";
+    }
+  }
+  if (str === "Não informado") return "";
+  return str;
+};
+
+const sanitizeAddressOrReason = (rawAddr?: string, rawPhone?: string): string => {
+  const cleanText = (input?: string): string => {
+    if (!input) return "";
+    let s = String(input).trim();
+    if (s.includes("::")) {
+      const parts = s.split("::");
+      s = parts[0].trim();
+    }
+    if (s.startsWith("{") && s.endsWith("}")) {
+      try {
+        const parsed = JSON.parse(s);
+        if (parsed && typeof parsed === "object") {
+          const val = parsed.deliveryAddress || parsed.address || parsed.endereco || parsed.observacao || parsed.deliveryReason || "";
+          return typeof val === "string" ? val.trim() : "";
+        }
+      } catch {
+        return "";
+      }
+      return "";
+    }
+    if (s.startsWith("{") || s.includes('"useMotoboy"') || s.includes('"deliveryAddress"') || s.includes('"balanceDue"')) {
+      return "";
+    }
+    return s;
+  };
+
+  const direct = cleanText(rawAddr);
+  if (direct) return direct;
+
+  if (rawPhone && String(rawPhone).includes("::")) {
+    const metaPart = String(rawPhone).split("::").slice(1).join("::").trim();
+    try {
+      const parsedMeta = JSON.parse(metaPart);
+      if (parsedMeta && typeof parsedMeta === "object") {
+        const fallbackAddr = parsedMeta.deliveryAddress || parsedMeta.address || parsedMeta.endereco || "";
+        if (typeof fallbackAddr === "string" && fallbackAddr.trim()) {
+          return fallbackAddr.trim();
+        }
+      }
+    } catch {}
+  }
+  return "";
+};
+
 export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company, onEditSale, onDeleteSale }: PendingSalesModalProps) {
   const [searchTerm, setSearchTerm] = useState("");
   const [paymentAmounts, setPaymentAmounts] = useState<Record<string, string>>({});
@@ -23,19 +104,22 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [editingPayment, setEditingPayment] = useState<{ saleId: string; paymentId: string; amount: string; method: 'dinheiro' | 'cartão' | 'pix' } | null>(null);
 
-  const safeSales = Array.isArray(sales) ? sales : [];
+  const safeSales = (Array.isArray(sales) ? sales : []).filter(isValidNonRegisterSale);
 
   const handleDeletePayment = (sale: Sale, paymentId: string) => {
     if (!confirm("Tem certeza que deseja excluir/cancelar este recebimento? O valor pendente do cliente será atualizado.")) {
       return;
     }
 
+    const currentDown = toSafeNumber(sale.downPayment);
+    const currentTotal = toSafeNumber(sale.totalValue);
+
     const currentPayments = Array.isArray(sale.payments) && sale.payments.length > 0 
       ? sale.payments 
-      : (sale.downPayment > 0 
+      : (currentDown > 0 
           ? [{
               id: "INITIAL",
-              amount: sale.downPayment,
+              amount: currentDown,
               date: sale.date,
               method: (sale.paymentMethod || 'dinheiro') as 'dinheiro' | 'cartão' | 'pix'
             }]
@@ -43,11 +127,12 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
         );
 
     const updatedPayments = currentPayments.filter(p => p.id !== paymentId);
-    const newDownPayment = Number(updatedPayments.reduce((sum, p) => sum + p.amount, 0).toFixed(2));
-    const newBalanceDue = Number((sale.totalValue - newDownPayment).toFixed(2));
+    const newDownPayment = Number(updatedPayments.reduce((sum, p) => sum + toSafeNumber(p.amount), 0).toFixed(2));
+    const newBalanceDue = Number((currentTotal - newDownPayment).toFixed(2));
 
     const updatedSale: Sale = {
       ...sale,
+      totalValue: currentTotal,
       downPayment: newDownPayment,
       balanceDue: newBalanceDue >= 0.01 ? newBalanceDue : 0,
       payments: updatedPayments,
@@ -62,7 +147,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     setEditingPayment({
       saleId: sale.id,
       paymentId: p.id,
-      amount: String(p.amount),
+      amount: String(toSafeNumber(p.amount)),
       method: p.method || 'dinheiro'
     });
   };
@@ -76,12 +161,15 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       return;
     }
 
+    const currentDown = toSafeNumber(sale.downPayment);
+    const currentTotal = toSafeNumber(sale.totalValue);
+
     const currentPayments = Array.isArray(sale.payments) && sale.payments.length > 0 
       ? sale.payments 
-      : (sale.downPayment > 0 
+      : (currentDown > 0 
           ? [{
               id: "INITIAL",
-              amount: sale.downPayment,
+              amount: currentDown,
               date: sale.date,
               method: (sale.paymentMethod || 'dinheiro') as 'dinheiro' | 'cartão' | 'pix'
             }]
@@ -99,8 +187,8 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       return p;
     });
 
-    const newDownPayment = Number(updatedPayments.reduce((sum, p) => sum + p.amount, 0).toFixed(2));
-    const newBalanceDue = Number((sale.totalValue - newDownPayment).toFixed(2));
+    const newDownPayment = Number(updatedPayments.reduce((sum, p) => sum + toSafeNumber(p.amount), 0).toFixed(2));
+    const newBalanceDue = Number((currentTotal - newDownPayment).toFixed(2));
 
     if (newBalanceDue < 0) {
       alert("Erro: O valor editado ultrapassa o total da venda!");
@@ -109,6 +197,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
     const updatedSale: Sale = {
       ...sale,
+      totalValue: currentTotal,
       downPayment: newDownPayment,
       balanceDue: newBalanceDue >= 0.01 ? newBalanceDue : 0,
       payments: updatedPayments,
@@ -125,39 +214,49 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
   const localDate = new Date();
   const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
 
-  // Filter sales that are pending payment clearance ("dar baixa") or material pickup
-  const pendingSales = safeSales.filter((sale) => {
-    const isPending = isPendingRetiradaOrBaixa(sale);
+  // Filter sales that are pending payment clearance ("dar baixa") or material pickup, ordered by creation desc
+  const pendingSales = safeSales
+    .filter((sale) => {
+      if (!isValidNonRegisterSale(sale)) return false;
+      const isPending = isPendingRetiradaOrBaixa(sale);
+      const safeBalanceDue = toSafeNumber(sale.balanceDue);
 
-    if (pendingSettlementFilter === "balance_due") {
-      if ((sale.balanceDue || 0) <= 0.001) return false;
-    } else if (pendingSettlementFilter === "delivery") {
-      if (!sale.useMotoboy && !sale.deliveryAddress && Boolean(sale.materialEntregue)) return false;
-    }
+      if (pendingSettlementFilter === "balance_due") {
+        if (safeBalanceDue <= 0.001) return false;
+      } else if (pendingSettlementFilter === "delivery") {
+        if (!sale.useMotoboy && !sanitizeAddressOrReason(sale.deliveryAddress, sale.clientPhone) && Boolean(sale.materialEntregue)) return false;
+      }
 
-    const clientName = (sale.clientName || "").toLowerCase();
-    const clientPhone = (sale.clientPhone || "").replace(/\D/g, "");
-    const searchClean = (searchTerm || "").trim().toLowerCase();
-    const searchDigits = (searchTerm || "").replace(/\D/g, "");
+      const clientName = (sale.clientName || "").toLowerCase();
+      const clientPhone = sanitizePhoneDisplay(sale.clientPhone).replace(/\D/g, "");
+      const searchClean = (searchTerm || "").trim().toLowerCase();
+      const searchDigits = (searchTerm || "").replace(/\D/g, "");
 
-    const matchesSearch = !searchClean || 
-      clientName.includes(searchClean) || 
-      (searchDigits.length > 0 && clientPhone.includes(searchDigits));
+      const matchesSearch = !searchClean || 
+        clientName.includes(searchClean) || 
+        (searchDigits.length > 0 && clientPhone.includes(searchDigits));
 
-    return isPending && matchesSearch;
-  });
+      return isPending && matchesSearch;
+    })
+    .sort((a, b) => {
+      const ta = new Date((a as any).created_at || a.date || 0).getTime() || 0;
+      const tb = new Date((b as any).created_at || b.date || 0).getTime() || 0;
+      return tb - ta;
+    });
 
   const totalPendingAmount = safeSales.filter(s => {
-    return !s.isBudget && 
+    return isValidNonRegisterSale(s) &&
+           !s.isBudget && 
            !isQuickSaleClient(s.clientName) && 
-           (s.balanceDue || 0) > 0.001;
-  }).reduce((acc, sale) => acc + (sale.balanceDue || 0), 0);
+           toSafeNumber(s.balanceDue) > 0.001;
+  }).reduce((acc, sale) => acc + toSafeNumber(sale.balanceDue), 0);
 
-  const formatBRL = (val: number) => {
+  const formatBRL = (val: any) => {
+    const safeVal = toSafeNumber(val);
     return new Intl.NumberFormat("pt-BR", {
       style: "currency",
       currency: "BRL",
-    }).format(val);
+    }).format(safeVal);
   };
 
   const formatDate = (dateStr: string) => {
@@ -653,32 +752,36 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
   // Execute the payment confirmation
   const handleConfirmPayment = (sale: Sale) => {
+    const safeBalance = toSafeNumber(sale.balanceDue);
+    const safeDown = toSafeNumber(sale.downPayment);
+    const safeTotal = toSafeNumber(sale.totalValue);
+
     const rawVal = paymentAmounts[sale.id];
-    const amountToPay = rawVal ? parseFloat(rawVal) : sale.balanceDue;
+    const amountToPay = rawVal ? parseFloat(rawVal) : safeBalance;
 
     if (isNaN(amountToPay) || amountToPay <= 0) {
       alert("Por favor, digite um valor de pagamento válido maior que R$ 0,00.");
       return;
     }
 
-    if (amountToPay > sale.balanceDue + 0.01) {
-      alert(`O valor digitado (${formatBRL(amountToPay)}) é maior que o saldo pendente (${formatBRL(sale.balanceDue)}).`);
+    if (amountToPay > safeBalance + 0.01) {
+      alert(`O valor digitado (${formatBRL(amountToPay)}) é maior que o saldo pendente (${formatBRL(safeBalance)}).`);
       return;
     }
 
     const updateDateToToday = updateDates[sale.id] !== false; // Default is true
 
     // Compute updated sale metrics
-    const newDownPayment = Number((sale.downPayment + amountToPay).toFixed(2));
-    const newBalanceDue = Number((sale.totalValue - newDownPayment).toFixed(2));
+    const newDownPayment = Number((safeDown + amountToPay).toFixed(2));
+    const newBalanceDue = Number((safeTotal - newDownPayment).toFixed(2));
     const newDate = updateDateToToday ? new Date().toISOString() : sale.date;
 
     const currentPayments = sale.payments && sale.payments.length > 0 
       ? sale.payments 
-      : (sale.downPayment > 0 
+      : (safeDown > 0 
           ? [{
               id: Math.random().toString(36).substring(2, 9).toUpperCase(),
-              amount: sale.downPayment,
+              amount: safeDown,
               date: sale.date,
               method: sale.paymentMethod || 'dinheiro' as const
             }]
@@ -1044,6 +1147,12 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
             (Array.isArray(pendingSales) ? pendingSales : []).map((sale) => {
               const typedPayNow = paymentAmounts[sale.id] ?? "";
               const shouldUpdateDate = updateDates[sale.id] !== false;
+              const safeTotal = toSafeNumber(sale.totalValue);
+              const safeDown = toSafeNumber(sale.downPayment);
+              const safeBalance = toSafeNumber(sale.balanceDue);
+              const cleanPhone = sanitizePhoneDisplay(sale.clientPhone);
+              const cleanAddress = sanitizeAddressOrReason(sale.deliveryAddress, sale.clientPhone);
+              const cleanReason = sanitizeAddressOrReason(sale.deliveryReason);
               
               return (
                 <div 
@@ -1051,10 +1160,10 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                   className="bg-slate-950 rounded-xl border border-slate-850 hover:border-slate-800 p-3 flex flex-col lg:flex-row justify-between gap-3.5 transition-all"
                 >
                   {/* Left Metadata Block */}
-                  <div className="space-y-2 lg:max-w-md w-full">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        {(sale.balanceDue || 0) > 0.001 ? (
+                  <div className="space-y-2 flex-1 min-w-0">
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="min-w-0 flex-1">
+                        {safeBalance > 0.001 ? (
                           <span className="px-1.5 py-0.5 rounded bg-yellow-500/15 text-yellow-500 text-[8px] font-mono uppercase tracking-wider font-bold">
                             Falta Retirar & Pagar
                           </span>
@@ -1063,7 +1172,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                             Pronto P/ Retirar • ND A RECEBER
                           </span>
                         )}
-                        <h3 className="mt-0.5 text-sm font-extrabold text-white uppercase font-sans">
+                        <h3 className="mt-0.5 text-sm font-extrabold text-white uppercase font-sans break-words">
                           {sale.clientName}
                         </h3>
                       </div>
@@ -1102,39 +1211,39 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[10px] font-mono text-slate-400">
-                      <div className="flex items-center gap-1">
-                        <Calendar className="h-3 w-3 text-slate-500" />
-                        <span>Data: {formatDate(sale.date)}</span>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-1.5 text-[10px] font-mono text-slate-400 min-w-0">
+                      <div className="flex items-center gap-1 min-w-0">
+                        <Calendar className="h-3 w-3 text-slate-500 shrink-0" />
+                        <span className="break-words">Data: {formatDate(sale.date)}</span>
                       </div>
-                      {sale.clientPhone && sale.clientPhone !== "Não informado" && (
-                        <div className="flex items-center gap-1">
-                          <Phone className="h-3 w-3 text-slate-500" />
-                          <span>Contact: {sale.clientPhone}</span>
+                      {cleanPhone && (
+                        <div className="flex items-center gap-1 min-w-0">
+                          <Phone className="h-3 w-3 text-slate-500 shrink-0" />
+                          <span className="break-words">Contato: {cleanPhone}</span>
                         </div>
                       )}
                       {sale.orderDate && (
-                        <div className="flex items-center gap-1">
-                          <Calendar className="h-3 w-3 text-slate-500" />
+                        <div className="flex items-center gap-1 min-w-0">
+                          <Calendar className="h-3 w-3 text-slate-500 shrink-0" />
                           <span>Ped: {sale.orderDate.split("-").reverse().join("/")}</span>
                         </div>
                       )}
                       {sale.deliveryDate && (
-                        <div className="flex items-center gap-1">
-                          <Calendar className="h-3 w-3 text-slate-500" />
+                        <div className="flex items-center gap-1 min-w-0">
+                          <Calendar className="h-3 w-3 text-slate-500 shrink-0" />
                           <span className="text-brand-magenta font-medium">Ent: {sale.deliveryDate.split("-").reverse().join("/")}</span>
                         </div>
                       )}
-                      {sale.deliveryAddress && (
-                        <div className="md:col-span-2 flex items-center justify-between gap-1.5 bg-slate-950/80 p-1.5 rounded-lg border border-slate-850 mt-1">
-                          <div className="flex items-center gap-1.5 min-w-0">
-                            <MapPin className="h-3 w-3 text-brand-cyan shrink-0" />
-                            <span className="text-[10px] text-slate-300 truncate" title={sale.deliveryAddress}>
-                              {sale.deliveryAddress}
+                      {cleanAddress && (
+                        <div className="md:col-span-2 flex items-start justify-between gap-2 bg-slate-950/80 p-1.5 rounded-lg border border-slate-850 mt-1 min-w-0">
+                          <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                            <MapPin className="h-3 w-3 text-brand-cyan shrink-0 mt-0.5" />
+                            <span className="text-[10px] text-slate-300 break-words whitespace-normal" title={cleanAddress}>
+                              {cleanAddress}
                             </span>
                           </div>
                           <a
-                            href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(sale.deliveryAddress)}`}
+                            href={`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanAddress)}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="text-[9px] font-bold text-brand-cyan hover:underline shrink-0 flex items-center gap-1 bg-brand-cyan/15 hover:bg-brand-cyan/25 px-1.5 py-0.5 rounded border border-brand-cyan/30 transition-colors"
@@ -1145,16 +1254,22 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                           </a>
                         </div>
                       )}
+                      {cleanReason && (
+                        <div className="md:col-span-2 text-[10px] text-slate-300 bg-slate-900/50 p-1.5 rounded-lg border border-slate-850 break-words">
+                          <span className="text-slate-500 font-bold uppercase mr-1">Obs:</span>
+                          <span className="break-words">{cleanReason}</span>
+                        </div>
+                      )}
                     </div>
 
                     {/* Summary of items */}
-                    <div className="border-t border-slate-900 pt-1.5">
+                    <div className="border-t border-slate-900 pt-1.5 min-w-0">
                       <span className="text-[9px] text-slate-500 font-bold block uppercase tracking-wider">Itens Solicitados:</span>
                       <ul className="text-[11px] text-slate-300 space-y-0.5 mt-0.5 max-h-20 overflow-y-auto">
                         {(Array.isArray(sale.items) ? sale.items : []).map((item, idx) => (
-                          <li key={idx} className="flex justify-between items-center text-slate-350">
-                            <span>• {item.quantity}x {item.description}</span>
-                            <span className="font-mono">{formatBRL(item.totalValue)}</span>
+                          <li key={idx} className="flex justify-between items-start gap-2 text-slate-350 min-w-0">
+                            <span className="min-w-0 flex-1 break-words">• {toSafeNumber(item.quantity) || 1}x {item.description}</span>
+                            <span className="font-mono shrink-0">{formatBRL(item.totalValue)}</span>
                           </li>
                         ))}
                       </ul>
@@ -1164,10 +1279,10 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                     {(() => {
                       const listPayments = Array.isArray(sale.payments) && sale.payments.length > 0 
                         ? sale.payments 
-                        : (sale.downPayment > 0 
+                        : (safeDown > 0 
                             ? [{
                                 id: "INITIAL",
-                                amount: sale.downPayment,
+                                amount: safeDown,
                                 date: sale.date,
                                 method: (sale.paymentMethod || 'dinheiro') as 'dinheiro' | 'cartão' | 'pix'
                               }]
@@ -1271,23 +1386,23 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                   </div>
 
                   {/* Divider */}
-                  <div className="hidden lg:block w-px bg-slate-850/60 self-stretch"></div>
+                  <div className="hidden lg:block w-px bg-slate-850/60 self-stretch shrink-0"></div>
 
                   {/* Right Financial & Interactive Payments Block */}
-                  <div className="flex flex-col justify-between gap-2.5 lg:w-72 w-full bg-slate-900/40 p-2.5 rounded-xl border border-slate-850/60">
+                  <div className="flex flex-col justify-between gap-2.5 lg:w-72 shrink-0 w-full bg-slate-900/40 p-2.5 rounded-xl border border-slate-850/60">
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-1.5 text-center text-[9px] font-mono">
                       <div className="bg-slate-900 p-1.5 rounded-lg border border-slate-800">
                         <span className="text-slate-500 block uppercase">Total</span>
-                        <span className="text-[10px] font-bold text-white">{formatBRL(sale.totalValue)}</span>
+                        <span className="text-[10px] font-bold text-white">{formatBRL(safeTotal)}</span>
                       </div>
                       <div className="bg-slate-900 p-1.5 rounded-lg border border-slate-800">
                         <span className="text-slate-500 block uppercase">Sinal</span>
-                        <span className="text-[10px] font-bold text-emerald-400">{formatBRL(sale.downPayment)}</span>
+                        <span className="text-[10px] font-bold text-emerald-400">{formatBRL(safeDown)}</span>
                       </div>
-                      {sale.balanceDue > 0 ? (
+                      {safeBalance > 0 ? (
                         <div className="bg-yellow-500/10 p-1.5 rounded-lg border border-yellow-500/20">
                           <span className="text-yellow-500/60 block uppercase">Pendente</span>
-                          <span className="text-[10px] font-extrabold text-yellow-500">{formatBRL(sale.balanceDue)}</span>
+                          <span className="text-[10px] font-extrabold text-yellow-500">{formatBRL(safeBalance)}</span>
                         </div>
                       ) : (
                         <div className="bg-emerald-500/15 p-1.5 rounded-lg border border-emerald-500/30">
@@ -1298,13 +1413,13 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                     </div>
 
                     {/* Form Input paying Area */}
-                    {sale.balanceDue > 0 ? (
+                    {safeBalance > 0 ? (
                       <div className="space-y-1.5 mt-0.5">
                         <div className="flex items-center justify-between">
                           <label className="text-[9px] uppercase font-bold text-slate-400">Receber Agora:</label>
                           <button
                             type="button"
-                            onClick={() => fillFullBalance(sale.id, sale.balanceDue)}
+                            onClick={() => fillFullBalance(sale.id, safeBalance)}
                             className="text-[9px] text-brand-cyan hover:underline hover:text-brand-cyan/80 font-bold uppercase cursor-pointer"
                           >
                             Quitar Saldo
@@ -1317,7 +1432,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                             type="text"
                             value={paymentAmounts[sale.id] ?? ""}
                             onChange={(e) => handlePaymentAmountChange(sale.id, e.target.value)}
-                            placeholder={sale.balanceDue.toFixed(2)}
+                            placeholder={safeBalance.toFixed(2)}
                             className="w-full bg-slate-950 border border-slate-800 rounded-lg pl-7 pr-3 py-1 text-xs text-white font-mono font-bold focus:outline-none focus:border-brand-cyan transition-all"
                           />
                         </div>

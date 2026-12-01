@@ -1152,64 +1152,23 @@ CREATE TABLE IF NOT EXISTS meus_dados (
   useEffect(() => {
     const fetchProfileFromSuperDB = async () => {
       if (!currentUser?.id) return;
-      const superdb = getSuperdb();
-      if (!superdb) return;
-
-      let authUserId: string | null = null;
-      try {
-        const { data: authData } = await superdb.auth.getUser();
-        authUserId = authData?.user?.id || null;
-      } catch (e) {}
-
-      const targetCompanyId = resolveCompanyId(currentUser);
-      const candidateIds = Array.from(
-        new Set([currentUser?.owner_id, currentUser?.id, authUserId].filter(Boolean))
-      ) as string[];
-      if (candidateIds.length === 0 && !targetCompanyId) return;
+      const targetCompanyId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id;
+      if (!targetCompanyId) return;
 
       setLoadingProfile(true);
       try {
-        let { data, error } = await superdb
-          .from("company_profile")
-          .select("*")
-          .eq("company_id", targetCompanyId)
-          .order("created_at", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-        if (error && isMissingColumnError(error, "company_id") && candidateIds.length > 0) {
-          const retry = await superdb
-            .from("company_profile")
-            .select("*")
-            .in("user_id", candidateIds)
-            .order("created_at", { ascending: false })
-            .limit(1)
-            .maybeSingle();
-          data = retry.data;
-          error = retry.error;
-        }
-
-        if (error) {
-          console.error("Erro ao carregar do SuperDB:", error);
-        }
-
+        const data = await dbGetCompanyProfile(targetCompanyId);
         if (data) {
-          const { cleanBusinessHours, extractedSettings } = extractSettingsFromBusinessHours(data.business_hours);
-          const resolvedTradingName = data.trading_name || data.nome_fantasia || data.name || data.nome || "";
-          const resolvedPhone = data.phone || data.telefone || "";
-          const resolvedAddress = data.address || data.logradouro || "";
-          const resolvedNumber = data.number || data.numero || "";
-          const resolvedNeighborhood = data.neighborhood || data.bairro || "";
-          const resolvedCity = data.city || data.cidade || "";
-          const resolvedState = data.state || data.uf || "";
-          const resolvedCnpj = data.cnpj_cpf || data.cnpj || "";
-          const resolvedLogo =
-            (data.logo_url && String(data.logo_url).startsWith("http") ? data.logo_url : null) ||
-            (data.logo && String(data.logo).startsWith("http") ? data.logo : null) ||
-            data.logo_url ||
-            data.logo ||
-            null;
-          const resolvedPix = data.pix_key || "";
+          const resolvedTradingName = data.tradingName || "";
+          const resolvedPhone = data.phone || "";
+          const resolvedAddress = data.address || "";
+          const resolvedNumber = data.number || "";
+          const resolvedNeighborhood = data.neighborhood || "";
+          const resolvedCity = data.city || "";
+          const resolvedState = data.state || "";
+          const resolvedCnpj = data.cnpjCpf || "";
+          const resolvedLogo = data.logo || null;
+          const resolvedPix = data.pixKey || "";
 
           setTradingName(resolvedTradingName);
           setPhone(resolvedPhone);
@@ -1222,32 +1181,25 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           setCnpjCpf(resolvedCnpj);
           setLogo(resolvedLogo);
           setPixKey(resolvedPix);
-          if (cleanBusinessHours) setBusinessHours(cleanBusinessHours);
-          if (extractedSettings.dailyAutoBackupEnabled !== undefined) {
-            setDailyAutoBackupEnabled(extractedSettings.dailyAutoBackupEnabled);
-          }
-          if (extractedSettings.dailyAutoBackupMode) {
-            setDailyAutoBackupMode(extractedSettings.dailyAutoBackupMode);
-          }
-          if (extractedSettings.dailyAutoBackupTime) {
-            setDailyAutoBackupTime(extractedSettings.dailyAutoBackupTime);
-          }
-          if (extractedSettings.dailyAutoBackupUseClosingTime !== undefined) {
-            setDailyAutoBackupUseClosingTime(extractedSettings.dailyAutoBackupUseClosingTime);
-          }
-          if (extractedSettings.cashClosingReminderEnabled !== undefined) {
-            setCashClosingReminderEnabled(extractedSettings.cashClosingReminderEnabled);
-          }
-          if (extractedSettings.cashClosingReminderTime !== undefined) {
-            setCashClosingReminderTime(extractedSettings.cashClosingReminderTime);
-          }
-          if (extractedSettings.cashClosingReminderMessage !== undefined) {
-            setCashClosingReminderMessage(extractedSettings.cashClosingReminderMessage);
-          }
+          if (data.businessHours) setBusinessHours(data.businessHours);
+          if (data.openingTime) setOpeningTime(data.openingTime);
+          if (data.closingTime) setClosingTime(data.closingTime);
+          if (data.goalsReminderEnabled !== undefined) setGoalsReminderEnabled(data.goalsReminderEnabled);
+          if (data.goalsReminderTime) setGoalsReminderTime(data.goalsReminderTime);
+          if (data.autoCloseRegisterEnabled !== undefined) setAutoCloseRegisterEnabled(data.autoCloseRegisterEnabled);
+          if (data.autoBackupDownloadEnabled !== undefined) setAutoBackupDownloadEnabled(data.autoBackupDownloadEnabled);
+          if (data.dailyAutoBackupEnabled !== undefined) setDailyAutoBackupEnabled(data.dailyAutoBackupEnabled);
+          if (data.dailyAutoBackupMode) setDailyAutoBackupMode(data.dailyAutoBackupMode);
+          if (data.dailyAutoBackupTime) setDailyAutoBackupTime(data.dailyAutoBackupTime);
+          if (data.dailyAutoBackupUseClosingTime !== undefined) setDailyAutoBackupUseClosingTime(data.dailyAutoBackupUseClosingTime);
+          if (data.cashClosingReminderEnabled !== undefined) setCashClosingReminderEnabled(data.cashClosingReminderEnabled);
+          if (data.cashClosingReminderTime !== undefined) setCashClosingReminderTime(data.cashClosingReminderTime);
+          if (data.cashClosingReminderMessage !== undefined) setCashClosingReminderMessage(data.cashClosingReminderMessage);
 
           onSaveCompany({
             ...company,
-            tradingName: resolvedTradingName,
+            ...data,
+            tradingName: resolvedTradingName || company.tradingName,
             phone: resolvedPhone,
             cep: data.cep || "",
             address: resolvedAddress,
@@ -1258,8 +1210,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             cnpjCpf: resolvedCnpj,
             logo: resolvedLogo,
             pixKey: resolvedPix,
-            ...extractedSettings,
-            businessHours: cleanBusinessHours || defaultBusinessHours
+            businessHours: data.businessHours || defaultBusinessHours
           }, true);
         }
       } catch (err: any) {
@@ -1464,19 +1415,18 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       const finalLogo = publicUrl || (await compressImageToBase64(file, 400, 400, 0.9, "image/png"));
       setLogo(finalLogo);
 
-      // Save public URL directly to 'logo_url' column in 'company_profile'
-      if (publicUrl && activeUserId && isSuperDbConfigured()) {
-        const logoSaved = await dbSaveCompanyLogoUrl(activeUserId, publicUrl);
+      // Save finalLogo (URL or PNG base64 fallback) directly to 'company_profile' via /api/superdb/company-profile
+      if (finalLogo && activeUserId && isSuperDbConfigured()) {
+        const logoSaved = await dbSaveCompanyLogoUrl(activeUserId, finalLogo);
         if (logoSaved) {
-          setStatusMessage("Logotipo enviado ao Storage e salvo com sucesso!");
+          setStatusMessage(publicUrl ? "Logotipo enviado ao Storage e salvo com sucesso!" : "Logotipo salvo no perfil da empresa com sucesso!");
           setTimeout(() => setStatusMessage(null), 4000);
-          if (addToast) addToast("Logotipo PNG enviado e salvo na nuvem! 🖼️", "success");
+          if (addToast) addToast("Logotipo salvo na nuvem! 🖼️", "success");
         } else {
           if (addToast) addToast("Upload concluído, clique em 'Salvar Dados da Empresa' para confirmar.", "info");
         }
       } else if (uploadError) {
         console.warn("Storage upload falhou, mantendo fallback PNG transparente:", uploadError);
-        if (addToast) addToast("Aviso Storage: " + uploadError + " (usando fallback PNG).", "warning");
       }
 
       // Sync local state & cache
@@ -1562,28 +1512,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
     };
 
     try {
-      const superdbClient = getSuperdb();
-      if (!superdbClient) {
-        throw new Error("Cliente SuperDB não inicializado.");
-      }
-
-      const userId = currentUser?.owner_id || currentUser?.id;
+      const userId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id;
       if (!userId) {
         throw new Error("Nenhum ID de usuário identificado.");
       }
 
-      // Ensure user exists in public.users for FK consistency
-      try {
-        await superdbClient.from("users").upsert({
-          id: userId,
-          name: currentUser?.name || tradingName.trim(),
-          username: currentUser?.username || "admin",
-          email: currentUser?.email || `${userId}@sistema.local`,
-          password: currentUser?.password || ""
-        }, { onConflict: "id", ignoreDuplicates: true });
-      } catch (e) {}
-
-      // 1. Persistence to SuperDB FIRST before updating local state / storage
+      // 1. Persistence to SuperDB FIRST via /api/superdb/company-profile (SUPERDB_SERVICE_ROLE_KEY)
       const savedOk = await dbSaveCompanyProfile(userId, updated);
       if (!savedOk) {
         throw new Error("Não foi possível gravar os dados da empresa no SuperDB.");

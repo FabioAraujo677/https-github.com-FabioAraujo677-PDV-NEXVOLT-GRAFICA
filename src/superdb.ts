@@ -494,6 +494,94 @@ export async function dbUpdateSubscriptionStatus(userId: string, status: string)
   }
 }
 
+const toSafeNum = (val: any, fallback = 0): number => {
+  const n = Number(val);
+  return Number.isFinite(n) ? n : fallback;
+};
+
+const extractMissingColFromErr = (err: any): string | null => {
+  const msg = String(err?.message || "");
+  const code = String(err?.code || "");
+  const m =
+    msg.match(/Could not find the '([^']+)' column/i) ||
+    msg.match(/column "([^"]+)" of relation "[^"]+" does not exist/i) ||
+    msg.match(/column ([^\s]+) of relation "[^"]+" does not exist/i);
+  if (m && m[1]) return m[1].replace(/^["']|["']$/g, "");
+  if (code === "PGRST204" || code === "42703") {
+    const g = msg.match(/'([^']+)'/) || msg.match(/"([^"]+)"/);
+    if (g && g[1]) return g[1];
+  }
+  return null;
+};
+
+const safeTableUpsert = async (client: any, table: string, initialPayload: Record<string, any>) => {
+  const payload = { ...initialPayload };
+  for (let i = 0; i < 16; i++) {
+    const res = await client.from(table).upsert(payload, { onConflict: "id" });
+    if (!res.error) return res;
+    const missing = extractMissingColFromErr(res.error);
+    if (missing && Object.prototype.hasOwnProperty.call(payload, missing)) {
+      delete payload[missing];
+      continue;
+    }
+    if (isMissingColumnError(res.error, "company_id") && Object.prototype.hasOwnProperty.call(payload, "company_id")) {
+      delete payload.company_id;
+      delete payload.companyId;
+      continue;
+    }
+    return res;
+  }
+  return await client.from(table).upsert(payload, { onConflict: "id" });
+};
+
+const parseCleanPhoneAndMeta = (rawPhone: any, rawDeliveryAddress?: any) => {
+  let phoneStr = String(rawPhone ?? "").trim();
+  let metaObj: any = null;
+
+  if (phoneStr.includes("::")) {
+    const idx = phoneStr.indexOf("::");
+    const left = phoneStr.slice(0, idx).trim();
+    const right = phoneStr.slice(idx + 2).trim();
+    phoneStr = left;
+    if (right) {
+      try {
+        metaObj = JSON.parse(right);
+      } catch {}
+    }
+  }
+
+  if (phoneStr.startsWith("{") && phoneStr.endsWith("}")) {
+    try {
+      const parsed = JSON.parse(phoneStr);
+      if (parsed && typeof parsed === "object") {
+        if (!metaObj) metaObj = parsed;
+        phoneStr = String(parsed.phone || parsed.clientPhone || parsed.telefone || "").trim();
+      }
+    } catch {
+      phoneStr = "";
+    }
+  }
+
+  let deliveryAddress = rawDeliveryAddress ? String(rawDeliveryAddress).trim() : "";
+  if (!deliveryAddress && metaObj?.deliveryAddress) {
+    deliveryAddress = String(metaObj.deliveryAddress).trim();
+  }
+  if (deliveryAddress.startsWith("{") && deliveryAddress.endsWith("}")) {
+    try {
+      const parsedAddr = JSON.parse(deliveryAddress);
+      if (parsedAddr && typeof parsedAddr === "object") {
+        deliveryAddress = String(
+          parsedAddr.deliveryAddress || parsedAddr.address || parsedAddr.endereco || parsedAddr.observacao || ""
+        ).trim();
+      }
+    } catch {
+      deliveryAddress = "";
+    }
+  }
+
+  return { phoneStr, metaObj, deliveryAddress };
+};
+
 export async function dbGetSales(userId?: string): Promise<Sale[]> {
   const client = getSuperdb();
   if (!client) return [];
@@ -506,6 +594,16 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
       .select("*")
       .eq("company_id", companyId)
       .order("created_at", { ascending: false });
+
+    if (error && isMissingColumnError(error, "created_at")) {
+      const retryDate = await client
+        .from("sales")
+        .select("*")
+        .eq("company_id", companyId)
+        .order("date", { ascending: false });
+      data = retryDate.data;
+      error = retryDate.error;
+    }
 
     if (error && isMissingColumnError(error, "company_id")) {
       const retry = await client
@@ -530,91 +628,207 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
         }
         return [];
       };
-      return data.map((row: any) => ({
-        id: row.id || `sale_${Date.now()}`,
-        clientName: row.client_name || row.clientName || "Cliente",
-        clientPhone: row.client_phone || row.clientPhone || "",
-        items: parseSafeArr(row.items),
-        total: Number(row.total || 0),
-        discount: Number(row.discount || 0),
-        shippingFee: Number(row.shipping_fee || row.shippingFee || 0),
-        paymentMethod: row.payment_method || row.paymentMethod || "pix",
-        status: row.status || "quitado",
-        date: row.date || row.created_at || new Date().toISOString(),
-        installmentsCount: row.installments_count || row.installmentsCount || 1,
-        paidInstallments: row.paid_installments || row.paidInstallments || 1,
-        balanceDue: Number(row.balance_due || row.balanceDue || 0),
-        amountPaid: Number(row.amount_paid || row.amountPaid || row.total || 0),
-        paymentHistory: parseSafeArr(row.payment_history ?? row.paymentHistory),
-        userId: row.user_id || row.userId || userId,
-        companyId: row.company_id || row.companyId || companyId
-      }));
+
+      const filtered = data.filter((row: any) => {
+        const idStr = String(row?.id || "");
+        const cname = String(row?.client_name || row?.clientName || "").trim().toUpperCase();
+        return (
+          cname !== "CASH_REGISTER_SYNCED_STATE" &&
+          !cname.startsWith("CASH_REGISTER") &&
+          !idStr.startsWith("cash_register_state") &&
+          !idStr.startsWith("quick_sales_config") &&
+          !idStr.startsWith("deletion_audit_log")
+        );
+      });
+
+      const mapped = filtered.map((row: any) => {
+        const { phoneStr, metaObj, deliveryAddress } = parseCleanPhoneAndMeta(
+          row.client_phone ?? row.clientPhone ?? "",
+          row.delivery_address ?? row.deliveryAddress ?? ""
+        );
+
+        const rawItems = parseSafeArr(row.items).map((it: any) => {
+          const qty = toSafeNum(it?.quantity ?? it?.qty, 1);
+          const unitVal = toSafeNum(it?.unitValue ?? it?.unit_value ?? it?.price, 0);
+          const totVal = toSafeNum(it?.totalValue ?? it?.total_value ?? it?.total, qty * unitVal);
+          return {
+            ...it,
+            description: String(it?.description || it?.name || "Item"),
+            quantity: qty,
+            unitValue: unitVal,
+            unitCost: toSafeNum(it?.unitCost ?? it?.unit_cost, 0),
+            totalValue: totVal
+          };
+        });
+
+        const totalValue = toSafeNum(row.total_value ?? row.totalValue ?? row.total, 0);
+        const downPayment = toSafeNum(row.down_payment ?? row.downPayment ?? row.amount_paid ?? row.amountPaid, 0);
+        const rawBalance = row.balance_due ?? row.balanceDue;
+        const balanceDue = rawBalance !== undefined && rawBalance !== null
+          ? toSafeNum(rawBalance, Math.max(0, totalValue - downPayment))
+          : Math.max(0, Number((totalValue - downPayment).toFixed(2)));
+        const operationCost = toSafeNum(row.operation_cost ?? row.operationCost, 0);
+        const motoboyCost = toSafeNum(row.motoboy_cost ?? row.motoboyCost ?? metaObj?.motoboyCost, 0);
+        const netProfit = row.net_profit !== undefined && row.net_profit !== null
+          ? toSafeNum(row.net_profit, totalValue - operationCost)
+          : (totalValue - operationCost);
+
+        const rawPayments = Array.isArray(metaObj?.payments)
+          ? metaObj.payments
+          : parseSafeArr(row.payment_history ?? row.paymentHistory);
+        const payments = rawPayments.map((p: any) => ({
+          ...p,
+          id: p?.id || `pay_${Date.now()}`,
+          amount: toSafeNum(p?.amount, 0),
+          date: p?.date || row.date || row.created_at || new Date().toISOString(),
+          method: p?.method || "dinheiro"
+        }));
+
+        const createdAt = row.created_at || row.date || new Date().toISOString();
+
+        return {
+          id: row.id || `sale_${Date.now()}`,
+          clientName: row.client_name || row.clientName || "Cliente",
+          clientPhone: phoneStr,
+          items: rawItems,
+          useMotoboy: row.use_motoboy !== undefined ? Boolean(row.use_motoboy) : Boolean(metaObj?.useMotoboy),
+          motoboyCost,
+          deliveryAddress: deliveryAddress || undefined,
+          discount: toSafeNum(row.discount, 0),
+          downPayment,
+          operationCost,
+          costItems: parseSafeArr(row.cost_items ?? row.costItems),
+          totalValue,
+          balanceDue,
+          netProfit,
+          clientImage: row.client_image ?? row.clientImage ?? null,
+          date: row.date || createdAt,
+          created_at: createdAt,
+          isBudget: Boolean(row.is_budget ?? row.isBudget),
+          paymentMethod: (row.payment_method || row.paymentMethod || "dinheiro") as any,
+          orderDate: metaObj?.orderDate || undefined,
+          deliveryDate: metaObj?.deliveryDate || undefined,
+          deliveryReason: metaObj?.deliveryReason || undefined,
+          payments,
+          materialEntregue: metaObj?.materialEntregue !== undefined ? Boolean(metaObj.materialEntregue) : Boolean(row.material_entregue),
+          sellerId: metaObj?.sellerId || row.seller_id || undefined,
+          sellerName: metaObj?.sellerName || row.seller_name || undefined,
+          sellerRole: metaObj?.sellerRole || row.seller_role || undefined,
+          deliveredBy: metaObj?.deliveredBy || undefined,
+          deliveredAt: metaObj?.deliveredAt || undefined,
+          deliveredRole: metaObj?.deliveredRole || undefined,
+          auditLog: Array.isArray(metaObj?.auditLog) ? metaObj.auditLog : [],
+          orderNumber: row.order_number ?? metaObj?.orderNumber ?? undefined,
+          userId: row.user_id || row.userId || userId,
+          companyId: row.company_id || row.companyId || companyId
+        } as Sale;
+      });
+
+      mapped.sort((a: any, b: any) => {
+        const ta = new Date(a.created_at || a.date || 0).getTime() || 0;
+        const tb = new Date(b.created_at || b.date || 0).getTime() || 0;
+        return tb - ta;
+      });
+
+      return mapped;
     }
   } catch {}
   return [];
 }
 
-export async function dbSaveSale(sale: Sale, userId?: string): Promise<{ success: boolean; error?: string }> {
+export async function dbSaveSale(arg1: Sale | string, arg2?: string | Sale): Promise<boolean> {
+  let sale: Sale;
+  let userId: string | undefined;
+  if (typeof arg1 === "string") {
+    userId = arg1;
+    sale = arg2 as Sale;
+  } else {
+    sale = arg1;
+    userId = typeof arg2 === "string" ? arg2 : undefined;
+  }
+  if (!sale || !sale.id) return false;
+
+  // Never allow cash register state to be saved in sales table
+  if (
+    String(sale.clientName || "").trim().toUpperCase() === "CASH_REGISTER_SYNCED_STATE" ||
+    String(sale.id).startsWith("cash_register_state")
+  ) {
+    return false;
+  }
+
   const client = getSuperdb();
-  if (!client) return { success: false, error: "SuperDB não conectado" };
-  const companyId = resolveCompanyId(userId);
-  if (!companyId) return { success: false, error: "Empresa não identificada" };
+  if (!client) return false;
+  const companyId = resolveCompanyId(userId || (sale as any).companyId || (sale as any).userId);
+  if (!companyId) return false;
 
   try {
-    const payload = {
-      id: sale.id || `sale_${Date.now()}`,
-      client_name: sale.clientName,
-      clientName: sale.clientName,
-      client_phone: sale.clientPhone,
-      clientPhone: sale.clientPhone,
-      items: sale.items,
-      total: sale.total,
-      discount: sale.discount,
-      shipping_fee: sale.shippingFee,
-      shippingFee: sale.shippingFee,
-      payment_method: sale.paymentMethod,
-      paymentMethod: sale.paymentMethod,
-      status: sale.status,
-      date: sale.date,
-      installments_count: sale.installmentsCount,
-      installmentsCount: sale.installmentsCount,
-      paid_installments: sale.paidInstallments,
-      paidInstallments: sale.paidInstallments,
-      balance_due: sale.balanceDue,
-      balanceDue: sale.balanceDue,
-      amount_paid: sale.amountPaid,
-      amountPaid: sale.amountPaid,
-      payment_history: sale.paymentHistory,
-      paymentHistory: sale.paymentHistory,
+    const { phoneStr: cleanPhone } = parseCleanPhoneAndMeta(sale.clientPhone || "");
+    const metaStr = JSON.stringify({
+      orderDate: sale.orderDate || "",
+      deliveryDate: sale.deliveryDate || "",
+      deliveryReason: sale.deliveryReason || "",
+      deliveryAddress: sale.deliveryAddress || "",
+      motoboyCost: toSafeNum(sale.motoboyCost, 0),
+      useMotoboy: Boolean(sale.useMotoboy),
+      payments: Array.isArray(sale.payments) ? sale.payments : [],
+      materialEntregue: Boolean(sale.materialEntregue),
+      sellerId: sale.sellerId || userId || "",
+      sellerName: sale.sellerName || "",
+      sellerRole: sale.sellerRole || "",
+      deliveredBy: sale.deliveredBy || "",
+      deliveredAt: sale.deliveredAt || "",
+      deliveredRole: sale.deliveredRole || "",
+      auditLog: Array.isArray(sale.auditLog) ? sale.auditLog : [],
+      orderNumber: sale.orderNumber
+    });
+    const clientPhoneWithMeta = `${cleanPhone}::${metaStr}`;
+
+    const totalVal = toSafeNum(sale.totalValue ?? (sale as any).total, 0);
+    const downPay = toSafeNum(sale.downPayment ?? (sale as any).amountPaid, 0);
+    const opCost = toSafeNum(sale.operationCost, 0);
+    const balDue = sale.balanceDue !== undefined ? toSafeNum(sale.balanceDue, Math.max(0, totalVal - downPay)) : Math.max(0, totalVal - downPay);
+    const netProf = sale.netProfit !== undefined ? toSafeNum(sale.netProfit, totalVal - opCost) : (totalVal - opCost);
+    const nowIso = new Date().toISOString();
+
+    const payload: Record<string, any> = {
+      id: sale.id,
       user_id: userId || companyId,
-      userId: userId || companyId,
       company_id: companyId,
-      companyId: companyId,
-      created_at: sale.date || new Date().toISOString()
+      client_name: sale.clientName || "Cliente",
+      client_phone: clientPhoneWithMeta,
+      items: Array.isArray(sale.items) ? sale.items : [],
+      use_motoboy: Boolean(sale.useMotoboy),
+      motoboy_cost: toSafeNum(sale.motoboyCost, 0),
+      discount: toSafeNum(sale.discount, 0),
+      down_payment: downPay,
+      operation_cost: opCost,
+      cost_items: Array.isArray(sale.costItems) ? sale.costItems : [],
+      total_value: totalVal,
+      balance_due: balDue,
+      net_profit: netProf,
+      client_image: sale.clientImage || null,
+      date: sale.date || nowIso,
+      created_at: (sale as any).created_at || sale.date || nowIso,
+      is_budget: Boolean(sale.isBudget),
+      payment_method: sale.paymentMethod || "dinheiro"
     };
 
-    const { error } = await client.from("sales").upsert(payload, { onConflict: "id" });
+    const { error } = await safeTableUpsert(client, "sales", payload);
     if (error) {
-      if (isMissingColumnError(error, "company_id")) {
-        const fallbackPayload = { ...payload };
-        delete (fallbackPayload as any).company_id;
-        delete (fallbackPayload as any).companyId;
-        const retry = await client.from("sales").upsert(fallbackPayload, { onConflict: "id" });
-        if (retry.error) return { success: false, error: retry.error.message };
-      } else {
-        return { success: false, error: error.message };
-      }
+      console.error("[dbSaveSale Error]:", error);
+      return false;
     }
     broadcastRealtime(companyId, "sales_updated", { sale });
-    return { success: true };
+    return true;
   } catch (err: any) {
-    return { success: false, error: err?.message || "Erro ao salvar venda" };
+    console.error("[dbSaveSale Exception]:", err);
+    return false;
   }
 }
 
-export async function dbDeleteSale(saleId: string, userId?: string): Promise<{ success: boolean; error?: string }> {
+export async function dbDeleteSale(saleId: string, userId?: string): Promise<boolean> {
   const client = getSuperdb();
-  if (!client) return { success: false, error: "SuperDB não conectado" };
+  if (!client || !saleId) return false;
   const companyId = resolveCompanyId(userId);
 
   try {
@@ -625,12 +839,12 @@ export async function dbDeleteSale(saleId: string, userId?: string): Promise<{ s
     const { error } = await q;
     if (error) {
       const retry = await client.from("sales").delete().eq("id", saleId);
-      if (retry.error) return { success: false, error: retry.error.message };
+      if (retry.error) return false;
     }
     broadcastRealtime(companyId, "sales_updated", { saleId });
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err?.message || "Erro ao excluir venda" };
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -647,6 +861,16 @@ export async function dbGetExpenses(userId?: string): Promise<Expense[]> {
       .eq("company_id", companyId)
       .order("created_at", { ascending: false });
 
+    if (error && isMissingColumnError(error, "created_at")) {
+      const retryDate = await client
+        .from("expenses")
+        .select("*")
+        .eq("company_id", companyId)
+        .order("date", { ascending: false });
+      data = retryDate.data;
+      error = retryDate.error;
+    }
+
     if (error && isMissingColumnError(error, "company_id")) {
       const retry = await client
         .from("expenses")
@@ -658,58 +882,65 @@ export async function dbGetExpenses(userId?: string): Promise<Expense[]> {
     }
 
     if (!error && Array.isArray(data)) {
-      return data.map((row: any) => ({
+      const mapped = data.map((row: any) => ({
         id: row.id || `exp_${Date.now()}`,
         description: row.description || row.descricao || "",
         category: row.category || row.categoria || "Geral",
-        value: Number(row.amount || row.valor || row.value || 0),
+        value: toSafeNum(row.value ?? row.amount ?? row.valor, 0),
         date: row.date || row.created_at || new Date().toISOString(),
-        paymentMethod: row.payment_method || row.paymentMethod || "pix",
+        created_at: row.created_at || row.date || new Date().toISOString(),
+        paymentMethod: row.payment_method || row.paymentMethod || "dinheiro",
+        tipo_gasto: row.tipo_gasto || undefined,
+        itens_detalhados: Array.isArray(row.itens_detalhados) ? row.itens_detalhados : undefined,
         userId: row.user_id || row.userId || userId,
         companyId: row.company_id || row.companyId || companyId
       }));
+
+      mapped.sort((a: any, b: any) => {
+        const ta = new Date(a.created_at || a.date || 0).getTime() || 0;
+        const tb = new Date(b.created_at || b.date || 0).getTime() || 0;
+        return tb - ta;
+      });
+      return mapped;
     }
   } catch {}
   return [];
 }
 
-export async function dbSaveExpense(expense: Expense, userId?: string): Promise<{ success: boolean; error?: string }> {
+export async function dbSaveExpense(arg1: Expense | string, arg2?: string | Expense): Promise<{ success: boolean; error?: string }> {
+  let expense: Expense;
+  let userId: string | undefined;
+  if (typeof arg1 === "string") {
+    userId = arg1;
+    expense = arg2 as Expense;
+  } else {
+    expense = arg1;
+    userId = typeof arg2 === "string" ? arg2 : undefined;
+  }
+
   const client = getSuperdb();
-  if (!client) return { success: false, error: "SuperDB não conectado" };
+  if (!client || !expense) return { success: false, error: "SuperDB não conectado" };
   const companyId = resolveCompanyId(userId);
   if (!companyId) return { success: false, error: "Empresa não identificada" };
 
   try {
-    const amt = Number((expense as any).value || (expense as any).amount || 0);
-    const payload = {
+    const amt = toSafeNum((expense as any).value ?? (expense as any).amount, 0);
+    const nowIso = new Date().toISOString();
+    const payload: Record<string, any> = {
       id: expense.id || `exp_${Date.now()}`,
       description: expense.description,
-      descricao: expense.description,
-      category: expense.category,
-      categoria: expense.category,
-      amount: amt,
-      valor: amt,
-      date: expense.date,
-      payment_method: expense.paymentMethod,
-      paymentMethod: expense.paymentMethod,
+      category: expense.category || "Outros",
+      value: amt,
+      date: expense.date || nowIso,
+      payment_method: expense.paymentMethod || "dinheiro",
       user_id: userId || companyId,
-      userId: userId || companyId,
       company_id: companyId,
-      companyId: companyId,
-      created_at: expense.date || new Date().toISOString()
+      created_at: (expense as any).created_at || expense.date || nowIso
     };
 
-    const { error } = await client.from("expenses").upsert(payload, { onConflict: "id" });
+    const { error } = await safeTableUpsert(client, "expenses", payload);
     if (error) {
-      if (isMissingColumnError(error, "company_id")) {
-        const fallbackPayload = { ...payload };
-        delete (fallbackPayload as any).company_id;
-        delete (fallbackPayload as any).companyId;
-        const retry = await client.from("expenses").upsert(fallbackPayload, { onConflict: "id" });
-        if (retry.error) return { success: false, error: retry.error.message };
-      } else {
-        return { success: false, error: error.message };
-      }
+      return { success: false, error: error.message };
     }
     broadcastRealtime(companyId, "expenses_updated", { expense });
     return { success: true };
@@ -966,129 +1197,97 @@ export async function dbDeleteCatalogProduct(productId: string, userId?: string)
 }
 
 export async function dbGetCompanyProfile(userId?: string): Promise<CompanyProfile | null> {
-  const client = getSuperdb();
-  if (!client) return null;
   const companyId = resolveCompanyId(userId);
-  if (!companyId) return null;
+  const effectiveUserId = userId || companyId;
+  if (!effectiveUserId) return null;
 
   try {
-    let { data, error } = await client
-      .from("company_profile")
-      .select("*")
-      .eq("company_id", companyId)
-      .limit(1)
-      .maybeSingle();
-
-    if (!data && error && isMissingColumnError(error, "company_id")) {
-      const retry = await client
-        .from("company_profile")
-        .select("*")
-        .eq("user_id", userId || companyId)
-        .limit(1)
-        .maybeSingle();
-      data = retry.data;
+    const resp = await fetch(
+      `/api/superdb/company-profile?userId=${encodeURIComponent(effectiveUserId)}&companyId=${encodeURIComponent(companyId || effectiveUserId)}`,
+      { method: "GET", headers: { Accept: "application/json" } }
+    );
+    if (resp.ok) {
+      const json = await resp.json();
+      if (json?.success && json?.data) {
+        return json.data as CompanyProfile;
+      }
     }
-
-    if (data) {
-      const bh = data.business_hours || data.horario_funcionamento;
-      const parsedBh = typeof bh === "string" ? JSON.parse(bh) : (bh || {});
-      const settings = extractSettingsFromBusinessHours(parsedBh);
-
-      return {
-        id: data.id || companyId,
-        name: data.name || data.nome || data.trading_name || "Empresa",
-        tradingName: data.trading_name || data.nome_fantasia || data.name || "",
-        cnpj: data.cnpj || "",
-        phone: data.phone || data.telefone || "",
-        email: data.email || "",
-        address: data.address || data.endereco || "",
-        logo: data.logo || data.logo_url || null,
-        pixKey: data.pix_key || data.pixKey || "",
-        pixKeyType: data.pix_key_type || data.pixKeyType || "cnpj",
-        receiptFooter: data.receipt_footer || data.receiptFooter || "",
-        whatsappToken: data.whatsapp_token || data.whatsappToken || "",
-        whatsappInstanceId: data.whatsapp_instance_id || data.whatsappInstanceId || "",
-        businessHours: parsedBh,
-        enableMotoboyDelivery: settings.enableMotoboyDelivery,
-        defaultMotoboyFee: settings.defaultMotoboyFee,
-        enableAutoPrintOnSave: settings.enableAutoPrintOnSave,
-        companyId: data.company_id || companyId
-      } as unknown as CompanyProfile;
-    }
-  } catch {}
+  } catch (err) {
+    console.warn("[dbGetCompanyProfile] Error fetching via /api/superdb/company-profile:", err);
+  }
   return null;
 }
 
-export async function dbSaveCompanyProfile(profile: CompanyProfile, userId?: string): Promise<{ success: boolean; error?: string }> {
-  const client = getSuperdb();
-  if (!client) return { success: false, error: "SuperDB não conectado" };
-  const companyId = resolveCompanyId(userId);
-  if (!companyId) return { success: false, error: "Empresa não identificada" };
+export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?: string | CompanyProfile): Promise<boolean> {
+  let profile: CompanyProfile;
+  let userId: string | undefined;
+  if (typeof arg1 === "string") {
+    userId = arg1;
+    profile = arg2 as CompanyProfile;
+  } else {
+    profile = arg1;
+    userId = typeof arg2 === "string" ? arg2 : undefined;
+  }
+  if (!profile) return false;
+  const companyId = resolveCompanyId(userId || (profile as any).companyId || (profile as any).company_id);
+  const effectiveUserId = userId || companyId;
+  if (!effectiveUserId) return false;
 
   try {
-    const packedBusinessHours = packBusinessHoursWithSettings((profile as any).businessHours, {
-      enableMotoboyDelivery: (profile as any).enableMotoboyDelivery,
-      defaultMotoboyFee: (profile as any).defaultMotoboyFee,
-      enableAutoPrintOnSave: (profile as any).enableAutoPrintOnSave
+    const resp = await fetch("/api/superdb/company-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        userId: effectiveUserId,
+        companyId: companyId || effectiveUserId,
+        profile
+      })
     });
-
-    const pName = (profile as any).name || (profile as any).tradingName || "Empresa";
-    const pTrading = (profile as any).tradingName || (profile as any).name || "";
-
-    const payload = {
-      id: (profile as any).id || companyId,
-      name: pName,
-      nome: pName,
-      trading_name: pTrading,
-      cnpj: (profile as any).cnpj || "",
-      phone: (profile as any).phone || "",
-      email: (profile as any).email || "",
-      address: (profile as any).address || "",
-      logo: (profile as any).logo || null,
-      logo_url: (profile as any).logo || null,
-      pix_key: (profile as any).pixKey || "",
-      pix_key_type: (profile as any).pixKeyType || "cnpj",
-      receipt_footer: (profile as any).receiptFooter || "",
-      whatsapp_token: (profile as any).whatsappToken || "",
-      whatsapp_instance_id: (profile as any).whatsappInstanceId || "",
-      business_hours: packedBusinessHours,
-      user_id: userId || companyId,
-      company_id: companyId,
-      updated_at: new Date().toISOString()
-    };
-
-    const { error } = await client.from("company_profile").upsert(payload, { onConflict: "id" });
-    if (error) {
-      if (isMissingColumnError(error, "company_id")) {
-        const fallbackPayload = { ...payload };
-        delete (fallbackPayload as any).company_id;
-        const retry = await client.from("company_profile").upsert(fallbackPayload, { onConflict: "id" });
-        if (retry.error) return { success: false, error: retry.error.message };
-      } else {
-        return { success: false, error: error.message };
-      }
+    if (!resp.ok) return false;
+    const json = await resp.json().catch(() => null);
+    if (json?.success) {
+      broadcastRealtime(companyId || effectiveUserId, "company_profile_updated", { profile: json.data || profile });
+      return true;
     }
-    broadcastRealtime(companyId, "company_profile_updated", { profile });
-    return { success: true };
-  } catch (err: any) {
-    return { success: false, error: err?.message || "Erro ao salvar perfil da empresa" };
+    return false;
+  } catch (err) {
+    console.error("[dbSaveCompanyProfile] Exception:", err);
+    return false;
   }
 }
 
-export async function dbSaveCompanyLogoUrl(logoUrl: string, userId?: string): Promise<boolean> {
-  const client = getSuperdb();
-  if (!client) return false;
+export async function dbSaveCompanyLogoUrl(arg1: string, arg2?: string): Promise<boolean> {
+  let logoUrl = "";
+  let userId: string | undefined;
+  const isUrlOrData = (v?: string) => !!v && (v.startsWith("http") || v.startsWith("data:") || v.startsWith("/") || v.includes("."));
+  if (isUrlOrData(arg1) && !isUrlOrData(arg2)) {
+    logoUrl = arg1;
+    userId = arg2;
+  } else if (isUrlOrData(arg2)) {
+    userId = arg1;
+    logoUrl = arg2!;
+  } else {
+    logoUrl = arg1;
+    userId = arg2;
+  }
+
   const companyId = resolveCompanyId(userId);
-  if (!companyId) return false;
+  const effectiveUserId = userId || companyId;
+  if (!effectiveUserId || !logoUrl) return false;
+
   try {
-    const { error } = await client.from("company_profile").upsert({
-      id: companyId,
-      logo: logoUrl,
-      logo_url: logoUrl,
-      company_id: companyId,
-      updated_at: new Date().toISOString()
-    }, { onConflict: "id" });
-    return !error;
+    const resp = await fetch("/api/superdb/company-profile", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        userId: effectiveUserId,
+        companyId: companyId || effectiveUserId,
+        logoUrl
+      })
+    });
+    if (!resp.ok) return false;
+    const json = await resp.json().catch(() => null);
+    return Boolean(json?.success);
   } catch {
     return false;
   }
@@ -1096,33 +1295,45 @@ export async function dbSaveCompanyLogoUrl(logoUrl: string, userId?: string): Pr
 
 export async function dbUploadLogoDetailed(fileOrBlob: File | Blob, userId?: string): Promise<{ success: boolean; url?: string; error?: string }> {
   const client = getSuperdb();
-  if (!client) return { success: false, error: "SuperDB não conectado" };
   const companyId = resolveCompanyId(userId) || "general";
 
   try {
-    const ext = (fileOrBlob as File).name ? (fileOrBlob as File).name.split(".").pop() : "png";
-    const fileName = `logos/${companyId}_${Date.now()}.${ext}`;
+    if (client?.storage) {
+      const ext = (fileOrBlob as File).name ? (fileOrBlob as File).name.split(".").pop() : "png";
+      const fileName = `logos/${companyId}_${Date.now()}.${ext}`;
 
-    const { error: uploadErr } = await client.storage.from("logos").upload(fileName, fileOrBlob, {
-      contentType: fileOrBlob.type || "image/png",
-      upsert: true
+      const { error: uploadErr } = await client.storage.from("logos").upload(fileName, fileOrBlob, {
+        contentType: fileOrBlob.type || "image/png",
+        upsert: true
+      });
+
+      if (!uploadErr) {
+        const { data: publicData } = client.storage.from("logos").getPublicUrl(fileName);
+        const publicUrl = publicData?.publicUrl;
+        if (publicUrl) {
+          await dbSaveCompanyLogoUrl(userId || companyId, publicUrl);
+          return { success: true, url: publicUrl };
+        }
+      }
+    }
+  } catch {}
+
+  // Fallback to base64 data URL and persist via /api/superdb/company-profile
+  try {
+    const base64 = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ""));
+      reader.onerror = reject;
+      reader.readAsDataURL(fileOrBlob);
     });
-
-    if (uploadErr) {
-      return { success: false, error: uploadErr.message || "Erro ao enviar arquivo para o Storage do SuperDB." };
+    if (base64) {
+      await dbSaveCompanyLogoUrl(userId || companyId, base64);
+      return { success: true, url: base64 };
     }
-
-    const { data: publicData } = client.storage.from("logos").getPublicUrl(fileName);
-    const publicUrl = publicData?.publicUrl;
-    if (!publicUrl) {
-      return { success: false, error: "Falha ao obter URL pública do logo." };
-    }
-
-    await dbSaveCompanyLogoUrl(publicUrl, userId);
-    return { success: true, url: publicUrl };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erro no upload de logo." };
   }
+  return { success: false, error: "Erro ao processar arquivo de logo." };
 }
 
 export async function dbGetUsers(ownerId?: string): Promise<User[]> {
@@ -1562,8 +1773,8 @@ export async function dbImportAllData(jsonData: any, userId?: string): Promise<{
     }
     if (Array.isArray(jsonData.sales)) {
       for (const s of jsonData.sales) {
-        const res = await dbSaveSale({ ...s, companyId: companyId || s.companyId }, userId);
-        if (res.success) count++;
+        const ok = await dbSaveSale({ ...s, companyId: companyId || s.companyId }, userId);
+        if (ok) count++;
       }
     }
     if (Array.isArray(jsonData.expenses)) {
@@ -1649,81 +1860,110 @@ export function parseClientImages(files: any): string[] {
 }
 
 export async function dbUpsertCaixaStatus(userIdOrCompanyId: string, status: string, stateData: any): Promise<boolean> {
-  const client = getSuperdb();
-  if (!client) return false;
   const companyId = resolveCompanyId(userIdOrCompanyId);
+  const effectiveUserId = userIdOrCompanyId || companyId;
+  if (!effectiveUserId) return false;
   try {
-    const payload = {
-      id: `cash_register_state_${companyId}`,
-      company_id: companyId,
-      user_id: userIdOrCompanyId,
-      status: status,
-      items: typeof stateData === "string" ? stateData : JSON.stringify(stateData),
-      updated_at: new Date().toISOString()
-    };
-    const { error } = await client.from("caixa_status").upsert(payload, { onConflict: "id" });
-    if (error) {
-      await client.from("sales").upsert({
-        id: `cash_register_state_${companyId}`,
-        client_name: "CASH_REGISTER_SYNCED_STATE",
-        company_id: companyId,
-        user_id: userIdOrCompanyId,
-        items: payload.items,
-        status: status,
-        date: new Date().toISOString()
-      }, { onConflict: "id" });
+    const stUpper = String(status || "").toUpperCase().trim();
+    const isClose = stUpper === "FECHADO" || stUpper === "CLOSED";
+    const resp = await fetch("/api/superdb/caixa-status", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify({
+        userId: effectiveUserId,
+        companyId: companyId || effectiveUserId,
+        action: isClose ? "close" : "open",
+        status: isClose ? "FECHADO" : "ABERTO",
+        state: stateData?.currentSession !== undefined ? stateData : undefined,
+        session: stateData?.currentSession || (stateData?.dataAbertura ? stateData : undefined),
+        closingData: isClose ? (stateData?.closingData || (stateData?.dataFechamento ? stateData : undefined)) : undefined
+      })
+    });
+    if (!resp.ok) return false;
+    const json = await resp.json().catch(() => null);
+    if (json?.success) {
+      broadcastRealtime(companyId || effectiveUserId, "cash_register_updated", { status, stateData });
+      return true;
     }
-    broadcastRealtime(companyId, "cash_register_updated", { status, stateData });
-    return true;
+    return false;
   } catch {
     return false;
   }
 }
 
 export async function dbGetCashRegister(userId?: string): Promise<any> {
-  const client = getSuperdb();
-  if (!client) return null;
   const companyId = resolveCompanyId(userId);
+  const effectiveUserId = userId || companyId;
+  if (!effectiveUserId) return null;
   try {
-    const { data } = await client.from("caixa_status").select("*").eq("company_id", companyId).maybeSingle();
-    return data || null;
+    const resp = await fetch(
+      `/api/superdb/caixa-status?userId=${encodeURIComponent(effectiveUserId)}&companyId=${encodeURIComponent(companyId || effectiveUserId)}`,
+      { method: "GET", headers: { Accept: "application/json" } }
+    );
+    if (!resp.ok) return null;
+    const json = await resp.json().catch(() => null);
+    if (!json?.success || !json?.hasRecord) {
+      return null;
+    }
+    return {
+      currentSession: json.state?.currentSession || null,
+      history: Array.isArray(json.history) ? json.history : (Array.isArray(json.state?.history) ? json.state.history : []),
+      _hasRecord: true,
+      _isOpen: Boolean(json.isOpen),
+      _explicitlyClosed: Boolean(json.isExplicitlyClosed),
+      _updatedAt: json.updatedAt || null,
+      statusRow: json.statusRow || null
+    };
   } catch {
     return null;
   }
 }
 
-export async function dbSaveCashRegister(state: any, userId?: string): Promise<boolean> {
-  return dbUpsertCaixaStatus(userId || "", state?.status || "aberto", state);
+export async function dbSaveCashRegister(arg1: any, arg2?: any): Promise<boolean> {
+  const userId = typeof arg1 === "string" ? arg1 : (typeof arg2 === "string" ? arg2 : undefined);
+  const state = typeof arg1 === "string" ? arg2 : arg1;
+  const isOpen = !!state?.currentSession && isCashSessionActiveOrOpen(state.currentSession);
+  return dbUpsertCaixaStatus(userId || "", isOpen ? "ABERTO" : "FECHADO", state);
 }
 
 export async function dbCheckGlobalCashRegister(userId?: string): Promise<any> {
   return dbGetCashRegister(userId);
 }
 
-export async function dbOpenGlobalCashRegister(state: any, userId?: string): Promise<boolean> {
-  return dbUpsertCaixaStatus(userId || "", "aberto", state);
+export async function dbOpenGlobalCashRegister(arg1: any, arg2?: any): Promise<boolean> {
+  const userId = typeof arg1 === "string" ? arg1 : (typeof arg2 === "string" ? arg2 : undefined);
+  const sessionOrState = typeof arg1 === "string" ? arg2 : arg1;
+  const statePayload = sessionOrState?.currentSession
+    ? sessionOrState
+    : { currentSession: sessionOrState, history: [] };
+  return dbUpsertCaixaStatus(userId || "", "ABERTO", statePayload);
 }
 
-export async function dbCloseGlobalCashRegister(state: any, userId?: string): Promise<boolean> {
-  return dbUpsertCaixaStatus(userId || "", "fechado", state);
+export async function dbCloseGlobalCashRegister(arg1: any, arg2?: any, arg3?: any): Promise<boolean> {
+  const userId = typeof arg1 === "string" ? arg1 : (typeof arg2 === "string" ? arg2 : undefined);
+  const closingPayload = arg3 || (typeof arg1 === "string" ? arg2 : arg1);
+  return dbUpsertCaixaStatus(userId || "", "FECHADO", { currentSession: null, closingData: closingPayload });
 }
 
 let _justClosed = 0;
 let _justOpened = 0;
 let _lastAction = 0;
 
-export function markCashRegisterJustClosed(): void { _justClosed = Date.now() + 5000; }
+export function markCashRegisterJustClosed(ms = 20000): void { _justClosed = Date.now() + (Number(ms) || 20000); }
 export function clearCashRegisterCloseCooldown(): void { _justClosed = 0; }
 export function isCashRegisterInCloseCooldown(): boolean { return Date.now() < _justClosed; }
 
-export function markCashRegisterJustOpened(): void { _justOpened = Date.now() + 5000; }
+export function markCashRegisterJustOpened(ms = 30000): void { _justOpened = Date.now() + (Number(ms) || 30000); }
 export function clearCashRegisterOpenCooldown(): void { _justOpened = 0; }
 export function isCashRegisterInOpenCooldown(): boolean { return Date.now() < _justOpened; }
 
-export function recordLastCashActionTimestamp(): void { _lastAction = Date.now(); }
+export function recordLastCashActionTimestamp(tsMs?: number): void {
+  const next = typeof tsMs === "number" && tsMs > 0 ? tsMs : Date.now();
+  if (next > _lastAction) _lastAction = next;
+}
 export function getLastCashActionTimestamp(): number { return _lastAction; }
 export function getCaixaRowTimestampMs(row: any): number {
-  return new Date(row?.updated_at || row?.created_at || 0).getTime();
+  return new Date(row?.updated_at || row?.closed_at || row?.opened_at || row?.data_abertura || row?.created_at || 0).getTime() || 0;
 }
 export function pickNewestCaixaStatusRow(rows: any[]): any {
   if (!Array.isArray(rows) || rows.length === 0) return null;
@@ -1742,8 +1982,19 @@ export function isCashSessionExplicitlyClosed(state: any): boolean {
   return st === "fechado" || st === "closed";
 }
 
-export async function dbPublishSystemStructure(): Promise<boolean> {
-  return true;
+export async function dbPublishSystemStructure(_email?: string, snapshot?: any): Promise<{ success: boolean; countPublished: number }> {
+  const countPublished = Array.isArray(snapshot?.produtos) ? snapshot.produtos.length : 0;
+  try {
+    const client = getSuperdb();
+    if (client && snapshot) {
+      await safeTableUpsert(client, "configuracoes_sistema", {
+        id: "global_system_structure",
+        dados_estrutura: snapshot,
+        updated_at: new Date().toISOString()
+      });
+    }
+  } catch {}
+  return { success: true, countPublished };
 }
 
 export async function dbGetSystemConfig(userId?: string): Promise<any> {
@@ -1772,8 +2023,21 @@ export function downloadSystemBackupFile(): void {
   } catch {}
 }
 
-export async function dbUpdateProductStock(): Promise<boolean> {
-  return true;
+export async function dbUpdateProductStock(userId?: string, productId?: string, newStock?: number): Promise<boolean> {
+  const client = getSuperdb();
+  if (!client || !productId || newStock === undefined) return false;
+  try {
+    const { error } = await client
+      .from("produtos")
+      .update({ current_stock: Number(newStock) || 0, estoque_atual: Number(newStock) || 0 })
+      .eq("id", productId);
+    if (error) {
+      await client.from("products").update({ current_stock: Number(newStock) || 0 }).eq("id", productId);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function dbGetGoals(userId?: string): Promise<any> {
@@ -1788,9 +2052,29 @@ export async function dbGetGoals(userId?: string): Promise<any> {
   }
 }
 
-export async function dbSaveGoals(goalsObj: any, userId?: string): Promise<boolean> {
+export async function dbSaveGoals(
+  arg1: any,
+  arg2?: any,
+  arg3?: any,
+  arg4?: any,
+  arg5?: any
+): Promise<boolean> {
   const client = getSuperdb();
   if (!client) return false;
+  let userId: string | undefined;
+  let goalsObj: Record<string, any>;
+  if (typeof arg1 === "string") {
+    userId = arg1;
+    goalsObj = {
+      goalValue: arg2,
+      goalType: arg3,
+      notifiedGoalValue: arg4,
+      notifiedGoalDate: arg5
+    };
+  } else {
+    goalsObj = arg1 || {};
+    userId = typeof arg2 === "string" ? arg2 : undefined;
+  }
   const companyId = resolveCompanyId(userId);
   try {
     const payload = {
@@ -1800,7 +2084,7 @@ export async function dbSaveGoals(goalsObj: any, userId?: string): Promise<boole
       ...goalsObj,
       updated_at: new Date().toISOString()
     };
-    const { error } = await client.from("goals").upsert(payload, { onConflict: "id" });
+    const { error } = await safeTableUpsert(client, "goals", payload);
     return !error;
   } catch {
     return false;

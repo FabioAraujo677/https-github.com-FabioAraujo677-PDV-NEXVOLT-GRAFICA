@@ -301,7 +301,7 @@ export function AuthScreen({
 
     setLoading(true);
     try {
-      const response = await fetch("/api/auth/email", {
+      const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -365,7 +365,7 @@ export function AuthScreen({
     setLoading(true);
     try {
       clearAllTenantBrowserCache({ keepAuthSession: false });
-      const response = await fetch("/api/auth/email", {
+      const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -416,7 +416,7 @@ export function AuthScreen({
     setSuccess(null);
     setLoading(true);
     try {
-      const response = await fetch("/api/auth/email", {
+      const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -469,7 +469,7 @@ export function AuthScreen({
 
     setForgotLoading(true);
     try {
-      const response = await fetch("/api/auth/email", {
+      const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -524,7 +524,7 @@ export function AuthScreen({
 
     setLoading(true);
     try {
-      const response = await fetch("/api/auth/email", {
+      const response = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

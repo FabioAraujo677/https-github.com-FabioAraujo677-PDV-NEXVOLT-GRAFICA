@@ -14,7 +14,15 @@
       "destination": "/api"
     },
     {
-      "source": "/api/((?!auth/|superdb/).*)",
+      "source": "/api/auth/(.*)",
+      "destination": "/api"
+    },
+    {
+      "source": "/api/auth",
+      "destination": "/api"
+    },
+    {
+      "source": "/api/((?!superdb/).*)",
       "destination": "/api"
     },
     {

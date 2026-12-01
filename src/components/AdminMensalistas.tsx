@@ -38,8 +38,8 @@ import {
   dbSaveSupportConfig,
   dbGetSupportFeedbacks,
   dbSubmitAdminResponse,
-  getSupabase
-} from "../supabase";
+  getSuperdb
+} from "../superdb";
 
 interface AdminMensalistasProps {
   currentUser: User;
@@ -165,7 +165,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
       if (success) {
         localAddToast("Configurações do suporte atualizadas com sucesso! 🎧", "success");
       } else {
-        localAddToast("Erro ao salvar configurações no Supabase.", "error");
+        localAddToast("Erro ao salvar configurações no SuperDB.", "error");
       }
     } catch (err: any) {
       localAddToast(`Erro: ${err.message}`, "error");
@@ -242,11 +242,11 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
     setError(null);
     try {
       const fetched = await dbGetUsers();
-      const supabase = getSupabase();
+      const superdb = getSuperdb();
 
-      if (supabase) {
+      if (superdb) {
         try {
-          const { data: profilesData } = await supabase
+          const { data: profilesData } = await superdb
             .from("profiles")
             .select("id, data_expiracao, status_assinatura, status");
 
@@ -281,7 +281,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
         setError("Não foi possível carregar os usuários. Verifique a conexão.");
       }
     } catch (err: any) {
-      console.error("Erro ao buscar usuários do Supabase:", err);
+      console.error("Erro ao buscar usuários do SuperDB:", err);
       setError(err.message || "Erro inesperado ao buscar usuários.");
     } finally {
       setLoading(false);
@@ -337,9 +337,9 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
       return;
     }
     try {
-      const supabase = getSupabase();
-      if (supabase) {
-        await supabase
+      const superdb = getSuperdb();
+      if (superdb) {
+        await superdb
           .from("profiles")
           .update({ status_assinatura: "ativo", status: "ATIVO" })
           .eq("id", userId);
@@ -357,9 +357,9 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
       localAddToast("Ação restrita ao Administrador Geral.", "error");
       return;
     }
-    const supabase = getSupabase();
-    if (!supabase) {
-      localAddToast("Conexão com o Supabase indisponível.", "error");
+    const superdb = getSuperdb();
+    if (!superdb) {
+      localAddToast("Conexão com o SuperDB indisponível.", "error");
       return;
     }
 
@@ -367,7 +367,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
       // 1. Busca a data_expiracao atual do usuário na tabela 'profiles'
       let currentExp: string | null = user.data_expiracao || null;
       try {
-        const { data: profileData } = await supabase
+        const { data: profileData } = await superdb
           .from("profiles")
           .select("data_expiracao")
           .eq("id", user.id)
@@ -400,8 +400,8 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
       novaData.setDate(novaData.getDate() + 7);
       const novaDataExpiracaoStr = novaData.toISOString();
 
-      // Atualiza a tabela 'profiles' no Supabase
-      const { error: profileError } = await supabase
+      // Atualiza a tabela 'profiles' no SuperDB
+      const { error: profileError } = await superdb
         .from("profiles")
         .update({
           data_expiracao: novaDataExpiracaoStr,
@@ -411,7 +411,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
 
       if (profileError) {
         console.warn("Tentando update direto de data_expiracao em profiles:", profileError.message);
-        await supabase
+        await superdb
           .from("profiles")
           .update({ data_expiracao: novaDataExpiracaoStr })
           .eq("id", user.id);
@@ -419,7 +419,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
 
       // Também sincroniza na tabela 'users' para retrocompatibilidade
       try {
-        await supabase
+        await superdb
           .from("users")
           .update({
             data_expiracao: novaDataExpiracaoStr,
@@ -441,15 +441,15 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
       localAddToast("Ação restrita ao Administrador Geral.", "error");
       return;
     }
-    const supabase = getSupabase();
-    if (!supabase) {
-      localAddToast("Conexão com o Supabase indisponível.", "error");
+    const superdb = getSuperdb();
+    if (!superdb) {
+      localAddToast("Conexão com o SuperDB indisponível.", "error");
       return;
     }
 
     try {
-      // 1. Muda o status_assinatura para 'BLOQUEADO' no Supabase (tabela 'profiles')
-      const { error: profileError } = await supabase
+      // 1. Muda o status_assinatura para 'BLOQUEADO' no SuperDB (tabela 'profiles')
+      const { error: profileError } = await superdb
         .from("profiles")
         .update({
           status_assinatura: "BLOQUEADO",
@@ -459,7 +459,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
 
       if (profileError) {
         console.warn("Tentando update apenas de status_assinatura em profiles:", profileError.message);
-        await supabase
+        await superdb
           .from("profiles")
           .update({ status_assinatura: "BLOQUEADO" })
           .eq("id", userId);
@@ -467,7 +467,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
 
       // Sincroniza também na tabela 'users' para retrocompatibilidade
       try {
-        await supabase
+        await superdb
           .from("users")
           .update({
             status_assinatura: "BLOQUEADO",
@@ -752,7 +752,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
           {loading ? (
             <div className="py-20 text-center flex flex-col items-center justify-center gap-3">
               <RefreshCw className="h-8 w-8 text-violet-500 animate-spin" />
-              <span className="text-xs text-slate-500 font-mono">Consultando banco de dados Supabase...</span>
+              <span className="text-xs text-slate-500 font-mono">Consultando banco de dados SuperDB...</span>
             </div>
           ) : filteredUsers.length === 0 ? (
             <div className="py-20 text-center flex flex-col items-center justify-center gap-3">
@@ -1232,7 +1232,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
             {loadingAllFeedbacks ? (
               <div className="py-20 text-center flex flex-col items-center justify-center gap-3">
                 <RefreshCw className="h-8 w-8 text-violet-500 animate-spin" />
-                <span className="text-xs text-slate-500">Buscando mensagens no Supabase...</span>
+                <span className="text-xs text-slate-500">Buscando mensagens no SuperDB...</span>
               </div>
             ) : (
               (() => {

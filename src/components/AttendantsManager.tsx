@@ -38,7 +38,7 @@ import {
   TrendingUp,
   X
 } from "lucide-react";
-import { isSupabaseConfigured, dbGetUsers, dbSaveUser, dbDeleteUser } from "../supabase";
+import { isSuperDbConfigured, dbGetUsers, dbSaveUser, dbDeleteUser } from "../superdb";
 
 interface AttendantsManagerProps {
   currentUser: User;
@@ -107,7 +107,7 @@ export function AttendantsManager({
       console.warn("Failed to parse local users:", e);
     }
 
-    if (isSupabaseConfigured()) {
+    if (isSuperDbConfigured()) {
       try {
         const dbUsers = await dbGetUsers(currentUser.id);
         if (dbUsers && dbUsers.length > 0) {
@@ -675,7 +675,7 @@ export function AttendantsManager({
       localStorage.setItem("NUCLEO_USERS", JSON.stringify(currentList));
 
       // Save to Supabase inheriting company_id and ownerId
-      if (isSupabaseConfigured()) {
+      if (isSuperDbConfigured()) {
         await dbSaveUser(newAttendantObj, ownerId);
       }
 

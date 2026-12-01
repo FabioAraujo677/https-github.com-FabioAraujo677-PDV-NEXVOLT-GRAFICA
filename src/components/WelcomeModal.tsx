@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { User } from "../types";
-import { getSupabase, isSupabaseConfigured } from "../supabase";
+import { getSuperdb, isSuperDbConfigured } from "../superdb";
 
 interface WelcomeModalProps {
   currentUser?: User | null;
@@ -56,25 +56,25 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
     }
   })();
 
-  // 1. Ativação: Verifica no Supabase se 'primeiro_acesso' é true na tabela 'assinaturas'
+  // 1. Ativação: Verifica no SuperDB se 'primeiro_acesso' é true na tabela 'assinaturas'
   useEffect(() => {
     if (controlledIsOpen !== undefined) {
       setInternalIsOpen(controlledIsOpen);
       return;
     }
 
-    if (!activeUser?.id || !isSupabaseConfigured()) return;
+    if (!activeUser?.id || !isSuperDbConfigured()) return;
 
     let isMounted = true;
 
     const checkPrimeiroAcesso = async () => {
       try {
-        const supabase = getSupabase();
-        if (!supabase) return;
+        const superdb = getSuperdb();
+        if (!superdb) return;
 
         const userId = activeUser.id;
 
-        const { data, error } = await supabase
+        const { data, error } = await superdb
           .from("assinaturas")
           .select("*")
           .or(`user_id.eq.${userId},id.eq.${userId}`)
@@ -102,16 +102,16 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
     };
   }, [activeUser?.id, controlledIsOpen]);
 
-  // Ao clicar em "Começar Minha Experiência", atualiza primeiro_acesso para false no Supabase
+  // Ao clicar em "Começar Minha Experiência", atualiza primeiro_acesso para false no SuperDB
   const handleStartExperience = async () => {
     setIsUpdating(true);
     try {
-      const supabase = getSupabase();
-      if (supabase && activeUser?.id) {
+      const superdb = getSuperdb();
+      if (superdb && activeUser?.id) {
         const userId = activeUser.id;
 
         // Atualiza na tabela 'assinaturas'
-        const { error } = await supabase
+        const { error } = await superdb
           .from("assinaturas")
           .update({
             primeiro_acesso: false,
@@ -121,7 +121,7 @@ export const WelcomeModal: React.FC<WelcomeModalProps> = ({
 
         if (error) {
           // Tentativa direta pelo user_id
-          await supabase
+          await superdb
             .from("assinaturas")
             .update({ primeiro_acesso: false })
             .eq("user_id", userId);

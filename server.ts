@@ -13,7 +13,7 @@ dotenv.config({ override: !process.env.VERCEL });
 // Sincronização em tempo real tratada diretamente pelo cliente via SuperDB Realtime (@superdb/client)
 // Em ambiente Serverless (Vercel), conexões WebSocket contínuas e streams não são suportadas.
 function broadcastSyncEvent(_companyId?: string, _event?: string, _data?: any) {
-  // No-op no backend; clientes conectam e escutam diretamente via Supabase Realtime
+  // No-op no backend; clientes conectam e escutam diretamente via SuperDB Realtime
 }
 
 // Global in-memory cache for fast, non-blocking Asaas payment status polling
@@ -210,7 +210,7 @@ function registerApiRoutes(app: express.Express) {
 
   const normalizeSuperdbAuthUrl = (raw?: string) => {
     const cleaned = cleanEnvValue(raw).replace(/\/+$/, "");
-    if (!cleaned || cleaned.includes("your_") || cleaned.includes("supabase.co")) {
+    if (!cleaned || cleaned.includes("your_") || cleaned.includes("superdb.co")) {
       return "https://auth.superdb.com.br";
     }
     try {
@@ -236,9 +236,9 @@ function registerApiRoutes(app: express.Express) {
       process.env.VITE_SUPERDB_URL ||
       process.env.NEXT_PUBLIC_SUPERDB_URL ||
       process.env.SUPERDB_URL ||
-      process.env.VITE_SUPABASE_URL ||
-      process.env.NEXT_PUBLIC_SUPABASE_URL ||
-      process.env.SUPABASE_URL ||
+      process.env.VITE_SUPERDB_URL ||
+      process.env.NEXT_PUBLIC_SUPERDB_URL ||
+      process.env.SUPERDB_URL ||
       "https://auth.superdb.com.br"
     );
     return normalizeSuperdbAuthUrl(raw);
@@ -356,7 +356,7 @@ function registerApiRoutes(app: express.Express) {
   };
 
   // Helper to get SuperDB client safely without crashing
-  const getSupabaseClient = (): any => {
+  const getSuperDbClient = (): any => {
     const url = getSuperdbUrl();
     const key = getResolvedSuperdbKey();
     const project = getSuperdbProject(key);
@@ -370,7 +370,7 @@ function registerApiRoutes(app: express.Express) {
     }
   };
 
-  const isLegacySupabaseJwt = (token?: string): boolean => {
+  const isLegacySuperDBJwt = (token?: string): boolean => {
     const clean = cleanEnvValue(token);
     const parts = clean.split(".");
     if (parts.length !== 3) return false;
@@ -380,7 +380,7 @@ function registerApiRoutes(app: express.Express) {
       const payload = JSON.parse(Buffer.from(b64, "base64").toString("utf-8"));
       const iss = String(payload?.iss || "").toLowerCase();
       const ref = String(payload?.ref || "").toLowerCase();
-      return iss.includes("supabase.co") || (!!ref && !iss.includes("superdb"));
+      return iss.includes("superdb.co") || (!!ref && !iss.includes("superdb"));
     } catch {
       return false;
     }
@@ -388,10 +388,10 @@ function registerApiRoutes(app: express.Express) {
 
   const getValidServiceRoleKey = (): string => {
     const superdbService = cleanEnvValue(process.env.SUPERDB_SERVICE_ROLE_KEY);
-    if (superdbService && !superdbService.includes("your_") && !isLegacySupabaseJwt(superdbService)) {
+    if (superdbService && !superdbService.includes("your_") && !isLegacySuperDBJwt(superdbService)) {
       return superdbService;
     }
-    const legacyService = cleanEnvValue(process.env.SUPABASE_SERVICE_ROLE_KEY);
+    const legacyService = cleanEnvValue(process.env.SUPERDB_SERVICE_ROLE_KEY);
     if (legacyService && isValidSuperdbJwt(legacyService, "service_role")) {
       return legacyService;
     }
@@ -399,7 +399,7 @@ function registerApiRoutes(app: express.Express) {
   };
 
   // Helper to get SuperDB Admin client (requires valid SuperDB service_role, falls back safely to anon key)
-  const getSupabaseAdminClient = (): any => {
+  const getSuperDBAdminClient = (): any => {
     const url = getSuperdbUrl();
     const key = getValidServiceRoleKey() || getResolvedSuperdbKey();
     const project = getSuperdbProject(key);
@@ -418,7 +418,7 @@ function registerApiRoutes(app: express.Express) {
     const url = getSuperdbUrl();
     const validServiceKey = getValidServiceRoleKey();
     if (validServiceKey) {
-      const adminClient = getSupabaseAdminClient();
+      const adminClient = getSuperDBAdminClient();
       if (adminClient) return adminClient;
     }
     const key = getResolvedSuperdbKey();
@@ -436,7 +436,7 @@ function registerApiRoutes(app: express.Express) {
         }) as any;
       } catch {}
     }
-    return fallbackClient || getSupabaseClient();
+    return fallbackClient || getSuperDbClient();
   };
 
   const formatRawMessage = (raw: string): string => {
@@ -663,21 +663,21 @@ function registerApiRoutes(app: express.Express) {
   // ADMIN API: List all users from SuperDB Auth/Table
   app.get("/api/admin/users", async (req, res) => {
     try {
-      const supabase = getSupabaseAdminClient();
-      if (!supabase) {
+      const superdb = getSuperDBAdminClient();
+      if (!superdb) {
         console.error("[Admin API] Service Role Key missing, cannot list users.");
         return res.status(500).json({ error: "Serviço de administração não configurado (Chave ausente)" });
       }
 
-      if (supabase.auth && (supabase.auth as any).admin && typeof (supabase.auth as any).admin.listUsers === "function") {
-        const { data, error } = await (supabase.auth as any).admin.listUsers();
+      if (superdb.auth && (superdb.auth as any).admin && typeof (superdb.auth as any).admin.listUsers === "function") {
+        const { data, error } = await (superdb.auth as any).admin.listUsers();
         if (error) throw error;
         return res.json(data.users || []);
       }
 
-      const { data, error } = await supabase.from("users").select("*");
+      const { data, error } = await superdb.from("users").select("*");
       if (error) {
-        const { data: uData } = await supabase.from("usuarios").select("*");
+        const { data: uData } = await superdb.from("usuarios").select("*");
         return res.json(uData || []);
       }
       return res.json(data || []);
@@ -690,18 +690,18 @@ function registerApiRoutes(app: express.Express) {
   // Helper to activate user subscription in database
   const activateUserInDatabase = async (userId?: string) => {
     if (!userId) return false;
-    const supabase = getSupabaseClient();
-    if (!supabase) {
-      console.log(`[Supabase Activation] Supabase não configurado. Usuário ${userId} liberado no escopo da aplicação.`);
+    const superdb = getSuperDbClient();
+    if (!superdb) {
+      console.log(`[SuperDB Activation] SuperDB não configurado. Usuário ${userId} liberado no escopo da aplicação.`);
       return true;
     }
     try {
-      console.log(`[Supabase Activation] Atualizando status diretamente nas tabelas 'assinaturas', 'users' e 'usuarios' para 'ativo' (Usuário: ${userId})`);
+      console.log(`[SuperDB Activation] Atualizando status diretamente nas tabelas 'assinaturas', 'users' e 'usuarios' para 'ativo' (Usuário: ${userId})`);
       const trialEndDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 
       // 1. Atualiza/insere na tabela 'assinaturas' (com status 'ativo' e trial_end > data atual)
       try {
-        await supabase
+        await superdb
           .from("assinaturas")
           .upsert({
             user_id: userId,
@@ -709,15 +709,15 @@ function registerApiRoutes(app: express.Express) {
             trial_end: trialEndDate,
             updated_at: new Date().toISOString()
           }, { onConflict: "user_id" });
-        console.log("[Supabase Activation] Tabela 'assinaturas' sincronizada com sucesso!");
+        console.log("[SuperDB Activation] Tabela 'assinaturas' sincronizada com sucesso!");
       } catch (subErr: any) {
-        console.warn("[Supabase Activation] Aviso na tabela 'assinaturas':", subErr?.message);
+        console.warn("[SuperDB Activation] Aviso na tabela 'assinaturas':", subErr?.message);
       }
       
-      // 2. Atualiza diretamente na tabela 'users' (onde o Supabase Realtime está ativado)
+      // 2. Atualiza diretamente na tabela 'users' (onde o SuperDB Realtime está ativado)
       let userUpdated = false;
       try {
-        const { error: userErr } = await supabase
+        const { error: userErr } = await superdb
           .from("users")
           .update({ 
             status: "ATIVO", 
@@ -729,25 +729,25 @@ function registerApiRoutes(app: express.Express) {
           .eq("id", userId);
 
         if (userErr) {
-          console.warn("[Supabase Activation] Tentando atualizar 'users' apenas com status='ATIVO':", userErr.message);
-          const { error: fallbackErr } = await supabase.from("users").update({ status: "ATIVO", trial_end: trialEndDate, data_expiracao: trialEndDate }).eq("id", userId);
+          console.warn("[SuperDB Activation] Tentando atualizar 'users' apenas com status='ATIVO':", userErr.message);
+          const { error: fallbackErr } = await superdb.from("users").update({ status: "ATIVO", trial_end: trialEndDate, data_expiracao: trialEndDate }).eq("id", userId);
           if (!fallbackErr) {
             userUpdated = true;
           } else {
             // Tenta também com status_assinatura="ativo"
-            await supabase.from("users").update({ status_assinatura: "ativo", trial_end: trialEndDate, data_expiracao: trialEndDate }).eq("id", userId);
+            await superdb.from("users").update({ status_assinatura: "ativo", trial_end: trialEndDate, data_expiracao: trialEndDate }).eq("id", userId);
             userUpdated = true;
           }
         } else {
           userUpdated = true;
         }
       } catch (userErr: any) {
-        console.warn(`[Supabase Activation] Aviso na tabela 'users':`, userErr?.message);
+        console.warn(`[SuperDB Activation] Aviso na tabela 'users':`, userErr?.message);
       }
 
       // 3. Atualiza tabela 'usuarios' caso exista no banco
       try {
-        await supabase
+        await superdb
           .from("usuarios")
           .update({ 
             status: "ativo",
@@ -760,7 +760,7 @@ function registerApiRoutes(app: express.Express) {
 
       // 4. Sincroniza também na tabela 'profiles' para retrocompatibilidade
       try {
-        await supabase
+        await superdb
           .from("profiles")
           .update({ 
             status: "ATIVO", 
@@ -776,7 +776,7 @@ function registerApiRoutes(app: express.Express) {
 
       return userUpdated;
     } catch (err: any) {
-      console.error(`[Supabase Activation] Falha ao atualizar banco:`, err?.message);
+      console.error(`[SuperDB Activation] Falha ao atualizar banco:`, err?.message);
       return false;
     }
   };
@@ -938,11 +938,11 @@ function registerApiRoutes(app: express.Express) {
       console.log(`[Asaas Pix] Conectando à API do Asaas (${isSandbox ? "SANDBOX" : "PRODUÇÃO"}): ${asaasBaseUrl}`);
 
       // 1. Busca dados do usuário caso não informados
-      const supabase = getSupabaseClient();
+      const superdb = getSuperDbClient();
       let userDb: any = null;
-      if (supabase && userId) {
+      if (superdb && userId) {
         try {
-          const { data } = await supabase.from("users").select("*").eq("id", userId).maybeSingle();
+          const { data } = await superdb.from("users").select("*").eq("id", userId).maybeSingle();
           userDb = data;
         } catch (e) {}
       }
@@ -1027,9 +1027,9 @@ function registerApiRoutes(app: express.Express) {
         }
 
         // Salva asaas_customer_id na tabela users
-        if (supabase && userId && asaasCustomerId) {
+        if (superdb && userId && asaasCustomerId) {
           try {
-            await supabase.from("users").update({ asaas_customer_id: asaasCustomerId }).eq("id", userId);
+            await superdb.from("users").update({ asaas_customer_id: asaasCustomerId }).eq("id", userId);
           } catch (updateErr) {}
         }
       }
@@ -1651,38 +1651,38 @@ ${JSON.stringify(sales, null, 2)}
 
       if (isPaymentConfirmed) {
         // 3. Usa o externalReference do payload do Asaas (que contém o userId)
-        const usuarioIdNoSupabase = payment.externalReference || req.body?.externalReference;
+        const usuarioIdNoSuperDB = payment.externalReference || req.body?.externalReference;
         const clienteIdNoAsaas = payment.customer;
 
-        console.log(`[Asaas Webhook] Pagamento confirmado! externalReference (userId): ${usuarioIdNoSupabase}, Cliente Asaas: ${clienteIdNoAsaas}, ID cobrança: ${payment.id}`);
+        console.log(`[Asaas Webhook] Pagamento confirmado! externalReference (userId): ${usuarioIdNoSuperDB}, Cliente Asaas: ${clienteIdNoAsaas}, ID cobrança: ${payment.id}`);
 
         if (payment.id) {
           asaasPaymentStatusMap.set(payment.id, {
             status: "RECEIVED",
             paid: true,
-            userId: usuarioIdNoSupabase,
+            userId: usuarioIdNoSuperDB,
             updatedAt: Date.now()
           });
         }
 
-        if (!usuarioIdNoSupabase) {
-          console.error("[Asaas Webhook] externalReference (ID do usuário no Supabase) não encontrado no pagamento.");
+        if (!usuarioIdNoSuperDB) {
+          console.error("[Asaas Webhook] externalReference (ID do usuário no SuperDB) não encontrado no pagamento.");
           return res.status(200).json({ received: true, warning: "externalReference ausente no pagamento" });
         }
 
-        const supabase = getSupabaseAdminClient() || getSupabaseClient();
+        const superdb = getSuperDBAdminClient() || getSuperDbClient();
 
-        if (!supabase) {
+        if (!superdb) {
           console.error("[Asaas Webhook] Chaves de conexão do SuperDB não configuradas no servidor.");
           return res.status(500).json({ error: "Configuração do banco de dados ausente no servidor" });
         }
 
-        // 3. Atualizar o status do usuário DIRETAMENTE na tabela 'users' do Supabase para 'ATIVO' (Realtime ativo)
-        console.log(`[Asaas Webhook] Atualizando status do usuário DIRETAMENTE na tabela 'users' para 'ATIVO' (ID: ${usuarioIdNoSupabase})...`);
+        // 3. Atualizar o status do usuário DIRETAMENTE na tabela 'users' do SuperDB para 'ATIVO' (Realtime ativo)
+        console.log(`[Asaas Webhook] Atualizando status do usuário DIRETAMENTE na tabela 'users' para 'ATIVO' (ID: ${usuarioIdNoSuperDB})...`);
         const trialEndDate = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
         let userUpdated = false;
         try {
-          const { error: userError } = await supabase
+          const { error: userError } = await superdb
             .from("users")
             .update({
               status: "ATIVO",
@@ -1692,24 +1692,24 @@ ${JSON.stringify(sales, null, 2)}
               asaas_customer_id: clienteIdNoAsaas,
               updated_at: new Date().toISOString()
             })
-            .eq("id", usuarioIdNoSupabase);
+            .eq("id", usuarioIdNoSuperDB);
 
           if (userError) {
             console.warn("[Asaas Webhook] Tentando atualizar 'users' apenas com status='ATIVO':", userError.message);
-            const { error: fallbackErr1 } = await supabase
+            const { error: fallbackErr1 } = await superdb
               .from("users")
               .update({ status: "ATIVO", trial_end: trialEndDate, data_expiracao: trialEndDate })
-              .eq("id", usuarioIdNoSupabase);
+              .eq("id", usuarioIdNoSuperDB);
 
             if (!fallbackErr1) {
               userUpdated = true;
               console.log("[Asaas Webhook] Tabela 'users' atualizada diretamente para 'ATIVO'!");
             } else {
               // Tenta com status_assinatura
-              const { error: fallbackErr2 } = await supabase
+              const { error: fallbackErr2 } = await superdb
                 .from("users")
                 .update({ status_assinatura: "ativo", trial_end: trialEndDate, data_expiracao: trialEndDate })
-                .eq("id", usuarioIdNoSupabase);
+                .eq("id", usuarioIdNoSuperDB);
               if (!fallbackErr2) {
                 userUpdated = true;
                 console.log("[Asaas Webhook] Tabela 'users' atualizada diretamente com status_assinatura='ativo'!");
@@ -1728,10 +1728,10 @@ ${JSON.stringify(sales, null, 2)}
         // Sincroniza na tabela 'assinaturas' com status 'ativo' e trial_end
         let assinaturaUpdated = false;
         try {
-          const { error: assError } = await supabase
+          const { error: assError } = await superdb
             .from("assinaturas")
             .upsert({
-              user_id: usuarioIdNoSupabase,
+              user_id: usuarioIdNoSuperDB,
               status: "ativo",
               trial_end: trialEndDate,
               asaas_customer_id: clienteIdNoAsaas,
@@ -1751,16 +1751,16 @@ ${JSON.stringify(sales, null, 2)}
 
         // Sincroniza também na tabela 'usuarios' caso exista
         try {
-          await supabase
+          await superdb
             .from("usuarios")
             .update({ status: "ativo", updated_at: new Date().toISOString() })
-            .eq("id", usuarioIdNoSupabase);
+            .eq("id", usuarioIdNoSuperDB);
         } catch (uErr: any) {}
 
         // Sincroniza também na tabela 'profiles' para retrocompatibilidade
         let profileUpdated = false;
         try {
-          const { error: profileError } = await supabase
+          const { error: profileError } = await superdb
             .from("profiles")
             .update({
               status: "ATIVO",
@@ -1770,7 +1770,7 @@ ${JSON.stringify(sales, null, 2)}
               asaas_customer_id: clienteIdNoAsaas,
               updated_at: new Date().toISOString()
             })
-            .eq("id", usuarioIdNoSupabase);
+            .eq("id", usuarioIdNoSuperDB);
 
           if (!profileError) {
             profileUpdated = true;
@@ -1779,11 +1779,11 @@ ${JSON.stringify(sales, null, 2)}
           // Silencioso se profiles não existir
         }
 
-        console.log(`[Asaas Webhook] Usuário ${usuarioIdNoSupabase} ativado no banco com sucesso!`);
+        console.log(`[Asaas Webhook] Usuário ${usuarioIdNoSuperDB} ativado no banco com sucesso!`);
         return res.status(200).json({ 
           received: true, 
           success: true, 
-          userId: usuarioIdNoSupabase, 
+          userId: usuarioIdNoSuperDB, 
           status: "ATIVO", 
           userUpdated,
           assinaturaUpdated,
@@ -1866,23 +1866,23 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "userId é obrigatório" });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
+      const superdb = getSuperDbClient();
+      if (!superdb) {
         return res.json({ success: true, data: [] });
       }
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(supabase, userId);
+      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
 
       // 0. Primary: Fetch from vendas_rapidas_itens table scoped by company_id -> fallback user_id
       let vrData: any[] | null = null;
       let vrError: any = null;
-      const vrByComp = await supabase
+      const vrByComp = await superdb
         .from("vendas_rapidas_itens")
         .select("*")
         .eq("company_id", companyId)
         .order("created_at", { ascending: true });
       if (vrByComp.error && isMissingColErr(vrByComp.error, "company_id")) {
-        const vrByUser = await supabase
+        const vrByUser = await superdb
           .from("vendas_rapidas_itens")
           .select("*")
           .in("user_id", companyUserIds)
@@ -1908,13 +1908,13 @@ ${JSON.stringify(sales, null, 2)}
       // 1. Fetch from quick_sales table
       let qsData: any[] | null = null;
       let qsError: any = null;
-      const qsByComp = await supabase
+      const qsByComp = await superdb
         .from("quick_sales")
         .select("*")
         .eq("company_id", companyId)
         .order("created_at", { ascending: true });
       if (qsByComp.error && isMissingColErr(qsByComp.error, "company_id")) {
-        const qsByUser = await supabase
+        const qsByUser = await superdb
           .from("quick_sales")
           .select("*")
           .in("user_id", companyUserIds)
@@ -1938,7 +1938,7 @@ ${JSON.stringify(sales, null, 2)}
       }
 
       // 2. Fallback to tenant-scoped quick_sales_config row in sales table
-      const { data: salesConfig } = await supabase
+      const { data: salesConfig } = await superdb
         .from("sales")
         .select("items")
         .eq("id", `quick_sales_config_${companyId}`)
@@ -1962,9 +1962,9 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "userId é obrigatório" });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        return res.json({ success: true, message: "Supabase não configurado" });
+      const superdb = getSuperDbClient();
+      if (!superdb) {
+        return res.json({ success: true, message: "SuperDB não configurado" });
       }
 
       const itemsToUpsert = items || (item ? [item] : []);
@@ -1972,7 +1972,7 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "Nenhum item informado" });
       }
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(supabase, userId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId);
 
       const rows = itemsToUpsert.map((it: any) => ({
         id: it.id,
@@ -1991,14 +1991,14 @@ ${JSON.stringify(sales, null, 2)}
 
       // Upsert to vendas_rapidas_itens (strip company_id if column does not exist)
       try {
-        await safeUpsertWithCompanyId(supabase, "vendas_rapidas_itens", rows);
+        await safeUpsertWithCompanyId(superdb, "vendas_rapidas_itens", rows);
       } catch (e) {}
 
-      const { error } = await safeUpsertWithCompanyId(supabase, "quick_sales", rows);
+      const { error } = await safeUpsertWithCompanyId(superdb, "quick_sales", rows);
       if (error) {
         console.warn("[Quick Sales Server Upsert Warning]:", error.message);
         try {
-          await safeUpsertWithCompanyId(supabase, "sales", {
+          await safeUpsertWithCompanyId(superdb, "sales", {
             id: `quick_sales_config_${companyId}`,
             user_id: canonicalOwnerId,
             company_id: companyId,
@@ -2027,31 +2027,31 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "userId e id são obrigatórios" });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
+      const superdb = getSuperDbClient();
+      if (!superdb) {
         return res.json({ success: true });
       }
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(supabase, userId);
+      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
 
       try {
-        const vrDel = await supabase
+        const vrDel = await superdb
           .from("vendas_rapidas_itens")
           .delete()
           .eq("id", id)
           .eq("company_id", companyId);
         if (vrDel.error && isMissingColErr(vrDel.error, "company_id")) {
-          await supabase.from("vendas_rapidas_itens").delete().eq("id", id).in("user_id", companyUserIds);
+          await superdb.from("vendas_rapidas_itens").delete().eq("id", id).in("user_id", companyUserIds);
         }
       } catch (e) {}
 
-      const qsDel = await supabase
+      const qsDel = await superdb
         .from("quick_sales")
         .delete()
         .eq("id", id)
         .eq("company_id", companyId);
       if (qsDel.error && isMissingColErr(qsDel.error, "company_id")) {
-        await supabase.from("quick_sales").delete().eq("id", id).in("user_id", companyUserIds);
+        await superdb.from("quick_sales").delete().eq("id", id).in("user_id", companyUserIds);
       }
 
       broadcastSyncEvent(companyId, "quick_sales_updated", { deletedId: id });
@@ -2072,30 +2072,30 @@ ${JSON.stringify(sales, null, 2)}
     );
   }
 
-  async function safeUpsertWithCompanyId(supabase: any, table: string, payload: any, options?: any) {
-    const res = options ? await supabase.from(table).upsert(payload, options) : await supabase.from(table).upsert(payload);
+  async function safeUpsertWithCompanyId(superdb: any, table: string, payload: any, options?: any) {
+    const res = options ? await superdb.from(table).upsert(payload, options) : await superdb.from(table).upsert(payload);
     if (res.error && isMissingColErr(res.error, "company_id")) {
       const stripped = Array.isArray(payload)
         ? payload.map((item: any) => { const c = { ...item }; delete c.company_id; return c; })
         : (() => { const c = { ...payload }; delete c.company_id; return c; })();
-      return options ? await supabase.from(table).upsert(stripped, options) : await supabase.from(table).upsert(stripped);
+      return options ? await superdb.from(table).upsert(stripped, options) : await superdb.from(table).upsert(stripped);
     }
     return res;
   }
 
   // Helper to resolve canonical company owner, company_id, and all company user IDs (attendants + owner)
-  async function resolveCompanyScope(supabase: any, userId: string, explicitCompanyId?: string) {
+  async function resolveCompanyScope(superdb: any, userId: string, explicitCompanyId?: string) {
     let canonicalOwnerId = userId;
     let companyId = explicitCompanyId || "";
     let userRow: any = null;
     try {
-      let rowRes = await supabase
+      let rowRes = await superdb
         .from("users")
         .select("id, owner_id, company_id")
         .eq("id", userId)
         .maybeSingle();
       if (rowRes.error && isMissingColErr(rowRes.error, "company_id")) {
-        rowRes = await supabase
+        rowRes = await superdb
           .from("users")
           .select("id, owner_id")
           .eq("id", userId)
@@ -2117,7 +2117,7 @@ ${JSON.stringify(sales, null, 2)}
     // Check sub_usuarios if user wasn't found in users
     if (!userRow) {
       try {
-        const subRes = await supabase
+        const subRes = await superdb
           .from("sub_usuarios")
           .select("id, usuario_principal_id, company_id, nome_completo, login, email")
           .eq("id", userId)
@@ -2137,7 +2137,7 @@ ${JSON.stringify(sales, null, 2)}
         let discoveredName = "Administrador";
         let cleanUsername = "usuario";
         try {
-          const { data: sub } = await supabase.from("sub_usuarios").select("nome_completo, login, email").eq("id", userId).maybeSingle();
+          const { data: sub } = await superdb.from("sub_usuarios").select("nome_completo, login, email").eq("id", userId).maybeSingle();
           if (sub?.login) {
             cleanUsername = sub.login;
             discoveredName = sub.nome_completo || discoveredName;
@@ -2149,7 +2149,7 @@ ${JSON.stringify(sales, null, 2)}
           cleanUsername = (userId || "user").replace(/[^a-zA-Z0-9_]/g, "").toLowerCase();
         }
 
-        await safeUpsertWithCompanyId(supabase, "users", {
+        await safeUpsertWithCompanyId(superdb, "users", {
           id: canonicalOwnerId,
           company_id: companyId,
           name: discoveredName,
@@ -2162,12 +2162,12 @@ ${JSON.stringify(sales, null, 2)}
 
     const companyUserIds = Array.from(new Set([userId, canonicalOwnerId, companyId].filter(Boolean)));
     try {
-      let usersRes = await supabase
+      let usersRes = await superdb
         .from("users")
         .select("id")
         .or(`id.eq.${canonicalOwnerId},owner_id.eq.${canonicalOwnerId},company_id.eq.${companyId}`);
       if (usersRes.error && isMissingColErr(usersRes.error, "company_id")) {
-        usersRes = await supabase
+        usersRes = await superdb
           .from("users")
           .select("id")
           .or(`id.eq.${canonicalOwnerId},owner_id.eq.${canonicalOwnerId}`);
@@ -2186,11 +2186,11 @@ ${JSON.stringify(sales, null, 2)}
 
   // Endpoint de notificação simples para compatibilidade legada (sem streaming contínuo)
   app.post("/api/realtime/notify", (_req, res) => {
-    return res.json({ success: true, message: "Realtime handled via Supabase client" });
+    return res.json({ success: true, message: "Realtime handled via SuperDB client" });
   });
 
   // Helper to ensure 'comprovantes' bucket exists and convert base64 image strings to public storage URLs
-  async function sanitizeAndStoreImages(supabase: any, clientImageValue: any): Promise<string | null> {
+  async function sanitizeAndStoreImages(superdb: any, clientImageValue: any): Promise<string | null> {
     if (!clientImageValue) return null;
     let list: string[] = [];
     if (typeof clientImageValue === "string") {
@@ -2221,15 +2221,15 @@ ${JSON.stringify(sales, null, 2)}
             const fileName = `sale_${Date.now()}_${Math.random().toString(36).substring(2, 9)}_${i}.${ext}`;
             
             try {
-              await supabase.storage.createBucket("comprovantes", { public: true });
+              await superdb.storage.createBucket("comprovantes", { public: true });
             } catch (bErr) {}
 
-            const { error: upErr } = await supabase.storage.from("comprovantes").upload(fileName, buffer, {
+            const { error: upErr } = await superdb.storage.from("comprovantes").upload(fileName, buffer, {
               contentType: mimeType,
               upsert: true
             });
             if (!upErr) {
-              const { data: pubData } = supabase.storage.from("comprovantes").getPublicUrl(fileName);
+              const { data: pubData } = superdb.storage.from("comprovantes").getPublicUrl(fileName);
               if (pubData?.publicUrl) {
                 resultUrls.push(pubData.publicUrl);
                 continue;
@@ -2250,20 +2250,20 @@ ${JSON.stringify(sales, null, 2)}
     return resultUrls.length > 0 ? JSON.stringify(resultUrls) : null;
   }
 
-  // Safe Image Upload API (uses service_role to upload images to Supabase Storage 'comprovantes')
+  // Safe Image Upload API (uses service_role to upload images to SuperDB Storage 'comprovantes')
   app.post("/api/upload", async (req, res) => {
     try {
       const { files } = req.body;
       if (!Array.isArray(files) || files.length === 0) {
         return res.status(400).json({ error: "Nenhum arquivo enviado" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        return res.status(500).json({ error: "Supabase não configurado" });
+      const superdb = getSuperDbClient();
+      if (!superdb) {
+        return res.status(500).json({ error: "SuperDB não configurado" });
       }
 
       try {
-        await supabase.storage.createBucket("comprovantes", { public: true });
+        await superdb.storage.createBucket("comprovantes", { public: true });
       } catch (e) {}
 
       const urls: string[] = [];
@@ -2285,13 +2285,13 @@ ${JSON.stringify(sales, null, 2)}
         const buffer = Buffer.from(cleanBase64, "base64");
         const fileName = `${Date.now()}_${Math.random().toString(36).substring(2, 10)}_${i}.${ext}`;
 
-        const { error: upErr } = await supabase.storage.from("comprovantes").upload(fileName, buffer, {
+        const { error: upErr } = await superdb.storage.from("comprovantes").upload(fileName, buffer, {
           contentType: mimeType,
           upsert: true
         });
 
         if (!upErr) {
-          const { data: pubData } = supabase.storage.from("comprovantes").getPublicUrl(fileName);
+          const { data: pubData } = superdb.storage.from("comprovantes").getPublicUrl(fileName);
           if (pubData?.publicUrl) {
             urls.push(pubData.publicUrl);
           }
@@ -2315,16 +2315,16 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "userId e dados válidos da venda são obrigatórios" });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        return res.json({ success: true, message: "Supabase não configurado no servidor" });
+      const superdb = getSuperDbClient();
+      if (!superdb) {
+        return res.json({ success: true, message: "SuperDB não configurado no servidor" });
       }
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(supabase, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId);
 
       // Ensure canonicalOwnerId exists in users table without touching other tenants
       try {
-        await safeUpsertWithCompanyId(supabase, "users", {
+        await safeUpsertWithCompanyId(superdb, "users", {
           id: canonicalOwnerId,
           company_id: companyId,
           name: canonicalOwnerId,
@@ -2352,7 +2352,7 @@ ${JSON.stringify(sales, null, 2)}
       });
       const clientPhoneWithMeta = `${sale.clientPhone || ""}::${metaStr}`;
 
-      const sanitizedImage = await sanitizeAndStoreImages(supabase, sale.clientImage);
+      const sanitizedImage = await sanitizeAndStoreImages(superdb, sale.clientImage);
 
       const payload: any = {
         id: sale.id,
@@ -2376,11 +2376,11 @@ ${JSON.stringify(sales, null, 2)}
         payment_method: sale.paymentMethod || "dinheiro"
       };
 
-      let { error } = await safeUpsertWithCompanyId(supabase, "sales", payload);
+      let { error } = await safeUpsertWithCompanyId(superdb, "sales", payload);
       if (error) {
         console.warn("[Server Sales Upsert] Warning, trying without payment_method:", error.message);
         delete payload.payment_method;
-        const { error: fallbackErr } = await safeUpsertWithCompanyId(supabase, "sales", payload);
+        const { error: fallbackErr } = await safeUpsertWithCompanyId(superdb, "sales", payload);
         if (fallbackErr) {
           console.error("[Server Sales Upsert Error]:", fallbackErr);
           return res.status(500).json({ error: fallbackErr.message });
@@ -2403,21 +2403,21 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId) {
         return res.status(400).json({ error: "userId é obrigatório" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) {
+      const superdb = getSuperDbClient();
+      if (!superdb) {
         return res.json({ success: true, data: [] });
       }
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(supabase, userId, explicitCompanyId);
+      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
 
-      let salesRes = await supabase
+      let salesRes = await superdb
         .from("sales")
         .select("*")
         .eq("company_id", companyId)
         .order("date", { ascending: false });
 
       if (salesRes.error && isMissingColErr(salesRes.error, "company_id")) {
-        salesRes = await supabase
+        salesRes = await superdb
           .from("sales")
           .select("*")
           .in("user_id", companyUserIds)
@@ -2516,21 +2516,21 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const { id } = req.params;
       const userId = (req.query.userId as string) || "";
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true });
 
       if (userId) {
-        const { companyId, companyUserIds } = await resolveCompanyScope(supabase, userId);
-        let delRes = await supabase.from("sales").delete().eq("id", id).eq("company_id", companyId);
+        const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
+        let delRes = await superdb.from("sales").delete().eq("id", id).eq("company_id", companyId);
         if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
-          delRes = await supabase.from("sales").delete().eq("id", id).in("user_id", companyUserIds);
+          delRes = await superdb.from("sales").delete().eq("id", id).in("user_id", companyUserIds);
         }
         if (delRes.error) {
           return res.status(500).json({ error: delRes.error.message });
         }
         broadcastSyncEvent(companyId, "sales_updated", { deletedId: id });
       } else {
-        const { error } = await supabase.from("sales").delete().eq("id", id);
+        const { error } = await superdb.from("sales").delete().eq("id", id);
         if (error) {
           console.error("[Server DELETE /api/sales Error]:", error);
           return res.status(500).json({ error: error.message });
@@ -2551,19 +2551,19 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId) {
         return res.status(400).json({ error: "userId é obrigatório" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true, data: [] });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true, data: [] });
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(supabase, userId, explicitCompanyId);
+      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
 
-      let expRes = await supabase
+      let expRes = await superdb
         .from("expenses")
         .select("*")
         .eq("company_id", companyId)
         .order("date", { ascending: false });
 
       if (expRes.error && isMissingColErr(expRes.error, "company_id")) {
-        expRes = await supabase
+        expRes = await superdb
           .from("expenses")
           .select("*")
           .in("user_id", companyUserIds)
@@ -2596,10 +2596,10 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId || !expense || !expense.id) {
         return res.status(400).json({ error: "userId e dados da despesa são obrigatórios" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(supabase, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId);
 
       const payload: any = {
         id: expense.id,
@@ -2611,7 +2611,7 @@ ${JSON.stringify(sales, null, 2)}
         category: expense.category || "Outros"
       };
 
-      const { error } = await safeUpsertWithCompanyId(supabase, "expenses", payload);
+      const { error } = await safeUpsertWithCompanyId(superdb, "expenses", payload);
       if (error) {
         console.error("[Server POST /api/expenses Error]:", error);
         return res.status(500).json({ error: error.message });
@@ -2630,21 +2630,21 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const { id } = req.params;
       const userId = (req.query.userId as string) || "";
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true });
 
       if (userId) {
-        const { companyId, companyUserIds } = await resolveCompanyScope(supabase, userId);
-        let delRes = await supabase.from("expenses").delete().eq("id", id).eq("company_id", companyId);
+        const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
+        let delRes = await superdb.from("expenses").delete().eq("id", id).eq("company_id", companyId);
         if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
-          delRes = await supabase.from("expenses").delete().eq("id", id).in("user_id", companyUserIds);
+          delRes = await superdb.from("expenses").delete().eq("id", id).in("user_id", companyUserIds);
         }
         if (delRes.error) {
           return res.status(500).json({ error: delRes.error.message });
         }
         broadcastSyncEvent(companyId, "expenses_updated", { deletedId: id });
       } else {
-        const { error } = await supabase.from("expenses").delete().eq("id", id);
+        const { error } = await superdb.from("expenses").delete().eq("id", id);
         if (error) {
           console.error("[Server DELETE /api/expenses Error]:", error);
           return res.status(500).json({ error: error.message });
@@ -2666,19 +2666,19 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId) {
         return res.status(400).json({ error: "userId é obrigatório" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true, data: null });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true, data: null });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(supabase, userId, explicitCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
 
-      let goalRes = await supabase
+      let goalRes = await superdb
         .from("goals")
         .select("*")
         .eq("company_id", companyId)
         .maybeSingle();
 
       if ((goalRes.error && isMissingColErr(goalRes.error, "company_id")) || (!goalRes.data && !goalRes.error)) {
-        goalRes = await supabase
+        goalRes = await superdb
           .from("goals")
           .select("*")
           .eq("user_id", canonicalOwnerId)
@@ -2716,10 +2716,10 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId) {
         return res.status(400).json({ error: "userId é obrigatório" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(supabase, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId);
 
       const payload: any = {
         user_id: canonicalOwnerId,
@@ -2731,7 +2731,7 @@ ${JSON.stringify(sales, null, 2)}
         updated_at: new Date().toISOString()
       };
 
-      const { error } = await safeUpsertWithCompanyId(supabase, "goals", payload, { onConflict: "user_id" });
+      const { error } = await safeUpsertWithCompanyId(superdb, "goals", payload, { onConflict: "user_id" });
 
       if (error) {
         console.warn("[Server POST /api/goals Warning]:", error.message);
@@ -2755,20 +2755,20 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId) {
         return res.status(400).json({ error: "userId é obrigatório" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true, data: null });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true, data: null });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(supabase, userId, explicitCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
 
       // Query strictly by this company's company_id, with fallback to canonicalOwnerId user_id
-      let cpRes = await supabase
+      let cpRes = await superdb
         .from("company_profile")
         .select("*")
         .eq("company_id", companyId)
         .maybeSingle();
 
       if ((cpRes.error && isMissingColErr(cpRes.error, "company_id")) || (!cpRes.data && !cpRes.error)) {
-        cpRes = await supabase
+        cpRes = await superdb
           .from("company_profile")
           .select("*")
           .eq("user_id", canonicalOwnerId)
@@ -2824,14 +2824,14 @@ ${JSON.stringify(sales, null, 2)}
       }
 
       // Fallback: check empresa_config scoped to this company
-      let cfgRes = await supabase
+      let cfgRes = await superdb
         .from("empresa_config")
         .select("*")
         .eq("company_id", companyId)
         .maybeSingle();
 
       if ((cfgRes.error && isMissingColErr(cfgRes.error, "company_id")) || (!cfgRes.data && !cfgRes.error)) {
-        cfgRes = await supabase
+        cfgRes = await superdb
           .from("empresa_config")
           .select("*")
           .eq("user_id", canonicalOwnerId)
@@ -2872,10 +2872,10 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId || !profile) {
         return res.status(400).json({ error: "userId e profile são obrigatórios" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(supabase, userId, reqCompanyId || profile.company_id);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId || profile.company_id);
 
       const validFields = [
         "id",
@@ -2957,19 +2957,19 @@ ${JSON.stringify(sales, null, 2)}
         }
       }
 
-      let { error } = await safeUpsertWithCompanyId(supabase, "company_profile", payload, { onConflict: "user_id" });
+      let { error } = await safeUpsertWithCompanyId(superdb, "company_profile", payload, { onConflict: "user_id" });
 
       if (error) {
         console.warn("[Server POST /api/company-profile] Notice:", error.message);
         const colMatch = error.message?.match(/Could not find the '([^']+)' column/i);
         if (colMatch && colMatch[1]) {
           delete payload[colMatch[1]];
-          await safeUpsertWithCompanyId(supabase, "company_profile", payload, { onConflict: "user_id" });
+          await safeUpsertWithCompanyId(superdb, "company_profile", payload, { onConflict: "user_id" });
         }
       }
 
       try {
-        await safeUpsertWithCompanyId(supabase, "empresa_config", {
+        await safeUpsertWithCompanyId(superdb, "empresa_config", {
           user_id: canonicalOwnerId,
           company_id: companyId,
           nome: profile.tradingName || "",
@@ -2997,18 +2997,18 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId) {
         return res.status(400).json({ error: "userId é obrigatório" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true, data: [] });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true, data: [] });
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(supabase, userId, explicitCompanyId);
+      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
 
-      let prodRes = await supabase
+      let prodRes = await superdb
         .from("produtos")
         .select("*")
         .eq("company_id", companyId);
 
       if (prodRes.error && isMissingColErr(prodRes.error, "company_id")) {
-        prodRes = await supabase
+        prodRes = await superdb
           .from("produtos")
           .select("*")
           .in("user_id", companyUserIds);
@@ -3046,14 +3046,14 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId || !product || !product.id) {
         return res.status(400).json({ error: "userId e dados do produto são obrigatórios" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(supabase, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId);
 
       // Ensure canonicalOwnerId exists in users table without touching other tenants
       try {
-        await safeUpsertWithCompanyId(supabase, "users", {
+        await safeUpsertWithCompanyId(superdb, "users", {
           id: canonicalOwnerId,
           company_id: companyId,
           name: canonicalOwnerId,
@@ -3088,7 +3088,7 @@ ${JSON.stringify(sales, null, 2)}
         current_stock: currentStockVal
       };
 
-      const { error } = await safeUpsertWithCompanyId(supabase, "produtos", ptPayload);
+      const { error } = await safeUpsertWithCompanyId(superdb, "produtos", ptPayload);
       if (error) {
         console.warn("[Server POST /api/products Notice]:", error.message);
         const fallbackPayload = {
@@ -3100,7 +3100,7 @@ ${JSON.stringify(sales, null, 2)}
           preco_venda: saleValue,
           estoque_atual: currentStockVal
         };
-        await safeUpsertWithCompanyId(supabase, "produtos", fallbackPayload);
+        await safeUpsertWithCompanyId(superdb, "produtos", fallbackPayload);
       }
 
       const mappedProduct = {
@@ -3126,18 +3126,18 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const { id } = req.params;
       const userId = (req.query.userId as string) || "";
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true });
 
       if (userId) {
-        const { companyId, companyUserIds } = await resolveCompanyScope(supabase, userId);
-        let delRes = await supabase.from("produtos").delete().eq("id", id).eq("company_id", companyId);
+        const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
+        let delRes = await superdb.from("produtos").delete().eq("id", id).eq("company_id", companyId);
         if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
-          delRes = await supabase.from("produtos").delete().eq("id", id).in("user_id", companyUserIds);
+          delRes = await superdb.from("produtos").delete().eq("id", id).in("user_id", companyUserIds);
         }
         broadcastSyncEvent(companyId, "products_updated", { deletedId: id });
       } else {
-        await supabase.from("produtos").delete().eq("id", id);
+        await superdb.from("produtos").delete().eq("id", id);
       }
 
       return res.json({ success: true });
@@ -3155,19 +3155,19 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId) {
         return res.status(400).json({ error: "userId é obrigatório" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true, data: [] });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true, data: [] });
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(supabase, userId, explicitCompanyId);
+      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
 
-      let cliRes = await supabase
+      let cliRes = await superdb
         .from("clientes")
         .select("*")
         .eq("company_id", companyId)
         .order("created_at", { ascending: false });
 
       if (cliRes.error && isMissingColErr(cliRes.error, "company_id")) {
-        cliRes = await supabase
+        cliRes = await superdb
           .from("clientes")
           .select("*")
           .in("user_id", companyUserIds)
@@ -3229,11 +3229,11 @@ ${JSON.stringify(sales, null, 2)}
   };
 
   const safeSyncUserRowOnServer = async (
-    supabase: any,
+    superdb: any,
     user: Record<string, any>,
     dataPlaneToken?: string | null
   ): Promise<{ ok: boolean; error?: string; code?: string; details?: string; hint?: string; status?: number }> => {
-    const dbClient = getDbClientWithToken(dataPlaneToken, supabase);
+    const dbClient = getDbClientWithToken(dataPlaneToken, superdb);
     if (!dbClient || !user?.id) {
       return { ok: false, error: "Cliente SuperDB ou ID do usuário ausente.", status: 500 };
     }
@@ -3383,7 +3383,7 @@ ${JSON.stringify(sales, null, 2)}
     return { ok: true };
   };
 
-  const enrichAuthUserFromDb = async (supabase: any, authUser: any) => {
+  const enrichAuthUserFromDb = async (superdb: any, authUser: any) => {
     const emailStr = String(authUser?.email || "");
     const name = authUser?.user_metadata?.name || authUser?.user_metadata?.fullName || emailStr.split("@")[0] || "Usuário";
     const username = authUser?.user_metadata?.username || emailStr.split("@")[0] || "usuario";
@@ -3398,9 +3398,9 @@ ${JSON.stringify(sales, null, 2)}
     let existingIsAdmin = false;
     let dbUser: any = null;
 
-    if (supabase) {
+    if (superdb) {
       try {
-        const { data: exactUser } = await supabase
+        const { data: exactUser } = await superdb
           .from("users")
           .select("*")
           .eq("id", authUser.id)
@@ -3410,7 +3410,7 @@ ${JSON.stringify(sales, null, 2)}
         if (exactUser) {
           dbUser = exactUser;
         } else if (emailStr) {
-          const { data: emailUser } = await supabase
+          const { data: emailUser } = await superdb
             .from("users")
             .select("*")
             .eq("email", emailStr)
@@ -3419,7 +3419,7 @@ ${JSON.stringify(sales, null, 2)}
           if (emailUser) {
             dbUser = emailUser;
             try {
-              await supabase.from("users").update({ id: authUser.id }).eq("email", emailStr);
+              await superdb.from("users").update({ id: authUser.id }).eq("email", emailStr);
             } catch {}
           }
         }
@@ -3473,7 +3473,7 @@ ${JSON.stringify(sales, null, 2)}
   };
 
   const findSubOrTableUser = async (
-    supabase: any,
+    superdb: any,
     rawInput: string,
     password: string,
     options: { includeUsersTable?: boolean } = {}
@@ -3486,7 +3486,7 @@ ${JSON.stringify(sales, null, 2)}
 
     // 1. Check in atendentes table
     try {
-      const res = await supabase.from("atendentes").select("*");
+      const res = await superdb.from("atendentes").select("*");
       const atendRows = Array.isArray(res?.data) ? res.data : [];
       if (atendRows.length > 0) {
         matchedAtendente = atendRows.find((a: any) => {
@@ -3507,7 +3507,7 @@ ${JSON.stringify(sales, null, 2)}
     // 2. Check in usuarios table
     if (!matchedAtendente) {
       try {
-        const res = await supabase.from("usuarios").select("*");
+        const res = await superdb.from("usuarios").select("*");
         const usuRows = Array.isArray(res?.data) ? res.data : [];
         if (usuRows.length > 0) {
           matchedUsuario = usuRows.find((u: any) => {
@@ -3529,7 +3529,7 @@ ${JSON.stringify(sales, null, 2)}
     // 3. Check in sub_usuarios table
     if (!matchedAtendente && !matchedUsuario) {
       try {
-        const res = await supabase.from("sub_usuarios").select("*");
+        const res = await superdb.from("sub_usuarios").select("*");
         const subRows = Array.isArray(res?.data) ? res.data : [];
         if (!res?.error && subRows.length > 0) {
           matchedSubUser = subRows.find((s: any) => {
@@ -3551,7 +3551,7 @@ ${JSON.stringify(sales, null, 2)}
     // 4. Optional check in users table
     if (options.includeUsersTable && !matchedAtendente && !matchedUsuario && !matchedSubUser) {
       try {
-        const res = await supabase.from("users").select("*");
+        const res = await superdb.from("users").select("*");
         const userRows = Array.isArray(res?.data) ? res.data : [];
         if (!res?.error && userRows.length > 0) {
           matchedMainUser = userRows.find((u: any) => {
@@ -3593,7 +3593,7 @@ ${JSON.stringify(sales, null, 2)}
 
     if (resolvedOwnerId && !match.company_id) {
       try {
-        const parentRes = await supabase
+        const parentRes = await superdb
           .from("users")
           .select("id, company_id")
           .eq("id", resolvedOwnerId)
@@ -3685,13 +3685,13 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "Informe o login e a senha de acesso." });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
+      const superdb = getSuperDbClient();
+      if (!superdb) {
         return res.status(503).json({ error: "Banco de dados não disponível." });
       }
 
       const cleanInput = usernameOrEmail.replace(/^@/, "");
-      const tableMatch = await findSubOrTableUser(supabase, cleanInput, password, { includeUsersTable: true });
+      const tableMatch = await findSubOrTableUser(superdb, cleanInput, password, { includeUsersTable: true });
       if (tableMatch) {
         console.log(`[Server Sub-User Login] Atendente logado: ${tableMatch.name} (@${tableMatch.username}) -> Company: ${tableMatch.company_id}`);
         return res.json({ success: true, user: tableMatch });
@@ -3738,13 +3738,13 @@ ${JSON.stringify(sales, null, 2)}
         return res.json({ success: true, user: masterUser, session: null });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
+      const superdb = getSuperDbClient();
+      if (!superdb) {
         return res.status(503).json({ success: false, error: "Conexão com SuperDB não configurada." });
       }
 
       // 2. Attendant / sub-user tables first
-      const attendantMatch = await findSubOrTableUser(supabase, cleanUsername, password, { includeUsersTable: false });
+      const attendantMatch = await findSubOrTableUser(superdb, cleanUsername, password, { includeUsersTable: false });
       if (attendantMatch) {
         return res.json({ success: true, user: attendantMatch, session: null });
       }
@@ -3754,7 +3754,7 @@ ${JSON.stringify(sales, null, 2)}
       let authData: any = null;
       let authError: any = null;
       try {
-        const authRes = await supabase.auth.signInWithPassword({ email, password });
+        const authRes = await superdb.auth.signInWithPassword({ email, password });
         authData = authRes?.data;
         authError = authRes?.error;
       } catch (e: any) {
@@ -3762,8 +3762,8 @@ ${JSON.stringify(sales, null, 2)}
       }
 
       if (!authError && authData?.user) {
-        const enriched = await enrichAuthUserFromDb(supabase, authData.user);
-        await safeSyncUserRowOnServer(supabase, enriched.user, authData.session?.data_plane_token).catch(() => null);
+        const enriched = await enrichAuthUserFromDb(superdb, authData.user);
+        await safeSyncUserRowOnServer(superdb, enriched.user, authData.session?.data_plane_token).catch(() => null);
         return res.json({
           success: true,
           user: enriched.user,
@@ -3772,7 +3772,7 @@ ${JSON.stringify(sales, null, 2)}
       }
 
       // 4. Fallback in users table (database-only legacy users)
-      const tableFallbackMatch = await findSubOrTableUser(supabase, cleanUsername, password, { includeUsersTable: true });
+      const tableFallbackMatch = await findSubOrTableUser(superdb, cleanUsername, password, { includeUsersTable: true });
       if (tableFallbackMatch) {
         return res.json({ success: true, user: tableFallbackMatch, session: null });
       }
@@ -3806,8 +3806,8 @@ ${JSON.stringify(sales, null, 2)}
         });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
+      const superdb = getSuperDbClient();
+      if (!superdb) {
         return res.status(503).json({
           success: false,
           error: "Conexão com SuperDB não configurada no servidor.",
@@ -3921,7 +3921,7 @@ ${JSON.stringify(sales, null, 2)}
       };
 
       const syncResult = await safeSyncUserRowOnServer(
-        supabase,
+        superdb,
         registeredUser,
         authPayload?.data_plane_token || null
       );
@@ -4021,10 +4021,10 @@ ${JSON.stringify(sales, null, 2)}
         });
       }
 
-      const supabase = getSupabaseClient();
-      const enriched = await enrichAuthUserFromDb(supabase, payload.user);
-      if (supabase && !enriched.dbUser) {
-        await safeSyncUserRowOnServer(supabase, enriched.user).catch(() => false);
+      const superdb = getSuperDbClient();
+      const enriched = await enrichAuthUserFromDb(superdb, payload.user);
+      if (superdb && !enriched.dbUser) {
+        await safeSyncUserRowOnServer(superdb, enriched.user).catch(() => false);
       }
 
       return res.json({
@@ -4094,12 +4094,12 @@ ${JSON.stringify(sales, null, 2)}
         });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
+      const superdb = getSuperDbClient();
+      if (!superdb) {
         return res.json({ success: false, user: null });
       }
 
-      const { data, error } = await supabase
+      const { data, error } = await superdb
         .from("users")
         .select("*")
         .eq("id", userId)
@@ -4162,11 +4162,11 @@ ${JSON.stringify(sales, null, 2)}
       if (!ownerId && !explicitCompanyId) {
         return res.json({ success: true, users: [] });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true, users: [] });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true, users: [] });
 
       const scope = ownerId
-        ? await resolveCompanyScope(supabase, ownerId, explicitCompanyId || undefined)
+        ? await resolveCompanyScope(superdb, ownerId, explicitCompanyId || undefined)
         : { canonicalOwnerId: explicitCompanyId, companyId: explicitCompanyId, companyUserIds: [explicitCompanyId] };
       const targetOwnerId = scope.canonicalOwnerId;
       const targetCompanyId = scope.companyId;
@@ -4175,12 +4175,12 @@ ${JSON.stringify(sales, null, 2)}
 
       // 1. Fetch from sub_usuarios scoped by company_id / usuario_principal_id
       try {
-        let subRes = await supabase
+        let subRes = await superdb
           .from("sub_usuarios")
           .select("*")
           .eq("company_id", targetCompanyId);
         if (subRes.error && isMissingColErr(subRes.error, "company_id")) {
-          subRes = await supabase
+          subRes = await superdb
             .from("sub_usuarios")
             .select("*")
             .eq("usuario_principal_id", targetOwnerId);
@@ -4207,12 +4207,12 @@ ${JSON.stringify(sales, null, 2)}
 
       // 2. Fetch from users table scoped by company_id / owner_id
       try {
-        let usrRes = await supabase
+        let usrRes = await superdb
           .from("users")
           .select("*")
           .or(`company_id.eq.${targetCompanyId},owner_id.eq.${targetOwnerId},id.eq.${targetOwnerId}`);
         if (usrRes.error && isMissingColErr(usrRes.error, "company_id")) {
-          usrRes = await supabase
+          usrRes = await superdb
             .from("users")
             .select("*")
             .or(`owner_id.eq.${targetOwnerId},id.eq.${targetOwnerId}`);
@@ -4261,22 +4261,22 @@ ${JSON.stringify(sales, null, 2)}
       const cleanPassword = String(password).trim();
       const cleanName = String(name).trim();
 
-      const supabase = getSupabaseClient();
+      const superdb = getSuperDbClient();
       let finalOwnerId = ownerId || reqCompanyId;
       let finalCompanyId = reqCompanyId || ownerId;
 
-      if (supabase && ownerId) {
-        const scope = await resolveCompanyScope(supabase, ownerId, reqCompanyId);
+      if (superdb && ownerId) {
+        const scope = await resolveCompanyScope(superdb, ownerId, reqCompanyId);
         finalOwnerId = scope.canonicalOwnerId;
         finalCompanyId = scope.companyId;
       }
 
       const targetId = id || (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `sub_${Date.now()}`);
 
-      if (supabase) {
+      if (superdb) {
         // Upsert into atendentes table
         try {
-          await safeUpsertWithCompanyId(supabase, "atendentes", {
+          await safeUpsertWithCompanyId(superdb, "atendentes", {
             usuario_principal_id: finalOwnerId,
             empresa_id: finalOwnerId,
             company_id: finalCompanyId,
@@ -4296,7 +4296,7 @@ ${JSON.stringify(sales, null, 2)}
 
         // Upsert into usuarios table
         try {
-          await safeUpsertWithCompanyId(supabase, "usuarios", {
+          await safeUpsertWithCompanyId(superdb, "usuarios", {
             usuario_principal_id: finalOwnerId,
             company_id: finalCompanyId,
             nome_completo: cleanName,
@@ -4312,7 +4312,7 @@ ${JSON.stringify(sales, null, 2)}
 
         // Upsert into sub_usuarios
         try {
-          await safeUpsertWithCompanyId(supabase, "sub_usuarios", {
+          await safeUpsertWithCompanyId(superdb, "sub_usuarios", {
             usuario_principal_id: finalOwnerId,
             company_id: finalCompanyId,
             nome_completo: cleanName,
@@ -4328,7 +4328,7 @@ ${JSON.stringify(sales, null, 2)}
 
         // Upsert into users table
         try {
-          await safeUpsertWithCompanyId(supabase, "users", {
+          await safeUpsertWithCompanyId(superdb, "users", {
             id: targetId,
             name: cleanName,
             username: cleanUsername,
@@ -4374,27 +4374,27 @@ ${JSON.stringify(sales, null, 2)}
       const { id } = req.params;
       const username = (req.query.username as string) || "";
       const companyId = (req.query.companyId as string) || "";
-      const supabase = getSupabaseClient();
+      const superdb = getSuperDbClient();
 
-      if (supabase) {
+      if (superdb) {
         if (id) {
           try {
-            const q = supabase.from("users").delete().eq("id", id);
+            const q = superdb.from("users").delete().eq("id", id);
             await (companyId ? q.eq("company_id", companyId) : q);
           } catch(e) {}
           try {
-            const q = supabase.from("sub_usuarios").delete().eq("id", id);
+            const q = superdb.from("sub_usuarios").delete().eq("id", id);
             await (companyId ? q.eq("company_id", companyId) : q);
           } catch(e) {}
         }
         if (username) {
           const clean = username.trim().toLowerCase().replace(/^@/, "");
           try {
-            const q = supabase.from("sub_usuarios").delete().eq("login", clean);
+            const q = superdb.from("sub_usuarios").delete().eq("login", clean);
             await (companyId ? q.eq("company_id", companyId) : q);
           } catch(e) {}
           try {
-            const q = supabase.from("users").delete().eq("username", clean);
+            const q = superdb.from("users").delete().eq("username", clean);
             await (companyId ? q.eq("company_id", companyId) : q);
           } catch(e) {}
         }
@@ -4413,14 +4413,14 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId || !cliente || !cliente.id) {
         return res.status(400).json({ error: "userId e dados do cliente são obrigatórios" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(supabase, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId);
 
       // Ensure user exists in users table
       try {
-        await safeUpsertWithCompanyId(supabase, "users", {
+        await safeUpsertWithCompanyId(superdb, "users", {
           id: canonicalOwnerId,
           company_id: companyId,
           name: canonicalOwnerId,
@@ -4436,7 +4436,7 @@ ${JSON.stringify(sales, null, 2)}
         updated_at: new Date().toISOString()
       };
 
-      const { error } = await safeUpsertWithCompanyId(supabase, "clientes", payload);
+      const { error } = await safeUpsertWithCompanyId(superdb, "clientes", payload);
       if (error) {
         console.error("[Server POST /api/clientes Error]:", error);
         return res.status(500).json({ error: error.message });
@@ -4455,18 +4455,18 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const { id } = req.params;
       const userId = (req.query.userId as string) || "";
-      const supabase = getSupabaseClient();
-      if (!supabase) return res.json({ success: true });
+      const superdb = getSuperDbClient();
+      if (!superdb) return res.json({ success: true });
 
       if (userId) {
-        const { companyId, companyUserIds } = await resolveCompanyScope(supabase, userId);
-        let delRes = await supabase.from("clientes").delete().eq("id", id).eq("company_id", companyId);
+        const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
+        let delRes = await superdb.from("clientes").delete().eq("id", id).eq("company_id", companyId);
         if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
-          delRes = await supabase.from("clientes").delete().eq("id", id).in("user_id", companyUserIds);
+          delRes = await superdb.from("clientes").delete().eq("id", id).in("user_id", companyUserIds);
         }
         broadcastSyncEvent(companyId, "clients_updated", { deletedId: id });
       } else {
-        await supabase.from("clientes").delete().eq("id", id);
+        await superdb.from("clientes").delete().eq("id", id);
       }
       return res.json({ success: true });
     } catch (err: any) {
@@ -4475,7 +4475,7 @@ ${JSON.stringify(sales, null, 2)}
     }
   });
 
-  // Direct Server-Side Backup Restore (uses service_role to insert all tables in Supabase and broadcast to all terminals)
+  // Direct Server-Side Backup Restore (uses service_role to insert all tables in SuperDB and broadcast to all terminals)
   app.post("/api/backup/restore", async (req, res) => {
     try {
       const { userId, backupData } = req.body;
@@ -4483,16 +4483,16 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "userId e backupData são obrigatórios" });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        return res.json({ success: true, message: "Supabase não configurado no servidor" });
+      const superdb = getSuperDbClient();
+      if (!superdb) {
+        return res.json({ success: true, message: "SuperDB não configurado no servidor" });
       }
 
-      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(supabase, userId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
 
       // Ensure user exists in users table
       try {
-        await safeUpsertWithCompanyId(supabase, "users", {
+        await safeUpsertWithCompanyId(superdb, "users", {
           id: canonicalOwnerId,
           company_id: companyId,
           name: canonicalOwnerId,
@@ -4552,9 +4552,9 @@ ${JSON.stringify(sales, null, 2)}
             updated_at: new Date().toISOString()
           };
 
-          await safeUpsertWithCompanyId(supabase, "company_profile", compPayload, { onConflict: "user_id" });
+          await safeUpsertWithCompanyId(superdb, "company_profile", compPayload, { onConflict: "user_id" });
 
-          await safeUpsertWithCompanyId(supabase, "empresa_config", {
+          await safeUpsertWithCompanyId(superdb, "empresa_config", {
             user_id: canonicalOwnerId,
             company_id: companyId,
             nome: compPayload.trading_name,
@@ -4575,7 +4575,7 @@ ${JSON.stringify(sales, null, 2)}
       const goalsObj = backupData.goals || backupData.metas || parseDumpKey("NUCLEO_GOALS");
       if (goalsObj && typeof goalsObj === "object") {
         try {
-          await safeUpsertWithCompanyId(supabase, "goals", {
+          await safeUpsertWithCompanyId(superdb, "goals", {
             ...goalsObj,
             user_id: canonicalOwnerId,
             company_id: companyId,
@@ -4617,7 +4617,7 @@ ${JSON.stringify(sales, null, 2)}
           await Promise.all(
             clientChunks.map(async (chunk) => {
               try {
-                await safeUpsertWithCompanyId(supabase, "clientes", chunk);
+                await safeUpsertWithCompanyId(superdb, "clientes", chunk);
               } catch (e) {}
             })
           );
@@ -4672,12 +4672,12 @@ ${JSON.stringify(sales, null, 2)}
           }
           await Promise.all(
             prodChunks.map(async (chunk) => {
-              const { error: pErr } = await safeUpsertWithCompanyId(supabase, "produtos", chunk);
+              const { error: pErr } = await safeUpsertWithCompanyId(superdb, "produtos", chunk);
               if (pErr) {
                 await Promise.all(
                   chunk.map(async (item: any) => {
                     try {
-                      await safeUpsertWithCompanyId(supabase, "produtos", {
+                      await safeUpsertWithCompanyId(superdb, "produtos", {
                         id: item.id,
                         user_id: canonicalOwnerId,
                         company_id: companyId,
@@ -4777,7 +4777,7 @@ ${JSON.stringify(sales, null, 2)}
         }
         await Promise.all(
           salesChunks.map(async (chunk) => {
-            const { error: sErr } = await safeUpsertWithCompanyId(supabase, "sales", chunk);
+            const { error: sErr } = await safeUpsertWithCompanyId(superdb, "sales", chunk);
             if (sErr) {
               const stripped = chunk.map((it: any) => {
                 const copy = { ...it };
@@ -4785,7 +4785,7 @@ ${JSON.stringify(sales, null, 2)}
                 return copy;
               });
               try {
-                await safeUpsertWithCompanyId(supabase, "sales", stripped);
+                await safeUpsertWithCompanyId(superdb, "sales", stripped);
               } catch (e) {}
             }
           })
@@ -4819,7 +4819,7 @@ ${JSON.stringify(sales, null, 2)}
         await Promise.all(
           expChunks.map(async (chunk) => {
             try {
-              await safeUpsertWithCompanyId(supabase, "expenses", chunk);
+              await safeUpsertWithCompanyId(superdb, "expenses", chunk);
             } catch (e) {}
           })
         );
@@ -4853,7 +4853,7 @@ ${JSON.stringify(sales, null, 2)}
         await Promise.all(
           gastosChunks.map(async (chunk) => {
             try {
-              await safeUpsertWithCompanyId(supabase, "gastos_mensais", chunk);
+              await safeUpsertWithCompanyId(superdb, "gastos_mensais", chunk);
             } catch (e) {}
           })
         );
@@ -4891,7 +4891,7 @@ ${JSON.stringify(sales, null, 2)}
           await Promise.all(
             quickChunks.map(async (chunk) => {
               try {
-                await safeUpsertWithCompanyId(supabase, "vendas_rapidas_itens", chunk);
+                await safeUpsertWithCompanyId(superdb, "vendas_rapidas_itens", chunk);
               } catch (e) {}
             })
           );
@@ -4926,7 +4926,7 @@ ${JSON.stringify(sales, null, 2)}
           date: nowISO
         };
 
-        await safeUpsertWithCompanyId(supabase, "sales", cashRow);
+        await safeUpsertWithCompanyId(superdb, "sales", cashRow);
         counts.cash_register = true;
       }
 
@@ -4957,7 +4957,7 @@ ${JSON.stringify(sales, null, 2)}
         });
 
         try {
-          await safeUpsertWithCompanyId(supabase, "caixa_status", batchStatus);
+          await safeUpsertWithCompanyId(superdb, "caixa_status", batchStatus);
         } catch (csErr) {
           console.warn("[Backup Restore] caixa_status batch error:", csErr);
         }
@@ -4966,7 +4966,7 @@ ${JSON.stringify(sales, null, 2)}
         const isUUID = typeof cs.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(cs.id);
         const todayStr = new Date().toISOString().substring(0, 10);
         try {
-          await safeUpsertWithCompanyId(supabase, "caixa_status", {
+          await safeUpsertWithCompanyId(superdb, "caixa_status", {
             ...(isUUID ? { id: cs.id } : {}),
             user_id: canonicalOwnerId,
             company_id: companyId,
@@ -4992,7 +4992,7 @@ ${JSON.stringify(sales, null, 2)}
         for (const u of rawSubUsers) {
           if (!u) continue;
           try {
-            await safeUpsertWithCompanyId(supabase, "sub_usuarios", {
+            await safeUpsertWithCompanyId(superdb, "sub_usuarios", {
               usuario_principal_id: canonicalOwnerId,
               company_id: companyId,
               nome_completo: u.nome_completo || u.name || "Atendente",
@@ -5006,7 +5006,7 @@ ${JSON.stringify(sales, null, 2)}
 
           try {
             const cleanUser = (u.username || u.login || "user").replace(/[^a-zA-Z0-9_]/g, "_").toLowerCase();
-            await safeUpsertWithCompanyId(supabase, "users", {
+            await safeUpsertWithCompanyId(superdb, "users", {
               id: u.id || "usr_" + Math.random().toString(36).substring(2, 9),
               name: u.name || u.nome_completo || "Atendente",
               username: cleanUser,
@@ -5044,16 +5044,16 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId && !explicitCompanyId) {
         return res.json({ success: true, backups: [] });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) {
+      const superdb = getSuperDbClient();
+      if (!superdb) {
         return res.json({ success: true, backups: [] });
       }
 
       const scope = userId
-        ? await resolveCompanyScope(supabase, userId, explicitCompanyId)
+        ? await resolveCompanyScope(superdb, userId, explicitCompanyId)
         : { canonicalOwnerId: explicitCompanyId!, companyId: explicitCompanyId!, companyUserIds: [explicitCompanyId!] };
 
-      let bkpRes = await supabase
+      let bkpRes = await superdb
         .from("meus_dados")
         .select("*")
         .eq("company_id", scope.companyId)
@@ -5061,7 +5061,7 @@ ${JSON.stringify(sales, null, 2)}
         .limit(100);
 
       if (bkpRes.error && isMissingColErr(bkpRes.error, "company_id")) {
-        bkpRes = await supabase
+        bkpRes = await superdb
           .from("meus_dados")
           .select("*")
           .in("user_id", scope.companyUserIds)
@@ -5091,16 +5091,16 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "userId ou companyId é obrigatório" });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
+      const superdb = getSuperDbClient();
+      if (!superdb) {
         return res.json({ success: true, backup: { id: "local_" + Date.now(), titulo, descricao, valor: valor || 0 } });
       }
 
-      const scope = await resolveCompanyScope(supabase, userId || reqCompanyId, reqCompanyId);
+      const scope = await resolveCompanyScope(superdb, userId || reqCompanyId, reqCompanyId);
 
       // Ensure user exists in users table to prevent FK constraint violations
       try {
-        await safeUpsertWithCompanyId(supabase, "users", {
+        await safeUpsertWithCompanyId(superdb, "users", {
           id: scope.canonicalOwnerId,
           company_id: scope.companyId,
           name: "Empresa",
@@ -5119,7 +5119,7 @@ ${JSON.stringify(sales, null, 2)}
         company_id: scope.companyId
       };
 
-      let insertRes = await supabase
+      let insertRes = await superdb
         .from("meus_dados")
         .insert(payload)
         .select()
@@ -5128,7 +5128,7 @@ ${JSON.stringify(sales, null, 2)}
       if (insertRes.error && isMissingColErr(insertRes.error, "company_id")) {
         const stripped = { ...payload };
         delete stripped.company_id;
-        insertRes = await supabase
+        insertRes = await superdb
           .from("meus_dados")
           .insert(stripped)
           .select()
@@ -5154,23 +5154,23 @@ ${JSON.stringify(sales, null, 2)}
       const { id } = req.params;
       const userId = (req.query.userId as string) || "";
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        return res.status(500).json({ error: "Supabase não configurado" });
+      const superdb = getSuperDbClient();
+      if (!superdb) {
+        return res.status(500).json({ error: "SuperDB não configurado" });
       }
 
       if (userId) {
-        const scope = await resolveCompanyScope(supabase, userId);
-        let delRes = await supabase.from("meus_dados").delete().eq("id", id).eq("company_id", scope.companyId);
+        const scope = await resolveCompanyScope(superdb, userId);
+        let delRes = await superdb.from("meus_dados").delete().eq("id", id).eq("company_id", scope.companyId);
         if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
-          delRes = await supabase.from("meus_dados").delete().eq("id", id).in("user_id", scope.companyUserIds);
+          delRes = await superdb.from("meus_dados").delete().eq("id", id).in("user_id", scope.companyUserIds);
         }
         if (delRes.error) {
           return res.status(500).json({ error: delRes.error.message });
         }
         broadcastSyncEvent(scope.companyId, "cloud_backups_updated", { deletedId: id, timestamp: Date.now() });
       } else {
-        const { error } = await supabase.from("meus_dados").delete().eq("id", id);
+        const { error } = await superdb.from("meus_dados").delete().eq("id", id);
         if (error) {
           return res.status(500).json({ error: error.message });
         }
@@ -5191,13 +5191,13 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "userId e state são obrigatórios" });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        return res.json({ success: true, message: "Supabase não configurado" });
+      const superdb = getSuperDbClient();
+      if (!superdb) {
+        return res.json({ success: true, message: "SuperDB não configurado" });
       }
 
       const nowISO = new Date().toISOString();
-      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(supabase, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(superdb, userId, reqCompanyId);
 
       const createPayload = (rowId: string, uid: string) => ({
         id: rowId,
@@ -5218,11 +5218,11 @@ ${JSON.stringify(sales, null, 2)}
       });
 
       const upsertPromises: any[] = [
-        safeUpsertWithCompanyId(supabase, "sales", createPayload(`cash_register_state_${companyId}`, canonicalOwnerId))
+        safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${companyId}`, canonicalOwnerId))
       ];
       if (canonicalOwnerId !== companyId) {
         upsertPromises.push(
-          safeUpsertWithCompanyId(supabase, "sales", createPayload(`cash_register_state_${canonicalOwnerId}`, canonicalOwnerId))
+          safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${canonicalOwnerId}`, canonicalOwnerId))
         );
       }
 
@@ -5232,7 +5232,7 @@ ${JSON.stringify(sales, null, 2)}
         const isUUID = typeof state.currentSession.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(state.currentSession.id);
         if (isUUID) {
           upsertPromises.push(
-            safeUpsertWithCompanyId(supabase, "sessoes_caixa", {
+            safeUpsertWithCompanyId(superdb, "sessoes_caixa", {
               id: state.currentSession.id,
               empresa_id: companyId,
               company_id: companyId,
@@ -5248,12 +5248,12 @@ ${JSON.stringify(sales, null, 2)}
 
         // 1. Close open sessions strictly for this company
         upsertPromises.push((async () => {
-          const r = await supabase.from("sessoes_caixa").update({
+          const r = await superdb.from("sessoes_caixa").update({
             status: "fechado",
             data_fechamento: closingDate
           }).eq("company_id", companyId).eq("status", "aberto");
           if (r.error && isMissingColErr(r.error, "company_id")) {
-            await supabase.from("sessoes_caixa").update({
+            await superdb.from("sessoes_caixa").update({
               status: "fechado",
               data_fechamento: closingDate
             }).in("empresa_id", targetEmpresas).eq("status", "aberto");
@@ -5262,7 +5262,7 @@ ${JSON.stringify(sales, null, 2)}
 
         if (lastClosed?.id) {
           upsertPromises.push(
-            supabase.from("sessoes_caixa").update({
+            superdb.from("sessoes_caixa").update({
               status: "fechado",
               data_fechamento: closingDate
             }).eq("id", lastClosed.id).in("empresa_id", targetEmpresas)
@@ -5273,7 +5273,7 @@ ${JSON.stringify(sales, null, 2)}
         if (lastClosed) {
           const isUUID = typeof lastClosed.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(lastClosed.id);
           upsertPromises.push(
-            safeUpsertWithCompanyId(supabase, "historico_caixas", {
+            safeUpsertWithCompanyId(superdb, "historico_caixas", {
               ...(isUUID ? { id: lastClosed.id } : {}),
               usuario_id: canonicalOwnerId,
               company_id: companyId,
@@ -5288,12 +5288,12 @@ ${JSON.stringify(sales, null, 2)}
 
         // 3. Update only this company's synced state rows in sales
         upsertPromises.push((async () => {
-          const r = await supabase.from("sales")
+          const r = await superdb.from("sales")
             .update({ items: state as any, date: nowISO })
             .eq("client_name", "CASH_REGISTER_SYNCED_STATE")
             .eq("company_id", companyId);
           if (r.error && isMissingColErr(r.error, "company_id")) {
-            await supabase.from("sales")
+            await superdb.from("sales")
               .update({ items: state as any, date: nowISO })
               .eq("client_name", "CASH_REGISTER_SYNCED_STATE")
               .in("user_id", targetEmpresas);
@@ -5324,10 +5324,10 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId && !reqCompanyId) {
         return res.status(400).json({ error: "userId ou companyId é obrigatório" });
       }
-      const supabase = getSupabaseClient();
+      const superdb = getSuperDbClient();
       const nowISO = new Date().toISOString();
-      const { canonicalOwnerId, companyId } = supabase
-        ? await resolveCompanyScope(supabase, userId || reqCompanyId, reqCompanyId)
+      const { canonicalOwnerId, companyId } = superdb
+        ? await resolveCompanyScope(superdb, userId || reqCompanyId, reqCompanyId)
         : { canonicalOwnerId: userId || reqCompanyId, companyId: reqCompanyId || userId };
 
       const safeSession = session || (state?.currentSession) || {
@@ -5343,11 +5343,11 @@ ${JSON.stringify(sales, null, 2)}
         history: []
       };
 
-      if (supabase) {
+      if (superdb) {
         const isUUID = typeof safeSession.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(safeSession.id);
         if (isUUID) {
           try {
-            await safeUpsertWithCompanyId(supabase, "sessoes_caixa", {
+            await safeUpsertWithCompanyId(superdb, "sessoes_caixa", {
               id: safeSession.id,
               empresa_id: companyId,
               user_id: canonicalOwnerId,
@@ -5365,7 +5365,7 @@ ${JSON.stringify(sales, null, 2)}
         // Upsert caixa_status table strictly for this company
         const todayStr = nowISO.substring(0, 10);
         try {
-          let existingRes = await supabase
+          let existingRes = await superdb
             .from("caixa_status")
             .select("id")
             .eq("company_id", companyId)
@@ -5373,7 +5373,7 @@ ${JSON.stringify(sales, null, 2)}
             .order("opened_at", { ascending: false })
             .limit(1);
           if (existingRes.error && isMissingColErr(existingRes.error, "company_id")) {
-            existingRes = await supabase
+            existingRes = await superdb
               .from("caixa_status")
               .select("id")
               .eq("user_id", canonicalOwnerId)
@@ -5390,7 +5390,7 @@ ${JSON.stringify(sales, null, 2)}
           }));
 
           if (existingRow?.id) {
-            await supabase
+            await superdb
               .from("caixa_status")
               .update({
                 status: "ABERTO",
@@ -5401,7 +5401,7 @@ ${JSON.stringify(sales, null, 2)}
               })
               .eq("id", existingRow.id);
           } else {
-            await safeUpsertWithCompanyId(supabase, "caixa_status", {
+            await safeUpsertWithCompanyId(superdb, "caixa_status", {
               id: validUUID,
               user_id: canonicalOwnerId,
               company_id: companyId,
@@ -5436,8 +5436,8 @@ ${JSON.stringify(sales, null, 2)}
         });
 
         await Promise.allSettled([
-          safeUpsertWithCompanyId(supabase, "sales", createPayload(`cash_register_state_${companyId}`)),
-          ...(canonicalOwnerId !== companyId ? [safeUpsertWithCompanyId(supabase, "sales", createPayload(`cash_register_state_${canonicalOwnerId}`))] : [])
+          safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${companyId}`)),
+          ...(canonicalOwnerId !== companyId ? [safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${canonicalOwnerId}`))] : [])
         ]);
       }
 
@@ -5457,26 +5457,26 @@ ${JSON.stringify(sales, null, 2)}
       if (!userId && !reqCompanyId) {
         return res.status(400).json({ error: "userId ou companyId é obrigatório" });
       }
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        return res.json({ success: true, message: "Supabase não configurado" });
+      const superdb = getSuperDbClient();
+      if (!superdb) {
+        return res.json({ success: true, message: "SuperDB não configurado" });
       }
 
       const nowISO = new Date().toISOString();
-      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(supabase, userId || reqCompanyId, reqCompanyId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(superdb, userId || reqCompanyId, reqCompanyId);
       const targetEmpresas = Array.from(new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(Boolean)));
 
       const closingDate = closingData?.dataFechamento || nowISO;
 
       // 1. Fechar sessões abertas estritamente desta empresa em sessoes_caixa
       const p1 = (async () => {
-        const r = await supabase
+        const r = await superdb
           .from("sessoes_caixa")
           .update({ status: "fechado", data_fechamento: closingDate })
           .eq("company_id", companyId)
           .eq("status", "aberto");
         if (r.error && isMissingColErr(r.error, "company_id")) {
-          await supabase
+          await superdb
             .from("sessoes_caixa")
             .update({ status: "fechado", data_fechamento: closingDate })
             .in("empresa_id", targetEmpresas)
@@ -5487,7 +5487,7 @@ ${JSON.stringify(sales, null, 2)}
       // 1.1 Se tiver ID específico da sessão (filtrado pela empresa)
       let p1_id: any = Promise.resolve();
       if (closingData?.id) {
-        p1_id = supabase
+        p1_id = superdb
           .from("sessoes_caixa")
           .update({
             status: "fechado",
@@ -5502,7 +5502,7 @@ ${JSON.stringify(sales, null, 2)}
       const observedClose = closingData?.valorFechamentoReal ?? closingData?.saldo_final ?? null;
       const p1_status = (async () => {
         try {
-          let existingRes = await supabase
+          let existingRes = await superdb
             .from("caixa_status")
             .select("id")
             .eq("company_id", companyId)
@@ -5510,7 +5510,7 @@ ${JSON.stringify(sales, null, 2)}
             .order("opened_at", { ascending: false })
             .limit(1);
           if (existingRes.error && isMissingColErr(existingRes.error, "company_id")) {
-            existingRes = await supabase
+            existingRes = await superdb
               .from("caixa_status")
               .select("id")
               .eq("user_id", canonicalOwnerId)
@@ -5522,7 +5522,7 @@ ${JSON.stringify(sales, null, 2)}
           const existingRow = existingRes.data && existingRes.data.length > 0 ? existingRes.data[0] : null;
 
           if (existingRow?.id) {
-            await supabase
+            await superdb
               .from("caixa_status")
               .update({
                 status: "FECHADO",
@@ -5538,7 +5538,7 @@ ${JSON.stringify(sales, null, 2)}
               return v.toString(16);
             }));
 
-            await safeUpsertWithCompanyId(supabase, "caixa_status", {
+            await safeUpsertWithCompanyId(superdb, "caixa_status", {
               id: closeUUID,
               user_id: canonicalOwnerId,
               company_id: companyId,
@@ -5558,17 +5558,17 @@ ${JSON.stringify(sales, null, 2)}
       // 1.3 Fechar fluxo_caixa / fluxo_caixas estritamente filtrados pela empresa
       const p1_fc1 = (async () => {
         try {
-          const r = await supabase.from("fluxo_caixa").update({ status: "fechado", updated_at: closingDate }).eq("company_id", companyId).eq("status", "aberto");
+          const r = await superdb.from("fluxo_caixa").update({ status: "fechado", updated_at: closingDate }).eq("company_id", companyId).eq("status", "aberto");
           if (r.error && isMissingColErr(r.error, "company_id")) {
-            await supabase.from("fluxo_caixa").update({ status: "fechado", updated_at: closingDate }).in("empresa_id", targetEmpresas).eq("status", "aberto");
+            await superdb.from("fluxo_caixa").update({ status: "fechado", updated_at: closingDate }).in("empresa_id", targetEmpresas).eq("status", "aberto");
           }
         } catch {}
       })();
       const p1_fc2 = (async () => {
         try {
-          const r = await supabase.from("fluxo_caixas").update({ status: "fechado", updated_at: closingDate }).eq("company_id", companyId).eq("status", "aberto");
+          const r = await superdb.from("fluxo_caixas").update({ status: "fechado", updated_at: closingDate }).eq("company_id", companyId).eq("status", "aberto");
           if (r.error && isMissingColErr(r.error, "company_id")) {
-            await supabase.from("fluxo_caixas").update({ status: "fechado", updated_at: closingDate }).in("empresa_id", targetEmpresas).eq("status", "aberto");
+            await superdb.from("fluxo_caixas").update({ status: "fechado", updated_at: closingDate }).in("empresa_id", targetEmpresas).eq("status", "aberto");
           }
         } catch {}
       })();
@@ -5577,7 +5577,7 @@ ${JSON.stringify(sales, null, 2)}
       let p2: any = Promise.resolve();
       if (closingData) {
         const isUUID = typeof closingData.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(closingData.id);
-        p2 = safeUpsertWithCompanyId(supabase, "historico_caixas", {
+        p2 = safeUpsertWithCompanyId(superdb, "historico_caixas", {
           ...(isUUID ? { id: closingData.id } : {}),
           usuario_id: canonicalOwnerId,
           company_id: companyId,
@@ -5615,14 +5615,14 @@ ${JSON.stringify(sales, null, 2)}
         date: nowISO
       });
 
-      const p3 = safeUpsertWithCompanyId(supabase, "sales", createPayload(`cash_register_state_${companyId}`));
+      const p3 = safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${companyId}`));
       const p4 = canonicalOwnerId !== companyId
-        ? safeUpsertWithCompanyId(supabase, "sales", createPayload(`cash_register_state_${canonicalOwnerId}`))
+        ? safeUpsertWithCompanyId(superdb, "sales", createPayload(`cash_register_state_${canonicalOwnerId}`))
         : Promise.resolve();
       const p6 = (async () => {
-        const r = await supabase.from("sales").update({ items: closedState as any, date: nowISO }).eq("client_name", "CASH_REGISTER_SYNCED_STATE").eq("company_id", companyId);
+        const r = await superdb.from("sales").update({ items: closedState as any, date: nowISO }).eq("client_name", "CASH_REGISTER_SYNCED_STATE").eq("company_id", companyId);
         if (r.error && isMissingColErr(r.error, "company_id")) {
-          await supabase.from("sales").update({ items: closedState as any, date: nowISO }).eq("client_name", "CASH_REGISTER_SYNCED_STATE").in("user_id", targetEmpresas);
+          await superdb.from("sales").update({ items: closedState as any, date: nowISO }).eq("client_name", "CASH_REGISTER_SYNCED_STATE").in("user_id", targetEmpresas);
         }
       })();
 
@@ -5645,8 +5645,8 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "userId é obrigatório" });
       }
 
-      const supabase = getSupabaseClient();
-      if (!supabase) {
+      const superdb = getSuperDbClient();
+      if (!superdb) {
         return res.json({ success: true, data: null });
       }
 
@@ -5654,7 +5654,7 @@ ${JSON.stringify(sales, null, 2)}
       let companyId = explicitCompanyId || userId;
       let companyUserIds: string[] = [userId];
       try {
-        const scope = await resolveCompanyScope(supabase, userId, explicitCompanyId);
+        const scope = await resolveCompanyScope(superdb, userId, explicitCompanyId);
         canonicalOwnerId = scope.canonicalOwnerId || userId;
         companyId = scope.companyId || canonicalOwnerId;
         companyUserIds = scope.companyUserIds || [userId];
@@ -5666,14 +5666,14 @@ ${JSON.stringify(sales, null, 2)}
 
       const fetchTenantHistory = async (): Promise<any[]> => {
         try {
-          let hRes = await supabase
+          let hRes = await superdb
             .from("historico_caixas")
             .select("*")
             .eq("company_id", companyId)
             .order("data_fechamento", { ascending: false })
             .limit(50);
           if (hRes.error && isMissingColErr(hRes.error, "company_id")) {
-            hRes = await supabase
+            hRes = await superdb
               .from("historico_caixas")
               .select("*")
               .in("usuario_id", candidateEmpresas)
@@ -5713,12 +5713,12 @@ ${JSON.stringify(sales, null, 2)}
           `cash_register_state_${userId}`
         ]));
 
-        const { data: rows } = await supabase
+        const { data: rows } = await superdb
           .from("sales")
           .select("id, user_id, items, date")
           .in("id", idsToCheck);
 
-        let syncedRes = await supabase
+        let syncedRes = await superdb
           .from("sales")
           .select("id, user_id, items, date")
           .eq("client_name", "CASH_REGISTER_SYNCED_STATE")
@@ -5726,7 +5726,7 @@ ${JSON.stringify(sales, null, 2)}
           .order("date", { ascending: false })
           .limit(10);
         if (syncedRes.error && isMissingColErr(syncedRes.error, "company_id")) {
-          syncedRes = await supabase
+          syncedRes = await superdb
             .from("sales")
             .select("id, user_id, items, date")
             .eq("client_name", "CASH_REGISTER_SYNCED_STATE")
@@ -5758,14 +5758,14 @@ ${JSON.stringify(sales, null, 2)}
 
       // 0. CHECK CAIXA_STATUS FOR EXPLICIT CLOSURE (scoped strictly to company)
       try {
-        let statusRes = await supabase
+        let statusRes = await superdb
           .from("caixa_status")
           .select("status, aberto")
           .eq("company_id", companyId)
           .order("opened_at", { ascending: false })
           .limit(1);
         if (statusRes.error && isMissingColErr(statusRes.error, "company_id")) {
-          statusRes = await supabase
+          statusRes = await superdb
             .from("caixa_status")
             .select("status, aberto")
             .in("user_id", candidateEmpresas)
@@ -5792,14 +5792,14 @@ ${JSON.stringify(sales, null, 2)}
 
       // 0. TOP PRIORITY: Real table sessoes_caixa check (scoped strictly to company)
       try {
-        let sessRes = await supabase
+        let sessRes = await superdb
           .from("sessoes_caixa")
           .select("*")
           .eq("company_id", companyId)
           .order("data_abertura", { ascending: false })
           .limit(20);
         if (sessRes.error && isMissingColErr(sessRes.error, "company_id")) {
-          sessRes = await supabase
+          sessRes = await superdb
             .from("sessoes_caixa")
             .select("*")
             .in("empresa_id", candidateEmpresas)
@@ -6301,18 +6301,18 @@ export default app;
 app.get("/api/sales/:id/pdf", async (req, res) => {
   try {
     const { id } = req.params;
-    const supabaseUrl = process.env.VITE_SUPERDB_URL || process.env.NEXT_PUBLIC_SUPERDB_URL || process.env.SUPERDB_URL || process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || "https://auth.superdb.com.br";
-    const supabaseKey = process.env.VITE_SUPERDB_ANON_KEY || process.env.NEXT_PUBLIC_SUPERDB_ANON_KEY || process.env.SUPERDB_ANON_KEY || process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.VITE_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA";
-    const supabaseProject = process.env.NEXT_PUBLIC_SUPERDB_PROJECT || process.env.VITE_SUPERDB_PROJECT || process.env.SUPERDB_PROJECT || "p_a53c69f4d3";
+    const superdbUrl = process.env.VITE_SUPERDB_URL || process.env.NEXT_PUBLIC_SUPERDB_URL || process.env.SUPERDB_URL || process.env.VITE_SUPERDB_URL || process.env.SUPERDB_URL || "https://auth.superdb.com.br";
+    const superdbKey = process.env.VITE_SUPERDB_ANON_KEY || process.env.NEXT_PUBLIC_SUPERDB_ANON_KEY || process.env.SUPERDB_ANON_KEY || process.env.SUPERDB_SERVICE_ROLE_KEY || process.env.VITE_SUPERDB_ANON_KEY || process.env.SUPERDB_ANON_KEY || "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA";
+    const superdbProject = process.env.NEXT_PUBLIC_SUPERDB_PROJECT || process.env.VITE_SUPERDB_PROJECT || process.env.SUPERDB_PROJECT || "p_a53c69f4d3";
     
-    if (!supabaseUrl || !supabaseKey) {
+    if (!superdbUrl || !superdbKey) {
       return res.status(500).json({ error: "SuperDB não conectado no backend." });
     }
 
     const { createClient } = await import("@superdb/client");
-    const supabase: any = createClient(supabaseUrl, supabaseKey, { project: supabaseProject });
+    const superdb: any = createClient(superdbUrl, superdbKey, { project: superdbProject });
 
-    const { data: venda, error } = await supabase
+    const { data: venda, error } = await superdb
       .from("vendas")
       .select("*")
       .eq("id", id)

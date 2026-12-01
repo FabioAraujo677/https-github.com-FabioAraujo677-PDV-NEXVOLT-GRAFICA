@@ -28,7 +28,7 @@ import {
 } from "lucide-react";
 import { Sale, CompanyProfile, isQuickSaleClient, getSaleOrderDate } from "../types";
 import { jsPDF } from "jspdf";
-import { parseClientImages } from "../supabase";
+import { parseClientImages } from "../superdb";
 
 interface ClientSearchModalProps {
   isOpen: boolean;

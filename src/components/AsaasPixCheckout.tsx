@@ -17,7 +17,7 @@ import {
   Sparkles,
   DollarSign
 } from "lucide-react";
-import { getSupabase, isSupabaseConfigured, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../supabase";
+import { getSuperdb, isSuperDbConfigured, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../superdb";
 
 // Helper para validação e garantia de envio de CPF válido conforme algoritmo oficial Módulo 11
 function getValidCpf(userCpf?: string): string {
@@ -244,11 +244,11 @@ export function TelaDeBloqueio({ currentUser, handleLogout, onUnlock }: AsaasPix
 
     const pollInterval = setInterval(async () => {
       try {
-        const supabase = getSupabase();
+        const superdb = getSuperdb();
 
-        // 1. Verifica diretamente na tabela 'users' no Supabase
-        if (isSupabaseConfigured() && supabase && currentUser?.id) {
-          const { data: userRow } = await supabase
+        // 1. Verifica diretamente na tabela 'users' no SuperDB
+        if (isSuperDbConfigured() && superdb && currentUser?.id) {
+          const { data: userRow } = await superdb
             .from("users")
             .select("status, status_assinatura")
             .eq("id", currentUser.id)
@@ -263,8 +263,8 @@ export function TelaDeBloqueio({ currentUser, handleLogout, onUnlock }: AsaasPix
             return;
           }
 
-          // 2. Verifica na tabela 'assinaturas' no Supabase
-          const { data: assRow } = await supabase
+          // 2. Verifica na tabela 'assinaturas' no SuperDB
+          const { data: assRow } = await superdb
             .from("assinaturas")
             .select("status, trial_end")
             .or(`user_id.eq.${currentUser.id},id.eq.${currentUser.id}`)
@@ -302,15 +302,15 @@ export function TelaDeBloqueio({ currentUser, handleLogout, onUnlock }: AsaasPix
     return () => clearInterval(pollInterval);
   }, [pixData?.paymentId, currentUser?.id, isPaid]);
 
-  // 3. Supabase Realtime: Escuta a tabela 'users' em tempo real para destravar o sistema automaticamente assim que o status mudar para 'ativo'
+  // 3. SuperDB Realtime: Escuta a tabela 'users' em tempo real para destravar o sistema automaticamente assim que o status mudar para 'ativo'
   useEffect(() => {
-    if (!currentUser?.id || !isSupabaseConfigured() || isPaid) return;
-    const supabase = getSupabase();
-    if (!supabase) return;
+    if (!currentUser?.id || !isSuperDbConfigured() || isPaid) return;
+    const superdb = getSuperdb();
+    if (!superdb) return;
 
-    console.log(`[Supabase Realtime] Escutando a tabela 'users' em tempo real para destravar usuário ${currentUser.id}...`);
+    console.log(`[SuperDB Realtime] Escutando a tabela 'users' em tempo real para destravar usuário ${currentUser.id}...`);
 
-    const channel = supabase
+    const channel = superdb
       .channel(`realtime-lock-${currentUser.id}-${Date.now()}`)
       // Escuta direta com filtro de ID na tabela 'users'
       .on(
@@ -322,10 +322,10 @@ export function TelaDeBloqueio({ currentUser, handleLogout, onUnlock }: AsaasPix
           filter: `id=eq.${currentUser.id}`
         },
         (payload: any) => {
-          console.log("[Supabase Realtime Users] Alteração recebida na tabela 'users':", payload.new);
+          console.log("[SuperDB Realtime Users] Alteração recebida na tabela 'users':", payload.new);
           const newStatus = (payload.new?.status || payload.new?.status_assinatura || "").toString().trim().toLowerCase();
           if (newStatus === "ativo" || newStatus === "active") {
-            console.log("[Supabase Realtime Users] Status mudou para 'ativo'! Destravando sistema automaticamente...");
+            console.log("[SuperDB Realtime Users] Status mudou para 'ativo'! Destravando sistema automaticamente...");
             setCheckError(null);
             triggerAutoUnlock(payload.new);
           }
@@ -347,10 +347,10 @@ export function TelaDeBloqueio({ currentUser, handleLogout, onUnlock }: AsaasPix
             (currentUser.email && u.email && String(u.email).toLowerCase().trim() === String(currentUser.email).toLowerCase().trim());
 
           if (isCurrentUser) {
-            console.log("[Supabase Realtime Users Broadcast] Alteração para o usuário atual detectada:", u);
+            console.log("[SuperDB Realtime Users Broadcast] Alteração para o usuário atual detectada:", u);
             const newStatus = (u.status || u.status_assinatura || "").toString().trim().toLowerCase();
             if (newStatus === "ativo" || newStatus === "active") {
-              console.log("[Supabase Realtime Users Broadcast] Status 'ativo' identificado! Destravando sistema automaticamente...");
+              console.log("[SuperDB Realtime Users Broadcast] Status 'ativo' identificado! Destravando sistema automaticamente...");
               setCheckError(null);
               triggerAutoUnlock(u);
             }
@@ -367,38 +367,38 @@ export function TelaDeBloqueio({ currentUser, handleLogout, onUnlock }: AsaasPix
           filter: `user_id=eq.${currentUser.id}`
         },
         (payload: any) => {
-          console.log("[Supabase Realtime Assinaturas] Alteração recebida na tabela 'assinaturas':", payload.new);
+          console.log("[SuperDB Realtime Assinaturas] Alteração recebida na tabela 'assinaturas':", payload.new);
           const newStatus = (payload.new?.status || "").toString().trim().toLowerCase();
           if (newStatus === "ativo" || newStatus === "active") {
-            console.log("[Supabase Realtime Assinaturas] Status 'ativo' identificado! Destravando sistema automaticamente...");
+            console.log("[SuperDB Realtime Assinaturas] Status 'ativo' identificado! Destravando sistema automaticamente...");
             setCheckError(null);
             triggerAutoUnlock(payload.new);
           }
         }
       )
       .subscribe((subStatus) => {
-        console.log(`[Supabase Realtime] Status da inscrição do canal: ${subStatus}`);
+        console.log(`[SuperDB Realtime] Status da inscrição do canal: ${subStatus}`);
       });
 
     return () => {
-      supabase.removeChannel(channel);
+      superdb.removeChannel(channel);
     };
   }, [currentUser?.id, currentUser?.email, isPaid]);
 
-  // Manual status check: Consulta REAL nas tabelas users e assinaturas do Supabase antes de liberar
+  // Manual status check: Consulta REAL nas tabelas users e assinaturas do SuperDB antes de liberar
   const handleCheckStatusNow = async () => {
     if (isCheckingManual) return;
     setIsCheckingManual(true);
     setCheckError(null);
 
     try {
-      const supabase = getSupabase();
+      const superdb = getSuperdb();
       let isVerifiedActive = false;
 
-      // 1. Consulta REAL na tabela 'users' e 'assinaturas' do Supabase
-      if (isSupabaseConfigured() && supabase && currentUser?.id) {
+      // 1. Consulta REAL na tabela 'users' e 'assinaturas' do SuperDB
+      if (isSuperDbConfigured() && superdb && currentUser?.id) {
         try {
-          const { data: userRow } = await supabase
+          const { data: userRow } = await superdb
             .from("users")
             .select("status, status_assinatura")
             .eq("id", currentUser.id)
@@ -411,7 +411,7 @@ export function TelaDeBloqueio({ currentUser, handleLogout, onUnlock }: AsaasPix
           }
 
           if (!isVerifiedActive) {
-            const { data: assinatura, error: assError } = await supabase
+            const { data: assinatura, error: assError } = await superdb
               .from("assinaturas")
               .select("status, trial_end")
               .or(`user_id.eq.${currentUser.id},id.eq.${currentUser.id}`)
@@ -440,8 +440,8 @@ export function TelaDeBloqueio({ currentUser, handleLogout, onUnlock }: AsaasPix
             const checkData = await checkRes.json();
             if (checkData.paid) {
               // Se o Asaas confirmou, o servidor já atualizou 'assinaturas'. Re-consulta para confirmar:
-              if (supabase && currentUser?.id) {
-                const { data: recheckAssinatura } = await supabase
+              if (superdb && currentUser?.id) {
+                const { data: recheckAssinatura } = await superdb
                   .from("assinaturas")
                   .select("status, trial_end")
                   .or(`user_id.eq.${currentUser.id},id.eq.${currentUser.id}`)

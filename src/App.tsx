@@ -36,7 +36,7 @@ const LazyLoader = () => (
   </div>
 );
 import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours } from "./types";
-import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSupabase } from "./utils/deletionAudit";
+import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSuperDB } from "./utils/deletionAudit";
 import { writeToSalesWal, updateSalesWalEntryStatus, flushSalesWalQueue, getPendingWalCount } from "./utils/salesWal";
 import { extractSettingsFromBusinessHours } from "./utils/companySettingsSerializer";
 import {
@@ -57,8 +57,8 @@ import { WelcomeModal } from "./components/WelcomeModal";
 import { CashRegisterModal } from "./components/CashRegisterModal";
 import { TelaDeBloqueio } from "./components/AsaasPixCheckout";
 import {
-  isSupabaseConfigured,
-  getSupabase,
+  isSuperDbConfigured,
+  getSuperdb,
   dbGetCompanyProfile,
   dbSaveCompanyProfile,
   dbGetSales,
@@ -105,7 +105,7 @@ import {
   resolveCompanyId,
   isMissingColumnError,
   getCurrentUserFromStorage
-} from "./supabase";
+} from "./superdb";
 import { subscribeRealtime, broadcastRealtime, realtimeManager } from "./realtime";
 
 const hasMatchingTenantLocalCache = (): boolean => {
@@ -514,7 +514,7 @@ export default function App() {
 
     const interval = setInterval(async () => {
       try {
-        const client = getSupabase();
+        const client = getSuperdb();
         if (!client) return;
 
         const { data, error } = await client
@@ -580,9 +580,9 @@ export default function App() {
     const local = getLocalDeletionAuditRecords(ownerId);
     setDeletionAuditRecords(local);
 
-    // Sync from Supabase in background if configured
-    if (isSupabaseConfigured()) {
-      fetchDeletionAuditFromSupabase(ownerId).then((records) => {
+    // Sync from SuperDB in background if configured
+    if (isSuperDbConfigured()) {
+      fetchDeletionAuditFromSuperDB(ownerId).then((records) => {
         if (records && records.length > 0) {
           setDeletionAuditRecords(records);
         }
@@ -759,13 +759,13 @@ export default function App() {
   const budgetsRef = useRef<Sale[]>(budgets);
   budgetsRef.current = budgets;
 
-  // Real-time check of user status directly from Supabase 'users' table
+  // Real-time check of user status directly from SuperDB 'users' table
   useEffect(() => {
     const checkLiveUserStatus = async () => {
-      if (!currentUser?.id || !isSupabaseConfigured()) return;
+      if (!currentUser?.id || !isSuperDbConfigured()) return;
       
       try {
-        const client = getSupabase();
+        const client = getSuperdb();
         if (!client) return;
 
         let dbStatus = "";
@@ -783,7 +783,7 @@ export default function App() {
             const ss = ((userData as any).status_sistema || "").toString().trim().toLowerCase();
             const sa = ((userData as any).status_assinatura || "").toString().trim().toLowerCase();
             if (!isMasterUser && (s === "bloqueado" || ss === "bloqueado" || sa === "bloqueado" || s === "blocked" || ss === "blocked" || sa === "blocked")) {
-              console.log("[Realtime Check] Usuário com status bloqueado detectado no Supabase. Atualizando estado...");
+              console.log("[Realtime Check] Usuário com status bloqueado detectado no SuperDB. Atualizando estado...");
               const updatedUser = { 
                 ...currentUser, 
                 status_assinatura: "bloqueado", 
@@ -848,13 +848,13 @@ export default function App() {
     checkLiveUserStatus();
   }, [activeTab, currentUser?.id]);
 
-  // Supabase Realtime: Escuta eventos de alteração DIRETAMENTE na tabela 'users' para liberação instantânea
+  // SuperDB Realtime: Escuta eventos de alteração DIRETAMENTE na tabela 'users' para liberação instantânea
   useEffect(() => {
-    if (!currentUser?.id || !isSupabaseConfigured()) return;
-    const client = getSupabase();
+    if (!currentUser?.id || !isSuperDbConfigured()) return;
+    const client = getSuperdb();
     if (!client) return;
 
-    console.log(`[Supabase Realtime App] Monitorando atualizações diretamente na tabela 'users' do usuário ${currentUser.id}...`);
+    console.log(`[SuperDB Realtime App] Monitorando atualizações diretamente na tabela 'users' do usuário ${currentUser.id}...`);
 
     const channel = client
       .channel(`app-users-status-${currentUser.id}`)
@@ -867,7 +867,7 @@ export default function App() {
           filter: `id=eq.${currentUser.id}`
         },
         (payload: any) => {
-          console.log("[Supabase Realtime App] Alteração detectada diretamente na tabela 'users':", payload.new);
+          console.log("[SuperDB Realtime App] Alteração detectada diretamente na tabela 'users':", payload.new);
           const u = payload.new;
           if (!u) return;
 
@@ -876,7 +876,7 @@ export default function App() {
           const sa = ((u as any).status_assinatura || "").toString().trim().toLowerCase();
 
           if (!isMasterUser && (s === "bloqueado" || ss === "bloqueado" || sa === "bloqueado" || s === "blocked" || ss === "blocked" || sa === "blocked")) {
-            console.log("[Realtime Users] Bloqueio detectado no Supabase. Atualizando estado...");
+            console.log("[Realtime Users] Bloqueio detectado no SuperDB. Atualizando estado...");
             setCurrentUser(prev => {
               if (!prev) return null;
               const updated = {
@@ -960,10 +960,10 @@ export default function App() {
     };
   }, [currentUser?.id]);
 
-  // Supabase Realtime: Escuta eventos de alteração DIRETAMENTE na tabela 'profiles' para sincronização instantânea
+  // SuperDB Realtime: Escuta eventos de alteração DIRETAMENTE na tabela 'profiles' para sincronização instantânea
   useEffect(() => {
-    if (!currentUser?.id || !isSupabaseConfigured()) return;
-    const client = getSupabase();
+    if (!currentUser?.id || !isSuperDbConfigured()) return;
+    const client = getSuperdb();
     if (!client) return;
 
     const channel = client
@@ -983,7 +983,7 @@ export default function App() {
             (currentUser.email && p.email && String(p.email).toLowerCase().trim() === String(currentUser.email).toLowerCase().trim());
           if (!isMe) return;
 
-          console.log("[Supabase Realtime App] Alteração detectada diretamente na tabela 'profiles':", p);
+          console.log("[SuperDB Realtime App] Alteração detectada diretamente na tabela 'profiles':", p);
 
           const s = (p.status || "").toString().trim().toLowerCase();
           const ss = ((p as any).status_sistema || "").toString().trim().toLowerCase();
@@ -1347,12 +1347,12 @@ export default function App() {
     Date.now() < cashRegisterOpenCooldownUntilRef.current || isCashRegisterInOpenCooldown();
 
   // 1. Estado de verificação inicial do caixa (evita assumir "Caixa Aberto" por padrão em novo navegador/login)
-  const [isCheckingCashStatus, setIsCheckingCashStatus] = useState<boolean>(() => isSupabaseConfigured());
+  const [isCheckingCashStatus, setIsCheckingCashStatus] = useState<boolean>(() => isSuperDbConfigured());
   const [isGlobalRegisterOpen, setIsGlobalRegisterOpen] = useState<boolean>(() => {
     try {
       if (isCashRegisterInOpenCooldown()) return true;
       if (isCashRegisterInCloseCooldown()) return false;
-      if (!isSupabaseConfigured()) {
+      if (!isSuperDbConfigured()) {
         const saved = localStorage.getItem("NUCLEO_CASH_REGISTER");
         if (saved) {
           const parsed = JSON.parse(saved);
@@ -1369,8 +1369,8 @@ export default function App() {
     const companyId = currentUser.owner_id || currentUser.id;
     if (!companyId) return;
 
-    const supabase = getSupabase();
-    if (!supabase) {
+    const superdb = getSuperdb();
+    if (!superdb) {
       setIsCheckingCashStatus(false);
       return;
     }
@@ -1390,9 +1390,9 @@ export default function App() {
         }
 
         let authUserId: string | null = null;
-        if (supabase.auth) {
+        if (superdb.auth) {
           try {
-            const { data: authData } = await supabase.auth.getUser();
+            const { data: authData } = await superdb.auth.getUser();
             if (authData?.user?.id) authUserId = authData.user.id;
           } catch (e) {}
         }
@@ -1405,7 +1405,7 @@ export default function App() {
         ].filter(Boolean))) as string[];
 
         // Consulta exclusiva na tabela caixa_status filtrando por company_id (com fallback para user_id)
-        let { data: statusRows, error: statusErr } = await supabase
+        let { data: statusRows, error: statusErr } = await superdb
           .from("caixa_status")
           .select("*")
           .eq("company_id", targetCompanyId)
@@ -1413,7 +1413,7 @@ export default function App() {
           .limit(10);
 
         if (statusErr && isMissingColumnError(statusErr, "company_id")) {
-          const retry = await supabase
+          const retry = await superdb
             .from("caixa_status")
             .select("*")
             .in("user_id", candidateEmpresas)
@@ -1530,7 +1530,7 @@ export default function App() {
 
     checkInitialSession();
 
-    const channel = supabase
+    const channel = superdb
       .channel(`system-status-sync-${Date.now()}`)
       .subscribe();
 
@@ -1553,7 +1553,7 @@ export default function App() {
 
     return () => {
       isMounted = false;
-      supabase.removeChannel(channel);
+      superdb.removeChannel(channel);
       window.removeEventListener("cash_register_remote_sync", handleLocalSync);
     };
   }, [currentUser?.id, currentUser?.owner_id]);
@@ -1561,8 +1561,8 @@ export default function App() {
   // Realtime channel for company_profile table (instant logo and name sync for header)
   useEffect(() => {
     if (!currentUser?.id) return;
-    const supabase = getSupabase();
-    if (!supabase) return;
+    const superdb = getSuperdb();
+    if (!superdb) return;
     const companyOwnerId = currentUser.owner_id || currentUser.id;
     const targetCompanyId = resolveCompanyId(currentUser);
     if (!companyOwnerId && !targetCompanyId) return;
@@ -1570,7 +1570,7 @@ export default function App() {
     // 1. Initial query directly from company_profile scoped by company_id
     (async () => {
       try {
-        let { data, error } = await supabase
+        let { data, error } = await superdb
           .from("company_profile")
           .select("*")
           .eq("company_id", targetCompanyId)
@@ -1578,7 +1578,7 @@ export default function App() {
           .maybeSingle();
 
         if (error && isMissingColumnError(error, "company_id")) {
-          const retry = await supabase
+          const retry = await superdb
             .from("company_profile")
             .select("*")
             .eq("user_id", companyOwnerId)
@@ -1616,7 +1616,7 @@ export default function App() {
         }
 
         // Secondary fallback to empresa_config scoped by company_id
-        let { data: empData, error: empErr } = await supabase
+        let { data: empData, error: empErr } = await superdb
           .from("empresa_config")
           .select("*")
           .eq("company_id", targetCompanyId)
@@ -1624,7 +1624,7 @@ export default function App() {
           .maybeSingle();
 
         if (empErr && isMissingColumnError(empErr, "company_id")) {
-          const retryEmp = await supabase
+          const retryEmp = await superdb
             .from("empresa_config")
             .select("*")
             .eq("user_id", companyOwnerId)
@@ -1648,7 +1648,7 @@ export default function App() {
     })();
 
     // 2. Realtime listener for company_profile table
-    const channel = supabase
+    const channel = superdb
       .channel(`rt_company_profile_app_${targetCompanyId || companyOwnerId}_${Date.now()}`)
       .on(
         "postgres_changes",
@@ -1699,7 +1699,7 @@ export default function App() {
       .subscribe();
 
     return () => {
-      supabase.removeChannel(channel).catch(() => {});
+      superdb.removeChannel(channel).catch(() => {});
     };
   }, [currentUser?.id, currentUser?.owner_id]);
 
@@ -1735,14 +1735,14 @@ export default function App() {
         return true;
       }
 
-      // 0. Fonte única da verdade: tabela caixa_status no Supabase ("Último comando vence")
-      const supabase = getSupabase();
-      if (supabase) {
+      // 0. Fonte única da verdade: tabela caixa_status no SuperDB ("Último comando vence")
+      const superdb = getSuperdb();
+      if (superdb) {
         try {
           let authUserId: string | null = null;
-          if (supabase.auth) {
+          if (superdb.auth) {
             try {
-              const { data: authData } = await supabase.auth.getUser();
+              const { data: authData } = await superdb.auth.getUser();
               if (authData?.user?.id) authUserId = authData.user.id;
             } catch (e) {}
           }
@@ -1754,7 +1754,7 @@ export default function App() {
             authUserId
           ].filter(Boolean))) as string[];
 
-          let { data: statusRows, error: statusErr } = await supabase
+          let { data: statusRows, error: statusErr } = await superdb
             .from("caixa_status")
             .select("*")
             .eq("company_id", targetCompanyId)
@@ -1762,7 +1762,7 @@ export default function App() {
             .limit(10);
 
           if (statusErr && isMissingColumnError(statusErr, "company_id")) {
-            const retry = await supabase
+            const retry = await superdb
               .from("caixa_status")
               .select("*")
               .in("user_id", candidateEmpresas)
@@ -1875,7 +1875,7 @@ export default function App() {
   };
 
   const isRegisterOpenForToday = useMemo(() => {
-    if (isCheckingCashStatus && isSupabaseConfigured() && !isOpenCooldownActive()) {
+    if (isCheckingCashStatus && isSuperDbConfigured() && !isOpenCooldownActive()) {
       return false;
     }
     const session = cashRegister?.currentSession;
@@ -2177,21 +2177,21 @@ export default function App() {
   const [dbSyncing, setDbSyncing] = useState(false);
   const [isInitialLoading, setIsInitialLoading] = useState(() => {
     try {
-      return isSupabaseConfigured() && !!localStorage.getItem("NUCLEO_CURRENT_USER");
+      return isSuperDbConfigured() && !!localStorage.getItem("NUCLEO_CURRENT_USER");
     } catch {
       return false;
     }
   });
 
-  // Check for active Supabase Auth session on initial mount
+  // Check for active SuperDB Auth session on initial mount
   useEffect(() => {
     const checkSession = async () => {
-      if (!isSupabaseConfigured()) {
+      if (!isSuperDbConfigured()) {
         setIsInitialLoading(false);
         return;
       }
 
-      // Bloqueio estrito antes do login: nunca consultar Supabase/API na tela "Iniciar Sessão"
+      // Bloqueio estrito antes do login: nunca consultar SuperDB/API na tela "Iniciar Sessão"
       let savedLocalUser: User | null = null;
       try {
         const savedLocal = localStorage.getItem("NUCLEO_CURRENT_USER");
@@ -2302,7 +2302,7 @@ export default function App() {
           setIsInitialLoading(false);
         }
       } catch (err) {
-        console.error("Failed to check active Supabase session on startup:", err);
+        console.error("Failed to check active SuperDB session on startup:", err);
         setCurrentUser(savedLocalUser);
         setIsInitialLoading(false);
       }
@@ -2310,18 +2310,18 @@ export default function App() {
     checkSession();
   }, []);
 
-  // Listen to Supabase Auth state changes and handle token/session expiration gracefully
+  // Listen to SuperDB Auth state changes and handle token/session expiration gracefully
   useEffect(() => {
-    if (!currentUser?.id || !isSupabaseConfigured()) return;
-    const supabase = getSupabase();
-    if (!supabase) return;
+    if (!currentUser?.id || !isSuperDbConfigured()) return;
+    const superdb = getSuperdb();
+    if (!superdb) return;
 
     console.log("[Auth] Registering onAuthStateChange listener to monitor token validity...");
     
     // Flag to prevent multiple consecutive alerts/redirects
     let isRedirecting = false;
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(async (event, session) => {
+    const { data: { subscription } } = superdb.auth.onAuthStateChange(async (event, session) => {
       console.log(`[Auth] Event: ${event}, Session Active: ${!!session}`);
 
       if (event === "SIGNED_OUT") {
@@ -2329,16 +2329,16 @@ export default function App() {
         if (savedUser && !isRedirecting) {
           try {
             const parsed = JSON.parse(savedUser);
-            // Verify if user is a standard Auth user. If they are a local attendant who doesn't use Supabase Auth session,
-            // we should not log them out just because Supabase Auth signed out.
+            // Verify if user is a standard Auth user. If they are a local attendant who doesn't use SuperDB Auth session,
+            // we should not log them out just because SuperDB Auth signed out.
             const isLocalAttendant = parsed.owner_id && parsed.owner_id !== parsed.id && parsed.role !== "administrador";
             
             if (!isLocalAttendant) {
               isRedirecting = true;
-              console.warn("[Auth] Standard Supabase Auth user was signed out. Checking if we can refresh session...");
+              console.warn("[Auth] Standard SuperDB Auth user was signed out. Checking if we can refresh session...");
               
               // Attempt to recover/refresh the session first as a automatic background renewal
-              const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
+              const { data: refreshData, error: refreshError } = await superdb.auth.refreshSession();
               if (refreshError || !refreshData.session) {
                 console.error("[Auth] Session recovery failed. Redirecting to login...", refreshError?.message);
                 
@@ -2376,7 +2376,7 @@ export default function App() {
     const handleWindowFocus = async () => {
       console.log("[Auth] Tab focused/woken up, proactively validating active session...");
       try {
-        const { data: { session: activeSession } } = await supabase.auth.getSession();
+        const { data: { session: activeSession } } = await superdb.auth.getSession();
         if (activeSession) {
           // Check if token is nearing expiration (e.g., less than 15 minutes remaining)
           const expiresAt = activeSession.expires_at || 0;
@@ -2385,7 +2385,7 @@ export default function App() {
           
           if (timeRemaining < 900) { // Less than 15 minutes
             console.log(`[Auth] Token is expiring in ${timeRemaining}s, initiating automatic proactive refresh...`);
-            const { data: refreshRes, error: refreshErr } = await supabase.auth.refreshSession();
+            const { data: refreshRes, error: refreshErr } = await superdb.auth.refreshSession();
             if (refreshErr) {
               console.warn("[Auth] Proactive token refresh failed on focus:", refreshErr.message);
             } else if (refreshRes.session) {
@@ -2447,7 +2447,7 @@ export default function App() {
   const triggerRemoteSync = async (userRecord?: User, isBackground = false, forceAll = false) => {
     const activeUser = userRecord || currentUser;
     if (!activeUser || !activeUser.id || !String(activeUser.id).trim()) return;
-    if (!isSupabaseConfigured()) return;
+    if (!isSuperDbConfigured()) return;
     
     // Guard against concurrent execution overlapping
     if (isSyncingRef.current) {
@@ -2498,7 +2498,7 @@ export default function App() {
         cashRegisterRef.current = { currentSession: null, history: [] };
       }
 
-      console.log(`Starting ${isBackground ? "background" : "foreground"} remote sync with Supabase (forceAll: ${forceAll || isNewCompanyContext})...`);
+      console.log(`Starting ${isBackground ? "background" : "foreground"} remote sync with SuperDB (forceAll: ${forceAll || isNewCompanyContext})...`);
 
       // Fetch lightweight metadata first for sales and expenses (including cash register row in sales)
       let shouldSyncSales = true;
@@ -2511,22 +2511,22 @@ export default function App() {
 
       // 1. Fetch sales and expenses metadata in parallel (if not forcing all)
       if (!forceAll && !isNewCompanyContext) {
-        const supabase = getSupabase();
-        if (supabase) {
+        const superdb = getSuperdb();
+        if (superdb) {
           metadataPromiseIndex = initialPromises.length;
           initialPromises.push(
             Promise.all([
               (async () => {
-                let res = await supabase.from("sales").select("id, date, total_value, client_name").eq("company_id", targetCompanyId);
+                let res = await superdb.from("sales").select("id, date, total_value, client_name").eq("company_id", targetCompanyId);
                 if (res.error && isMissingColumnError(res.error, "company_id")) {
-                  res = await supabase.from("sales").select("id, date, total_value, client_name").eq("user_id", companyOwnerId);
+                  res = await superdb.from("sales").select("id, date, total_value, client_name").eq("user_id", companyOwnerId);
                 }
                 return res;
               })(),
               (async () => {
-                let res = await supabase.from("expenses").select("id, date, value, description").eq("company_id", targetCompanyId);
+                let res = await superdb.from("expenses").select("id, date, value, description").eq("company_id", targetCompanyId);
                 if (res.error && isMissingColumnError(res.error, "company_id")) {
-                  res = await supabase.from("expenses").select("id, date, value, description").eq("user_id", companyOwnerId);
+                  res = await superdb.from("expenses").select("id, date, value, description").eq("user_id", companyOwnerId);
                 }
                 return res;
               })(),
@@ -2538,17 +2538,17 @@ export default function App() {
       // 2. Fetch static/configuration tables (Company Profile, Goals, Bills, Product Catalog) in parallel
       const shouldSyncStatic = !isBackground || forceAll || isNewCompanyContext || companyLoadedForUserId.current !== targetCompanyId || !company?.tradingName;
       if (shouldSyncStatic) {
-        const supabase = getSupabase();
+        const superdb = getSuperdb();
         staticPromiseIndex = initialPromises.length;
         initialPromises.push(
           Promise.all([
             dbGetCompanyProfile(targetCompanyId || companyOwnerId),
             dbGetGoals(targetCompanyId || companyOwnerId),
             (async () => {
-              if (!supabase) return { data: [], error: null };
-              let res = await supabase.from("gastos_mensais").select("*").eq("company_id", targetCompanyId).order("created_at", { ascending: true });
+              if (!superdb) return { data: [], error: null };
+              let res = await superdb.from("gastos_mensais").select("*").eq("company_id", targetCompanyId).order("created_at", { ascending: true });
               if (res.error && isMissingColumnError(res.error, "company_id")) {
-                res = await supabase.from("gastos_mensais").select("*").eq("user_id", companyOwnerId).order("created_at", { ascending: true });
+                res = await superdb.from("gastos_mensais").select("*").eq("user_id", companyOwnerId).order("created_at", { ascending: true });
               }
               return res;
             })(),
@@ -2862,7 +2862,7 @@ export default function App() {
         await checkGlobalRegisterStatus(companyOwnerId);
       }
 
-      console.log(`Supabase remote sync completed successfully! (${isBackground ? "background" : "foreground"})`);
+      console.log(`SuperDB remote sync completed successfully! (${isBackground ? "background" : "foreground"})`);
 
       // Play upbeat startup sound only for first/manual sync
       if (!isBackground && soundEnabled) {
@@ -2879,7 +2879,7 @@ export default function App() {
     }
   };
 
-  // Auto-sync remote data from Supabase once on database session start / user ID change
+  // Auto-sync remote data from SuperDB once on database session start / user ID change
   const initialSyncDoneForUserRef = useRef<string | null>(null);
   useEffect(() => {
     if (currentUser?.id && initialSyncDoneForUserRef.current !== currentUser.id) {
@@ -2895,11 +2895,11 @@ export default function App() {
     if (!companyOwnerId) return;
 
     const runSalesWalFlush = () => {
-      if (isSupabaseConfigured()) {
+      if (isSuperDbConfigured()) {
         flushSalesWalQueue(companyOwnerId, dbSaveSale, dbDeleteSale)
           .then((result) => {
             if (result.synced > 0) {
-              console.log(`[WAL Worker] Successfully recovered and flushed ${result.synced} uncommitted sale transactions to Supabase.`);
+              console.log(`[WAL Worker] Successfully recovered and flushed ${result.synced} uncommitted sale transactions to SuperDB.`);
               addToast(`🔄 WAL: ${result.synced} venda(s) recuperada(s) e salvas no banco com sucesso!`, "success");
             }
           })
@@ -2928,7 +2928,7 @@ export default function App() {
 
   // Active real-time background sync loop to keep data perfectly synchronized across multiple machines (every 45s fallback)
   useEffect(() => {
-    if (!currentUser?.id || !isSupabaseConfigured()) return;
+    if (!currentUser?.id || !isSuperDbConfigured()) return;
 
     const syncInterval = setInterval(() => {
       triggerRemoteSync(currentUser, true);
@@ -2949,7 +2949,7 @@ export default function App() {
 
   // Busca e sincroniza vendas e orçamentos da tabela 'sales' em tempo real (com debounce e checagem de igualdade)
   const fetchSales = useCallback(async (immediate = false) => {
-    if (!currentUser?.id || !isSupabaseConfigured()) return;
+    if (!currentUser?.id || !isSuperDbConfigured()) return;
     const companyOwnerId = currentUser.owner_id || currentUser.id;
     if (!companyOwnerId) return;
 
@@ -3011,7 +3011,7 @@ export default function App() {
 
   // Busca e sincroniza despesas da tabela 'expenses' em tempo real (com debounce e checagem de igualdade)
   const fetchExpenses = useCallback(async (immediate = false) => {
-    if (!currentUser?.id || !isSupabaseConfigured()) return;
+    if (!currentUser?.id || !isSuperDbConfigured()) return;
     const companyOwnerId = currentUser.owner_id || currentUser.id;
     if (!companyOwnerId) return;
 
@@ -3058,7 +3058,7 @@ export default function App() {
       setCatalogProducts(newProds);
       try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(newProds)); } catch (e) {}
     } else {
-      // Recarrega catálogo de produtos do Supabase
+      // Recarrega catálogo de produtos do SuperDB
       const ownerId = currentUser?.owner_id || currentUser?.id;
       if (ownerId) {
         dbGetCatalogProducts(ownerId).then((prods) => {
@@ -3094,7 +3094,7 @@ export default function App() {
 
     const confirmApply = window.confirm(
       "🚀 APLICAR NOVA ESTRUTURA GLOBAL\n\n" +
-      "Esta ação atualizará a tabela global 'configuracoes_sistema' no Supabase para ativa e aplicará todas as modificações estruturais e novos produtos instantaneamente para todas as telas dos clientes em tempo real via Supabase Realtime.\n\n" +
+      "Esta ação atualizará a tabela global 'configuracoes_sistema' no SuperDB para ativa e aplicará todas as modificações estruturais e novos produtos instantaneamente para todas as telas dos clientes em tempo real via SuperDB Realtime.\n\n" +
       "Deseja aplicar agora?"
     );
     if (!confirmApply) return;
@@ -3126,7 +3126,7 @@ export default function App() {
       );
       playAlertSound("success");
     } catch (err: any) {
-      console.error("Erro ao aplicar nova estrutura no Supabase:", err);
+      console.error("Erro ao aplicar nova estrutura no SuperDB:", err);
       addToast("Falha ao aplicar nova estrutura: " + (err?.message || "Erro desconhecido"), "error");
     } finally {
       setIsApplyingStructure(false);
@@ -3136,12 +3136,12 @@ export default function App() {
   // Reactive real-time websocket subscription channels for instant multi-terminal sync
   useEffect(() => {
     // Se o usuário não estiver autenticado (currentUser for null ou undefined), encerra imediatamente para impedir que o .subscribe() seja executado sem sessão ativa
-    if (!currentUser || !currentUser.id || !isSupabaseConfigured()) {
+    if (!currentUser || !currentUser.id || !isSuperDbConfigured()) {
       return;
     }
 
-    const supabase = getSupabase();
-    if (!supabase) return;
+    const superdb = getSuperdb();
+    if (!superdb) return;
 
     const companyOwnerId = currentUser?.owner_id || currentUser?.id;
     const targetCompanyId = resolveCompanyId(currentUser);
@@ -3154,10 +3154,10 @@ export default function App() {
       return false;
     };
 
-    console.log("[Supabase Realtime] Registrando canais de sincronização em tempo real...");
+    console.log("[SuperDB Realtime] Registrando canais de sincronização em tempo real...");
 
     // Subscribes to insert, update and delete events on 'sales' and 'expenses' in real-time
-    const channel = supabase
+    const channel = superdb
       .channel(`multi-terminal-sync-${targetCompanyId || companyOwnerId}`)
       .on(
         "postgres_changes",
@@ -3165,7 +3165,7 @@ export default function App() {
         (payload) => {
           const targetRow = payload.new || payload.old;
           if (!belongsToTenant(targetRow)) return;
-          console.log("[Supabase Realtime] Mudança detectada na tabela 'sales':", payload.eventType);
+          console.log("[SuperDB Realtime] Mudança detectada na tabela 'sales':", payload.eventType);
 
           // Se for atualização do estado do caixa compartilhado (gravado como item de controle)
           if (
@@ -3231,7 +3231,7 @@ export default function App() {
             }
           }
 
-          // Se for exclusão de venda no Supabase, remover imediatamente da memória local
+          // Se for exclusão de venda no SuperDB, remover imediatamente da memória local
           if (payload.eventType === "DELETE" && payload.old && (payload.old as any).id) {
             const deletedId = String((payload.old as any).id);
             if (!deletedId.startsWith("cash_register_state") && !deletedId.startsWith("quick_sales_config") && !deletedId.startsWith("deletion_audit_log")) {
@@ -3250,7 +3250,7 @@ export default function App() {
         (payload) => {
           const targetRow = payload.new || payload.old;
           if (!belongsToTenant(targetRow)) return;
-          console.log("[Supabase Realtime] Mudança detectada na tabela real 'produtos':", payload.eventType);
+          console.log("[SuperDB Realtime] Mudança detectada na tabela real 'produtos':", payload.eventType);
           // 1. Atualização instantânea em memória se for inserção ou atualização
           if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
             if (payload.new) {
@@ -3306,7 +3306,7 @@ export default function App() {
         (payload) => {
           const targetRow = payload.new || payload.old;
           if (!belongsToTenant(targetRow)) return;
-          console.log("[Supabase Realtime] Mudança detectada na tabela 'expenses':", payload.eventType);
+          console.log("[SuperDB Realtime] Mudança detectada na tabela 'expenses':", payload.eventType);
           fetchExpenses();
         }
       )
@@ -3382,7 +3382,7 @@ export default function App() {
         (payload) => {
           const targetRow = (payload.new || payload.old) as any;
           if (!belongsToTenant(targetRow)) return;
-          console.log("[Supabase Realtime] Mudança detectada na tabela 'historico_caixas':", payload.eventType);
+          console.log("[SuperDB Realtime] Mudança detectada na tabela 'historico_caixas':", payload.eventType);
           if (targetCompanyId || companyOwnerId) {
             dbGetCashRegister(targetCompanyId || companyOwnerId).then((latestState) => {
               if (latestState?.history) {
@@ -3435,7 +3435,7 @@ export default function App() {
               window.dispatchEvent(new CustomEvent("clients_remote_sync", { detail: payload }));
             }
             if (payload.table === "configuracoes_sistema") {
-              console.log("[Supabase Realtime] Tabela configuracoes_sistema alterada:", payload);
+              console.log("[SuperDB Realtime] Tabela configuracoes_sistema alterada:", payload);
               handleApplyRemoteSystemStructure(payload.new || payload);
             }
           }
@@ -3447,7 +3447,7 @@ export default function App() {
         (payload) => {
           const targetRow = (payload.new || payload.old) as any;
           if (!belongsToTenant(targetRow)) return;
-          console.log("[Supabase Realtime] Evento direto em configuracoes_sistema:", payload.eventType, payload.new);
+          console.log("[SuperDB Realtime] Evento direto em configuracoes_sistema:", payload.eventType, payload.new);
           handleApplyRemoteSystemStructure(payload.new || payload);
         }
       )
@@ -3483,26 +3483,26 @@ export default function App() {
         window.dispatchEvent(new CustomEvent("clients_remote_sync", { detail: {} }));
       })
       .on("broadcast", { event: "system_structure_published" }, ({ payload: bcData }) => {
-        console.log("[Supabase Realtime] Broadcast system_structure_published recebido:", bcData);
+        console.log("[SuperDB Realtime] Broadcast system_structure_published recebido:", bcData);
         handleApplyRemoteSystemStructure(bcData);
       })
       .on("broadcast", { event: "structure_applied" }, ({ payload: bcData }) => {
-        console.log("[Supabase Realtime] Broadcast structure_applied recebido:", bcData);
+        console.log("[SuperDB Realtime] Broadcast structure_applied recebido:", bcData);
         handleApplyRemoteSystemStructure(bcData);
       })
       .subscribe((status, err) => {
         if (status === "SUBSCRIBED") {
-          console.log("✅ [Supabase Realtime] Conectado e escutando 'sales', 'expenses' e 'configuracoes_sistema' com sucesso!");
+          console.log("✅ [SuperDB Realtime] Conectado e escutando 'sales', 'expenses' e 'configuracoes_sistema' com sucesso!");
         } else if (status === "CHANNEL_ERROR") {
-          console.warn("⚠️ [Supabase Realtime] Canal Realtime:", err);
+          console.warn("⚠️ [SuperDB Realtime] Canal Realtime:", err);
         } else {
-          console.log("[Supabase Realtime] Status do canal:", status);
+          console.log("[SuperDB Realtime] Status do canal:", status);
         }
       });
 
     return () => {
       console.log("Limpando canal de subscrição em tempo real...");
-      supabase.removeChannel(channel).then(() => {
+      superdb.removeChannel(channel).then(() => {
         console.log("Canal Realtime removido.");
       }).catch((err) => {
         console.error("Erro ao remover canal Realtime:", err);
@@ -3510,7 +3510,7 @@ export default function App() {
     };
   }, [currentUser, fetchSales, fetchExpenses, handleApplyRemoteSystemStructure]);
 
-  // Sincronização multi-terminal garantida diretamente via Supabase Realtime (sem SSE / rotas Vercel legadas)
+  // Sincronização multi-terminal garantida diretamente via SuperDB Realtime (sem SSE / rotas Vercel legadas)
 
   // Listener para eventos de sincronização remota via window custom events (app_remote_sync)
   useEffect(() => {
@@ -3742,7 +3742,7 @@ export default function App() {
           }
           fetchSales(true);
           window.dispatchEvent(new CustomEvent("sales_remote_sync", { detail: data }));
-          if (companyOwnerId && isSupabaseConfigured()) {
+          if (companyOwnerId && isSuperDbConfigured()) {
             dbGetCatalogProducts(companyOwnerId).then((prods) => {
               if (prods && prods.length > 0) {
                 setCatalogProducts(prods);
@@ -3769,7 +3769,7 @@ export default function App() {
             );
           }
           window.dispatchEvent(new CustomEvent("products_remote_sync", { detail: data }));
-          if (companyOwnerId && isSupabaseConfigured()) {
+          if (companyOwnerId && isSuperDbConfigured()) {
             dbGetCatalogProducts(companyOwnerId).then((prods) => {
               if (prods && prods.length > 0) {
                 setCatalogProducts(prods);
@@ -3856,7 +3856,7 @@ export default function App() {
   useEffect(() => {
     if (!currentUser?.id) return;
     const companyOwnerId = currentUser.owner_id || currentUser.id;
-    if (!companyOwnerId || !isSupabaseConfigured()) return;
+    if (!companyOwnerId || !isSuperDbConfigured()) return;
 
     const interval = setInterval(() => {
       if (isCloseCooldownActive() || isOpenCooldownActive()) return;
@@ -4903,16 +4903,16 @@ export default function App() {
     if (!requireOpenCashRegister("qualquer despesa")) {
       return false;
     }
-    if (currentUser && isSupabaseConfigured()) {
+    if (currentUser && isSuperDbConfigured()) {
       const companyOwnerId = currentUser.owner_id || currentUser.id;
       try {
         const res = await dbSaveExpense(companyOwnerId, expense);
         if (!res.success) {
-          addToast(`⚠️ Erro ao salvar despesa no Supabase: ${res.error || "Falha de conexão"}`, "error");
+          addToast(`⚠️ Erro ao salvar despesa no SuperDB: ${res.error || "Falha de conexão"}`, "error");
           return false;
         }
       } catch (err: any) {
-        console.error("Error syncing expense to Supabase:", err);
+        console.error("Error syncing expense to SuperDB:", err);
         addToast("⚠️ Falha ao conectar ao servidor ao salvar despesa.", "error");
         return false;
       }
@@ -4977,11 +4977,11 @@ export default function App() {
         playAlertSound("delete");
         addToast(msg, "info");
 
-        // Sync with Supabase if configured
-        if (isSupabaseConfigured() && currentUser) {
+        // Sync with SuperDB if configured
+        if (isSuperDbConfigured() && currentUser) {
           const companyOwnerId = currentUser.owner_id || currentUser.id;
           dbSaveSale(companyOwnerId, updatedSale)
-            .catch((err) => console.error("Error updating sale in Supabase after cost deletion:", err));
+            .catch((err) => console.error("Error updating sale in SuperDB after cost deletion:", err));
         }
         return;
       }
@@ -5018,20 +5018,20 @@ export default function App() {
     
     playAlertSound("delete");
     addToast(`Despesa excluída com sucesso! 🗑️`, "info");
-    if (isSupabaseConfigured()) {
+    if (isSuperDbConfigured()) {
       dbDeleteExpense(id)
-        .catch((err) => console.error("Error deleting expense from Supabase:", err));
+        .catch((err) => console.error("Error deleting expense from SuperDB:", err));
     }
   };
 
-  // Auto-sync goal configurations to local storage and Supabase
+  // Auto-sync goal configurations to local storage and SuperDB
   useEffect(() => {
     localStorage.setItem("NUCLEO_GOAL_VALUE", String(goalValue));
     localStorage.setItem("NUCLEO_GOAL_TYPE", goalType);
-    if (currentUser?.id && isSupabaseConfigured() && goalValue > 0) {
+    if (currentUser?.id && isSuperDbConfigured() && goalValue > 0) {
       const companyOwnerId = currentUser.owner_id || currentUser.id;
       dbSaveGoals(companyOwnerId, goalValue, goalType, notifiedGoalValue, notifiedGoalDate)
-        .catch((err) => console.error("Error syncing goals to Supabase:", err));
+        .catch((err) => console.error("Error syncing goals to SuperDB:", err));
     }
   }, [goalValue, goalType, notifiedGoalValue, notifiedGoalDate, currentUser]);
 
@@ -5162,8 +5162,8 @@ export default function App() {
     const companyId = currentUser?.owner_id || currentUser?.id;
     if (!companyId) return;
 
-    // Direct Supabase persistence (caixa_status with onConflict: user_id for both profile + auth UID, sessoes_caixa, and sales mirror)
-    if (isSupabaseConfigured()) {
+    // Direct SuperDB persistence (caixa_status with onConflict: user_id for both profile + auth UID, sessoes_caixa, and sales mirror)
+    if (isSuperDbConfigured()) {
       await dbOpenGlobalCashRegister(companyId, newSession);
       await dbSaveCashRegister(companyId, updatedState);
     }
@@ -5368,8 +5368,8 @@ export default function App() {
     const companyId = currentUser?.owner_id || currentUser?.id;
     if (!companyId) return;
 
-    // Direct Supabase persistence (caixa_status with onConflict: 'user_id', sessoes_caixa, historico_caixas, sales mirror)
-    if (isSupabaseConfigured()) {
+    // Direct SuperDB persistence (caixa_status with onConflict: 'user_id', sessoes_caixa, historico_caixas, sales mirror)
+    if (isSuperDbConfigured()) {
       await dbCloseGlobalCashRegister(companyId, currentSession.id, {
         ...closedSession,
         totalVendas: totalSales,
@@ -5615,7 +5615,7 @@ export default function App() {
     setShowAutoClosePrompt(false);
   };
 
-  // Save or edit action handler (Supabase-first persistence before updating React state / localStorage)
+  // Save or edit action handler (SuperDB-first persistence before updating React state / localStorage)
   const handleSaleSaved = async (newSale: Sale): Promise<boolean> => {
     if (!requireOpenCashRegister("qualquer venda")) {
       return false;
@@ -5639,18 +5639,18 @@ export default function App() {
     // 1. WRITE-AHEAD LOGGING (WAL) PRE-COMMIT
     const walEntry = writeToSalesWal("SAVE_SALE", attributedSale, companyOwnerId);
 
-    // 2. Persist to Supabase FIRST before updating React state / localStorage
-    if (currentUser && isSupabaseConfigured()) {
+    // 2. Persist to SuperDB FIRST before updating React state / localStorage
+    if (currentUser && isSuperDbConfigured()) {
       try {
         const ok = await dbSaveSale(companyOwnerId, attributedSale);
         if (!ok) {
           updateSalesWalEntryStatus(walEntry.id, "failed", "dbSaveSale returned false");
-          addToast("❌ Erro ao salvar venda no Supabase. Tente novamente.", "error");
+          addToast("❌ Erro ao salvar venda no SuperDB. Tente novamente.", "error");
           return false;
         }
         updateSalesWalEntryStatus(walEntry.id, "synced");
       } catch (err: any) {
-        console.error("Error syncing sale to Supabase via WAL:", err);
+        console.error("Error syncing sale to SuperDB via WAL:", err);
         updateSalesWalEntryStatus(walEntry.id, "failed", err?.message);
         addToast("❌ Falha ao sincronizar venda com o banco de dados.", "error");
         return false;
@@ -5676,7 +5676,7 @@ export default function App() {
           const qty = Number(item.quantity) || 0;
           if (qty > 0) {
             const newStock = Math.max(0, matchedProduct.currentStock - qty);
-            if (currentUser && isSupabaseConfigured()) {
+            if (currentUser && isSuperDbConfigured()) {
               await dbUpdateProductStock(companyOwnerId, matchedProduct.id, newStock)
                 .catch((err) => console.error(`Error updating stock for product ${matchedProduct.description}:`, err));
             }
@@ -5700,7 +5700,7 @@ export default function App() {
             is_draft: false
           };
 
-          if (currentUser && isSupabaseConfigured()) {
+          if (currentUser && isSuperDbConfigured()) {
             try {
               await dbSaveCatalogProduct(companyOwnerId, newCatalogProduct);
             } catch (err) {
@@ -5717,7 +5717,7 @@ export default function App() {
         }
       }
 
-      if (currentUser && isSupabaseConfigured()) {
+      if (currentUser && isSuperDbConfigured()) {
         try {
           const freshProducts = await dbGetCatalogProducts(companyOwnerId);
           if (freshProducts) {
@@ -5730,7 +5730,7 @@ export default function App() {
       window.dispatchEvent(new CustomEvent("products_updated"));
     }
 
-    // 4. Update React state & localStorage after Supabase save
+    // 4. Update React state & localStorage after SuperDB save
     setSales((prev) => {
       const existsInPrev = prev.some((s) => s.id === attributedSale.id);
       if (existsInPrev) {
@@ -5761,7 +5761,7 @@ export default function App() {
     return true;
   };
 
-  // Budget management handlers (Supabase-first persistence)
+  // Budget management handlers (SuperDB-first persistence)
   const handleBudgetSaved = async (newBudget: Sale): Promise<boolean> => {
     if (!requireOpenCashRegister("qualquer orçamento")) {
       return false;
@@ -5780,16 +5780,16 @@ export default function App() {
 
     const companyOwnerId = currentUser?.owner_id || currentUser?.id || "global";
 
-    // 1. Persist to Supabase FIRST
-    if (currentUser && isSupabaseConfigured()) {
+    // 1. Persist to SuperDB FIRST
+    if (currentUser && isSuperDbConfigured()) {
       try {
         const ok = await dbSaveSale(companyOwnerId, attributedBudget);
         if (!ok) {
-          addToast("❌ Erro ao salvar orçamento no Supabase. Tente novamente.", "error");
+          addToast("❌ Erro ao salvar orçamento no SuperDB. Tente novamente.", "error");
           return false;
         }
       } catch (err) {
-        console.error("Error syncing budget to Supabase:", err);
+        console.error("Error syncing budget to SuperDB:", err);
         addToast("❌ Falha ao conectar ao banco de dados para salvar orçamento.", "error");
         return false;
       }
@@ -5853,9 +5853,9 @@ export default function App() {
       }
       const ownerId = currentUser?.owner_id || currentUser?.id || "global";
       broadcastRealtime("sales_updated", { deletedId: id }, ownerId);
-      if (isSupabaseConfigured()) {
+      if (isSuperDbConfigured()) {
         dbDeleteSale(id)
-          .catch((err) => console.error("Error deleting budget from Supabase:", err));
+          .catch((err) => console.error("Error deleting budget from SuperDB:", err));
       }
     }, "Excluir um orçamento registrado exige autorização do Administrador.");
   };
@@ -5942,14 +5942,14 @@ export default function App() {
 
       broadcastRealtime("sales_updated", { deletedId: id }, companyOwnerId);
 
-      if (isSupabaseConfigured()) {
+      if (isSuperDbConfigured()) {
         dbDeleteSale(id)
           .then((ok) => {
             if (ok) updateSalesWalEntryStatus(walEntry.id, "synced");
             else updateSalesWalEntryStatus(walEntry.id, "failed", "dbDeleteSale returned false");
           })
           .catch((err) => {
-            console.error("Error deleting sale from Supabase via WAL:", err);
+            console.error("Error deleting sale from SuperDB via WAL:", err);
             updateSalesWalEntryStatus(walEntry.id, "failed", err?.message);
           });
       }
@@ -5961,7 +5961,7 @@ export default function App() {
     setSales(importedSales);
     playAlertSound("success");
     addToast("Backup importado com sucesso! Restaurando registros... 🔄", "success");
-    if (currentUser && isSupabaseConfigured()) {
+    if (currentUser && isSuperDbConfigured()) {
       const companyOwnerId = currentUser.owner_id || currentUser.id;
       importedSales.forEach((sale) => {
         dbSaveSale(companyOwnerId, sale)
@@ -6068,7 +6068,7 @@ export default function App() {
           if (newCompanyId) {
             localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", newCompanyId);
           }
-          if (isSupabaseConfigured()) {
+          if (isSuperDbConfigured()) {
             setIsCheckingCashStatus(true);
           }
           setCurrentUser(user);
@@ -6111,10 +6111,10 @@ export default function App() {
     initialSyncDoneForUserRef.current = null;
     setCurrentUser(null);
 
-    // 3. Perform Supabase sign out in the background
-    if (isSupabaseConfigured()) {
+    // 3. Perform SuperDB sign out in the background
+    if (isSuperDbConfigured()) {
       dbSignOut().catch((err) => {
-        console.error("Error signing out from Supabase:", err);
+        console.error("Error signing out from SuperDB:", err);
       });
     }
 
@@ -6250,7 +6250,7 @@ export default function App() {
           {/* Tiny latency and protocol status line */}
           <div className="flex items-center justify-center gap-2 text-[10px] text-slate-500 uppercase tracking-widest font-mono">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-            <span>Sincronização Supabase Realtime Ativa</span>
+            <span>Sincronização SuperDB Realtime Ativa</span>
           </div>
         </div>
       </div>
@@ -6450,7 +6450,7 @@ export default function App() {
             {/* Tiny latency and protocol status line */}
             <div className="flex items-center justify-center gap-2 text-[10px] text-slate-500 uppercase tracking-widest font-mono">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-              <span>Sincronização Supabase Realtime Ativa</span>
+              <span>Sincronização SuperDB Realtime Ativa</span>
             </div>
           </div>
         </div>
@@ -6641,7 +6641,7 @@ export default function App() {
                   onClick={handleApplyNewStructure}
                   disabled={isApplyingStructure}
                   className="px-3 py-1 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-extrabold text-xs rounded-lg shadow-md border border-emerald-400/40 cursor-pointer transition-all active:scale-95 flex items-center gap-1.5 shrink-0"
-                  title="Aplicar Nova Estrutura no Supabase (configuracoes_sistema) e sincronizar clientes em tempo real"
+                  title="Aplicar Nova Estrutura no SuperDB (configuracoes_sistema) e sincronizar clientes em tempo real"
                 >
                   <Rocket className={`h-3.5 w-3.5 text-emerald-200 ${isApplyingStructure ? "animate-spin" : ""}`} />
                   <span>{isApplyingStructure ? "Aplicando..." : "Aplicar Nova Estrutura"}</span>
@@ -6734,7 +6734,7 @@ export default function App() {
                         companyLoadedForUserId.current = targetCompanyId;
                         const success = await dbSaveCompanyProfile(targetCompanyId, updatedCompany);
                         if (!success) {
-                          addToast("❌ Erro ao salvar dados da empresa no Supabase.", "error");
+                          addToast("❌ Erro ao salvar dados da empresa no SuperDB.", "error");
                           return false;
                         }
                       }
@@ -6773,7 +6773,7 @@ export default function App() {
                     onBudgetExecuted={handleBudgetExecuted}
                     onRefreshCatalog={async () => {
                       const companyOwnerId = currentUser?.owner_id || currentUser?.id;
-                      if (!companyOwnerId || !isSupabaseConfigured()) return;
+                      if (!companyOwnerId || !isSuperDbConfigured()) return;
                       try {
                         const fresh = await dbGetCatalogProducts(companyOwnerId);
                         if (fresh) {

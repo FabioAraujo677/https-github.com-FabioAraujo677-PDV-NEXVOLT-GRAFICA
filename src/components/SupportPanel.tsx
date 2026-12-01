@@ -34,7 +34,7 @@ import {
   dbUploadSupportImage,
   dbSaveSupportConfig,
   dbSubmitAdminResponse
-} from "../supabase";
+} from "../superdb";
 
 interface SupportPanelProps {
   currentUser: User;
@@ -1021,7 +1021,7 @@ export function SupportPanel({ currentUser, addToast }: SupportPanelProps) {
                     item.audio_url.includes(".gif") ||
                     item.audio_url.includes(".webp") ||
                     item.audio_url.includes("image_support") ||
-                    item.audio_url.includes("supabase.co/storage")
+                    item.audio_url.includes("superdb.co/storage")
                   );
 
                   const isTextMessage = !isImage && (item.message || item.audio_url?.startsWith("text:"));

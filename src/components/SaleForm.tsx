@@ -39,7 +39,7 @@ import {
 import React, { useState, useEffect, useRef } from "react";
 import { ProductSaleItem, Sale, CompanyProfile, CostItem, CatalogProduct, User, CashRegisterState, SaleAuditEntry, formatSaleReceiptNumber, getSaleSequenceNumber } from "../types";
 import { jsPDF } from "jspdf";
-import { dbUploadImages, parseClientImages, isSupabaseConfigured, getSupabase, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale } from "../supabase";
+import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale } from "../superdb";
 
 const formatCurrency = (val: number) => {
   return `R$ ${val.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
@@ -411,7 +411,7 @@ export function SaleForm({
 
   useEffect(() => {
     if (!currentUser || !currentUser.id) return;
-    const supabase = getSupabase();
+    const superdb = getSuperdb();
     const scopeId = currentUser.owner_id || currentUser.id;
 
     // 1. Initial direct fetch from configuracoes_sistema / cloud
@@ -429,7 +429,7 @@ export function SaleForm({
     window.addEventListener("app_remote_sync", handleSync);
     window.addEventListener("quick_sales_updated", handleQuickSalesUpdated);
 
-    if (!supabase) {
+    if (!superdb) {
       return () => {
         window.removeEventListener("app_remote_sync", handleSync);
         window.removeEventListener("quick_sales_updated", handleQuickSalesUpdated);
@@ -437,7 +437,7 @@ export function SaleForm({
     }
 
     // 3. Active Realtime listener (postgres_changes) on configuracoes_sistema and vendas_rapidas_itens
-    const channel = supabase
+    const channel = superdb
       .channel(`realtime_quick_sales_${scopeId}_${Date.now()}`)
       .on(
         "postgres_changes",
@@ -472,7 +472,7 @@ export function SaleForm({
     return () => {
       window.removeEventListener("app_remote_sync", handleSync);
       window.removeEventListener("quick_sales_updated", handleQuickSalesUpdated);
-      supabase.removeChannel(channel).catch(() => {});
+      superdb.removeChannel(channel).catch(() => {});
     };
   }, [currentUser]);
 
@@ -1520,7 +1520,7 @@ export function SaleForm({
         : []
     };
 
-    // Convert into a System Sale (awaits Supabase save first)
+    // Convert into a System Sale (awaits SuperDB save first)
     const savedResult = await onSaleSaved(convertedSale);
     if (savedResult === false) return;
 

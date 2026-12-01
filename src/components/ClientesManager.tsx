@@ -5,7 +5,7 @@ import {
   Calendar, DollarSign, ShoppingBag, TrendingUp, Wallet, AlertCircle, ShoppingCart,
   Printer, FileDown, CheckCircle2, Clock, AlertTriangle, Share2, Clipboard, Edit2
 } from "lucide-react";
-import { dbGetClientes, dbSaveCliente, dbDeleteCliente, notifyRealtimeSync } from "../supabase";
+import { dbGetClientes, dbSaveCliente, dbDeleteCliente, notifyRealtimeSync } from "../superdb";
 import { jsPDF } from "jspdf";
 
 interface Cliente {

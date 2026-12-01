@@ -17,7 +17,7 @@ import {
   ShieldAlert,
   Loader2
 } from "lucide-react";
-import { getSupabase, resolveCompanyId, isMissingColumnError } from "../supabase";
+import { getSuperdb, resolveCompanyId, isMissingColumnError } from "../superdb";
 
 // Tipos baseados na modelagem física do banco
 export type FormaPagamento = "dinheiro" | "pix" | "cartao_credito" | "cartao_debito" | "a_prazo";
@@ -56,7 +56,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
   onVendaConcluida,
   onSolicitarAberturaCaixa,
 }) => {
-  const supabase = getSupabase();
+  const superdb = getSuperdb();
 
   // Estados da Sessão e Caixa
   const [sessaoAtiva, setSessaoAtiva] = useState<SessaoCaixaAtiva | null>(null);
@@ -86,12 +86,12 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
   // 1. CARREGAR E SINCRONIZAR SESSÃO DE CAIXA EM TEMPO REAL
   // ============================================================================
   const buscarSessaoCaixaAtiva = async () => {
-    if (!supabase || (!targetCompanyId && !empresaId)) return;
+    if (!superdb || (!targetCompanyId && !empresaId)) return;
     setCarregandoSessao(true);
     setMensagemErro(null);
 
     try {
-      let { data: statusRow, error: statusErr } = await supabase
+      let { data: statusRow, error: statusErr } = await superdb
         .from("caixa_status")
         .select("*")
         .eq("company_id", targetCompanyId)
@@ -100,7 +100,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
         .maybeSingle();
 
       if (statusErr && isMissingColumnError(statusErr, "company_id")) {
-        const retry = await supabase
+        const retry = await superdb
           .from("caixa_status")
           .select("*")
           .eq("user_id", empresaId)
@@ -131,7 +131,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
         }
       }
 
-      let { data, error } = await supabase
+      let { data, error } = await superdb
         .from("sessoes_caixa")
         .select(`
           id,
@@ -148,7 +148,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
         .maybeSingle();
 
       if (error && isMissingColumnError(error, "company_id")) {
-        const retrySess = await supabase
+        const retrySess = await superdb
           .from("sessoes_caixa")
           .select(`
             id,
@@ -196,8 +196,8 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
     buscarSessaoCaixaAtiva();
 
     // Inscrição em tempo real para abertura/fechamento do caixa compartilhado
-    if (!supabase) return;
-    const canal = supabase
+    if (!superdb) return;
+    const canal = superdb
       .channel(`caixa_status_${targetCompanyId || empresaId}`)
       .on(
         "postgres_changes",
@@ -226,7 +226,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
       .subscribe();
 
     return () => {
-      supabase.removeChannel(canal);
+      superdb.removeChannel(canal);
     };
   }, [empresaId, targetCompanyId]);
 
@@ -296,7 +296,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
   };
 
   // ============================================================================
-  // 4. FECHAR VENDA / GRAVAÇÃO NO SUPABASE
+  // 4. FECHAR VENDA / GRAVAÇÃO NO SUPERDB
   // ============================================================================
   const handleFecharVenda = async () => {
     setMensagemErro(null);
@@ -312,8 +312,8 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
       return;
     }
 
-    if (!supabase) {
-      setMensagemErro("Cliente Supabase não está configurado.");
+    if (!superdb) {
+      setMensagemErro("Cliente SuperDB não está configurado.");
       return;
     }
 
@@ -335,7 +335,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
         valor_liquido: valorLiquido,
         percentual_comissao: 0.0,
       };
-      let { data: transacaoGravada, error: transacaoError } = await supabase
+      let { data: transacaoGravada, error: transacaoError } = await superdb
         .from("transacoes")
         .insert(txPayload)
         .select("id")
@@ -343,7 +343,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
 
       if (transacaoError && isMissingColumnError(transacaoError, "company_id")) {
         const { company_id: _omit, ...txFallback } = txPayload;
-        const retryTx = await supabase
+        const retryTx = await superdb
           .from("transacoes")
           .insert(txFallback)
           .select("id")
@@ -372,7 +372,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
         subtotal: item.subtotal,
       }));
 
-      const { error: itensError } = await supabase
+      const { error: itensError } = await superdb
         .from("itens_transacao")
         .insert(itensParaInserir);
 

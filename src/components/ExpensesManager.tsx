@@ -25,7 +25,7 @@ import {
   CheckCircle2
 } from "lucide-react";
 import { Expense, ExpenseItemDetail, Sale, getSaleOperationCost, CashRegisterState, User } from "../types";
-import { dbSaveExpense, isSupabaseConfigured } from "../supabase";
+import { dbSaveExpense, isSuperDbConfigured } from "../superdb";
 import { MonthlyBill } from "./MonthlyExpensesMeta";
 import {
   BarChart,

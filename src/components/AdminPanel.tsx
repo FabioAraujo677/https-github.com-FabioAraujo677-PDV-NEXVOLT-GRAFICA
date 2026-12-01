@@ -29,12 +29,12 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { 
-  getSupabase, 
+  getSuperdb, 
   dbGetSupportConfig, 
   dbSaveSupportConfig, 
   dbGetSupportFeedbacks, 
   dbSubmitAdminResponse 
-} from "../supabase";
+} from "../superdb";
 import { SupportConfig, SupportFeedback } from "../types";
 
 export interface ProfileRecord {
@@ -90,9 +90,9 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
   const fetchProfiles = async () => {
     setLoading(true);
     setError(null);
-    const client = getSupabase();
+    const client = getSuperdb();
     if (!client) {
-      setError("Cliente Supabase não está configurado.");
+      setError("Cliente SuperDB não está configurado.");
       setLoading(false);
       return;
     }
@@ -144,7 +144,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
         });
       }
 
-      // 3. Busca autoritativa direta no Supabase Auth via API se possível (para garantir e-mails reais)
+      // 3. Busca autoritativa direta no SuperDB Auth via API se possível (para garantir e-mails reais)
       try {
         const res = await fetch("/api/admin/users");
         if (res.ok) {
@@ -209,13 +209,13 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
     }
   };
 
-  // Carregamento inicial e canal Realtime do Supabase (monitora users e profiles)
+  // Carregamento inicial e canal Realtime do SuperDB (monitora users e profiles)
   useEffect(() => {
     fetchProfiles();
     fetchFeedbacks();
     loadSupportConfig();
 
-    const client = getSupabase();
+    const client = getSuperdb();
     if (!client) return;
 
     const channel = client
@@ -275,7 +275,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
       return;
     }
 
-    const client = getSupabase();
+    const client = getSuperdb();
     if (!client) return;
 
     setSubmittingForm(true);
@@ -310,7 +310,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
         payload.data_expiracao = future.toISOString();
         payload.created_at = new Date().toISOString();
 
-        // Note: For a real auth user, we'd use supabase.auth.admin.createUser if we had service_role
+        // Note: For a real auth user, we'd use superdb.auth.admin.createUser if we had service_role
         // Here we upsert into the public tables which the app uses for login fallback and data scoping.
         const newId = crypto.randomUUID();
         payload.id = newId;
@@ -331,7 +331,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
     }
   };
 
-  // 1. Ação FORÇADA no Supabase: Bloquear / Desbloquear Usuário
+  // 1. Ação FORÇADA no SuperDB: Bloquear / Desbloquear Usuário
   const handleToggleBlock = async (profile: ProfileRecord) => {
     const isMaster = (profile.email || "").toString().toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
     if (isMaster) {
@@ -339,9 +339,9 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
       return;
     }
 
-    const client = getSupabase();
+    const client = getSuperdb();
     if (!client) {
-      alert("Cliente Supabase não está conectado.");
+      alert("Cliente SuperDB não está conectado.");
       return;
     }
 
@@ -412,7 +412,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
 
   // 2. Ação: Ativar Assinatura Manualmente
   const handleActivateSubscription = async (profile: ProfileRecord) => {
-    const client = getSupabase();
+    const client = getSuperdb();
     if (!client) return;
 
     setActionLoadingId(profile.id);
@@ -442,7 +442,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
 
   // 3. Ação: Adicionar +7 Dias de Testes
   const handleAddTrialDays = async (profile: ProfileRecord) => {
-    const client = getSupabase();
+    const client = getSuperdb();
     if (!client) return;
 
     let baseDate = new Date();
@@ -484,7 +484,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
 
   // 4. Ação: Alternar Plano (trial / lifetime)
   const handleTogglePlan = async (profile: ProfileRecord) => {
-    const client = getSupabase();
+    const client = getSuperdb();
     if (!client) return;
 
     const currentPlan = (profile.plano || profile.plan || "trial").toLowerCase().trim();
@@ -532,7 +532,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
       return;
     }
 
-    const client = getSupabase();
+    const client = getSuperdb();
     if (!client) return;
 
     setActionLoadingId(profile.id);
@@ -583,7 +583,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
       if (ok) {
         alert("Configurações do suporte atualizadas com sucesso! 🎧");
       } else {
-        alert("Erro ao salvar configurações no Supabase.");
+        alert("Erro ao salvar configurações no SuperDB.");
       }
     } catch (err: any) {
       alert(`Erro: ${err.message}`);
@@ -767,7 +767,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
               </span>
             </h1>
             <p className="text-xs md:text-sm text-slate-400 mt-1 max-w-xl leading-relaxed">
-              Gestão omnicanal de ecossistema: usuários, faturamento, suporte global e integridade de dados em tempo real via Supabase High-Availability.
+              Gestão omnicanal de ecossistema: usuários, faturamento, suporte global e integridade de dados em tempo real via SuperDB High-Availability.
             </p>
           </div>
         </div>
@@ -1019,7 +1019,7 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
                             <RefreshCw className="h-10 w-10 animate-spin text-amber-500" />
                             <div className="absolute inset-0 blur-xl bg-amber-500/20 animate-pulse"></div>
                           </div>
-                          <span className="text-slate-400 font-mono text-[10px] tracking-widest animate-pulse">LINKING WITH SUPABASE REALTIME CLOUD...</span>
+                          <span className="text-slate-400 font-mono text-[10px] tracking-widest animate-pulse">LINKING WITH SUPERDB REALTIME CLOUD...</span>
                         </div>
                       </td>
                     </tr>

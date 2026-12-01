@@ -61,12 +61,9 @@ export const isValidSuperdbJwt = (token?: string): boolean => {
   }
 };
 
-/**
- * Ensures no URL ever uses bare https://superdb.com.br without the auth. subdomain.
- */
 export const normalizeSuperdbAuthUrl = (raw?: string): string => {
   const cleaned = cleanClientEnv(raw).replace(/\/+$/, "");
-  if (!cleaned || cleaned.includes("your_") || cleaned.includes("supabase.co")) {
+  if (!cleaned || cleaned.includes("your_") || cleaned.includes("superdb.co")) {
     return DEFAULT_SUPERDB_URL;
   }
   try {
@@ -146,17 +143,13 @@ export function isSuperDbConfigured(): boolean {
   return !!url && !!key && !url.includes("your_") && !key.includes("your_");
 }
 
-/**
- * Detects if a server response text or error message contains raw HTML/CSS markup
- * or a JSON parse failure caused by receiving an HTML page instead of JSON.
- */
 export function isHtmlPayload(raw?: unknown): boolean {
   if (typeof raw !== "string") return false;
   const s = raw.trim();
   if (!s) return false;
   return (
     /<(!doctype|html|head|body|style|script|title|meta|link|div|h1|h2|p|span|section)\b/i.test(s) ||
-    /unexpected token\s*['"]?</i.test(s) ||
+    /unexpected token\s*['"]?/i.test(s) ||
     /not valid json/i.test(s) ||
     (s.includes("{") && s.includes("}") && /(font-family|background-color|margin:|padding:|@media)/i.test(s))
   );
@@ -232,11 +225,6 @@ export const SUPERDB_PROJECT = getSuperDbProject(SUPERDB_ANON_KEY);
 
 const isBrowserEnv = typeof window !== "undefined";
 
-/**
- * Intercepts @superdb/client browser requests:
- * 1) Routes all SuperDB hosts through same-origin /api/superdb/* (no CORS, never bare superdb.com.br)
- * 2) Converts any HTML error responses into clean Portuguese JSON errors so raw HTML/CSS never leaks
- */
 const createBrowserSuperDbFetch = (): typeof fetch => {
   const nativeFetch = window.fetch.bind(window);
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -301,7 +289,6 @@ const createBrowserSuperDbFetch = (): typeof fetch => {
   };
 };
 
-// Official @superdb/client initialization backed by VITE_SUPERDB_URL, VITE_SUPERDB_ANON_KEY & VITE_SUPERDB_PROJECT
 const clientAuthEndpoint = isBrowserEnv ? `${window.location.origin}/api/superdb/auth` : SUPERDB_URL;
 const clientRestEndpoint = isBrowserEnv ? `${window.location.origin}/api/superdb/rest` : undefined;
 
@@ -315,11 +302,10 @@ export const superdb: any = createClient(clientAuthEndpoint, SUPERDB_ANON_KEY, {
   }
 });
 
-export function getSuperdb(): any {
-  if (!isSuperDbConfigured()) {
-    return null;
-  }
+export const getSuperdb = () => {
+  if (!isSuperDbConfigured()) return null;
   return superdb;
-}
+};
 
-export default superdb;
+export type SuperDBClient = any;
+

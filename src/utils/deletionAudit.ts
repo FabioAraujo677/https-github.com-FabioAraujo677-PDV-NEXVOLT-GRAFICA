@@ -1,5 +1,5 @@
 import { DeletionAuditRecord } from "../types";
-import { getSupabase, isSupabaseConfigured, resolveCompanyId, isMissingColumnError } from "../supabase";
+import { getSuperdb, isSuperDbConfigured, resolveCompanyId, isMissingColumnError } from "../superdb";
 
 const LOCAL_STORAGE_KEY_PREFIX = "NUCLEO_DELETION_AUDIT_LOG_";
 
@@ -27,9 +27,9 @@ export function saveLocalDeletionAuditRecord(record: DeletionAuditRecord, ownerI
       window.dispatchEvent(new CustomEvent("deletion-audit-updated", { detail: updated }));
     }
 
-    if (isSupabaseConfigured() && ownerId) {
-      syncDeletionAuditToSupabase(ownerId, updated).catch(err => {
-        console.warn("Notice: Failed background sync of deletion audit to Supabase:", err);
+    if (isSuperDbConfigured() && ownerId) {
+      syncDeletionAuditToSuperDB(ownerId, updated).catch(err => {
+        console.warn("Notice: Failed background sync of deletion audit to SuperDB:", err);
       });
     }
 
@@ -47,17 +47,17 @@ export function clearLocalDeletionAuditRecords(ownerId: string): void {
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("deletion-audit-updated", { detail: [] }));
     }
-    if (isSupabaseConfigured() && ownerId) {
-      syncDeletionAuditToSupabase(ownerId, []).catch(console.warn);
+    if (isSuperDbConfigured() && ownerId) {
+      syncDeletionAuditToSuperDB(ownerId, []).catch(console.warn);
     }
   } catch (err) {
     console.error("Erro ao limpar registros de exclusão:", err);
   }
 }
 
-export async function syncDeletionAuditToSupabase(ownerId: string, records: DeletionAuditRecord[]): Promise<boolean> {
-  const supabase = getSupabase();
-  if (!supabase || !ownerId) return false;
+export async function syncDeletionAuditToSuperDB(ownerId: string, records: DeletionAuditRecord[]): Promise<boolean> {
+  const superdb = getSuperdb();
+  if (!superdb || !ownerId) return false;
   const companyId = resolveCompanyId(ownerId);
 
   try {
@@ -71,32 +71,32 @@ export async function syncDeletionAuditToSupabase(ownerId: string, records: Dele
       items: records,
       date: new Date().toISOString()
     };
-    let { error } = await supabase.from("sales").upsert(payload);
+    let { error } = await superdb.from("sales").upsert(payload);
     if (error && isMissingColumnError(error, "company_id")) {
       const { company_id: _omit, ...fallbackPayload } = payload;
-      const retry = await supabase.from("sales").upsert(fallbackPayload);
+      const retry = await superdb.from("sales").upsert(fallbackPayload);
       error = retry.error;
     }
 
     if (error) {
-      console.warn("Notice syncing deletion audit to Supabase:", error.message);
+      console.warn("Notice syncing deletion audit to SuperDB:", error.message);
       return false;
     }
     return true;
   } catch (err) {
-    console.warn("Supabase deletion audit upsert notice:", err);
+    console.warn("SuperDB deletion audit upsert notice:", err);
     return false;
   }
 }
 
-export async function fetchDeletionAuditFromSupabase(ownerId: string): Promise<DeletionAuditRecord[]> {
-  const supabase = getSupabase();
-  if (!supabase || !ownerId) return getLocalDeletionAuditRecords(ownerId);
+export async function fetchDeletionAuditFromSuperDB(ownerId: string): Promise<DeletionAuditRecord[]> {
+  const superdb = getSuperdb();
+  if (!superdb || !ownerId) return getLocalDeletionAuditRecords(ownerId);
   const companyId = resolveCompanyId(ownerId);
 
   try {
     const rowId = `deletion_audit_log_${companyId || ownerId}`;
-    let { data, error } = await supabase
+    let { data, error } = await superdb
       .from("sales")
       .select("items")
       .eq("id", rowId)
@@ -104,7 +104,7 @@ export async function fetchDeletionAuditFromSupabase(ownerId: string): Promise<D
       .maybeSingle();
 
     if (error && isMissingColumnError(error, "company_id")) {
-      const retry = await supabase
+      const retry = await superdb
         .from("sales")
         .select("items")
         .eq("id", `deletion_audit_log_${ownerId}`)
@@ -114,7 +114,7 @@ export async function fetchDeletionAuditFromSupabase(ownerId: string): Promise<D
     }
 
     if (error) {
-      console.warn("Notice fetching deletion audit from Supabase:", error.message);
+      console.warn("Notice fetching deletion audit from SuperDB:", error.message);
       return getLocalDeletionAuditRecords(ownerId);
     }
 

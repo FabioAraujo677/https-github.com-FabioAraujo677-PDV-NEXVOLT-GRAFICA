@@ -37,7 +37,7 @@ import React, { useState, useMemo } from "react";
 import { Sale, CompanyProfile, getSaleOrderDate, isQuickSaleClient, isPendingRetiradaOrBaixa, User } from "../types";
 import { jsPDF } from "jspdf";
 import { motion, AnimatePresence } from "motion/react";
-import { parseClientImages } from "../supabase";
+import { parseClientImages } from "../superdb";
 
 interface SalesHistoryProps {
   sales: Sale[];

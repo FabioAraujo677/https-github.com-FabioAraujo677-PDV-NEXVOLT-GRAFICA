@@ -4,21 +4,21 @@
  * Zero custom backend WebSockets and zero server-side streaming endpoints (Vercel Serverless safe).
  */
 
-import { getSupabase, isSupabaseConfigured } from "./supabase";
+import { getSuperdb, isSuperDbConfigured } from "./superdb";
 
 export type RealtimeListener = (event: string, data: any) => void;
 
 class RealtimeSyncManager {
   private listeners: Set<RealtimeListener> = new Set();
   private companyId = "global";
-  private supabaseChannel: any = null;
+  private superdbChannel: any = null;
   private lastProcessedTimestamp = 0;
   private lastProcessedPayload = "";
 
   constructor() {
     if (typeof window !== "undefined") {
       setTimeout(() => {
-        this.initSupabaseChannel();
+        this.initSuperDBChannel();
       }, 0);
 
       document.addEventListener("visibilitychange", () => {
@@ -28,7 +28,7 @@ class RealtimeSyncManager {
       });
 
       window.addEventListener("online", () => {
-        this.initSupabaseChannel();
+        this.initSuperDBChannel();
         window.dispatchEvent(new CustomEvent("app_remote_sync", { detail: { event: "network_online" } }));
       });
     }
@@ -37,25 +37,25 @@ class RealtimeSyncManager {
   public setCompanyId(id: string) {
     if (id && id !== this.companyId) {
       this.companyId = id;
-      this.initSupabaseChannel();
+      this.initSuperDBChannel();
     }
   }
 
-  private initSupabaseChannel() {
-    if (typeof window === "undefined" || !isSupabaseConfigured()) return;
-    const client = getSupabase();
+  private initSuperDBChannel() {
+    if (typeof window === "undefined" || !isSuperDbConfigured()) return;
+    const client = getSuperdb();
     if (!client) return;
 
-    if (this.supabaseChannel) {
+    if (this.superdbChannel) {
       try {
-        client.removeChannel(this.supabaseChannel);
+        client.removeChannel(this.superdbChannel);
       } catch (e) {}
-      this.supabaseChannel = null;
+      this.superdbChannel = null;
     }
 
     try {
       const channelName = `realtime_sync_${this.companyId || "global"}`;
-      this.supabaseChannel = client
+      this.superdbChannel = client
         .channel(channelName)
         .on("broadcast", { event: "*" }, (payload: any) => {
           if (payload && payload.event) {
@@ -68,7 +68,7 @@ class RealtimeSyncManager {
         })
         .subscribe();
     } catch (e) {
-      console.warn("[Supabase Realtime Channel Init Error]:", e);
+      console.warn("[SuperDB Realtime Channel Init Error]:", e);
     }
   }
 
@@ -147,11 +147,11 @@ class RealtimeSyncManager {
       timestamp: Date.now()
     };
 
-    // 1. Broadcast directly via Supabase Realtime client if available
+    // 1. Broadcast directly via SuperDB Realtime client if available
     try {
-      const client = getSupabase();
-      if (client && this.supabaseChannel) {
-        this.supabaseChannel.send({
+      const client = getSuperdb();
+      if (client && this.superdbChannel) {
+        this.superdbChannel.send({
           type: "broadcast",
           event,
           payload: data
@@ -164,13 +164,27 @@ class RealtimeSyncManager {
   }
 
   public isConnected(): boolean {
-    return isSupabaseConfigured();
+    return isSuperDbConfigured();
   }
 }
 
 export const realtimeManager = new RealtimeSyncManager();
 
-export function broadcastRealtime(event: string, data: any = {}, companyId?: string) {
+export function broadcastRealtime(arg1: string, arg2?: any, arg3?: any) {
+  let event = "sync";
+  let data = {};
+  let companyId = "global";
+
+  if (typeof arg2 === "string") {
+    companyId = arg1;
+    event = arg2;
+    data = arg3 || {};
+  } else {
+    event = arg1;
+    data = arg2 || {};
+    companyId = arg3 || "global";
+  }
+
   realtimeManager.broadcast(event, data, companyId);
 }
 

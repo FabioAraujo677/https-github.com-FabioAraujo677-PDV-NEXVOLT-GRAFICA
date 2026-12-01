@@ -2,7 +2,7 @@ import { ClipboardList, LayoutDashboard, Building2, TrendingDown, LogOut, User a
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { User } from "../types";
-import { isSupabaseConfigured, dbGetSupportFeedbacks } from "../supabase";
+import { isSuperDbConfigured, dbGetSupportFeedbacks } from "../superdb";
 import { NexvoltLogo } from "./NexvoltLogo";
 import { RemindersCalendarModal } from "./RemindersCalendarModal";
 import { CalculatorModal } from "./CalculatorModal";
@@ -707,7 +707,7 @@ export function Header({
 
               {/* Supabase sync status indicator badge */}
               <div>
-                {isSupabaseConfigured() ? (
+                {isSuperDbConfigured() ? (
                   <div 
                     className="flex items-center gap-1 text-[8px] text-emerald-400 bg-emerald-950/35 border border-emerald-900/40 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help"
                     title="Conectado à nuvem Supabase em tempo real."

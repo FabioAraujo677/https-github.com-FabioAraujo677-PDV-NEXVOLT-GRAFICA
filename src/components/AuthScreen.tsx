@@ -17,7 +17,7 @@ import {
   Inbox,
   ArrowRight
 } from "lucide-react";
-import { isSupabaseConfigured, dbSignIn, dbSignUp, normalizeUserString, clearAllTenantBrowserCache, generateTenantUUID, resolveCompanyId, sanitizeApiErrorMessage } from "../supabase";
+import { isSuperDbConfigured, dbSignIn, dbSignUp, normalizeUserString, clearAllTenantBrowserCache, generateTenantUUID, resolveCompanyId, sanitizeApiErrorMessage } from "../superdb";
 import { NexvoltLogo } from "./NexvoltLogo";
 
 interface AuthScreenProps {
@@ -127,7 +127,7 @@ export function AuthScreen({
       return;
     }
 
-    if (isSupabaseConfigured()) {
+    if (isSuperDbConfigured()) {
       try {
         const prevCompanyId = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
         const { user, error: loginError } = await dbSignIn(trimmedUser, password);
@@ -214,7 +214,7 @@ export function AuthScreen({
       return;
     }
 
-    if (isSupabaseConfigured()) {
+    if (isSuperDbConfigured()) {
       try {
         // Clear any previous tenant state before creating a brand-new primary company account
         clearAllTenantBrowserCache({ keepAuthSession: false });

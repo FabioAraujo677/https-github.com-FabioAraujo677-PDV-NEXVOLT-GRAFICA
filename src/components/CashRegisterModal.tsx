@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from "react";
 import { X, Wallet, ShieldAlert, CheckCircle, Info, Calculator, FileText, ArrowRightLeft, Landmark, Users, Printer, Check, Loader2 } from "lucide-react";
 import { CashRegisterState, Sale, CashRegisterSession, Expense, getSaleOperationCost, getSaleOrderDate } from "../types";
-import { getSupabase, dbUpsertCaixaStatus, resolveCompanyId, isMissingColumnError } from "../supabase";
+import { getSuperdb, dbUpsertCaixaStatus, resolveCompanyId, isMissingColumnError } from "../superdb";
 
 interface CashRegisterModalProps {
   isOpen: boolean;
@@ -102,15 +102,15 @@ export function CashRegisterModal({
   // Global Realtime channel for sessoes_caixa & caixa_status tables
   useEffect(() => {
     if (!currentUser?.id) return;
-    const supabase = getSupabase();
-    if (!supabase) return;
+    const superdb = getSuperdb();
+    if (!superdb) return;
     const companyId = currentUser.owner_id || currentUser.id;
     const targetCompanyId = resolveCompanyId(currentUser) || companyId;
     if (!companyId && !targetCompanyId) return;
 
     // 1. Initial query from caixa_status directly scoped by company_id
     (async () => {
-      let { data, error } = await supabase
+      let { data, error } = await superdb
         .from("caixa_status")
         .select("*")
         .eq("company_id", targetCompanyId)
@@ -119,7 +119,7 @@ export function CashRegisterModal({
         .maybeSingle();
 
       if (error && isMissingColumnError(error, "company_id")) {
-        const retry = await supabase
+        const retry = await superdb
           .from("caixa_status")
           .select("*")
           .in("user_id", [companyId, currentUser.id].filter(Boolean))
@@ -146,7 +146,7 @@ export function CashRegisterModal({
       }
 
       // Fallback: check sessoes_caixa scoped by company_id / empresa_id
-      let { data: sessaoData, error: sessErr } = await supabase
+      let { data: sessaoData, error: sessErr } = await superdb
         .from("sessoes_caixa")
         .select("id, status, data_abertura, data_fechamento")
         .eq("company_id", targetCompanyId)
@@ -155,7 +155,7 @@ export function CashRegisterModal({
         .maybeSingle();
 
       if (sessErr && isMissingColumnError(sessErr, "company_id")) {
-        const retrySess = await supabase
+        const retrySess = await superdb
           .from("sessoes_caixa")
           .select("id, status, data_abertura, data_fechamento")
           .eq("empresa_id", companyId)
@@ -181,7 +181,7 @@ export function CashRegisterModal({
     })();
 
     // 2. Realtime listener on cash-register-sync (filtered strictly to current tenant)
-    const channel = supabase
+    const channel = superdb
       .channel(`cash-register-sync-${targetCompanyId}`)
       .on(
         "postgres_changes",
@@ -233,7 +233,7 @@ export function CashRegisterModal({
       .subscribe();
 
     return () => {
-      supabase.removeChannel(channel).catch(() => {});
+      superdb.removeChannel(channel).catch(() => {});
     };
   }, [currentUser, onRefreshRegister, cashRegister.currentSession]);
 
@@ -593,14 +593,14 @@ export function CashRegisterModal({
       const companyId = currentUser?.owner_id || currentUser?.id;
       const targetCompanyId = resolveCompanyId(currentUser) || companyId;
       if (!companyId) throw new Error("ID da empresa não identificado.");
-      const supabase = getSupabase();
+      const superdb = getSuperdb();
       const closingDate = new Date().toISOString();
 
-      if (supabase) {
+      if (superdb) {
         // 1. UPDATE definitivo na tabela sessoes_caixa pelo id e company_id
         if (activeSession?.id) {
           try {
-            let { error: sessIdErr } = await supabase
+            let { error: sessIdErr } = await superdb
               .from("sessoes_caixa")
               .update({
                 status: "fechado",
@@ -609,7 +609,7 @@ export function CashRegisterModal({
               .eq("id", activeSession.id)
               .eq("company_id", targetCompanyId);
             if (sessIdErr && isMissingColumnError(sessIdErr, "company_id")) {
-              await supabase
+              await superdb
                 .from("sessoes_caixa")
                 .update({ status: "fechado", data_fechamento: closingDate })
                 .eq("id", activeSession.id);
@@ -618,7 +618,7 @@ export function CashRegisterModal({
         }
 
         try {
-          let { error: sessCompErr } = await supabase
+          let { error: sessCompErr } = await superdb
             .from("sessoes_caixa")
             .update({
               status: "fechado",
@@ -627,7 +627,7 @@ export function CashRegisterModal({
             .eq("company_id", targetCompanyId)
             .eq("status", "aberto");
           if (sessCompErr && isMissingColumnError(sessCompErr, "company_id")) {
-            await supabase
+            await superdb
               .from("sessoes_caixa")
               .update({
                 status: "fechado",
@@ -660,10 +660,10 @@ export function CashRegisterModal({
               observacoes: notesInput
             }
           };
-          const { error: histErr } = await supabase.from("historico_caixas").upsert(histPayload);
+          const { error: histErr } = await superdb.from("historico_caixas").upsert(histPayload);
           if (histErr && isMissingColumnError(histErr, "company_id")) {
             const { company_id: _omit, ...histFallback } = histPayload;
-            await supabase.from("historico_caixas").upsert(histFallback);
+            await superdb.from("historico_caixas").upsert(histFallback);
           }
         } catch (err) {}
 

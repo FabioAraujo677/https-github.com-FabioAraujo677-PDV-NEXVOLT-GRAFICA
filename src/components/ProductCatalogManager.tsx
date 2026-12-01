@@ -18,7 +18,7 @@ import {
   Minus
 } from "lucide-react";
 import { CatalogProduct, User } from "../types";
-import { getSupabase, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct } from "../supabase";
+import { getSuperdb, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct } from "../superdb";
 
 // Helper to generate a valid RFC4122 v4 UUID
 const generateProductUUID = (): string => {

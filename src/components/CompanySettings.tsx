@@ -42,7 +42,7 @@ import {
   Package
 } from "lucide-react";
 import { CompanyProfile, User, CustomReminder, CashRegisterState, CashRegisterSession, BusinessHours, DailyAutoBackupMode, DailyAutoBackupMeta, DailyLocalBackupSnapshot } from "../types";
-import { dbExportAllData, dbImportAllData, dbGetCompanyProfile, dbSaveCompanyProfile, dbSaveCompanyLogoUrl, dbUploadLogoDetailed, isSupabaseConfigured, getAdminDomain, normalizeUserString, notifyRealtimeSync, getSupabase, supabase, dbResetSystemData, resolveCompanyId, isMissingColumnError } from "../supabase";
+import { dbExportAllData, dbImportAllData, dbGetCompanyProfile, dbSaveCompanyProfile, dbSaveCompanyLogoUrl, dbUploadLogoDetailed, isSuperDbConfigured, getAdminDomain, normalizeUserString, notifyRealtimeSync, getSuperdb, superdb, dbResetSystemData, resolveCompanyId, isMissingColumnError } from "../superdb";
 import { setIndexedDbItem } from "../utils/indexedDb";
 import { extractSettingsFromBusinessHours } from "../utils/companySettingsSerializer";
 import {
@@ -188,9 +188,9 @@ export function CompanySettings({
       console.error("Failed to parse local users", e);
     }
 
-    if (isSupabaseConfigured()) {
+    if (isSuperDbConfigured()) {
       try {
-        const { dbGetUsers } = await import("../supabase");
+        const { dbGetUsers } = await import("../superdb");
         const dbUsers = await dbGetUsers(currentUser.id);
         if (dbUsers) {
           dbUsers.forEach(dbU => {
@@ -409,17 +409,17 @@ export function CompanySettings({
         return;
       }
       
-      const supabase = getSupabase();
-      if (!supabase) return;
+      const superdb = getSuperdb();
+      if (!superdb) return;
 
-      let { data, error } = await supabase
+      let { data, error } = await superdb
         .from("meus_dados")
         .select("*")
         .eq("company_id", targetCompanyId)
         .order("created_at", { ascending: false });
 
       if (error && isMissingColumnError(error, "company_id")) {
-        const retry = await supabase
+        const retry = await superdb
           .from("meus_dados")
           .select("*")
           .eq("user_id", ownerId)
@@ -496,18 +496,18 @@ export function CompanySettings({
       URL.revokeObjectURL(downloadUrl);
 
       const jsonString = JSON.stringify(data);
-      const supabase = getSupabase();
+      const superdb = getSuperdb();
       let activeUserId = currentUser?.owner_id || currentUser?.id;
       if (!activeUserId) throw new Error("ID do usuário não identificado para restauração.");
 
-      if (supabase) {
+      if (superdb) {
         try {
-          const { data: authData } = await supabase.auth.getUser();
+          const { data: authData } = await superdb.auth.getUser();
           if (authData?.user?.id) activeUserId = authData.user.id;
         } catch (e) {}
       }
 
-      if (supabase && activeUserId) {
+      if (superdb && activeUserId) {
         try {
           const targetCompanyId = resolveCompanyId(currentUser) || activeUserId;
           const insertPayload: any = {
@@ -517,10 +517,10 @@ export function CompanySettings({
             descricao: jsonString,
             valor: jsonString.length
           };
-          const { error: insErr } = await supabase.from("meus_dados").insert(insertPayload);
+          const { error: insErr } = await superdb.from("meus_dados").insert(insertPayload);
           if (insErr && isMissingColumnError(insErr, "company_id")) {
             const { company_id: _omit, ...fallback } = insertPayload;
-            await supabase.from("meus_dados").insert(fallback);
+            await superdb.from("meus_dados").insert(fallback);
           }
         } catch (e) {}
       }
@@ -764,9 +764,9 @@ export function CompanySettings({
       setRestoreProgress(60);
       setRestoreStepText(`Sincronizando ${sales.length} vendas e despesas em alta velocidade...`);
 
-      // 6. Push to Supabase via server API and dbImportAllData
+      // 6. Push to SuperDB via server API and dbImportAllData
       const ownerId = currentUser ? (currentUser.owner_id || currentUser.id) : "";
-      if (ownerId && isSupabaseConfigured()) {
+      if (ownerId && isSuperDbConfigured()) {
         try {
           const importResult = await dbImportAllData(ownerId, {
             ...parsed,
@@ -788,15 +788,15 @@ export function CompanySettings({
           });
 
           if (importResult && importResult.success === false && importResult.error) {
-            alert("⚠️ Erro ao gravar vendas no Supabase:\n" + importResult.error);
-            if (addToast) addToast("⚠️ Erro ao salvar vendas no Supabase: " + importResult.error, "error");
+            alert("⚠️ Erro ao gravar vendas no SuperDB:\n" + importResult.error);
+            if (addToast) addToast("⚠️ Erro ao salvar vendas no SuperDB: " + importResult.error, "error");
           } else {
-            const count = importResult?.counts?.sales || sales.length;
-            alert(`✅ Backup importado com sucesso!\n\n• ${count} vendas gravadas com sucesso no Supabase e atualizadas na tela.`);
-            if (addToast) addToast(`✅ ${count} vendas gravadas com sucesso no Supabase!`, "success");
+            const count = (importResult as any)?.counts?.sales || (importResult as any)?.count || sales.length;
+            alert(`✅ Backup importado com sucesso!\n\n• ${count} vendas gravadas com sucesso no SuperDB e atualizadas na tela.`);
+            if (addToast) addToast(`✅ ${count} vendas gravadas com sucesso no SuperDB!`, "success");
           }
         } catch (e: any) {
-          alert("⚠️ Erro na importação para o Supabase: " + (e?.message || e));
+          alert("⚠️ Erro na importação para o SuperDB: " + (e?.message || e));
           console.warn("dbImportAllData exception:", e);
         }
       }
@@ -861,11 +861,11 @@ export function CompanySettings({
     setBackupSuccessMsg(null);
 
     try {
-      // 1. Delete in Supabase tables for current user
-      if (isSupabaseConfigured()) {
+      // 1. Delete in SuperDB tables for current user
+      if (isSuperDbConfigured()) {
         const res = await dbResetSystemData(userId);
         if (!res.success) {
-          console.warn("Aviso ao resetar no Supabase:", res.error);
+          console.warn("Aviso ao resetar no SuperDB:", res.error);
         }
       }
 
@@ -942,7 +942,7 @@ export function CompanySettings({
   const [showSqlScriptModal, setShowSqlScriptModal] = useState(false);
   const [sqlCopied, setSqlCopied] = useState(false);
 
-  const supabaseSqlScript = `-- SCRIPT SQL PARA ESTRUTURA DO NUCLEO POS NO SUPABASE
+  const superdbSqlScript = `-- SCRIPT SQL PARA ESTRUTURA DO NUCLEO POS NO SUPERDB
 
 CREATE TABLE IF NOT EXISTS company_profile (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -1004,7 +1004,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
 
   const handleCopySqlScript = () => {
     try {
-      navigator.clipboard.writeText(supabaseSqlScript);
+      navigator.clipboard.writeText(superdbSqlScript);
       setSqlCopied(true);
       setTimeout(() => setSqlCopied(false), 3000);
     } catch (e) {}
@@ -1120,17 +1120,17 @@ CREATE TABLE IF NOT EXISTS meus_dados (
   const handleDeleteCloudItem = async (itemId: string) => {
     if (!confirm("Tem certeza que deseja apagar este arquivo de backup salvo na nuvem?")) return;
     try {
-      const supabase = getSupabase();
+      const superdb = getSuperdb();
       const ownerId = currentUser?.owner_id || currentUser?.id;
       const targetCompanyId = resolveCompanyId(currentUser) || ownerId;
-      if (supabase && (targetCompanyId || ownerId)) {
-        let { error } = await supabase
+      if (superdb && (targetCompanyId || ownerId)) {
+        let { error } = await superdb
           .from("meus_dados")
           .delete()
           .eq("id", itemId)
           .eq("company_id", targetCompanyId);
         if (error && isMissingColumnError(error, "company_id") && ownerId) {
-          await supabase.from("meus_dados").delete().eq("id", itemId).eq("user_id", ownerId);
+          await superdb.from("meus_dados").delete().eq("id", itemId).eq("user_id", ownerId);
         }
       }
 
@@ -1150,14 +1150,14 @@ CREATE TABLE IF NOT EXISTS meus_dados (
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    const fetchProfileFromSupabase = async () => {
+    const fetchProfileFromSuperDB = async () => {
       if (!currentUser?.id) return;
-      const supabase = getSupabase();
-      if (!supabase) return;
+      const superdb = getSuperdb();
+      if (!superdb) return;
 
       let authUserId: string | null = null;
       try {
-        const { data: authData } = await supabase.auth.getUser();
+        const { data: authData } = await superdb.auth.getUser();
         authUserId = authData?.user?.id || null;
       } catch (e) {}
 
@@ -1169,7 +1169,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
 
       setLoadingProfile(true);
       try {
-        let { data, error } = await supabase
+        let { data, error } = await superdb
           .from("company_profile")
           .select("*")
           .eq("company_id", targetCompanyId)
@@ -1178,7 +1178,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           .maybeSingle();
 
         if (error && isMissingColumnError(error, "company_id") && candidateIds.length > 0) {
-          const retry = await supabase
+          const retry = await superdb
             .from("company_profile")
             .select("*")
             .in("user_id", candidateIds)
@@ -1190,7 +1190,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         }
 
         if (error) {
-          console.error("Erro ao carregar do Supabase:", error);
+          console.error("Erro ao carregar do SuperDB:", error);
         }
 
         if (data) {
@@ -1263,12 +1263,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           }, true);
         }
       } catch (err: any) {
-        console.error("Erro ao carregar perfil do Supabase:", err);
+        console.error("Erro ao carregar perfil do SuperDB:", err);
       } finally {
         setLoadingProfile(false);
       }
     };
-    fetchProfileFromSupabase();
+    fetchProfileFromSuperDB();
   }, [currentUser?.id, currentUser?.owner_id]);
 
   useEffect(() => {
@@ -1446,18 +1446,18 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       let publicUrl: string | null = null;
       let uploadError: string | null = null;
 
-      if (isSupabaseConfigured()) {
+      if (isSuperDbConfigured()) {
         try {
           const uploadPromise = dbUploadLogoDetailed(compressedFile, activeUserId);
           const timeoutPromise = new Promise<{ publicUrl: string | null; error: string | null }>((_, reject) =>
-            setTimeout(() => reject(new Error("Tempo limite excedido ao enviar logotipo para o Supabase Storage.")), 25000)
+            setTimeout(() => reject(new Error("Tempo limite excedido ao enviar logotipo para o SuperDB Storage.")), 25000)
           );
           const uploadRes = await Promise.race([uploadPromise, timeoutPromise]);
-          publicUrl = uploadRes.publicUrl;
+          publicUrl = (uploadRes as any).url || (uploadRes as any).publicUrl;
           uploadError = uploadRes.error;
         } catch (uploadErr: any) {
           uploadError = uploadErr?.message || "Erro no envio do logotipo.";
-          console.warn("Supabase logo upload error:", uploadErr);
+          console.warn("SuperDB logo upload error:", uploadErr);
         }
       }
 
@@ -1465,7 +1465,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       setLogo(finalLogo);
 
       // Save public URL directly to 'logo_url' column in 'company_profile'
-      if (publicUrl && activeUserId && isSupabaseConfigured()) {
+      if (publicUrl && activeUserId && isSuperDbConfigured()) {
         const logoSaved = await dbSaveCompanyLogoUrl(activeUserId, publicUrl);
         if (logoSaved) {
           setStatusMessage("Logotipo enviado ao Storage e salvo com sucesso!");
@@ -1562,9 +1562,9 @@ CREATE TABLE IF NOT EXISTS meus_dados (
     };
 
     try {
-      const supabaseClient = getSupabase();
-      if (!supabaseClient) {
-        throw new Error("Cliente Supabase não inicializado.");
+      const superdbClient = getSuperdb();
+      if (!superdbClient) {
+        throw new Error("Cliente SuperDB não inicializado.");
       }
 
       const userId = currentUser?.owner_id || currentUser?.id;
@@ -1574,7 +1574,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
 
       // Ensure user exists in public.users for FK consistency
       try {
-        await supabaseClient.from("users").upsert({
+        await superdbClient.from("users").upsert({
           id: userId,
           name: currentUser?.name || tradingName.trim(),
           username: currentUser?.username || "admin",
@@ -1583,13 +1583,13 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         }, { onConflict: "id", ignoreDuplicates: true });
       } catch (e) {}
 
-      // 1. Persistence to Supabase FIRST before updating local state / storage
+      // 1. Persistence to SuperDB FIRST before updating local state / storage
       const savedOk = await dbSaveCompanyProfile(userId, updated);
       if (!savedOk) {
-        throw new Error("Não foi possível gravar os dados da empresa no Supabase.");
+        throw new Error("Não foi possível gravar os dados da empresa no SuperDB.");
       }
 
-      // 2. Refresh global state & localStorage after Supabase confirmation
+      // 2. Refresh global state & localStorage after SuperDB confirmation
       await onSaveCompany(updated, true);
 
       // 3. Sync and toast
@@ -1654,7 +1654,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       };
       const ok = await onSaveCompany(updatedProfile);
       if (ok === false) {
-        throw new Error("Falha ao sincronizar configuração de backup no Supabase.");
+        throw new Error("Falha ao sincronizar configuração de backup no SuperDB.");
       }
       setBackupSuccessMsg("✅ Configuração de Backup Automático Diário salva e sincronizada!");
       setTimeout(() => setBackupSuccessMsg(null), 4500);
@@ -2438,7 +2438,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
               onClick={async () => {
                 if (onRefreshData) await onRefreshData(currentUser || undefined, false, true);
                 fetchCloudBackups();
-                setBackupSuccessMsg("Sincronização com o Supabase concluída!");
+                setBackupSuccessMsg("Sincronização com o SuperDB concluída!");
                 setTimeout(() => setBackupSuccessMsg(null), 4000);
               }}
               className="py-2 px-3.5 rounded-xl border border-slate-700 hover:bg-slate-800 text-slate-200 text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
@@ -2806,7 +2806,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                   Restaurar do Arquivo (.json)
                 </h5>
                 <p className="text-xs text-slate-400 leading-relaxed">
-                  Selecione o arquivo de backup para validar a integridade dos dados e restaurar com tela de confirmação no banco Supabase e no navegador.
+                  Selecione o arquivo de backup para validar a integridade dos dados e restaurar com tela de confirmação no banco SuperDB e no navegador.
                 </p>
               </div>
 
@@ -2823,7 +2823,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           </div>
         </div>
 
-        {/* 2. HISTÓRICO DE BACKUPS SALVOS NA NUVEM (SUPABASE) */}
+        {/* 2. HISTÓRICO DE BACKUPS SALVOS NA NUVEM (SUPERDB) */}
         <div className="bg-slate-950/80 border border-slate-850 rounded-2xl p-3.5 md:p-6 space-y-3.5 md:space-y-4 shadow-xl">
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-3 border-b border-slate-850 pb-3">
             <div className="flex items-center gap-2.5">
@@ -3130,7 +3130,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
               <div className="space-y-0.5">
                 <span className="font-bold text-white">Atualização Imediata em Tempo Real:</span>
                 <p className="text-slate-300 text-[11px] leading-relaxed">
-                  Ao confirmar, os dados e o logotipo serão salvos tanto no banco de dados Supabase quanto no navegador. O logotipo e todos os registros reaparecerão instantaneamente no topo esquerdo e em todas as abas, sem necessidade de reiniciar o navegador.
+                  Ao confirmar, os dados e o logotipo serão salvos tanto no banco de dados SuperDB quanto no navegador. O logotipo e todos os registros reaparecerão instantaneamente no topo esquerdo e em todas as abas, sem necessidade de reiniciar o navegador.
                 </p>
               </div>
             </div>
@@ -3228,10 +3228,10 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                 </div>
                 <div>
                   <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    Script SQL Nuvem (Estrutura Supabase)
+                    Script SQL Nuvem (Estrutura SuperDB)
                   </h3>
                   <p className="text-xs text-slate-400">
-                    Estrutura de tabelas para importação e restauração completa de dados no PostgreSQL/Supabase.
+                    Estrutura de tabelas para importação e restauração completa de dados no PostgreSQL/SuperDB.
                   </p>
                 </div>
               </div>
@@ -3246,7 +3246,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
 
             <div className="space-y-2">
               <div className="flex items-center justify-between text-xs text-slate-400 font-mono">
-                <span>SQL DDL - PostgreSQL / Supabase</span>
+                <span>SQL DDL - PostgreSQL / SuperDB</span>
                 <button
                   type="button"
                   onClick={handleCopySqlScript}
@@ -3257,14 +3257,14 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                 </button>
               </div>
               <pre className="p-4 bg-slate-950 rounded-xl border border-slate-800 text-slate-300 text-xs font-mono overflow-x-auto max-h-[320px] select-all leading-relaxed">
-{supabaseSqlScript}
+{superdbSqlScript}
               </pre>
             </div>
 
             <div className="p-3.5 bg-slate-950/60 rounded-xl border border-slate-800 text-xs text-slate-400 flex items-start gap-2.5">
               <CheckCircle className="h-4 w-4 text-emerald-400 shrink-0 mt-0.5" />
               <span>
-                Este script é executado automaticamente pelo aplicativo no Supabase para garantir que todas as tabelas (`company_profile`, `caixa_status`, `sessoes_caixa`, `meus_dados`, etc.) existam.
+                Este script é executado automaticamente pelo aplicativo no SuperDB para garantir que todas as tabelas (`company_profile`, `caixa_status`, `sessoes_caixa`, `meus_dados`, etc.) existam.
               </span>
             </div>
 

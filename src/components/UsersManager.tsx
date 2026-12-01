@@ -17,7 +17,7 @@ import {
   X,
   UserCheck
 } from "lucide-react";
-import { isSupabaseConfigured, dbGetUsers, dbSaveUser, dbDeleteUser, getAdminDomain, normalizeUserString, resolveCompanyId, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../supabase";
+import { isSuperDbConfigured, dbGetUsers, dbSaveUser, dbDeleteUser, getAdminDomain, normalizeUserString, resolveCompanyId, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../superdb";
 import { motion, AnimatePresence } from "motion/react";
 
 interface UsersManagerProps {
@@ -111,7 +111,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       }
     } catch (e) {}
 
-    if (isSupabaseConfigured()) {
+    if (isSuperDbConfigured()) {
       try {
         const dbUsers = await dbGetUsers(currentUser.id);
         if (dbUsers) {
@@ -384,7 +384,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     localStorage.setItem("NUCLEO_USERS", JSON.stringify(afterDeleteList));
 
     let remoteDeleted = true;
-    if (isSupabaseConfigured()) {
+    if (isSuperDbConfigured()) {
       try {
         remoteDeleted = await dbDeleteUser(userToDelete.id);
       } catch (err) {

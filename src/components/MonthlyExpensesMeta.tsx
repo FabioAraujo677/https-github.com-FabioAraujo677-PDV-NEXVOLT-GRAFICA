@@ -18,7 +18,7 @@ import {
   StickyNote
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { getSupabase, notifyRealtimeSync, resolveCompanyId, isMissingColumnError } from "../supabase";
+import { getSuperdb, notifyRealtimeSync, resolveCompanyId, isMissingColumnError } from "../superdb";
 import { User } from "../types";
 
 export interface MonthlyBill {
@@ -115,19 +115,19 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
   const targetCompanyId = resolveCompanyId(currentUser) || companyOwnerId;
 
   const fetchMonthlyBills = async () => {
-    const supabase = getSupabase();
-    if (!supabase || (!targetCompanyId && !companyOwnerId)) return;
+    const superdb = getSuperdb();
+    if (!superdb || (!targetCompanyId && !companyOwnerId)) return;
 
     setLoading(true);
     try {
-      let { data, error } = await supabase
+      let { data, error } = await superdb
         .from("gastos_mensais")
         .select("*")
         .eq("company_id", targetCompanyId)
         .order("created_at", { ascending: true });
 
       if (error && isMissingColumnError(error, "company_id")) {
-        const retry = await supabase
+        const retry = await superdb
           .from("gastos_mensais")
           .select("*")
           .eq("user_id", companyOwnerId)
@@ -137,7 +137,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
       }
 
       if (error) {
-        console.error("Erro ao carregar os dados do Supabase:", error);
+        console.error("Erro ao carregar os dados do SuperDB:", error);
       } else if (data) {
         const mappedBills: MonthlyBill[] = data.map((d: any) => ({
           id: d.id,
@@ -187,8 +187,8 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
 
   // Helper to save bill in an isolated, schema-safe way
   const dbSaveMonthlyBill = async (billId: string, name: string, value: number, category: string, dueDate: string, observation: string, userId: string): Promise<boolean> => {
-    const supabase = getSupabase();
-    if (!supabase) return false;
+    const superdb = getSuperdb();
+    if (!superdb) return false;
     const activeCompanyId = targetCompanyId || resolveCompanyId(userId) || userId;
 
     // A. EN-Snake payload (no camelCase, since camelCase fails on PostgREST if column is missing)
@@ -205,13 +205,13 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     };
 
     try {
-      let { error } = await supabase
+      let { error } = await superdb
         .from("gastos_mensais")
         .upsert(enPayload);
 
       if (error && isMissingColumnError(error, "company_id")) {
         const { company_id: _omit, ...enFallback } = enPayload;
-        const retry = await supabase.from("gastos_mensais").upsert(enFallback);
+        const retry = await superdb.from("gastos_mensais").upsert(enFallback);
         error = retry.error;
       }
 
@@ -237,13 +237,13 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     };
 
     try {
-      let { error } = await supabase
+      let { error } = await superdb
         .from("gastos_mensais")
         .upsert(ptPayload);
 
       if (error && isMissingColumnError(error, "company_id")) {
         const { company_id: _omit, ...ptFallback } = ptPayload;
-        const retry = await supabase.from("gastos_mensais").upsert(ptFallback);
+        const retry = await superdb.from("gastos_mensais").upsert(ptFallback);
         error = retry.error;
       }
 
@@ -309,7 +309,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
 
     try {
       if (editingBillId) {
-        // 1. Save to Supabase FIRST
+        // 1. Save to SuperDB FIRST
         if (companyOwnerId) {
           const ok = await dbSaveMonthlyBill(
             editingBillId,
@@ -357,7 +357,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
           observation: formObservation.trim(),
         };
 
-        // 1. Save to Supabase FIRST
+        // 1. Save to SuperDB FIRST
         if (companyOwnerId) {
           const ok = await dbSaveMonthlyBill(
             cleanId,
@@ -405,18 +405,18 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     const name = billToDelete.name;
     const deletedId = billToDelete.id;
 
-    // Delete remotely from Supabase scoped by company_id (with user_id fallback)
+    // Delete remotely from SuperDB scoped by company_id (with user_id fallback)
     if (companyOwnerId || targetCompanyId) {
-      const supabase = getSupabase();
-      if (supabase) {
-        let { error } = await supabase
+      const superdb = getSuperdb();
+      if (superdb) {
+        let { error } = await superdb
           .from("gastos_mensais")
           .delete()
           .eq("id", deletedId)
           .eq("company_id", targetCompanyId);
 
         if (error && isMissingColumnError(error, "company_id")) {
-          const retry = await supabase
+          const retry = await superdb
             .from("gastos_mensais")
             .delete()
             .eq("id", deletedId)
@@ -425,7 +425,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
         }
 
         if (error) {
-          console.error("Erro ao deletar gasto mensal de Supabase:", error);
+          console.error("Erro ao deletar gasto mensal de SuperDB:", error);
         } else {
           notifyRealtimeSync(targetCompanyId || companyOwnerId, "gastos_mensais_updated", { deletedId });
         }

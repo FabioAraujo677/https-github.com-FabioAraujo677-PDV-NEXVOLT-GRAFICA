@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { X, Search, DollarSign, HandCoins, Printer, MessageCircle, AlertCircle, Calendar, Clock, Check, Coins, Phone, Edit2, Trash2, MapPin, Navigation, ExternalLink } from "lucide-react";
 import { Sale, CompanyProfile, isQuickSaleClient, isPendingRetiradaOrBaixa } from "../types";
 import { jsPDF } from "jspdf";
-import { parseClientImages } from "../supabase";
+import { parseClientImages } from "../superdb";
 
 interface PendingSalesModalProps {
   isOpen: boolean;

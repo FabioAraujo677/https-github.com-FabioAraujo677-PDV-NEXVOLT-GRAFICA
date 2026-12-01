@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { ShieldAlert, KeyRound, CheckCircle, AlertCircle, X, RefreshCw } from "lucide-react";
 import { User } from "../types";
-import { isSupabaseConfigured, dbGetUsers } from "../supabase";
+import { isSuperDbConfigured, dbGetUsers } from "../superdb";
 import { motion, AnimatePresence } from "motion/react";
 
 interface AdminUnlockModalProps {
@@ -62,7 +62,7 @@ export function AdminUnlockModal({
       allUsers = [defaultAdmin, ...allUsers];
     }
 
-    if (isSupabaseConfigured() && currentUser) {
+    if (isSuperDbConfigured() && currentUser) {
       try {
         const dbUsers = await dbGetUsers(currentUser.id);
         if (dbUsers && dbUsers.length > 0) {

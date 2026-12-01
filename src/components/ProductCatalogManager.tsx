@@ -178,7 +178,7 @@ export function ProductCatalogManager({
     }
   };
 
-  // Load products from Supabase when component mounts
+  // Load products from SuperDB when component mounts
   useEffect(() => {
     if (companyOwnerId) {
       loadProducts();
@@ -215,7 +215,7 @@ export function ProductCatalogManager({
     if (companyOwnerId) {
       const ok = await dbSaveCatalogProduct(updatedProduct, companyOwnerId);
       if (!ok) {
-        addToast("Erro ao salvar ajuste de estoque no Supabase.", "error");
+        addToast("Erro ao salvar ajuste de estoque no SuperDB.", "error");
         return;
       }
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: productId });
@@ -345,7 +345,7 @@ export function ProductCatalogManager({
 
     setCatalogProducts(prev => [...newProducts, ...prev]);
 
-    // Save imported products to Supabase
+    // Save imported products to SuperDB
     if (companyOwnerId && newProducts.length > 0) {
       newProducts.forEach(prod => {
         dbSaveCatalogProduct(prod, companyOwnerId);
@@ -396,11 +396,11 @@ export function ProductCatalogManager({
       currentStock: curS
     };
 
-    // 1. Save to Supabase FIRST
+    // 1. Save to SuperDB FIRST
     if (companyOwnerId) {
       const ok = await dbSaveCatalogProduct(updatedProd, companyOwnerId);
       if (!ok) {
-        setErrorMessage("Falha ao salvar produto no Supabase. Verifique sua conexão.");
+        setErrorMessage("Falha ao salvar produto no SuperDB. Verifique sua conexão.");
         return;
       }
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: targetId });
@@ -436,7 +436,7 @@ export function ProductCatalogManager({
     if (companyOwnerId) {
       const ok = await dbSaveCatalogProduct(product, companyOwnerId);
       if (!ok) {
-        addToast("Erro ao restaurar produto no Supabase.", "error");
+        addToast("Erro ao restaurar produto no SuperDB.", "error");
         return;
       }
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: product.id });
@@ -1143,7 +1143,7 @@ export function ProductCatalogManager({
                                     }
                                     setCatalogProducts(prev => prev.filter(prod => prod.id !== deletedId));
 
-                                    // Delete remotely from Supabase
+                                    // Delete remotely from SuperDB
                                     if (companyOwnerId) {
                                       dbDeleteCatalogProduct(companyOwnerId, deletedId);
                                     }

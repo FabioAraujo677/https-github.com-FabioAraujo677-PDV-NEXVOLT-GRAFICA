@@ -37,38 +37,45 @@ export default async function handler(req, res) {
       });
     }
 
-    const result = await superdbRestRequest({
-      table: "users",
-      method: "GET",
-      query: `id=eq.${encodeURIComponent(userId)}&select=*&limit=1`
-    });
+    let data = null;
+    for (const tbl of ["users", "usuarios", "atendentes"]) {
+      const result = await superdbRestRequest({
+        table: tbl,
+        method: "GET",
+        query: `id=eq.${encodeURIComponent(userId)}&select=*&limit=1`
+      });
+      if (!result.error && Array.isArray(result.data) && result.data[0]) {
+        data = result.data[0];
+        break;
+      }
+    }
 
-    const data = Array.isArray(result.data) ? result.data[0] : null;
-    if (!result.error && data) {
+    if (data) {
       const emailLower = String(data.email || "").toLowerCase().trim();
-      const isMasterEmail = emailLower === "vendas.impactodigital2@gmail.com";
-      const isAdmin =
-        isMasterEmail ||
-        !!data.is_admin ||
-        data.role === "admin" ||
-        data.role === "administrador" ||
-        data.cargo === "administrador" ||
-        !data.owner_id ||
-        data.owner_id === data.id ||
-        isMasterEmailAddress(emailLower);
+      const isMasterEmail = emailLower === "vendas.impactodigital2@gmail.com" || isMasterEmailAddress(emailLower);
+      const rawOwner = data.owner_id || data.usuario_principal_id || null;
+      const rawRole = String(data.role || data.cargo || data.cargo_funcao || data.tipo || "").toLowerCase().trim();
+      const isAttendant =
+        !isMasterEmail &&
+        (rawRole === "atendente" || rawRole === "seller" || rawRole === "vendedor" || (!!rawOwner && rawOwner !== data.id));
+      const isAdmin = !isAttendant;
       const statusVal = isMasterEmail ? "ativo" : String(data.status || data.status_assinatura || "trial").trim();
       const statusSistemaVal = isMasterEmail ? "ativo" : String(data.status_sistema || data.status || statusVal).trim();
-      const resolvedOwner = isMasterEmail ? data.id : data.owner_id || data.id;
-      const resolvedCompanyId = isMasterEmail ? data.id : data.company_id || resolvedOwner || data.id;
+      const resolvedOwner = isMasterEmail ? data.id : isAttendant ? (rawOwner || null) : null;
+      const resolvedCompanyId = isMasterEmail
+        ? data.id
+        : isAttendant
+          ? (rawOwner || data.company_id || data.id)
+          : (data.company_id || data.id);
 
       return sendJson(res, 200, {
         success: true,
         user: {
           id: data.id,
-          name: data.name || data.nome || "",
-          username: data.username || data.usuario || "",
+          name: data.name || data.nome || data.nome_completo || "",
+          username: data.username || data.usuario || data.login || "",
           email: data.email || "",
-          password: data.password || data.senha || "",
+          password: data.password || data.senha || data.senha_hash || "",
           owner_id: resolvedOwner,
           company_id: resolvedCompanyId,
           created_at: data.created_at || null,
@@ -76,8 +83,8 @@ export default async function handler(req, res) {
           status: isMasterEmail ? "ativo" : statusVal,
           status_sistema: statusSistemaVal,
           is_admin: isAdmin,
-          role: isMasterEmail ? "master" : data.role || data.cargo || data.tipo || "",
-          cargo: isMasterEmail ? "master" : data.cargo || data.role || ""
+          role: isMasterEmail ? "master" : isAttendant ? "atendente" : "admin",
+          cargo: isMasterEmail ? "master" : isAttendant ? (data.cargo || "atendente") : "admin"
         }
       });
     }

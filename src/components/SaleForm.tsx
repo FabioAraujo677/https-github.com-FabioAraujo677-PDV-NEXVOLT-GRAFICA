@@ -429,50 +429,9 @@ export function SaleForm({
     window.addEventListener("app_remote_sync", handleSync);
     window.addEventListener("quick_sales_updated", handleQuickSalesUpdated);
 
-    if (!superdb) {
-      return () => {
-        window.removeEventListener("app_remote_sync", handleSync);
-        window.removeEventListener("quick_sales_updated", handleQuickSalesUpdated);
-      };
-    }
-
-    // 3. Active Realtime listener (postgres_changes) on configuracoes_sistema and vendas_rapidas_itens
-    const channel = superdb
-      .channel(`realtime_quick_sales_${scopeId}_${Date.now()}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "configuracoes_sistema",
-          filter: `user_id=eq.${scopeId}`
-        },
-        () => {
-          fetchQuickSalesFromDb();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "vendas_rapidas_itens",
-        },
-        () => {
-          fetchQuickSalesFromDb();
-        }
-      )
-      .on("broadcast", { event: "quick_sales_config_update" }, () => {
-        fetchQuickSalesFromDb();
-      })
-      .subscribe();
-
-    channelRef.current = channel;
-
     return () => {
       window.removeEventListener("app_remote_sync", handleSync);
       window.removeEventListener("quick_sales_updated", handleQuickSalesUpdated);
-      superdb.removeChannel(channel).catch(() => {});
     };
   }, [currentUser]);
 

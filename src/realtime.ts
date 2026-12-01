@@ -1,25 +1,29 @@
 /**
  * Real-Time Client Synchronization Engine
- * Operates purely client-side via official @superdb/client channels.
- * Zero custom backend WebSockets and zero server-side streaming endpoints (Vercel Serverless safe).
+ * Operates purely client-side via local storage & window events.
+ * WebSocket / .channel calls to wss://*-rt.superdb.com.br are completely disabled
+ * to eliminate SSL certificate errors and ensure rock-solid stability.
  */
-
-import { getSuperdb, isSuperDbConfigured } from "./superdb";
 
 export type RealtimeListener = (event: string, data: any) => void;
 
 class RealtimeSyncManager {
   private listeners: Set<RealtimeListener> = new Set();
   private companyId = "global";
-  private superdbChannel: any = null;
   private lastProcessedTimestamp = 0;
   private lastProcessedPayload = "";
 
   constructor() {
     if (typeof window !== "undefined") {
-      setTimeout(() => {
-        this.initSuperDBChannel();
-      }, 0);
+      // Cross-tab synchronization using storage events
+      window.addEventListener("storage", (e: StorageEvent) => {
+        if (e.key === "NUCLEO_REALTIME_EVENT" && e.newValue) {
+          try {
+            const parsed = JSON.parse(e.newValue);
+            this.handleIncomingMessage(parsed);
+          } catch {}
+        }
+      });
 
       document.addEventListener("visibilitychange", () => {
         if (document.visibilityState === "visible") {
@@ -28,7 +32,6 @@ class RealtimeSyncManager {
       });
 
       window.addEventListener("online", () => {
-        this.initSuperDBChannel();
         window.dispatchEvent(new CustomEvent("app_remote_sync", { detail: { event: "network_online" } }));
       });
     }
@@ -37,38 +40,6 @@ class RealtimeSyncManager {
   public setCompanyId(id: string) {
     if (id && id !== this.companyId) {
       this.companyId = id;
-      this.initSuperDBChannel();
-    }
-  }
-
-  private initSuperDBChannel() {
-    if (typeof window === "undefined" || !isSuperDbConfigured()) return;
-    const client = getSuperdb();
-    if (!client) return;
-
-    if (this.superdbChannel) {
-      try {
-        client.removeChannel(this.superdbChannel);
-      } catch (e) {}
-      this.superdbChannel = null;
-    }
-
-    try {
-      const channelName = `realtime_sync_${this.companyId || "global"}`;
-      this.superdbChannel = client
-        .channel(channelName)
-        .on("broadcast", { event: "*" }, (payload: any) => {
-          if (payload && payload.event) {
-            this.handleIncomingMessage({
-              event: payload.event,
-              data: payload.payload || payload.data || {},
-              timestamp: payload.timestamp || Date.now()
-            });
-          }
-        })
-        .subscribe();
-    } catch (e) {
-      console.warn("[SuperDB Realtime Channel Init Error]:", e);
     }
   }
 
@@ -147,24 +118,19 @@ class RealtimeSyncManager {
       timestamp: Date.now()
     };
 
-    // 1. Broadcast directly via SuperDB Realtime client if available
+    // Cross-tab broadcast via localStorage
     try {
-      const client = getSuperdb();
-      if (client && this.superdbChannel) {
-        this.superdbChannel.send({
-          type: "broadcast",
-          event,
-          payload: data
-        }).catch(() => {});
+      if (typeof window !== "undefined") {
+        localStorage.setItem("NUCLEO_REALTIME_EVENT", JSON.stringify(payload));
       }
-    } catch (e) {}
+    } catch {}
 
-    // 2. Local dispatch for instant UI responsiveness
+    // Local dispatch for instant UI responsiveness
     this.handleIncomingMessage(payload);
   }
 
   public isConnected(): boolean {
-    return isSuperDbConfigured();
+    return true;
   }
 }
 

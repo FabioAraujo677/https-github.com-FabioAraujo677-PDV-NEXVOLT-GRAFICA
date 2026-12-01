@@ -302,10 +302,32 @@ export const superdb: any = createClient(clientAuthEndpoint, SUPERDB_ANON_KEY, {
   }
 });
 
+// Safe channel mock to disable WebSocket realtime and avoid SSL certificate errors
+export const createDisabledChannel = (name?: string) => ({
+  name: name || "disabled-realtime",
+  on: function() { return this; },
+  subscribe: function(callback?: (status: string) => void) {
+    if (typeof callback === "function") {
+      setTimeout(() => callback("SUBSCRIBED"), 0);
+    }
+    return this;
+  },
+  unsubscribe: function() { return Promise.resolve(); },
+  send: function() { return Promise.resolve(); }
+});
+
+if (superdb) {
+  superdb.channel = createDisabledChannel;
+  superdb.removeChannel = () => Promise.resolve();
+  superdb.getChannels = () => [];
+  superdb.removeAllChannels = () => Promise.resolve();
+}
+
 export const getSuperdb = () => {
   if (!isSuperDbConfigured()) return null;
   return superdb;
 };
 
 export type SuperDBClient = any;
+
 

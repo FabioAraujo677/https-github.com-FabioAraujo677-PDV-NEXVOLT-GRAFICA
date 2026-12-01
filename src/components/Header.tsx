@@ -436,7 +436,7 @@ export function Header({
               )}
             </button>
 
-            {/* Employee Quick Access Buttons */}
+            {/* Employee Operational Access Buttons: PDV, Clientes, Produtos */}
             {isAttendant && !adminUnlocked && (
               <>
                 <button
@@ -455,16 +455,16 @@ export function Header({
 
                 <button
                   type="button"
-                  onClick={() => handleTabClick("gastos", "Acesso a Despesas")}
+                  onClick={() => handleTabClick("produtos", "Acesso ao Catálogo de Produtos")}
                   className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    activeTab === "gastos"
-                      ? "bg-gradient-to-r from-red-500 to-red-600 text-white shadow-lg shadow-red-500/25 border border-red-500/20"
+                    activeTab === "produtos"
+                      ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/25 border border-emerald-550/20"
                       : "text-slate-300 hover:text-white hover:bg-slate-800/60 bg-slate-900/80 border border-slate-800"
                   }`}
-                  title="Lançar compra de loja ou retirada/sangria do dinheiro do caixa"
+                  title="Consultar e cadastrar produtos do estoque"
                 >
-                  <TrendingDown className="h-4 w-4 text-red-400" />
-                  <span>Lançar Despesa / Sangria</span>
+                  <Boxes className="h-4 w-4 text-emerald-400" />
+                  <span>Produtos</span>
                 </button>
 
                 {onCashRegisterClick && (
@@ -705,12 +705,12 @@ export function Header({
                 </div>
               )}
 
-              {/* Supabase sync status indicator badge */}
+              {/* SuperDB sync status indicator badge */}
               <div>
                 {isSuperDbConfigured() ? (
                   <div 
                     className="flex items-center gap-1 text-[8px] text-emerald-400 bg-emerald-950/35 border border-emerald-900/40 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help"
-                    title="Conectado à nuvem Supabase em tempo real."
+                    title="Conectado à nuvem SuperDB em tempo real."
                   >
                     <Cloud className="h-2 w-2 text-emerald-400" />
                     <span>NUVEM</span>
@@ -718,7 +718,7 @@ export function Header({
                 ) : (
                   <div 
                     className="flex items-center gap-1 text-[8px] text-slate-400 bg-slate-900/60 border border-slate-800 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help"
-                    title="Utilizando armazenamento local temporário. Configure chaves Supabase para ativar a nuvem."
+                    title="Utilizando armazenamento local temporário. Configure chaves SuperDB para ativar a nuvem."
                   >
                     <CloudOff className="h-2 w-2 text-slate-505" />
                     <span>OFFLINE</span>

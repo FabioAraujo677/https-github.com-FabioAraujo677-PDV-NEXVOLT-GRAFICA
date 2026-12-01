@@ -663,7 +663,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
     const saveOk = await onAddExpense(newExpense);
     if (saveOk === false) {
-      setScanError("⚠️ Falha ao sincronizar a despesa com o Supabase. Verifique sua conexão.");
+      setScanError("⚠️ Falha ao sincronizar a despesa com o SuperDB. Verifique sua conexão.");
       return;
     }
 

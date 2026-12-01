@@ -38,7 +38,6 @@ export default async function handler(req, res) {
     }
 
     const finalEmail = emailOptional || `${cleanUser}@empresa.local`;
-    const newCompanyId = crypto.randomUUID();
     const key = getResolvedSuperdbKey();
     const project = getSuperdbProject(key);
     const authEndpoint = `${getSuperdbUrl()}/auth/v1/signup`;
@@ -56,8 +55,8 @@ export default async function handler(req, res) {
         user_metadata: {
           name: fullName,
           username: cleanUser,
-          company_id: newCompanyId,
-          role: "administrador"
+          role: "admin",
+          owner_id: null
         }
       })
     });
@@ -124,10 +123,10 @@ export default async function handler(req, res) {
       usuario: cleanUser,
       email: finalEmail,
       password: "",
-      owner_id: createdAuthUser.id,
-      company_id: newCompanyId,
-      role: "administrador",
-      cargo: "administrador",
+      owner_id: null,
+      company_id: createdAuthUser.id,
+      role: "admin",
+      cargo: "admin",
       tipo: "admin",
       is_admin: true,
       permissions: [],

@@ -209,45 +209,19 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
     }
   };
 
-  // Carregamento inicial e canal Realtime do SuperDB (monitora users e profiles)
+  // Carregamento inicial e sincronização local (sem WebSocket realtime)
   useEffect(() => {
     fetchProfiles();
     fetchFeedbacks();
     loadSupportConfig();
 
-    const client = getSuperdb();
-    if (!client) return;
-
-    const channel = client
-      .channel(`admin-users-profiles-realtime-${Date.now()}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "users"
-        },
-        (payload: any) => {
-          console.log("[AdminPanel Realtime] Evento na tabela 'users':", payload);
-          fetchProfiles();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "profiles"
-        },
-        (payload: any) => {
-          console.log("[AdminPanel Realtime] Evento na tabela 'profiles':", payload);
-          fetchProfiles();
-        }
-      )
-      .subscribe();
+    const handleSync = () => {
+      fetchProfiles();
+    };
+    window.addEventListener("app_remote_sync", handleSync);
 
     return () => {
-      client.removeChannel(channel);
+      window.removeEventListener("app_remote_sync", handleSync);
     };
   }, []);
 

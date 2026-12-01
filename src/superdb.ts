@@ -62,12 +62,23 @@ export function getAuthenticatedUserIdFromStorage(): string | null {
 
 export function resolveCompanyId(userOrId?: User | string | null): string {
   if (userOrId && typeof userOrId === "object") {
+    if (userOrId.role === "atendente" || (userOrId.owner_id && userOrId.owner_id.trim() && userOrId.owner_id !== userOrId.id)) {
+      return (userOrId.owner_id || userOrId.company_id || "").trim();
+    }
     return (userOrId.company_id || userOrId.owner_id || userOrId.id || "").trim();
   }
   const stored = getCurrentUserFromStorage();
+  if (stored) {
+    if (stored.role === "atendente" || (stored.owner_id && stored.owner_id.trim() && stored.owner_id !== stored.id)) {
+      return (stored.owner_id || stored.company_id || "").trim();
+    }
+  }
   if (typeof userOrId === "string" && userOrId.trim()) {
     const idTrimmed = userOrId.trim();
     if (stored && (stored.id === idTrimmed || stored.owner_id === idTrimmed || stored.company_id === idTrimmed)) {
+      if (stored.role === "atendente" || (stored.owner_id && stored.owner_id.trim() && stored.owner_id !== stored.id)) {
+        return (stored.owner_id || stored.company_id || "").trim();
+      }
       return (stored.company_id || stored.owner_id || idTrimmed).trim();
     }
     return idTrimmed;
@@ -83,6 +94,9 @@ export function getActiveCompanyIdFromStorage(): string | null {
   try {
     const u = getCurrentUserFromStorage();
     if (u) {
+      if (u.role === "atendente" || (u.owner_id && u.owner_id.trim() && u.owner_id !== u.id)) {
+        return (u.owner_id || u.company_id || "").trim() || null;
+      }
       return (u.company_id || u.owner_id || u.id || "").trim() || null;
     }
     const stored = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");

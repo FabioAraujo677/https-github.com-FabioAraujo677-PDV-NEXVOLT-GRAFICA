@@ -611,7 +611,7 @@ export default function App() {
 
   // Hard protection: redirect attendants away from management tabs if admin mode is not unlocked
   useEffect(() => {
-    const restrictedTabs = ["dashboard", "company", "usuarios", "relatorios", "gastosMeta", "produtos", "suporte", "atendentes"];
+    const restrictedTabs = ["dashboard", "company", "usuarios", "relatorios", "gastos", "gastosMeta", "suporte", "atendentes", "adminMaster"];
     if (isAttendant && !adminUnlocked && restrictedTabs.includes(activeTab)) {
       setActiveTab("sale");
     }
@@ -848,192 +848,48 @@ export default function App() {
     checkLiveUserStatus();
   }, [activeTab, currentUser?.id]);
 
-  // SuperDB Realtime: Escuta eventos de alteração DIRETAMENTE na tabela 'users' para liberação instantânea
+  // Sincronização local de status de assinatura/usuário (sem WebSocket .channel)
   useEffect(() => {
     if (!currentUser?.id || !isSuperDbConfigured()) return;
-    const client = getSuperdb();
-    if (!client) return;
 
-    console.log(`[SuperDB Realtime App] Monitorando atualizações diretamente na tabela 'users' do usuário ${currentUser.id}...`);
+    const refreshUserStatus = async () => {
+      try {
+        const res = await fetch(`/api/auth/verify-user?userId=${encodeURIComponent(currentUser.id)}`);
+        if (!res.ok) return;
+        const json = await res.json();
+        const u = json?.user;
+        if (!u) return;
 
-    const channel = client
-      .channel(`app-users-status-${currentUser.id}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "users",
-          filter: `id=eq.${currentUser.id}`
-        },
-        (payload: any) => {
-          console.log("[SuperDB Realtime App] Alteração detectada diretamente na tabela 'users':", payload.new);
-          const u = payload.new;
-          if (!u) return;
-
-          const s = (u.status || "").toString().trim().toLowerCase();
-          const ss = ((u as any).status_sistema || "").toString().trim().toLowerCase();
-          const sa = ((u as any).status_assinatura || "").toString().trim().toLowerCase();
-
-          if (!isMasterUser && (s === "bloqueado" || ss === "bloqueado" || sa === "bloqueado" || s === "blocked" || ss === "blocked" || sa === "blocked")) {
-            console.log("[Realtime Users] Bloqueio detectado no SuperDB. Atualizando estado...");
-            setCurrentUser(prev => {
-              if (!prev) return null;
-              const updated = {
-                ...prev,
-                status: "bloqueado",
-                status_assinatura: "bloqueado",
-                status_sistema: "bloqueado"
-              };
-              try {
-                localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updated));
-              } catch (e) {}
-              return updated;
-            });
-            return;
-          }
-
-          const newStatus = (u.status || u.status_assinatura || "").toString().trim().toLowerCase();
-          if (newStatus) {
-            const isNowAtivo = newStatus === "ativo" || newStatus === "active";
-            const targetStatus = isNowAtivo ? "ativo" : newStatus;
-            setCurrentUser(prev => {
-              if (!prev) return null;
-              if (prev.status === targetStatus && prev.status_assinatura === targetStatus) {
-                return prev;
-              }
-              const updated = {
-                ...prev,
-                status: targetStatus,
-                status_assinatura: targetStatus,
-                status_sistema: targetStatus
-              };
-              try {
-                localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updated));
-              } catch (e) {}
-              return updated;
-            });
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "users"
-        },
-        (payload: any) => {
-          const u = payload.new;
-          if (!u) return;
-          const isMe = 
-            String(u.id) === String(currentUser.id) ||
-            (currentUser.email && u.email && String(u.email).toLowerCase().trim() === String(currentUser.email).toLowerCase().trim());
-          if (!isMe) return;
-
-          // Atualização segura baseada apenas em status
-          const newStatus = (u.status || u.status_assinatura || "").toString().trim().toLowerCase();
-          if (newStatus) {
-            const isNowBloqueado = newStatus === "bloqueado" || newStatus === "blocked";
-            const isNowAtivo = newStatus === "ativo" || newStatus === "active";
-            
-            setCurrentUser(prev => {
-              if (!prev) return null;
-              const updated = {
-                ...prev,
-                status: isNowBloqueado ? "bloqueado" : (isNowAtivo ? "ativo" : newStatus),
-                status_assinatura: isNowBloqueado ? "bloqueado" : (isNowAtivo ? "ativo" : newStatus),
-                status_sistema: isNowBloqueado ? "bloqueado" : (isNowAtivo ? "ativo" : newStatus)
-              };
-              try {
-                localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updated));
-              } catch (e) {}
-              return updated;
-            });
-          }
-        }
-      )
-      .subscribe();
-
-    return () => {
-      client.removeChannel(channel);
-    };
-  }, [currentUser?.id]);
-
-  // SuperDB Realtime: Escuta eventos de alteração DIRETAMENTE na tabela 'profiles' para sincronização instantânea
-  useEffect(() => {
-    if (!currentUser?.id || !isSuperDbConfigured()) return;
-    const client = getSuperdb();
-    if (!client) return;
-
-    const channel = client
-      .channel(`app-profiles-status-sync-${currentUser.id || "current"}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "profiles"
-        },
-        (payload: any) => {
-          const p = payload.new;
-          if (!p) return;
-          const isMe =
-            (currentUser.id && String(p.id) === String(currentUser.id)) ||
-            (currentUser.email && p.email && String(p.email).toLowerCase().trim() === String(currentUser.email).toLowerCase().trim());
-          if (!isMe) return;
-
-          console.log("[SuperDB Realtime App] Alteração detectada diretamente na tabela 'profiles':", p);
-
-          const s = (p.status || "").toString().trim().toLowerCase();
-          const ss = ((p as any).status_sistema || "").toString().trim().toLowerCase();
-          const sa = (p.status_assinatura || "").toString().trim().toLowerCase();
-
-          if (!isMasterUser && (s === "bloqueado" || ss === "bloqueado" || sa === "bloqueado" || s === "blocked" || ss === "blocked" || sa === "blocked")) {
-            console.log("[Realtime Profiles] Bloqueio detectado em profiles. Atualizando estado...");
-            setCurrentUser(prev => {
-              if (!prev) return null;
-              const updated = {
-                ...prev,
-                status: "bloqueado",
-                status_assinatura: "bloqueado",
-                status_sistema: "bloqueado"
-              };
-              try {
-                localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updated));
-              } catch (e) {}
-              return updated;
-            });
-            return;
-          }
-
-          const newStatus = (p.status || p.status_assinatura || "").toString().trim();
-          const newPlan = (p.plano || p.plan || "").toString().trim();
-          const newTrialEnd = p.trial_end || p.data_expiracao || null;
-
-          setCurrentUser(prev => {
-            if (!prev) return null;
-            const updated = {
-              ...prev,
-              status: newStatus || prev.status,
-              status_assinatura: newStatus || prev.status_assinatura,
-              plano: newPlan || (prev as any).plano,
-              plan: newPlan || (prev as any).plan,
-              trial_end: newTrialEnd !== undefined ? newTrialEnd : (prev as any).trial_end
-            };
-            try {
-              localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updated));
-            } catch (e) {}
+        const s = String(u.status || "").trim().toLowerCase();
+        const ss = String(u.status_sistema || "").trim().toLowerCase();
+        const sa = String(u.status_assinatura || "").trim().toLowerCase();
+        if (!isMasterUser && (s === "bloqueado" || ss === "bloqueado" || sa === "bloqueado" || s === "blocked" || ss === "blocked" || sa === "blocked")) {
+          setCurrentUser((prev) => {
+            if (!prev || prev.status === "bloqueado") return prev;
+            const updated = { ...prev, status: "bloqueado", status_assinatura: "bloqueado", status_sistema: "bloqueado" };
+            try { localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updated)); } catch {}
+            return updated;
+          });
+        } else if (s || sa) {
+          const targetStatus = s === "active" || s === "ativo" || sa === "active" || sa === "ativo" ? "ativo" : (s || sa);
+          setCurrentUser((prev) => {
+            if (!prev || (prev.status === targetStatus && prev.status_assinatura === targetStatus)) return prev;
+            const updated = { ...prev, status: targetStatus, status_assinatura: targetStatus, status_sistema: targetStatus };
+            try { localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updated)); } catch {}
             return updated;
           });
         }
-      )
-      .subscribe();
-
-    return () => {
-      client.removeChannel(channel);
+      } catch {}
     };
-  }, [currentUser?.id, currentUser?.email]);
+
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") refreshUserStatus();
+    };
+    document.addEventListener("visibilitychange", handleVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+    };
+  }, [currentUser?.id, isMasterUser]);
 
   // Compile all orders for AI context beautifully and compactly
   const allOrdersForAi = React.useMemo(() => {
@@ -1530,10 +1386,6 @@ export default function App() {
 
     checkInitialSession();
 
-    const channel = superdb
-      .channel(`system-status-sync-${Date.now()}`)
-      .subscribe();
-
     // Listener para eventos locais entre abas
     const handleLocalSync = (e: any) => {
       if (e.detail?.closed) {
@@ -1553,7 +1405,6 @@ export default function App() {
 
     return () => {
       isMounted = false;
-      superdb.removeChannel(channel);
       window.removeEventListener("cash_register_remote_sync", handleLocalSync);
     };
   }, [currentUser?.id, currentUser?.owner_id]);
@@ -1647,59 +1498,24 @@ export default function App() {
       }
     })();
 
-    // 2. Realtime listener for company_profile table
-    const channel = superdb
-      .channel(`rt_company_profile_app_${targetCompanyId || companyOwnerId}_${Date.now()}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "company_profile",
-          filter: `user_id=eq.${companyOwnerId}`,
-        },
-        (payload: any) => {
-          if (payload.new) {
-            if (payload.new.company_id && String(payload.new.company_id) !== String(targetCompanyId)) return;
-            const name = payload.new.trading_name || payload.new.nome;
-            const logo =
-              (payload.new.logo_url && String(payload.new.logo_url).startsWith("http") ? payload.new.logo_url : null) ||
-              (payload.new.logo && String(payload.new.logo).startsWith("http") ? payload.new.logo : null) ||
-              payload.new.logo_url ||
-              payload.new.logo;
-            setCompany((prev) => ({
-              ...prev,
-              ...(name ? { tradingName: name } : {}),
-              ...(logo !== undefined ? { logo } : {}),
-            }));
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "empresa_config",
-          filter: `user_id=eq.${companyOwnerId}`,
-        },
-        (payload: any) => {
-          if (payload.new) {
-            if (payload.new.company_id && String(payload.new.company_id) !== String(targetCompanyId)) return;
-            const name = payload.new.nome || payload.new.trading_name;
-            const logo = payload.new.logo;
-            setCompany((prev) => ({
-              ...prev,
-              ...(name ? { tradingName: name } : {}),
-              ...(logo !== undefined ? { logo } : {}),
-            }));
-          }
-        }
-      )
-      .subscribe();
+    // 2. Local cross-tab listener for company_profile updates (WebSocket .channel disabled)
+    const handleCompanySync = (evt: any) => {
+      const detail = evt?.detail;
+      if (!detail || typeof detail !== "object") return;
+      const name = detail.tradingName || detail.trading_name || detail.nome;
+      const logo = detail.logo_url || detail.logo;
+      if (name || logo !== undefined) {
+        setCompany((prev) => ({
+          ...prev,
+          ...(name ? { tradingName: name } : {}),
+          ...(logo !== undefined ? { logo } : {}),
+        }));
+      }
+    };
+    window.addEventListener("company_remote_sync", handleCompanySync);
 
     return () => {
-      superdb.removeChannel(channel).catch(() => {});
+      window.removeEventListener("company_remote_sync", handleCompanySync);
     };
   }, [currentUser?.id, currentUser?.owner_id]);
 
@@ -3133,382 +2949,25 @@ export default function App() {
     }
   };
 
-  // Reactive real-time websocket subscription channels for instant multi-terminal sync
+  // Multi-terminal sync via localStorage & custom window events (WebSocket .channel disabled)
   useEffect(() => {
-    // Se o usuário não estiver autenticado (currentUser for null ou undefined), encerra imediatamente para impedir que o .subscribe() seja executado sem sessão ativa
-    if (!currentUser || !currentUser.id || !isSuperDbConfigured()) {
-      return;
-    }
+    if (!currentUser || !currentUser.id) return;
 
-    const superdb = getSuperdb();
-    if (!superdb) return;
-
-    const companyOwnerId = currentUser?.owner_id || currentUser?.id;
-    const targetCompanyId = resolveCompanyId(currentUser);
-    const belongsToTenant = (row: any): boolean => {
-      if (!row || typeof row !== "object") return false;
-      if (row.company_id) return String(row.company_id) === String(targetCompanyId);
-      if (row.empresa_id) return String(row.empresa_id) === String(targetCompanyId) || String(row.empresa_id) === String(companyOwnerId);
-      if (row.user_id) return String(row.user_id) === String(companyOwnerId) || String(row.user_id) === String(currentUser.id);
-      if (row.usuario_id) return String(row.usuario_id) === String(companyOwnerId) || String(row.usuario_id) === String(currentUser.id);
-      return false;
+    const handleExpensesSync = () => {
+      fetchExpenses();
+    };
+    const handleProductsSync = () => {
+      triggerRemoteSync(currentUser, true, true);
     };
 
-    console.log("[SuperDB Realtime] Registrando canais de sincronização em tempo real...");
-
-    // Subscribes to insert, update and delete events on 'sales' and 'expenses' in real-time
-    const channel = superdb
-      .channel(`multi-terminal-sync-${targetCompanyId || companyOwnerId}`)
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "sales" },
-        (payload) => {
-          const targetRow = payload.new || payload.old;
-          if (!belongsToTenant(targetRow)) return;
-          console.log("[SuperDB Realtime] Mudança detectada na tabela 'sales':", payload.eventType);
-
-          // Se for atualização do estado do caixa compartilhado (gravado como item de controle)
-          if (
-            payload.new &&
-            String((payload.new as any).id || "").startsWith("cash_register_state") &&
-            (payload.eventType === "UPDATE" || payload.eventType === "INSERT")
-          ) {
-            try {
-              let remoteState = (payload.new as any).items as any;
-              if (typeof remoteState === "string") {
-                try { remoteState = JSON.parse(remoteState); } catch (e) {}
-              }
-              if (remoteState && typeof remoteState === "object") {
-                const remoteIsOpen = !!remoteState?.currentSession && remoteState.currentSession.status === "aberto";
-                const currentLocal = cashRegisterRef.current;
-                let localIsOpen = !!currentLocal?.currentSession && currentLocal.currentSession.status === "aberto";
-                if (!localIsOpen) {
-                  try {
-                    const saved = localStorage.getItem("NUCLEO_CASH_REGISTER");
-                    if (saved) {
-                      const p = JSON.parse(saved);
-                      if (p?.currentSession?.status === "aberto") {
-                        localIsOpen = true;
-                        cashRegisterRef.current = p;
-                      }
-                    }
-                  } catch (e) {}
-                }
-
-                if (remoteIsOpen) {
-                  setCashRegister(remoteState);
-                  cashRegisterRef.current = remoteState;
-                  setIsGlobalRegisterOpen(true);
-                  localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(remoteState));
-                  if ((payload.new as any).date) {
-                    localStorage.setItem("NUCLEO_LAST_CASH_REGISTER_SYNCED_DATE", (payload.new as any).date);
-                  }
-                  return;
-                }
-
-                if (localIsOpen && !remoteIsOpen) {
-                  const localSessionId = currentLocal?.currentSession?.id;
-                  const isExplicitlyClosedInRemote = !!localSessionId && (remoteState.history || []).some(
-                    (s: any) => s.id === localSessionId && s.status === "fechado"
-                  );
-                  if (!isExplicitlyClosedInRemote) {
-                    console.warn("[Realtime Cash Register] Rejeitando fechamento remoto; mantendo caixa local aberto.");
-                    return;
-                  }
-                }
-
-                setCashRegister(remoteState);
-                cashRegisterRef.current = remoteState;
-                setIsGlobalRegisterOpen(remoteIsOpen);
-                localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(remoteState));
-                if ((payload.new as any).date) {
-                  localStorage.setItem("NUCLEO_LAST_CASH_REGISTER_SYNCED_DATE", (payload.new as any).date);
-                }
-                return;
-              }
-            } catch (err) {
-              console.error("Failed to parse real-time cash register update:", err);
-            }
-          }
-
-          // Se for exclusão de venda no SuperDB, remover imediatamente da memória local
-          if (payload.eventType === "DELETE" && payload.old && (payload.old as any).id) {
-            const deletedId = String((payload.old as any).id);
-            if (!deletedId.startsWith("cash_register_state") && !deletedId.startsWith("quick_sales_config") && !deletedId.startsWith("deletion_audit_log")) {
-              setSales((prev) => prev.filter((s) => s.id !== deletedId));
-              setBudgets((prev) => prev.filter((b) => b.id !== deletedId));
-            }
-          }
-
-          // Executa fetchSales() automaticamente para atualizar a tela
-          fetchSales();
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "produtos" },
-        (payload) => {
-          const targetRow = payload.new || payload.old;
-          if (!belongsToTenant(targetRow)) return;
-          console.log("[SuperDB Realtime] Mudança detectada na tabela real 'produtos':", payload.eventType);
-          // 1. Atualização instantânea em memória se for inserção ou atualização
-          if (payload.eventType === "INSERT" || payload.eventType === "UPDATE") {
-            if (payload.new) {
-              const row = payload.new as any;
-              const mappedProduct = {
-                id: row.id,
-                name: row.nome || row.name || row.descricao || "Produto",
-                description: row.descricao || row.description || "",
-                costPrice: Number(row.preco_custo ?? row.cost_price ?? row.preco_compra) || 0,
-                salePrice: Number(row.preco_venda ?? row.sale_price ?? row.preco) || 0,
-                currentStock: Number(row.estoque_atual ?? row.current_stock ?? row.estoque) || 0,
-                minStock: Number(row.estoque_minimo ?? row.min_stock) || 0,
-                unit: row.unidade || row.unit || "un",
-                category: row.categoria || row.category || "Geral",
-                isCatalogItem: true
-              };
-
-              setCatalogProducts((prev) => {
-                const existingIndex = prev.findIndex((p) => p.id === mappedProduct.id);
-                let updated: any[];
-                if (existingIndex >= 0) {
-                  updated = [...prev];
-                  updated[existingIndex] = { ...updated[existingIndex], ...mappedProduct };
-                } else {
-                  updated = [mappedProduct, ...prev];
-                }
-                try {
-                  localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-                } catch (e) {}
-                return updated;
-              });
-            }
-          } else if (payload.eventType === "DELETE" && payload.old && (payload.old as any).id) {
-            const delId = (payload.old as any).id;
-            setCatalogProducts((prev) => {
-              const updated = prev.filter((p) => p.id !== delId);
-              try {
-                localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-              } catch (e) {}
-              return updated;
-            });
-          }
-
-          // 2. Dispara eventos e recarrega produtos para garantir consistência
-          window.dispatchEvent(new CustomEvent("products_remote_sync", { detail: payload }));
-          window.dispatchEvent(new CustomEvent("app_remote_sync", { detail: { table: "produtos", payload } }));
-          triggerRemoteSync(currentUser, true, true);
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "expenses" },
-        (payload) => {
-          const targetRow = payload.new || payload.old;
-          if (!belongsToTenant(targetRow)) return;
-          console.log("[SuperDB Realtime] Mudança detectada na tabela 'expenses':", payload.eventType);
-          fetchExpenses();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "caixa_status"
-        },
-        (payload) => {
-          const targetRow = (payload.new || payload.old) as any;
-          if (!belongsToTenant(targetRow)) return;
-
-          const remoteTsMs = getCaixaRowTimestampMs(targetRow);
-          const localLastMs = getLastCashActionTimestamp();
-          if (remoteTsMs > 0 && localLastMs > 0 && remoteTsMs < localLastMs) {
-            return; // Ignore older event than local last command
-          }
-
-          const st = String(targetRow?.status || "").toLowerCase().trim();
-          const isClosed = st === "fechado" || st === "closed" || targetRow?.aberto === false;
-          const isOpen = !isClosed && (st === "aberto" || st === "open" || targetRow?.aberto === true);
-
-          if (isOpen) {
-            if (isCloseCooldownActive()) return;
-            if (remoteTsMs > 0) recordLastCashActionTimestamp(remoteTsMs);
-            const wasOpen = !!cashRegisterRef.current?.currentSession && isCashSessionActiveOrOpen(cashRegisterRef.current.currentSession);
-            setIsGlobalRegisterOpen(true);
-            if (!wasOpen) {
-              setIsStandbyActive(false);
-            }
-            setShowCashRegisterModal(false);
-            setCashRegister((prev) => {
-              if (prev?.currentSession && isCashSessionActiveOrOpen(prev.currentSession)) {
-                return prev;
-              }
-              const openedSession: CashRegisterSession = {
-                id: targetRow.id || "session_" + Date.now(),
-                status: "aberto",
-                valorAbertura: Number(targetRow.valor_abertura) || 0,
-                dataAbertura: targetRow.data_abertura || targetRow.created_at || new Date().toISOString(),
-                operador: currentUser?.name || (currentUser as any)?.nome || "Operador"
-              };
-              const updated = { ...prev, currentSession: openedSession };
-              cashRegisterRef.current = updated;
-              try {
-                localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(updated));
-                localStorage.setItem("NUCLEO_CASH_REGISTER_ACTIVE", "true");
-              } catch (e) {}
-              return updated;
-            });
-          } else if (isClosed) {
-            if (isOpenCooldownActive()) return;
-            if (remoteTsMs > 0) recordLastCashActionTimestamp(remoteTsMs);
-            setIsGlobalRegisterOpen(false);
-            setCashRegister((prev) => {
-              if (!prev?.currentSession) return prev;
-              const updated = { ...prev, currentSession: null };
-              cashRegisterRef.current = updated;
-              try {
-                localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(updated));
-              } catch (e) {}
-              return updated;
-            });
-            localStorage.removeItem("NUCLEO_CASH_REGISTER_ACTIVE");
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "historico_caixas" },
-        (payload) => {
-          const targetRow = (payload.new || payload.old) as any;
-          if (!belongsToTenant(targetRow)) return;
-          console.log("[SuperDB Realtime] Mudança detectada na tabela 'historico_caixas':", payload.eventType);
-          if (targetCompanyId || companyOwnerId) {
-            dbGetCashRegister(targetCompanyId || companyOwnerId).then((latestState) => {
-              if (latestState?.history) {
-                setCashRegister((prev) => {
-                  const updated = {
-                    currentSession: prev?.currentSession ?? cashRegisterRef.current?.currentSession ?? null,
-                    history: latestState.history
-                  };
-                  cashRegisterRef.current = updated;
-                  try {
-                    localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(updated));
-                  } catch (e) {}
-                  return updated;
-                });
-              }
-            }).catch(console.error);
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public" },
-        (payload) => {
-          const targetRow = (payload.new || payload.old) as any;
-          if (!belongsToTenant(targetRow)) return;
-
-          if (
-            (payload.table === "fluxo_caixa" || payload.table === "fluxo_de_caixa") &&
-            payload.new
-          ) {
-            if ((targetCompanyId || companyOwnerId) && !isCloseCooldownActive()) {
-              checkGlobalRegisterStatus(targetCompanyId || companyOwnerId);
-            }
-          }
-
-          const isStaticTable =
-            payload.table === "produtos" ||
-            payload.table === "clientes" ||
-            payload.table === "goals" ||
-            payload.table === "gastos_mensais" ||
-            payload.table === "company_profile" ||
-            payload.table === "configuracoes_sistema";
-
-          if (isStaticTable) {
-            triggerRemoteSync(currentUser, true, true);
-            if (payload.table === "produtos") {
-              window.dispatchEvent(new CustomEvent("products_remote_sync", { detail: payload }));
-            }
-            if (payload.table === "clientes") {
-              window.dispatchEvent(new CustomEvent("clients_remote_sync", { detail: payload }));
-            }
-            if (payload.table === "configuracoes_sistema") {
-              console.log("[SuperDB Realtime] Tabela configuracoes_sistema alterada:", payload);
-              handleApplyRemoteSystemStructure(payload.new || payload);
-            }
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        { event: "*", schema: "public", table: "configuracoes_sistema" },
-        (payload) => {
-          const targetRow = (payload.new || payload.old) as any;
-          if (!belongsToTenant(targetRow)) return;
-          console.log("[SuperDB Realtime] Evento direto em configuracoes_sistema:", payload.eventType, payload.new);
-          handleApplyRemoteSystemStructure(payload.new || payload);
-        }
-      )
-      .on("broadcast", { event: "cash_register_broadcast" }, ({ payload: bcData }) => {
-        if (!bcData?.state) return;
-        let remoteState = bcData.state;
-        if (typeof remoteState === "string") {
-          try { remoteState = JSON.parse(remoteState); } catch (e) {}
-        }
-        if (remoteState && typeof remoteState === "object") {
-          const remoteIsOpen = !!remoteState.currentSession && remoteState.currentSession.status === "aberto";
-          if (remoteIsOpen && isCloseCooldownActive()) return;
-          if (!remoteIsOpen && isOpenCooldownActive()) return;
-          setCashRegister(remoteState);
-          cashRegisterRef.current = remoteState;
-          setIsGlobalRegisterOpen(remoteIsOpen);
-          localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(remoteState));
-        }
-      })
-      .on("broadcast", { event: "sales_broadcast" }, () => {
-        fetchSales();
-        window.dispatchEvent(new CustomEvent("sales_remote_sync", { detail: {} }));
-        window.dispatchEvent(new CustomEvent("products_remote_sync", { detail: {} }));
-      })
-      .on("broadcast", { event: "expenses_broadcast" }, () => {
-        fetchExpenses();
-        window.dispatchEvent(new CustomEvent("expenses_remote_sync", { detail: {} }));
-      })
-      .on("broadcast", { event: "products_broadcast" }, () => {
-        window.dispatchEvent(new CustomEvent("products_remote_sync", { detail: {} }));
-      })
-      .on("broadcast", { event: "clients_broadcast" }, () => {
-        window.dispatchEvent(new CustomEvent("clients_remote_sync", { detail: {} }));
-      })
-      .on("broadcast", { event: "system_structure_published" }, ({ payload: bcData }) => {
-        console.log("[SuperDB Realtime] Broadcast system_structure_published recebido:", bcData);
-        handleApplyRemoteSystemStructure(bcData);
-      })
-      .on("broadcast", { event: "structure_applied" }, ({ payload: bcData }) => {
-        console.log("[SuperDB Realtime] Broadcast structure_applied recebido:", bcData);
-        handleApplyRemoteSystemStructure(bcData);
-      })
-      .subscribe((status, err) => {
-        if (status === "SUBSCRIBED") {
-          console.log("✅ [SuperDB Realtime] Conectado e escutando 'sales', 'expenses' e 'configuracoes_sistema' com sucesso!");
-        } else if (status === "CHANNEL_ERROR") {
-          console.warn("⚠️ [SuperDB Realtime] Canal Realtime:", err);
-        } else {
-          console.log("[SuperDB Realtime] Status do canal:", status);
-        }
-      });
+    window.addEventListener("expenses_remote_sync", handleExpensesSync);
+    window.addEventListener("products_remote_sync", handleProductsSync);
 
     return () => {
-      console.log("Limpando canal de subscrição em tempo real...");
-      superdb.removeChannel(channel).then(() => {
-        console.log("Canal Realtime removido.");
-      }).catch((err) => {
-        console.error("Erro ao remover canal Realtime:", err);
-      });
+      window.removeEventListener("expenses_remote_sync", handleExpensesSync);
+      window.removeEventListener("products_remote_sync", handleProductsSync);
     };
-  }, [currentUser, fetchSales, fetchExpenses, handleApplyRemoteSystemStructure]);
+  }, [currentUser, fetchExpenses]);
 
   // Sincronização multi-terminal garantida diretamente via SuperDB Realtime (sem SSE / rotas Vercel legadas)
 
@@ -5979,16 +5438,17 @@ export default function App() {
       setShowCashRegisterModal(true);
       return;
     }
-    const isRestrictedTab = ["gastos", "gastosMeta", "produtos", "relatorios", "company", "usuarios", "clientes"].includes(tab);
+    const isRestrictedTab = ["dashboard", "company", "usuarios", "relatorios", "gastos", "gastosMeta", "suporte", "atendentes", "adminMaster"].includes(tab);
     if (isAttendant && isRestrictedTab && !adminUnlocked) {
       const messages: Record<string, string> = {
+        dashboard: "Acesso ao Painel Geral exige autorização do Administrador.",
         gastos: "Acesso à área de Despesas de Empresa exige autorização do Administrador.",
         relatorios: "Acesso aos Relatórios Financeiros exige autorização do Administrador.",
-        produtos: "Acesso ao Catálogo de Produtos exige autorização do Administrador.",
         company: "Acesso às Configurações da Empresa exige autorização do Administrador.",
-        usuarios: "Acesso ao Controle de Usuários exige autorização do Administrador.",
+        usuarios: "Acesso ao Cadastro de Equipe/Usuários exige autorização do Administrador.",
         gastosMeta: "Acesso ao Planejamento de Metas de Gastos exige autorização do Administrador.",
-        clientes: "Acesso ao Cadastro de Clientes exige autorização do Administrador."
+        suporte: "Acesso ao Suporte exige autorização do Administrador.",
+        atendentes: "Acesso ao Painel de Atendentes exige autorização do Administrador."
       };
       requestAdminUnlock(() => {
         setActiveTab(tab);

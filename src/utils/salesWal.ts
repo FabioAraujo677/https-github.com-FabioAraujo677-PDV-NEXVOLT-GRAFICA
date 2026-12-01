@@ -142,7 +142,7 @@ export function removeSalesWalEntry(id: string): void {
 }
 
 /**
- * Flushes all pending/failed WAL entries to Supabase sequentially.
+ * Flushes all pending/failed WAL entries to SuperDB sequentially.
  * Guarantees zero data loss after power restore or network reconnect.
  */
 export async function flushSalesWalQueue(

@@ -142,7 +142,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
         }
       } catch (err) {
         console.warn("Could not load users database, using local", err);
-        setError("Não foi possível conectar ao Supabase para carregar a lista em tempo real. Exibindo dados locais.");
+        setError("Não foi possível conectar ao SuperDB para carregar a lista em tempo real. Exibindo dados locais.");
       }
     }
 
@@ -283,11 +283,20 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     }
 
 
+    const isCurrentAttendant =
+      currentUser?.role === "atendente" ||
+      currentUser?.role === "seller" ||
+      (!!currentUser?.owner_id && currentUser.owner_id !== currentUser.id && !currentUser.is_admin);
+    if (isCurrentAttendant) {
+      setError("Apenas o Administrador pode cadastrar ou editar membros da equipe.");
+      return;
+    }
+
     setLoading(true);
 
-    const currentUserOwnerId = currentUser.owner_id || currentUser.id;
+    const adminId = currentUser.owner_id && currentUser.owner_id !== currentUser.id ? currentUser.owner_id : currentUser.id;
     const existingUser = isEditing ? users.find(u => u.id === userId) : null;
-    const resolvedOwnerId = existingUser?.owner_id || currentUserOwnerId;
+    const resolvedOwnerId = existingUser?.owner_id || adminId;
 
     // Helper to generate a valid RFC4122 v4 UUID
     const generateUserUUID = (): string => {
@@ -314,14 +323,15 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       .map(([key]) => key);
 
     // Save using API inheriting parent companyId
-    const activeCompanyId = resolveCompanyId(currentUser);
+    const activeCompanyId = resolveCompanyId(currentUser) || adminId;
+    const finalRole = "atendente";
     const payload = {
       id: isEditing ? userId : null,
       name: trimmedName,
       username: trimmedUsername,
       email: finalEmail,
       password: trimmedPassword,
-      role: role,
+      role: finalRole,
       permissions: selectedPermsList,
       ownerId: resolvedOwnerId,
       companyId: activeCompanyId
@@ -402,7 +412,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       setSuccess("Usuário removido com sucesso!");
       loadUsersList();
     } else {
-      setError("A exclusão falhou no Supabase, mas o usuário foi ocultado localmente.");
+      setError("A exclusão falhou no SuperDB, mas o usuário foi ocultado localmente.");
     }
 
     // If the active user deletes themselves, they should be logged out!
@@ -603,12 +613,10 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
                       className="w-full p-3 bg-slate-950 border border-slate-850 focus:border-brand-cyan rounded-xl outline-none text-slate-100 text-sm transition-all font-sans cursor-pointer"
                     >
                       <option value="atendente">Atendente 🧑‍💼</option>
-                      <option value="motoboy">Motoboy 🏍️</option>
-                      <option value="administrador">Administrador 🛡️</option>
                     </select>
                   </div>
                   <p className="text-[10px] text-slate-500 mt-1 font-mono">
-                    Define as permissões e visualização deste usuário dentro do sistema.
+                    Atendentes acessam PDV, Vendas, Clientes e Produtos vinculados à loja do Administrador.
                   </p>
                 </div>
 
@@ -678,7 +686,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
               <span>Diretrizes de Permissões</span>
             </h4>
             <p className="text-[11px] text-slate-450 leading-relaxed">
-              Todos os operadores cadastrados compartilham o mesmo banco de dados do Supabase conectado. Eles podem visualizar e registrar receitas, orçamentos e despesas no sistema. O ideal é que cada vendedor use seu próprio usuário para relatórios de vendas futuros.
+              Todos os operadores cadastrados compartilham o mesmo banco de dados do SuperDB conectado. Eles podem visualizar e registrar receitas, orçamentos e despesas no sistema. O ideal é que cada vendedor use seu próprio usuário para relatórios de vendas futuros.
             </p>
           </div>
 

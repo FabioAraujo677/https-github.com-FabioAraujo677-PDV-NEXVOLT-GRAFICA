@@ -463,15 +463,17 @@ export const safeSyncUserRowWithFetch = async (user, dataPlaneToken) => {
 
   const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const cleanId = uuidRegex.test(String(user.id)) ? String(user.id) : crypto.randomUUID();
-  const finalOwnerId = user.owner_id || cleanId;
-  const finalCompanyId = user.company_id || finalOwnerId || cleanId;
+  const isAttendantUser = user.role === "atendente" || user.role === "seller" || (!!user.owner_id && user.owner_id !== cleanId);
+  const finalRole = isAttendantUser ? "atendente" : "admin";
+  const finalOwnerId = isAttendantUser ? (user.owner_id || null) : null;
+  const finalCompanyId = user.company_id || (isAttendantUser ? (user.owner_id || cleanId) : cleanId);
+  const finalIsAdmin = !isAttendantUser;
   const finalStatus = user.status_assinatura || user.status || "trial";
   const nowIso = new Date().toISOString();
   const finalCreatedAt = user.created_at || nowIso;
   const defaultTrialEnd = user.trial_end || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
-  const finalRole = user.role || "administrador";
   const finalCargo = user.cargo || finalRole;
-  const finalName = user.name || "Administrador";
+  const finalName = user.name || (finalIsAdmin ? "Administrador" : "Atendente");
   const finalUsername = user.username || null;
 
   const isMissingColumnOnly = (errObj, tableName) => {
@@ -551,9 +553,9 @@ export const safeSyncUserRowWithFetch = async (user, dataPlaneToken) => {
     password: typeof user.password === "string" ? user.password : "",
     role: finalRole,
     cargo: finalCargo,
-    tipo: user.tipo || (user.is_admin ? "admin" : finalRole),
-    is_admin: user.is_admin ?? true,
-    permissions: Array.isArray(user.permissions) ? user.permissions : [],
+    tipo: finalIsAdmin ? "admin" : "atendente",
+    is_admin: finalIsAdmin,
+    permissions: Array.isArray(user.permissions) && user.permissions.length > 0 ? user.permissions : (isAttendantUser ? ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"] : []),
     status: user.status || "trial",
     status_sistema: user.status_sistema || "ativo",
     status_assinatura: finalStatus,
@@ -636,14 +638,14 @@ export const enrichAuthUserFromDbWithFetch = async (authUser, dataPlaneToken) =>
   const name = authUser?.user_metadata?.name || authUser?.user_metadata?.fullName || emailStr.split("@")[0] || "Usuário";
   const username = authUser?.user_metadata?.username || emailStr.split("@")[0] || "usuario";
 
-  let realOwnerId = authUser.id;
+  let realOwnerId = null;
   let realCompanyId = authUser?.user_metadata?.company_id || authUser.id;
-  let existingRole = authUser?.user_metadata?.role || "";
+  let existingRole = authUser?.user_metadata?.role || "admin";
   let existingCargo = existingRole;
   let existingStatus = "trial";
   let existingStatusSistema = "ativo";
   let existingCreatedAt = authUser.created_at || new Date().toISOString();
-  let existingIsAdmin = false;
+  let existingIsAdmin = true;
   let dbUser = null;
 
   try {
@@ -683,25 +685,31 @@ export const enrichAuthUserFromDbWithFetch = async (authUser, dataPlaneToken) =>
     }
 
     if (dbUser) {
-      if (dbUser.owner_id && dbUser.owner_id !== authUser.id && (dbUser.role === "atendente" || dbUser.role === "vendedor")) {
-        realOwnerId = dbUser.owner_id;
+      const dbOwner = dbUser.owner_id || dbUser.usuario_principal_id || null;
+      const dbRole = String(dbUser.role || dbUser.cargo || dbUser.cargo_funcao || dbUser.tipo || existingRole || "").toLowerCase().trim();
+      const isAttendantUser =
+        dbRole === "atendente" ||
+        dbRole === "seller" ||
+        dbRole === "vendedor" ||
+        (!!dbOwner && dbOwner !== authUser.id);
+
+      if (isAttendantUser) {
+        realOwnerId = dbOwner;
+        realCompanyId = dbOwner || dbUser.company_id || authUser.id;
+        existingRole = "atendente";
+        existingCargo = dbUser.cargo || "atendente";
+        existingIsAdmin = false;
       } else {
-        realOwnerId = authUser.id;
+        realOwnerId = null;
+        realCompanyId = dbUser.company_id || authUser?.user_metadata?.company_id || authUser.id;
+        existingRole = "admin";
+        existingCargo = dbUser.cargo || "admin";
+        existingIsAdmin = true;
       }
-      realCompanyId = dbUser.company_id || authUser?.user_metadata?.company_id || realOwnerId;
-      existingRole = dbUser.role || dbUser.cargo || dbUser.tipo || existingRole;
-      existingCargo = dbUser.cargo || existingRole;
+
       existingStatus = (dbUser.status || dbUser.status_assinatura || "trial").toString().trim();
       existingStatusSistema = (dbUser.status_sistema || dbUser.status || existingStatus || "ativo").toString().trim();
       if (dbUser.created_at) existingCreatedAt = dbUser.created_at;
-      existingIsAdmin =
-        !!dbUser.is_admin ||
-        dbUser.role === "admin" ||
-        dbUser.role === "administrador" ||
-        dbUser.cargo === "administrador" ||
-        !dbUser.owner_id ||
-        dbUser.owner_id === dbUser.id ||
-        isMasterEmailAddress(emailStr);
     }
   } catch (err) {
     console.warn("[API Auth] Warning querying users metadata:", err);
@@ -802,22 +810,45 @@ export const findSubOrTableUserWithFetch = async (rawInput, password, options = 
   const match = matchedAtendente || matchedUsuario || matchedSubUser || matchedMainUser;
   if (!match) return null;
 
-  const resolvedOwnerId =
+  const rawRoleCandidate = String(
+    matchedAtendente?.cargo_funcao ||
+      matchedAtendente?.cargo ||
+      matchedAtendente?.role ||
+      matchedUsuario?.cargo_funcao ||
+      matchedUsuario?.cargo ||
+      matchedUsuario?.role ||
+      matchedSubUser?.cargo_funcao ||
+      matchedMainUser?.role ||
+      matchedMainUser?.cargo ||
+      ""
+  )
+    .toLowerCase()
+    .trim();
+
+  const candidateOwner =
+    matchedAtendente?.owner_id ||
     matchedAtendente?.usuario_principal_id ||
     matchedAtendente?.empresa_id ||
+    matchedUsuario?.owner_id ||
     matchedUsuario?.usuario_principal_id ||
+    matchedSubUser?.owner_id ||
     matchedSubUser?.usuario_principal_id ||
     matchedMainUser?.owner_id ||
-    matchedMainUser?.id ||
-    match.id;
+    null;
 
-  let resolvedCompanyId =
-    match.company_id ||
-    matchedAtendente?.company_id ||
-    matchedUsuario?.company_id ||
-    matchedSubUser?.company_id ||
-    matchedMainUser?.company_id ||
-    resolvedOwnerId;
+  const isAttendantRecord =
+    !!matchedAtendente ||
+    !!matchedSubUser ||
+    rawRoleCandidate === "atendente" ||
+    rawRoleCandidate === "seller" ||
+    rawRoleCandidate === "vendedor" ||
+    (!!candidateOwner && candidateOwner !== match.id);
+
+  const resolvedOwnerId = isAttendantRecord ? candidateOwner : null;
+
+  let resolvedCompanyId = isAttendantRecord
+    ? resolvedOwnerId || match.company_id || match.id
+    : match.company_id || match.id;
 
   if (resolvedOwnerId && !match.company_id) {
     try {
@@ -831,17 +862,7 @@ export const findSubOrTableUserWithFetch = async (rawInput, password, options = 
     } catch {}
   }
 
-  const resolvedRole =
-    matchedAtendente?.cargo_funcao ||
-    matchedAtendente?.cargo ||
-    matchedAtendente?.role ||
-    matchedUsuario?.cargo_funcao ||
-    matchedUsuario?.cargo ||
-    matchedUsuario?.role ||
-    matchedSubUser?.cargo_funcao ||
-    matchedMainUser?.role ||
-    matchedMainUser?.cargo ||
-    "atendente";
+  const resolvedRole = isAttendantRecord ? "atendente" : "admin";
 
   const resolvedName =
     matchedAtendente?.nome_completo ||
@@ -892,10 +913,10 @@ export const findSubOrTableUserWithFetch = async (rawInput, password, options = 
     company_id: resolvedCompanyId,
     role: resolvedRole,
     cargo: resolvedRole,
-    permissions: resolvedPermissions,
-    status: "ativo",
-    status_assinatura: "ativo",
-    status_sistema: "ativo",
-    is_admin: resolvedRole === "admin" || resolvedRole === "administrador"
+    permissions: isAttendantRecord ? resolvedPermissions : [],
+    status: match.status || "ativo",
+    status_assinatura: match.status_assinatura || match.status || "ativo",
+    status_sistema: match.status_sistema || "ativo",
+    is_admin: !isAttendantRecord
   };
 };

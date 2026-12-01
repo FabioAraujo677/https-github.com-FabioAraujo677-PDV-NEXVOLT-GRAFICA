@@ -180,60 +180,14 @@ export function CashRegisterModal({
       }
     })();
 
-    // 2. Realtime listener on cash-register-sync (filtered strictly to current tenant)
-    const channel = superdb
-      .channel(`cash-register-sync-${targetCompanyId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "sessoes_caixa"
-        },
-        (payload: any) => {
-          const row = (payload.new || payload.old) as any;
-          if (row?.company_id && String(row.company_id) !== String(targetCompanyId)) return;
-          if (row?.empresa_id && String(row.empresa_id) !== String(companyId) && String(row.empresa_id) !== String(targetCompanyId)) return;
-          const status = String(row?.status || "").toLowerCase().trim();
-          if (payload.eventType === "DELETE" || status === "fechado" || row?.data_fechamento) {
-            const currentSessionId = cashRegister.currentSession?.id;
-            if (currentSessionId && row?.id && String(row.id) === String(currentSessionId)) {
-              setCaixaDbStatus("FECHADO");
-              onRefreshRegister?.();
-            }
-          } else if (status === "aberto") {
-            setCaixaDbStatus("ABERTO");
-            onRefreshRegister?.();
-          }
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "caixa_status"
-        },
-        (payload: any) => {
-          const row = payload.new || payload.old;
-          if (row?.company_id && String(row.company_id) !== String(targetCompanyId)) return;
-          const rowUserId = row?.user_id;
-          if (rowUserId && rowUserId !== companyId && rowUserId !== currentUser.id) return;
-
-          const st = String(row?.status || "").toUpperCase();
-          if (st === "FECHADO") {
-            setCaixaDbStatus("FECHADO");
-            onRefreshRegister?.();
-          } else if (st === "ABERTO") {
-            setCaixaDbStatus("ABERTO");
-            onRefreshRegister?.();
-          }
-        }
-      )
-      .subscribe();
+    // 2. Local cross-tab & window sync listener (WebSocket .channel disabled)
+    const handleCashSync = () => {
+      onRefreshRegister?.();
+    };
+    window.addEventListener("cash_register_remote_sync", handleCashSync);
 
     return () => {
-      superdb.removeChannel(channel).catch(() => {});
+      window.removeEventListener("cash_register_remote_sync", handleCashSync);
     };
   }, [currentUser, onRefreshRegister, cashRegister.currentSession]);
 

@@ -195,38 +195,15 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
     if (!empresaId && !targetCompanyId) return;
     buscarSessaoCaixaAtiva();
 
-    // Inscrição em tempo real para abertura/fechamento do caixa compartilhado
-    if (!superdb) return;
-    const canal = superdb
-      .channel(`caixa_status_${targetCompanyId || empresaId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "sessoes_caixa",
-          filter: `empresa_id=eq.${empresaId}`,
-        },
-        () => {
-          buscarSessaoCaixaAtiva();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "caixa_status",
-          filter: `user_id=eq.${empresaId}`,
-        },
-        () => {
-          buscarSessaoCaixaAtiva();
-        }
-      )
-      .subscribe();
+    const handleSync = () => {
+      buscarSessaoCaixaAtiva();
+    };
+    window.addEventListener("cash_register_remote_sync", handleSync);
+    window.addEventListener("app_remote_sync", handleSync);
 
     return () => {
-      superdb.removeChannel(canal);
+      window.removeEventListener("cash_register_remote_sync", handleSync);
+      window.removeEventListener("app_remote_sync", handleSync);
     };
   }, [empresaId, targetCompanyId]);
 
@@ -339,7 +316,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
         .from("transacoes")
         .insert(txPayload)
         .select("id")
-        .single();
+        .maybeSingle();
 
       if (transacaoError && isMissingColumnError(transacaoError, "company_id")) {
         const { company_id: _omit, ...txFallback } = txPayload;
@@ -347,7 +324,7 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
           .from("transacoes")
           .insert(txFallback)
           .select("id")
-          .single();
+          .maybeSingle();
         transacaoGravada = retryTx.data;
         transacaoError = retryTx.error;
       }

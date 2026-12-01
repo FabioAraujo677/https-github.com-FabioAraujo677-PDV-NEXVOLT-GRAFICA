@@ -118,7 +118,7 @@ export function AttendantsManager({
           });
         }
       } catch (err) {
-        console.warn("Error fetching Supabase users:", err);
+        console.warn("Error fetching SuperDB users:", err);
       }
     }
 
@@ -640,6 +640,15 @@ export function AttendantsManager({
     setFormError(null);
     setFormSuccess(null);
 
+    const isCurrentAttendant =
+      currentUser?.role === "atendente" ||
+      currentUser?.role === "seller" ||
+      (!!currentUser?.owner_id && currentUser.owner_id !== currentUser.id && !currentUser.is_admin);
+    if (isCurrentAttendant) {
+      setFormError("Apenas o Administrador pode cadastrar novos atendentes.");
+      return;
+    }
+
     if (!newName.trim()) {
       setFormError("Informe o nome do atendente.");
       return;
@@ -648,21 +657,44 @@ export function AttendantsManager({
       setFormError("Informe o login / usuário do atendente.");
       return;
     }
-    if (!newPassword.trim() || newPassword.length < 4) {
-      setFormError("A senha deve conter no mínimo 4 caracteres.");
+    if (!newPassword.trim() || newPassword.length < 3) {
+      setFormError("A senha deve conter no mínimo 3 caracteres.");
       return;
     }
 
     setSavingUser(true);
     try {
       const cleanUsername = newUsername.trim().toLowerCase().replace(/^@/, "");
-      const newAttendantObj: User = {
-        id: `att_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`,
+      const adminId = currentUser.id;
+      let savedUser: User | null = null;
+
+      try {
+        const res = await fetch("/api/sub-users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: newName.trim(),
+            username: cleanUsername,
+            password: newPassword.trim(),
+            role: "atendente",
+            permissions: ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"],
+            ownerId: adminId,
+            companyId: companyId || adminId
+          })
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.user) savedUser = json.user;
+        }
+      } catch {}
+
+      const newAttendantObj: User = savedUser || {
+        id: (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") ? crypto.randomUUID() : `att_${Date.now()}`,
         name: newName.trim(),
         username: cleanUsername,
         password: newPassword.trim(),
-        owner_id: ownerId,
-        company_id: companyId,
+        owner_id: adminId,
+        company_id: companyId || adminId,
         role: "atendente",
         status: "ativo",
         status_assinatura: "ativo",
@@ -674,9 +706,9 @@ export function AttendantsManager({
       const currentList = [...allUsers.filter(u => u.id !== newAttendantObj.id), newAttendantObj];
       localStorage.setItem("NUCLEO_USERS", JSON.stringify(currentList));
 
-      // Save to Supabase inheriting company_id and ownerId
-      if (isSuperDbConfigured()) {
-        await dbSaveUser(newAttendantObj, ownerId);
+      // Ensure SuperDB client fallback if /api/sub-users didn't persist
+      if (!savedUser && isSuperDbConfigured()) {
+        await dbSaveUser(newAttendantObj, adminId);
       }
 
       setAllUsers(currentList);

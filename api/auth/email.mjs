@@ -320,6 +320,36 @@ export default async function handler(req, res) {
         verifyPayload?.data_plane_token || null
       );
 
+      try {
+        await superdbRestRequest({
+          table: "usuarios",
+          method: "POST",
+          query: "on_conflict=id",
+          headers: {
+            Prefer: "resolution=merge-duplicates,return=minimal"
+          },
+          body: {
+            id: createdAuthUser.id,
+            company_id: createdAuthUser.id,
+            owner_id: null,
+            user_id: createdAuthUser.id,
+            nome_completo: fullName,
+            nome: fullName,
+            name: fullName,
+            login: cleanUser,
+            username: cleanUser,
+            usuario: cleanUser,
+            email,
+            senha_hash: "",
+            role: "admin",
+            cargo: "admin",
+            status: "trial",
+            created_at: nowIso,
+            updated_at: nowIso
+          }
+        });
+      } catch {}
+
       if (!syncResult.ok) {
         console.error("[Vercel /api/auth/email verify-otp] Erro ao gravar usuário na tabela 'users':", syncResult.error);
         const dbStatus = syncResult.status && syncResult.status >= 400 ? syncResult.status : 500;

@@ -14,6 +14,14 @@
       "destination": "/api/superdb/proxy?subpath=$1"
     },
     {
+      "source": "/api/auth/email",
+      "destination": "/api"
+    },
+    {
+      "source": "/api/auth/email/",
+      "destination": "/api"
+    },
+    {
       "source": "/api",
       "destination": "/api"
     },

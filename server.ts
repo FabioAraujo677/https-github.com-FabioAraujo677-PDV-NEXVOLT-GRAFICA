@@ -4280,7 +4280,7 @@ ${JSON.stringify(sales, null, 2)}
 
   const AUTH_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-  app.post("/api/auth/email", async (req, res) => {
+  const handleAuthEmail = async (req: express.Request, res: express.Response) => {
     try {
       const body = parseBodySafe(req);
       const action = String(body.action || "").trim().toLowerCase();
@@ -4805,6 +4805,18 @@ ${JSON.stringify(sales, null, 2)}
         message: extracted.message
       });
     }
+  };
+
+  app.post(["/api/auth/email", "/api/auth/email/"], handleAuthEmail);
+  app.all(["/api/auth/email", "/api/auth/email/"], (req, res) => {
+    if (req.method === "POST") {
+      return handleAuthEmail(req, res);
+    }
+    return res.status(405).json({
+      success: false,
+      error: "Método não permitido.",
+      message: "Método não permitido."
+    });
   });
 
   // GET /api/sub-users - List all sub-users belonging strictly to the requesting company

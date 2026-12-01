@@ -6,20 +6,8 @@
   },
   "rewrites": [
     {
-      "source": "/api/auth/email",
-      "destination": "/api/auth/email.mjs"
-    },
-    {
       "source": "/api/superdb/(.*)",
       "destination": "/api/superdb/proxy?subpath=$1"
-    },
-    {
-      "source": "/api/auth/email",
-      "destination": "/api"
-    },
-    {
-      "source": "/api/auth/email/",
-      "destination": "/api"
     },
     {
       "source": "/api",
@@ -29,53 +17,3 @@
       "source": "/api/((?!auth/|superdb/).*)",
       "destination": "/api"
     },
-    {
-      "source": "/root",
-      "destination": "/api"
-    },
-    {
-      "source": "/root/(.*)",
-      "destination": "/api"
-    },
-    {
-      "source": "/roots",
-      "destination": "/api"
-    },
-    {
-      "source": "/roots/(.*)",
-      "destination": "/api"
-    },
-    {
-      "source": "/root-items(.*)",
-      "destination": "/api"
-    },
-    {
-      "source": "/root_items(.*)",
-      "destination": "/api"
-    },
-    {
-      "source": "/root-item(.*)",
-      "destination": "/api"
-    },
-    {
-      "source": "/root_item(.*)",
-      "destination": "/api"
-    },
-    {
-      "source": "/items(.*)",
-      "destination": "/api"
-    },
-    {
-      "source": "/item(.*)",
-      "destination": "/api"
-    },
-    {
-      "source": "/v1",
-      "destination": "/api"
-    },
-    {
-      "source": "/v1/(.*)",
-      "destination": "/api"
-    }
-  ]
-}

@@ -501,10 +501,13 @@ export default function App() {
     };
   }, []);
 
-  // Prompt backup before closing system
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState<boolean>(false);
+
+  // Prompt before leaving only when there are unsaved changes
   useEffect(() => {
+    if (!hasUnsavedChanges) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      const msg = "Deseja realizar o backup completo do sistema antes de fechar?";
+      const msg = "Você possui alterações não salvas. Deseja realmente sair?";
       e.preventDefault();
       e.returnValue = msg;
       return msg;
@@ -513,7 +516,7 @@ export default function App() {
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
     };
-  }, []);
+  }, [hasUnsavedChanges]);
 
   // Periodic interval status check to detect subscription updates in background
   React.useEffect(() => {
@@ -6412,6 +6415,7 @@ export default function App() {
                       setActiveTab("sale");
                       setShowCashRegisterModal(true);
                     }}
+                    onDirtyChange={setHasUnsavedChanges}
                   />
                   
                   <div className="pt-6 border-t border-slate-850">

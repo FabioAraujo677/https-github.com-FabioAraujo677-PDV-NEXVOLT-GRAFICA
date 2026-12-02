@@ -39,7 +39,7 @@ import {
 import React, { useState, useEffect, useRef } from "react";
 import { ProductSaleItem, Sale, CompanyProfile, CostItem, CatalogProduct, User, CashRegisterState, SaleAuditEntry, formatSaleReceiptNumber, getSaleSequenceNumber } from "../types";
 import { jsPDF } from "jspdf";
-import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale } from "../superdb";
+import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, parsePriceInput } from "../superdb";
 
 const formatCurrency = (val: number) => {
   return `R$ ${val.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
@@ -70,6 +70,7 @@ interface SaleFormProps {
   cashRegister?: CashRegisterState;
   isGlobalRegisterOpen?: boolean;
   onRequestOpenRegister?: () => void;
+  onDirtyChange?: (isDirty: boolean) => void;
 }
 
 export function SaleForm({
@@ -90,7 +91,8 @@ export function SaleForm({
   clearPreselectedClient,
   cashRegister,
   isGlobalRegisterOpen = false,
-  onRequestOpenRegister
+  onRequestOpenRegister,
+  onDirtyChange
 }: SaleFormProps) {
   // Helper to format today's date in local system timezone as YYYY-MM-DD
   const getLocalDateString = () => {
@@ -935,9 +937,10 @@ export function SaleForm({
           const unit = Number(item.unitValue) || 0;
           updatedItem.totalValue = qty * unit;
         } else if (field === "unitValue") {
-          updatedItem.unitValue = value;
+          const cleanVal = value.replace(",", ".");
+          updatedItem.unitValue = cleanVal;
           const qty = Number(item.quantity) || 0;
-          const unit = Number(value) || 0;
+          const unit = parsePriceInput(cleanVal);
           updatedItem.totalValue = qty * unit;
         } else if (field === "unitCost") {
           updatedItem.unitCost = value;
@@ -949,15 +952,26 @@ export function SaleForm({
     setItems(updated);
   };
 
-  // Financial Calculations parsed into numbers
-  const discount = Math.max(0, Number(discountInput) || 0);
-  const downPayment = Math.max(0, Number(downPaymentInput) || 0);
-  const operationCost = Math.max(0, Number(operationCostInput) || 0);
-  const motoboyCost = Math.max(0, Number(motoboyCostInput) || 0);
+  useEffect(() => {
+    if (!onDirtyChange) return;
+    const isDirty = Boolean(
+      (items && items.some(it => it.description.trim() !== "" || parsePriceInput(it.unitValue) > 0)) ||
+      (clientName && clientName.trim() !== "") ||
+      (discountInput && discountInput !== "0" && discountInput !== "") ||
+      (downPaymentInput && downPaymentInput !== "0" && downPaymentInput !== "")
+    );
+    onDirtyChange(isDirty);
+  }, [items, clientName, discountInput, downPaymentInput]);
+
+  // Financial Calculations parsed into numbers using parsePriceInput
+  const discount = Math.max(0, parsePriceInput(discountInput));
+  const downPayment = Math.max(0, parsePriceInput(downPaymentInput));
+  const operationCost = Math.max(0, parsePriceInput(operationCostInput));
+  const motoboyCost = Math.max(0, parsePriceInput(motoboyCostInput));
 
   const subtotalProducts = (Array.isArray(items) ? items : []).reduce((sum, item) => {
     const qty = Number(item.quantity) || 0;
-    const unit = Number(item.unitValue) || 0;
+    const unit = parsePriceInput(item.unitValue);
     return sum + (qty * unit);
   }, 0);
   const activeMotoboyCost = useMotoboy ? motoboyCost : 0;
@@ -3202,7 +3216,7 @@ export function SaleForm({
                         step="0.01"
                         placeholder="0,00"
                         value={motoboyCostInput === "0" ? "" : motoboyCostInput}
-                        onChange={(e) => setMotoboyCostInput(e.target.value)}
+                        onChange={(e) => setMotoboyCostInput(e.target.value.replace(",", "."))}
                         className="w-full bg-slate-950 border border-slate-800 rounded-lg py-2 pl-9 pr-3 text-sm font-mono text-slate-100 focus:outline-none focus:border-brand-cyan transition-colors"
                       />
                     </div>
@@ -3624,7 +3638,7 @@ export function SaleForm({
                       }
                     }}
                     value={discountInput === "0" ? "" : discountInput}
-                    onChange={(e) => setDiscountInput(e.target.value)}
+                    onChange={(e) => setDiscountInput(e.target.value.replace(",", "."))}
                     className={`w-full bg-slate-950 border border-slate-800 rounded-lg py-2 pl-9 pr-3 text-sm font-mono text-slate-200 focus:outline-none ${isPricingLocked ? "cursor-not-allowed text-slate-400 bg-gradient-to-r from-slate-950 to-slate-950/40" : ""}`}
                     title={isPricingLocked ? "Clique para solicitar liberação de descontos com o Administrador" : "Desconto Concedido"}
                   />
@@ -3645,7 +3659,7 @@ export function SaleForm({
                     step="0.01"
                     placeholder="Valor pago na entrada"
                     value={downPaymentInput === "0" ? "" : downPaymentInput}
-                    onChange={(e) => setDownPaymentInput(e.target.value)}
+                    onChange={(e) => setDownPaymentInput(e.target.value.replace(",", "."))}
                     className="w-full bg-slate-950 border border-slate-850 rounded-lg py-2 pl-9 pr-3 text-sm font-mono text-emerald-300 focus:outline-none focus:border-emerald-500/40"
                   />
                 </div>

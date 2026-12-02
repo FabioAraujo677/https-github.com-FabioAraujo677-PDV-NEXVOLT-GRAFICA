@@ -2325,5 +2325,26 @@ export async function dbDeleteArtQueueItem(id: string, userId?: string): Promise
   }
 }
 
+export function parsePriceInput(val: any): number {
+  if (typeof val === "number") return isNaN(val) ? 0 : val;
+  if (!val) return 0;
+  const str = String(val).trim();
+  let clean = str.replace(/[^\d.,]/g, "");
+  if (clean.includes(",") && clean.includes(".")) {
+    const lastComma = clean.lastIndexOf(",");
+    const lastDot = clean.lastIndexOf(".");
+    if (lastComma > lastDot) {
+      clean = clean.replace(/\./g, "").replace(",", ".");
+    } else {
+      clean = clean.replace(/,/g, "");
+    }
+  } else if (clean.includes(",")) {
+    clean = clean.replace(",", ".");
+  }
+  const num = parseFloat(clean);
+  return isNaN(num) ? 0 : num;
+}
+
 export default superdb;
+
 

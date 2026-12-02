@@ -185,8 +185,10 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
     }
 
     try {
-      const success = await dbSaveCliente(payload, companyOwnerId);
-      if (success) {
+      const res = await dbSaveCliente(payload, companyOwnerId);
+      const ok = typeof res === "object" && res !== null ? res.success : Boolean(res);
+      const errMsg = typeof res === "object" && res !== null && res.error ? res.error : "Falha ao salvar cliente. Verifique sua conexão.";
+      if (ok) {
         addToast(
           (isEditing && !editingId?.startsWith("virtual_")) ? "Cliente atualizado com sucesso!" : "Cliente cadastrado permanentemente!", 
           "success"
@@ -205,11 +207,11 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
           setStartSaleAfterCreate(false);
         }
       } else {
-        addToast("Falha ao salvar cliente. Verifique sua conexão.", "error");
+        addToast(errMsg, "error");
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error("Error saving client:", err);
-      addToast("Erro ao salvar o cliente.", "error");
+      addToast(err?.message || "Erro ao salvar o cliente.", "error");
     }
   };
 

@@ -18,7 +18,7 @@ import {
   Minus
 } from "lucide-react";
 import { CatalogProduct, User } from "../types";
-import { getSuperdb, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct } from "../superdb";
+import { getSuperdb, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput } from "../superdb";
 
 // Helper to generate a valid RFC4122 v4 UUID
 const generateProductUUID = (): string => {
@@ -147,13 +147,16 @@ export function ProductCatalogManager({
   };
 
   // Helper to save a single product with high reliability across server and multi-terminal sync
-  const dbSaveCatalogProduct = async (prod: CatalogProduct, userId: string): Promise<boolean> => {
+  const dbSaveCatalogProduct = async (prod: CatalogProduct, userId: string): Promise<{ success: boolean; error?: string }> => {
     try {
-      const ok = await apiSaveCatalogProduct(userId, prod);
-      return ok;
+      const res = await apiSaveCatalogProduct(userId, prod);
+      if (typeof res === "object" && res !== null) {
+        return { success: Boolean(res.success), error: res.error };
+      }
+      return { success: Boolean(res) };
     } catch (err: any) {
       console.warn("dbSaveCatalogProduct notice:", err);
-      return false;
+      return { success: false, error: err?.message || "Erro ao salvar produto no SuperDB." };
     }
   };
 
@@ -320,17 +323,17 @@ export function ProductCatalogManager({
     }
   };
 
-  const handleSaveAllImported = () => {
+  const handleSaveAllImported = async () => {
     const safeImported = Array.isArray(importedItems) ? importedItems : [];
-    const invalidItem = safeImported.find(p => !p.salePrice || parseFloat(p.salePrice) <= 0);
+    const invalidItem = safeImported.find(p => !p.salePrice || parsePriceInput(p.salePrice) <= 0);
     if (invalidItem) {
       addToast("Por favor, defina um preço de venda válido para todos os itens da nota fiscal.", "warning");
       return;
     }
 
     const newProducts: CatalogProduct[] = safeImported.map(item => {
-      const cost = parseFloat(item.costPrice) || 0;
-      const sale = parseFloat(item.salePrice) || 0;
+      const cost = parsePriceInput(item.costPrice);
+      const sale = parsePriceInput(item.salePrice);
       const minS = parseInt(item.minStock) || 5;
       const curS = parseInt(item.currentStock) || 50;
       const profit = sale - cost;
@@ -346,16 +349,19 @@ export function ProductCatalogManager({
       };
     });
 
-    setCatalogProducts(prev => [...newProducts, ...prev]);
-
-    // Save imported products to SuperDB
+    // Save imported products to SuperDB first
     if (companyOwnerId && newProducts.length > 0) {
-      newProducts.forEach(prod => {
-        dbSaveCatalogProduct(prod, companyOwnerId);
-      });
+      for (const prod of newProducts) {
+        const saveRes = await dbSaveCatalogProduct(prod, companyOwnerId);
+        if (!saveRes.success) {
+          addToast(saveRes.error || `Falha ao salvar produto "${prod.description}" no SuperDB.`, "error");
+          return;
+        }
+      }
       notifyRealtimeSync(companyOwnerId, "products_updated", { count: newProducts.length });
     }
 
+    setCatalogProducts(prev => [...newProducts, ...prev]);
     addToast(`${newProducts.length} produtos importados e cadastrados! 🛍️🚀`, "success");
     setImportedItems([]);
   };
@@ -377,8 +383,8 @@ export function ProductCatalogManager({
       return;
     }
 
-    const cost = parseFloat(costPrice) || 0;
-    const sale = parseFloat(salePrice) || 0;
+    const cost = parsePriceInput(costPrice);
+    const sale = parsePriceInput(salePrice);
     const minS = parseInt(minStock) || 0;
     const curS = parseInt(currentStock) || 0;
     const profit = sale - cost;
@@ -401,15 +407,15 @@ export function ProductCatalogManager({
 
     // 1. Save to SuperDB FIRST
     if (companyOwnerId) {
-      const ok = await dbSaveCatalogProduct(updatedProd, companyOwnerId);
-      if (!ok) {
-        setErrorMessage("Falha ao salvar produto no SuperDB. Verifique sua conexão.");
+      const saveRes = await dbSaveCatalogProduct(updatedProd, companyOwnerId);
+      if (!saveRes.success) {
+        setErrorMessage(saveRes.error || "Falha ao salvar produto no SuperDB. Verifique sua conexão.");
         return;
       }
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: targetId });
     }
 
-    // 2. Update React state after remote save succeeds
+    // 2. Update React state only after remote save succeeds without error
     if (editingId) {
       const wasDeleted = deletedProducts.some(p => p.id === editingId);
       if (wasDeleted) {

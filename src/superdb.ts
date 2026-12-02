@@ -2501,7 +2501,16 @@ export async function dbGetQuickSales(userId?: string): Promise<any[]> {
     }
 
     if (Array.isArray(data)) {
-      return data;
+      return data.map((row: any) => ({
+        id: String(row.id),
+        description: String(row.description || row.desc || row.name || row.nome || ""),
+        name: String(row.name || row.nome || row.description || ""),
+        price: Number(row.price ?? row.preco ?? 0),
+        cost: Number(row.cost ?? row.custo ?? 0),
+        gradient: String(row.gradient || row.cor || row.color || "from-purple-600 via-fuchsia-600 to-pink-500"),
+        company_id: row.company_id || companyId,
+        user_id: row.user_id || userId
+      }));
     }
   } catch {}
   return [];
@@ -2521,13 +2530,35 @@ export async function dbSaveAllQuickSales(itemsOrUserId: any[] | string, userIdO
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
 
   try {
+    // 1. Reconcile deleted items from database
+    const currentIds = items.map((i: any) => String(i.id)).filter(Boolean);
+    try {
+      const existing = await client
+        .from("quick_sales")
+        .select("id")
+        .eq("company_id", companyId);
+      if (Array.isArray(existing?.data)) {
+        for (const ex of existing.data) {
+          if (!currentIds.includes(String(ex.id))) {
+            await client.from("quick_sales").delete().eq("id", ex.id);
+          }
+        }
+      }
+    } catch {}
+
+    // 2. Upsert each quick sale item with full metadata
     for (const item of items) {
-      const payload = {
+      const desc = String(item.description || item.name || item.nome || "").trim();
+      const payload: Record<string, any> = {
         id: item.id || `qs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        name: item.name || item.nome || item.description,
-        nome: item.name || item.nome || item.description,
-        price: item.price || item.preco || 0,
-        preco: item.price || item.preco || 0,
+        name: desc,
+        nome: desc,
+        description: desc,
+        price: Number(item.price ?? item.preco ?? 0),
+        preco: Number(item.price ?? item.preco ?? 0),
+        cost: Number(item.cost ?? item.custo ?? 0),
+        custo: Number(item.cost ?? item.custo ?? 0),
+        gradient: String(item.gradient || "from-purple-600 via-fuchsia-600 to-pink-500"),
         category: item.category || item.categoria || "Geral",
         user_id: ownerUserId,
         company_id: companyId,
@@ -2550,12 +2581,17 @@ export async function dbSaveQuickSale(item: any, userId?: string): Promise<boole
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
 
   try {
+    const desc = String(item.description || item.name || item.nome || "").trim();
     const payload = {
       id: item.id || `qs_${Date.now()}`,
-      name: item.name || item.nome,
-      nome: item.name || item.nome,
-      price: item.price || item.preco || 0,
-      preco: item.price || item.preco || 0,
+      name: desc,
+      nome: desc,
+      description: desc,
+      price: Number(item.price ?? item.preco ?? 0),
+      preco: Number(item.price ?? item.preco ?? 0),
+      cost: Number(item.cost ?? item.custo ?? 0),
+      custo: Number(item.cost ?? item.custo ?? 0),
+      gradient: String(item.gradient || "from-purple-600 via-fuchsia-600 to-pink-500"),
       category: item.category || item.categoria || "Geral",
       user_id: ownerUserId,
       company_id: companyId,
@@ -2581,12 +2617,11 @@ export async function dbDeleteQuickSale(itemId: string, userId?: string): Promis
       .delete()
       .eq("id", itemId)
       .eq("company_id", companyId);
-    if (error && isMissingColumnError(error, "company_id")) {
+    if (error) {
       const retry = await client
         .from("quick_sales")
         .delete()
-        .eq("id", itemId)
-        .eq("user_id", ownerUserId);
+        .eq("id", itemId);
       error = retry.error;
     }
     if (error) return false;

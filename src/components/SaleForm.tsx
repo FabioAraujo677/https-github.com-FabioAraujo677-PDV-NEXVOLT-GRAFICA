@@ -392,24 +392,60 @@ export function SaleForm({
   const [sessionClientId] = useState(() => Math.random().toString(36).substring(2, 9));
   const channelRef = useRef<any>(null);
 
-  // Direct select from quick_sales and vendas_rapidas_itens tables
+  // Direct select from quick_sales table with persistent caching
   const fetchQuickSalesFromDb = async () => {
     if (!currentUser || !currentUser.id) return;
     const ownerId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
+    const savedKey = `NUCLEO_QUICK_SALES_${ownerId}`;
 
-    // Purge any stale legacy default fallback buttons from localStorage
+    // 1. Immediately read from local cache so buttons are available without flicker on F5
     try {
-      const savedKey = `NUCLEO_QUICK_SALES_${ownerId}`;
-      const saved = localStorage.getItem(savedKey) || localStorage.getItem("NUCLEO_QUICK_SALES");
-      if (saved && (saved.includes("Impressão Colorida A4") || saved.includes("Plastificação de Documento") || saved.includes("Formatação de PC"))) {
-        localStorage.removeItem(savedKey);
-        localStorage.removeItem("NUCLEO_QUICK_SALES");
+      const cached = localStorage.getItem(savedKey) || localStorage.getItem("NUCLEO_QUICK_SALES");
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          const cleaned = parsed
+            .filter((item: any) => {
+              const desc = (item.description || item.name || "").toLowerCase();
+              return (
+                !desc.includes("impressão colorida a4") &&
+                !desc.includes("plastificação de documento") &&
+                !desc.includes("formatação de pc")
+              );
+            })
+            .map((item: any) => ({
+              id: String(item.id),
+              description: String(item.description || item.name || item.nome || ""),
+              price: Number(item.price ?? item.preco ?? 0),
+              cost: Number(item.cost ?? item.custo ?? 0),
+              gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500")
+            }));
+          if (cleaned.length > 0) {
+            setQuickSales(cleaned);
+          }
+        }
       }
     } catch {}
 
-    const dbSales = await dbGetQuickSales(ownerId);
-    if (dbSales && Array.isArray(dbSales) && dbSales.length > 0) {
-      setQuickSales(dbSales);
+    // 2. Fetch directly from SuperDB
+    try {
+      const dbSales = await dbGetQuickSales(ownerId);
+      if (dbSales && Array.isArray(dbSales) && dbSales.length > 0) {
+        const normalized = dbSales.map((item: any) => ({
+          id: String(item.id),
+          description: String(item.description || item.name || item.nome || ""),
+          price: Number(item.price ?? item.preco ?? 0),
+          cost: Number(item.cost ?? item.custo ?? 0),
+          gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500")
+        }));
+        setQuickSales(normalized);
+        try {
+          localStorage.setItem(savedKey, JSON.stringify(normalized));
+          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(normalized));
+        } catch {}
+      }
+    } catch (err) {
+      console.warn("Erro ao carregar botões rápidos do SuperDB:", err);
     }
   };
 
@@ -529,8 +565,37 @@ export function SaleForm({
   const [showLocateClientModal, setShowLocateClientModal] = useState(false);
   const [clientSearchTerm, setClientSearchTerm] = useState("");
 
-  // Quick Sales (Vendas Rápidas) States - Nenhum array estático de fallback
-  const [quickSales, setQuickSales] = useState<{ id: string; description: string; price: number; cost?: number; gradient: string }[]>([]);
+  // Quick Sales (Vendas Rápidas) States - com inicialização imediata do cache persistente
+  const [quickSales, setQuickSales] = useState<{ id: string; description: string; price: number; cost?: number; gradient: string }[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      const ownerId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
+      const savedKey = ownerId ? `NUCLEO_QUICK_SALES_${ownerId}` : "NUCLEO_QUICK_SALES";
+      const cached = localStorage.getItem(savedKey) || localStorage.getItem("NUCLEO_QUICK_SALES");
+      if (cached) {
+        const parsed = JSON.parse(cached);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          return parsed
+            .filter((item: any) => {
+              const desc = (item.description || item.name || "").toLowerCase();
+              return (
+                !desc.includes("impressão colorida a4") &&
+                !desc.includes("plastificação de documento") &&
+                !desc.includes("formatação de pc")
+              );
+            })
+            .map((item: any) => ({
+              id: String(item.id),
+              description: String(item.description || item.name || item.nome || ""),
+              price: Number(item.price ?? item.preco ?? 0),
+              cost: Number(item.cost ?? item.custo ?? 0),
+              gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500")
+            }));
+        }
+      }
+    } catch {}
+    return [];
+  });
 
   const [showQuickSalesManager, setShowQuickSalesManager] = useState(false);
   const [newQSDescription, setNewQSDescription] = useState("");
@@ -640,6 +705,11 @@ export function SaleForm({
       
       if (currentUser) {
         const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
+        const savedKey = `NUCLEO_QUICK_SALES_${companyId}`;
+        try {
+          localStorage.setItem(savedKey, JSON.stringify(updatedList));
+          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
+        } catch {}
         await dbSaveAllQuickSales(updatedList, companyId);
         if (channelRef.current) {
           channelRef.current.send({
@@ -670,6 +740,11 @@ export function SaleForm({
       
       if (currentUser) {
         const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
+        const savedKey = `NUCLEO_QUICK_SALES_${companyId}`;
+        try {
+          localStorage.setItem(savedKey, JSON.stringify(updatedList));
+          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
+        } catch {}
         await dbSaveAllQuickSales(updatedList, companyId);
         if (channelRef.current) {
           channelRef.current.send({
@@ -702,7 +777,13 @@ export function SaleForm({
       
       if (currentUser?.id) {
         const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
+        const savedKey = `NUCLEO_QUICK_SALES_${companyId}`;
+        try {
+          localStorage.setItem(savedKey, JSON.stringify(updatedList));
+          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
+        } catch {}
         await dbSaveAllQuickSales(updatedList, companyId);
+        await dbDeleteQuickSale(id, companyId).catch(() => {});
         if (channelRef.current) {
           channelRef.current.send({
             type: "broadcast",
@@ -2979,7 +3060,7 @@ export function SaleForm({
                     Nenhum botão de venda rápida configurado. Clique em &quot;Personalizar Botões&quot; para adicionar.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+                  <div className="flex flex-wrap gap-3">
                     {quickSales.map((qs) => (
                       <button
                         key={qs.id}
@@ -2989,10 +3070,13 @@ export function SaleForm({
                           setActiveQuickSaleItem(qs);
                           setQuickSaleQty("1");
                         }}
-                        className="group flex items-center justify-center gap-2 px-3 py-2.5 text-xs font-bold rounded-lg text-slate-300 bg-slate-950 border border-slate-800 hover:bg-gradient-to-r hover:from-brand-magenta hover:to-pink-600 hover:text-white hover:border-transparent shadow-sm hover:scale-[1.02] active:scale-95 cursor-pointer transition-all duration-200 min-w-0"
+                        className={`w-fit inline-flex items-center gap-2 px-5 py-3 rounded-xl font-bold text-xs text-white bg-gradient-to-r ${qs.gradient || "from-purple-600 via-fuchsia-600 to-pink-500"} shadow-md shadow-black/25 hover:shadow-lg hover:scale-[1.02] active:scale-95 cursor-pointer transition-all duration-200 border border-white/10`}
                       >
-                        <Zap className="h-3.5 w-3.5 text-brand-magenta group-hover:text-white shrink-0 transition-colors" />
-                        <span className="truncate tracking-wide">{qs.description}</span>
+                        <Zap className="h-4 w-4 text-white/90 shrink-0 fill-white/20" />
+                        <span className="tracking-wide whitespace-nowrap">{qs.description}</span>
+                        <span className="ml-1.5 px-2 py-0.5 rounded-md bg-black/25 text-[11px] font-mono font-black text-white/95 whitespace-nowrap border border-white/15">
+                          R$ {Number(qs.price || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                        </span>
                       </button>
                     ))}
                   </div>

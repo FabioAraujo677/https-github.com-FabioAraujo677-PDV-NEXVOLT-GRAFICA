@@ -228,7 +228,6 @@ const isBrowserEnv = typeof window !== "undefined";
 const createBrowserSuperDbFetch = (): typeof fetch => {
   const nativeFetch = window.fetch.bind(window);
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
-    const origin = window.location.origin;
     const rawUrl =
       typeof input === "string"
         ? input
@@ -236,36 +235,12 @@ const createBrowserSuperDbFetch = (): typeof fetch => {
           ? input.toString()
           : input.url;
 
-    let rewrittenUrl = rawUrl;
-    try {
-      if (rawUrl && !rawUrl.startsWith(`${origin}/api/superdb`) && !rawUrl.startsWith("/api/superdb")) {
-        const parsed = new URL(rawUrl, origin);
-        const host = parsed.hostname.toLowerCase();
-        const suffix = `${parsed.pathname}${parsed.search}`;
+    const response = await nativeFetch(input, init);
 
-        let superdbOrigin = "";
-        try {
-          superdbOrigin = new URL(SUPERDB_URL).origin;
-        } catch {}
-
-        if (host === "auth.superdb.com.br" || (superdbOrigin && parsed.origin === superdbOrigin)) {
-          rewrittenUrl = `${origin}/api/superdb/auth${suffix}`;
-        } else if (host === "api.superdb.com.br" || host.endsWith(".api.superdb.com.br")) {
-          rewrittenUrl = `${origin}/api/superdb/rest${suffix}`;
-        } else if (host === "storage.superdb.com.br" || host.endsWith(".storage.superdb.com.br")) {
-          rewrittenUrl = `${origin}/api/superdb/storage${suffix}`;
-        } else if (host === "superdb.com.br" || host.endsWith(".superdb.com.br")) {
-          rewrittenUrl = `${origin}/api/superdb/auth${suffix}`;
-        }
-      }
-    } catch {}
-
-    const response =
-      rewrittenUrl !== rawUrl && typeof Request !== "undefined" && input instanceof Request
-        ? await nativeFetch(new Request(rewrittenUrl, input), init)
-        : await nativeFetch(rewrittenUrl, init);
-
-    const isRestCall = rewrittenUrl.includes("/api/superdb/rest");
+    const isRestCall =
+      rawUrl.includes("api.superdb.com.br") ||
+      rawUrl.includes("/rest/v1/") ||
+      rawUrl.includes("/api/superdb/rest");
     if (isRestCall && response.status === 406) {
       const cloned406 = response.clone();
       const text406 = (await cloned406.text().catch(() => "")).toLowerCase();
@@ -313,18 +288,20 @@ const createBrowserSuperDbFetch = (): typeof fetch => {
   };
 };
 
-const clientAuthEndpoint = isBrowserEnv ? `${window.location.origin}/api/superdb/auth` : SUPERDB_URL;
-const clientRestEndpoint = isBrowserEnv ? `${window.location.origin}/api/superdb/rest` : undefined;
-
-export const superdb: any = createClient(clientAuthEndpoint, SUPERDB_ANON_KEY, {
-  project: SUPERDB_PROJECT,
-  ...(clientRestEndpoint ? { restUrl: clientRestEndpoint } : {}),
-  ...(isBrowserEnv ? { fetch: createBrowserSuperDbFetch() } : {}),
-  auth: {
-    autoRefreshToken: true,
-    storage: isBrowserEnv ? window.localStorage : undefined
-  }
-});
+const createMemorySessionStorage = () => {
+  const store = new Map<string, string>();
+  return {
+    getItem(key: string): string | null {
+      return store.has(key) ? store.get(key)! : null;
+    },
+    setItem(key: string, value: string): void {
+      store.set(key, value);
+    },
+    removeItem(key: string): void {
+      store.delete(key);
+    }
+  };
+};
 
 // Safe channel mock to disable WebSocket realtime and avoid SSL certificate errors
 export const createDisabledChannel = (name?: string) => ({
@@ -340,12 +317,39 @@ export const createDisabledChannel = (name?: string) => ({
   send: function() { return Promise.resolve(); }
 });
 
-if (superdb) {
-  superdb.channel = createDisabledChannel;
-  superdb.removeChannel = () => Promise.resolve();
-  superdb.getChannels = () => [];
-  superdb.removeAllChannels = () => Promise.resolve();
-}
+const attachDisabledRealtime = (clientInstance: any) => {
+  if (clientInstance) {
+    clientInstance.channel = createDisabledChannel;
+    clientInstance.removeChannel = () => Promise.resolve();
+    clientInstance.getChannels = () => [];
+    clientInstance.removeAllChannels = () => Promise.resolve();
+  }
+  return clientInstance;
+};
+
+export const superdb: any = attachDisabledRealtime(
+  createClient(SUPERDB_URL, SUPERDB_ANON_KEY, {
+    project: SUPERDB_PROJECT,
+    ...(isBrowserEnv ? { fetch: createBrowserSuperDbFetch() } : {}),
+    auth: {
+      autoRefreshToken: true,
+      storage: isBrowserEnv ? window.localStorage : createMemorySessionStorage()
+    }
+  })
+);
+
+export const createEphemeralSuperDbClient = (): any => {
+  return attachDisabledRealtime(
+    createClient(SUPERDB_URL, SUPERDB_ANON_KEY, {
+      project: SUPERDB_PROJECT,
+      ...(isBrowserEnv ? { fetch: createBrowserSuperDbFetch() } : {}),
+      auth: {
+        autoRefreshToken: false,
+        storage: createMemorySessionStorage()
+      }
+    })
+  );
+};
 
 export const getSuperdb = () => {
   if (!isSuperDbConfigured()) return null;

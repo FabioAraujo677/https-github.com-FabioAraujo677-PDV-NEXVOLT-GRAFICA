@@ -17,7 +17,7 @@ import {
   X,
   UserCheck
 } from "lucide-react";
-import { isSuperDbConfigured, dbGetUsers, dbDeleteUser, resolveCompanyId, getAuthenticatedOwnerUserId, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../superdb";
+import { isSuperDbConfigured, dbGetUsers, dbDeleteUser, dbSaveAttendantAccount, resolveCompanyId, getAuthenticatedOwnerUserId, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../superdb";
 import { motion, AnimatePresence } from "motion/react";
 
 interface UsersManagerProps {
@@ -96,7 +96,25 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     const ownerId = getAuthenticatedOwnerUserId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
     const activeCompanyId = resolveCompanyId(currentUser) || ownerId;
 
-    // 1. Try fetching from backend API /api/sub-users first
+    if (isSuperDbConfigured()) {
+      try {
+        const dbUsers = await dbGetUsers(activeCompanyId);
+        if (Array.isArray(dbUsers) && dbUsers.length > 0) {
+          const tenantUsers = dbUsers
+            .filter(u => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
+            .map(u => ({ ...u, password: "" }));
+
+          setUsers(tenantUsers);
+          localStorage.setItem("NUCLEO_USERS", JSON.stringify(tenantUsers));
+          setLoading(false);
+          return;
+        }
+      } catch (err) {
+        console.warn("Could not load users from SuperDB:", err);
+      }
+    }
+
+    // Try fetching from backend API /api/sub-users as fallback
     try {
       const res = await fetch(`/api/sub-users?ownerId=${encodeURIComponent(ownerId)}&companyId=${encodeURIComponent(activeCompanyId)}`);
       if (res.ok) {
@@ -112,25 +130,6 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
         }
       }
     } catch (e) {}
-
-    if (isSuperDbConfigured()) {
-      try {
-        const dbUsers = await dbGetUsers(activeCompanyId);
-        if (Array.isArray(dbUsers)) {
-          const tenantUsers = dbUsers
-            .filter(u => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
-            .map(u => ({ ...u, password: "" }));
-
-          setUsers(tenantUsers);
-          localStorage.setItem("NUCLEO_USERS", JSON.stringify(tenantUsers));
-          setLoading(false);
-          return;
-        }
-      } catch (err) {
-        console.warn("Could not load users database, using local", err);
-        setError("Não foi possível conectar ao SuperDB para carregar a lista em tempo real. Exibindo dados locais.");
-      }
-    }
 
     const localTenantUsers = localUsers
       .filter(u => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
@@ -278,20 +277,41 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     };
 
     try {
-      const res = await fetch("/api/sub-users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload)
-      });
-      const parsed = await parseJsonResponseSafe(res, "Erro ao salvar usuário no servidor.");
-      if (parsed.isHtml && parsed.friendlyError) {
-        throw new Error(parsed.friendlyError);
+      let savedUser: User | null = null;
+
+      if (isSuperDbConfigured()) {
+        const dbRes = await dbSaveAttendantAccount({
+          id: isEditing ? userId : null,
+          name: trimmedName,
+          username: trimmedUsername,
+          email: finalEmail,
+          password: trimmedPassword,
+          permissions: selectedPermsList,
+          ownerId: resolvedOwnerId,
+          companyId: activeCompanyId,
+          adminEmail: currentUser.email || ""
+        });
+
+        if (!dbRes.success || !dbRes.user) {
+          throw new Error(dbRes.error || "Erro ao salvar usuário no SuperDB.");
+        }
+        savedUser = dbRes.user;
+      } else {
+        const res = await fetch("/api/sub-users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload)
+        });
+        const parsed = await parseJsonResponseSafe(res, "Erro ao salvar usuário no servidor.");
+        if (parsed.isHtml && parsed.friendlyError) {
+          throw new Error(parsed.friendlyError);
+        }
+        const data = parsed.data || {};
+        
+        if (!res.ok) throw new Error(sanitizeApiErrorMessage(data.error || data.message, res.status, "Erro ao salvar usuário."));
+        
+        savedUser = data.user;
       }
-      const data = parsed.data || {};
-      
-      if (!res.ok) throw new Error(sanitizeApiErrorMessage(data.error || data.message, res.status, "Erro ao salvar usuário."));
-      
-      const savedUser = data.user;
       
       // Update local state
       let updatedUsersList: User[] = [];
@@ -333,25 +353,28 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     const activeCompanyId = resolveCompanyId(currentUser) || adminId;
 
     let remoteDeleted = false;
-    try {
-      const delRes = await fetch(
-        `/api/sub-users/${encodeURIComponent(userToDelete.id)}?companyId=${encodeURIComponent(activeCompanyId)}&ownerId=${encodeURIComponent(adminId)}`,
-        { method: "DELETE" }
-      );
-      if (delRes.ok) {
-        const json = await delRes.json().catch(() => ({}));
-        remoteDeleted = Boolean(json?.success !== false);
-      }
-    } catch {}
 
-    if (!remoteDeleted && isSuperDbConfigured()) {
+    if (isSuperDbConfigured()) {
       try {
         const res = await dbDeleteUser(userToDelete.id, activeCompanyId);
         remoteDeleted = Boolean(res?.success);
       } catch (err) {
-        console.error("Failed to delete user in remote DB", err);
+        console.error("Failed to delete user in SuperDB", err);
         remoteDeleted = false;
       }
+    }
+
+    if (!remoteDeleted) {
+      try {
+        const delRes = await fetch(
+          `/api/sub-users/${encodeURIComponent(userToDelete.id)}?companyId=${encodeURIComponent(activeCompanyId)}&ownerId=${encodeURIComponent(adminId)}`,
+          { method: "DELETE" }
+        );
+        if (delRes.ok) {
+          const json = await delRes.json().catch(() => ({}));
+          remoteDeleted = Boolean(json?.success !== false);
+        }
+      } catch {}
     }
 
     const afterDeleteList = users.filter(u => u.id !== userToDelete.id);

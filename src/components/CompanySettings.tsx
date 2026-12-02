@@ -181,19 +181,7 @@ export function CompanySettings({
     const ownerId = currentUser.owner_id || currentUser.id;
     let allUsers: User[] = [];
 
-    try {
-      const res = await fetch(
-        `/api/sub-users?ownerId=${encodeURIComponent(ownerId)}&companyId=${encodeURIComponent(activeCompanyId || ownerId)}`
-      );
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.success && Array.isArray(json.users)) {
-          allUsers = json.users;
-        }
-      }
-    } catch {}
-
-    if (allUsers.length === 0 && isSuperDbConfigured()) {
+    if (isSuperDbConfigured()) {
       try {
         const { dbGetUsers } = await import("../superdb");
         const dbUsers = await dbGetUsers(activeCompanyId || currentUser.id);

@@ -21,6 +21,10 @@ import {
 import {
   isSuperDbConfigured,
   dbSignIn,
+  dbSendRegistrationOtp,
+  dbVerifyRegistrationOtpAndSetup,
+  dbSendPasswordResetEmail,
+  dbConfirmPasswordReset,
   normalizeUserString,
   clearAllTenantBrowserCache,
   resolveCompanyId,
@@ -150,7 +154,12 @@ export function AuthScreen({
         const urlErrorDesc = hashParams.get("error_description") || searchParams.get("error_description");
         const urlError = hashParams.get("error") || searchParams.get("error");
         const typeParam = (hashParams.get("type") || searchParams.get("type") || "").toLowerCase();
-        const accessToken = hashParams.get("access_token") || searchParams.get("access_token") || "";
+        const recoveryTok =
+          hashParams.get("token") ||
+          searchParams.get("token") ||
+          hashParams.get("access_token") ||
+          searchParams.get("access_token") ||
+          "";
 
         if (urlError || urlErrorDesc) {
           setError(
@@ -164,15 +173,15 @@ export function AuthScreen({
           return;
         }
 
-        if (accessToken && (typeParam === "recovery" || !typeParam)) {
-          setRecoveryToken(accessToken);
+        if (recoveryTok && (typeParam === "recovery" || !typeParam)) {
+          setRecoveryToken(recoveryTok);
           setIsRecoveryMode(true);
           setIsRegister(false);
           setOtpStep(false);
           setShowForgotModal(false);
           setError(null);
           setSuccess(null);
-        } else if (typeParam === "recovery" && !accessToken) {
+        } else if (typeParam === "recovery" && !recoveryTok) {
           setError("Link de recuperação incompleto ou expirado. Solicite um novo e-mail de recuperação.");
           window.history.replaceState(null, "", window.location.pathname);
         }
@@ -298,29 +307,11 @@ export function AuthScreen({
 
     setLoading(true);
     try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "send-otp",
-          email: trimmedEmail,
-          fullName: trimmedName,
-          username: trimmedUser,
-          password
-        })
-      });
-
-      const data = await response.json().catch(() => ({}));
+      const { success: otpSent, error: otpErr } = await dbSendRegistrationOtp(trimmedEmail);
       setLoading(false);
 
-      if (!response.ok || !data?.success) {
-        setError(
-          sanitizeApiErrorMessage(
-            data?.error || data?.message,
-            response.status,
-            "Não foi possível enviar o código de verificação para este e-mail."
-          )
-        );
+      if (!otpSent || otpErr) {
+        setError(otpErr || "Não foi possível enviar o código de verificação para este e-mail.");
         return;
       }
 
@@ -341,7 +332,7 @@ export function AuthScreen({
     }
   };
 
-  // Step 2: Validate 6-digit OTP via /api/auth/verify-otp and finalize registration in DB
+  // Step 2: Validate 6-digit OTP directly via SuperDB Auth SDK, set password, generate unique company_id & save profile
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -362,30 +353,17 @@ export function AuthScreen({
     setLoading(true);
     try {
       clearAllTenantBrowserCache({ keepAuthSession: false });
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "verify-otp",
-          email: pendingRegister.email,
-          token: cleanCode,
-          fullName: pendingRegister.fullName,
-          username: pendingRegister.username,
-          password: pendingRegister.password
-        })
+      const { user: verifiedUser, error: verifyErr } = await dbVerifyRegistrationOtpAndSetup({
+        email: pendingRegister.email,
+        code: cleanCode,
+        fullName: pendingRegister.fullName,
+        username: pendingRegister.username,
+        password: pendingRegister.password
       });
-
-      const data = await response.json().catch(() => ({}));
       setLoading(false);
 
-      if (!response.ok || !data?.success || !data?.user) {
-        setError(
-          sanitizeApiErrorMessage(
-            data?.error || data?.message,
-            response.status,
-            "Código inválido ou expirado. Confira os 6 dígitos e tente novamente."
-          )
-        );
+      if (verifyErr || !verifiedUser) {
+        setError(verifyErr || "Código inválido ou expirado. Confira os 6 dígitos e tente novamente.");
         return;
       }
 
@@ -413,28 +391,11 @@ export function AuthScreen({
     setSuccess(null);
     setLoading(true);
     try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "send-otp",
-          email: pendingRegister.email,
-          fullName: pendingRegister.fullName,
-          username: pendingRegister.username,
-          password: pendingRegister.password
-        })
-      });
-      const data = await response.json().catch(() => ({}));
+      const { success: otpSent, error: otpErr } = await dbSendRegistrationOtp(pendingRegister.email);
       setLoading(false);
 
-      if (!response.ok || !data?.success) {
-        setError(
-          sanitizeApiErrorMessage(
-            data?.error || data?.message,
-            response.status,
-            "Não foi possível reenviar o código."
-          )
-        );
+      if (!otpSent || otpErr) {
+        setError(otpErr || "Não foi possível reenviar o código.");
         return;
       }
 
@@ -466,32 +427,16 @@ export function AuthScreen({
 
     setForgotLoading(true);
     try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "recover",
-          email: cleanEmail,
-          redirect_to: window.location.origin
-        })
-      });
-
-      const data = await response.json().catch(() => ({}));
+      const { success: resetSent, error: resetErr } = await dbSendPasswordResetEmail(cleanEmail);
       setForgotLoading(false);
 
-      if (!response.ok || !data?.success) {
-        setForgotError(
-          sanitizeApiErrorMessage(
-            data?.error || data?.message,
-            response.status,
-            "Não foi possível enviar o e-mail de recuperação."
-          )
-        );
+      if (!resetSent || resetErr) {
+        setForgotError(resetErr || "Não foi possível enviar o e-mail de recuperação.");
         return;
       }
 
       setForgotSuccess(
-        data?.message || "Se o e-mail estiver cadastrado, enviamos o link de recuperação. Verifique sua caixa de entrada e spam."
+        "Se o e-mail estiver cadastrado, enviamos o link de recuperação. Verifique sua caixa de entrada e spam."
       );
     } catch (err: any) {
       setForgotLoading(false);
@@ -521,27 +466,11 @@ export function AuthScreen({
 
     setLoading(true);
     try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "reset-password",
-          access_token: recoveryToken,
-          newPassword
-        })
-      });
-
-      const data = await response.json().catch(() => ({}));
+      const { success: confirmOk, error: confirmErr } = await dbConfirmPasswordReset(recoveryToken, newPassword);
       setLoading(false);
 
-      if (!response.ok || !data?.success) {
-        setError(
-          sanitizeApiErrorMessage(
-            data?.error || data?.message,
-            response.status,
-            "Não foi possível redefinir a senha. O link pode ter expirado."
-          )
-        );
+      if (!confirmOk || confirmErr) {
+        setError(confirmErr || "Não foi possível redefinir a senha. O link pode ter expirado.");
         return;
       }
 
@@ -551,7 +480,7 @@ export function AuthScreen({
       setConfirmNewPassword("");
       setIsRecoveryMode(false);
       setPassword("");
-      setSuccess(data?.message || "Nova senha salva com sucesso! Faça login para continuar.");
+      setSuccess("Nova senha salva com sucesso! Faça login para continuar.");
     } catch (err: any) {
       setLoading(false);
       setError(sanitizeApiErrorMessage(err?.message, undefined, "Erro de conexão ao salvar nova senha."));

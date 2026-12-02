@@ -42,6 +42,7 @@ import {
 import {
   isSuperDbConfigured,
   dbGetUsers,
+  dbSaveAttendantAccount,
   resolveCompanyId,
   getAuthenticatedOwnerUserId,
   parseJsonResponseSafe,
@@ -115,21 +116,7 @@ export function AttendantsManager({
     setLoadingUsers(true);
     let usersList: User[] = [];
 
-    try {
-      const res = await fetch(
-        `/api/sub-users?ownerId=${encodeURIComponent(ownerId)}&companyId=${encodeURIComponent(companyId)}`
-      );
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.success && Array.isArray(json.users)) {
-          usersList = json.users.map((u: User) => ({ ...u, password: "" }));
-        }
-      }
-    } catch (e) {
-      console.warn("Failed fetching /api/sub-users:", e);
-    }
-
-    if (usersList.length === 0 && isSuperDbConfigured()) {
+    if (isSuperDbConfigured()) {
       try {
         const dbUsers = await dbGetUsers(companyId);
         if (Array.isArray(dbUsers) && dbUsers.length > 0) {
@@ -139,6 +126,22 @@ export function AttendantsManager({
         }
       } catch (err) {
         console.warn("Error fetching SuperDB users:", err);
+      }
+    }
+
+    if (usersList.length === 0) {
+      try {
+        const res = await fetch(
+          `/api/sub-users?ownerId=${encodeURIComponent(ownerId)}&companyId=${encodeURIComponent(companyId)}`
+        );
+        if (res.ok) {
+          const json = await res.json();
+          if (json?.success && Array.isArray(json.users)) {
+            usersList = json.users.map((u: User) => ({ ...u, password: "" }));
+          }
+        }
+      } catch (e) {
+        console.warn("Failed fetching /api/sub-users:", e);
       }
     }
 
@@ -717,38 +720,58 @@ export function AttendantsManager({
       const adminId = getAuthenticatedOwnerUserId(currentUser) || currentUser.id;
       const targetCompanyId = resolveCompanyId(currentUser) || adminId;
 
-      const res = await fetch("/api/sub-users", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
+      let savedUser: User | null = null;
+
+      if (isSuperDbConfigured()) {
+        const dbRes = await dbSaveAttendantAccount({
           name: cleanName,
           username: cleanUsername,
           email: cleanEmail,
           password: cleanPassword,
-          role: "atendente",
           permissions: ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"],
           ownerId: adminId,
           companyId: targetCompanyId,
           adminEmail: currentUser.email || ""
-        })
-      });
+        });
 
-      const parsed = await parseJsonResponseSafe(res, "Erro ao salvar atendente no servidor.");
-      if (parsed.isHtml && parsed.friendlyError) {
-        throw new Error(parsed.friendlyError);
-      }
-      const json = parsed.data || {};
-      if (!res.ok || !json?.user) {
-        throw new Error(
-          sanitizeApiErrorMessage(json.error || json.message, res.status, "Erro ao cadastrar atendente no banco de dados.")
-        );
-      }
+        if (!dbRes.success || !dbRes.user) {
+          throw new Error(dbRes.error || "Erro ao salvar atendente no SuperDB.");
+        }
+        savedUser = dbRes.user;
+      } else {
+        const res = await fetch("/api/sub-users", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            name: cleanName,
+            username: cleanUsername,
+            email: cleanEmail,
+            password: cleanPassword,
+            role: "atendente",
+            permissions: ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"],
+            ownerId: adminId,
+            companyId: targetCompanyId,
+            adminEmail: currentUser.email || ""
+          })
+        });
 
-      const savedUser: User = {
-        ...json.user,
-        password: "",
-        company_id: json.user.company_id || targetCompanyId
-      };
+        const parsed = await parseJsonResponseSafe(res, "Erro ao salvar atendente no servidor.");
+        if (parsed.isHtml && parsed.friendlyError) {
+          throw new Error(parsed.friendlyError);
+        }
+        const json = parsed.data || {};
+        if (!res.ok || !json?.user) {
+          throw new Error(
+            sanitizeApiErrorMessage(json.error || json.message, res.status, "Erro ao cadastrar atendente no banco de dados.")
+          );
+        }
+
+        savedUser = {
+          ...json.user,
+          password: "",
+          company_id: json.user.company_id || targetCompanyId
+        };
+      }
 
       const currentList = [
         ...(Array.isArray(allUsers) ? allUsers : []).filter(u => u.id !== savedUser.id),

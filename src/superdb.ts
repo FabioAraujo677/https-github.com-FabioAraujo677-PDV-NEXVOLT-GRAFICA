@@ -1,5 +1,6 @@
 import {
   superdb,
+  createEphemeralSuperDbClient,
   getSuperdb,
   getSuperDbUrl,
   getSuperDbAnonKey,
@@ -18,6 +19,7 @@ import { extractSettingsFromBusinessHours, packBusinessHoursWithSettings } from 
 
 export {
   superdb,
+  createEphemeralSuperDbClient,
   getSuperdb,
   getSuperDbUrl,
   getSuperDbAnonKey,
@@ -30,6 +32,8 @@ export {
 
 export type SuperDBClient = any;
 
+const MASTER_ADMIN_EMAIL = "vendas.impactodigital2@gmail.com";
+const AUTH_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function generateTenantUUID(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -139,14 +143,14 @@ export function clearAllTenantBrowserCache(options?: { keepAuthSession?: boolean
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (!key) continue;
-      if (options?.keepAuthSession && (key === "NUCLEO_CURRENT_USER" || key === "NUCLEO_ACTIVE_COMPANY_ID" || key.startsWith("sb-"))) {
+      if (options?.keepAuthSession && (key === "NUCLEO_CURRENT_USER" || key === "NUCLEO_ACTIVE_COMPANY_ID" || key.startsWith("sb-") || key === "superdb.auth.session")) {
         continue;
       }
       if (
         key.startsWith("NUCLEO_") ||
         key.startsWith("nexvolt_") ||
         key.startsWith("DAILY_BACKUP_") ||
-        (!options?.keepAuthSession && (key.startsWith("sb-") || key.includes("superdb") || key.includes("superdb")))
+        (!options?.keepAuthSession && (key.startsWith("sb-") || key.includes("superdb")))
       ) {
         keysToRemove.push(key);
       }
@@ -213,47 +217,530 @@ export function getAdminDomain(email?: string, username?: string): string {
   return `${fallbackUser}.local`;
 }
 
-async function hydrateClientAuthSession(session: any): Promise<void> {
-  if (typeof window === "undefined" || !session?.access_token) return;
+function translateSuperdbAuthError(err: any, fallback: string): string {
+  const code = String(err?.code || "").toLowerCase().trim();
+  const rawMsg = sanitizeApiErrorMessage(err?.message || err, err?.status, fallback);
+  const lower = rawMsg.toLowerCase();
+
+  if (
+    code === "invalid_credentials" ||
+    lower.includes("invalid email or password") ||
+    lower.includes("invalid login credentials")
+  ) {
+    return "E-mail ou senha incorretos.";
+  }
+  if (code === "invalid_otp" || code === "otp_expired" || lower.includes("otp") && (lower.includes("invalid") || lower.includes("expired") || lower.includes("expir"))) {
+    return "Código de verificação inválido ou expirado. Confira os 6 dígitos e tente novamente.";
+  }
+  if (code === "user_already_exists" || lower.includes("already registered") || lower.includes("already exists") || lower.includes("já existe")) {
+    return "Este e-mail já está cadastrado. Faça login ou use a opção 'Esqueci minha senha'.";
+  }
+  if (lower.includes("current_password") || lower.includes("senha atual")) {
+    return "Este e-mail já possui uma conta com senha cadastrada. Faça login na tela inicial ou clique em 'Esqueci minha senha'.";
+  }
+  if (lower.includes("rate limit") || err?.status === 429) {
+    return "Muitas tentativas em sequência. Aguarde alguns instantes e tente novamente.";
+  }
+  return rawMsg || fallback;
+}
+
+function normalizePermissionsField(raw: any): string[] {
+  if (Array.isArray(raw)) return raw.map(String);
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+async function safeSyncUserRecordDirect(client: any, user: User): Promise<{ ok: boolean; error?: string }> {
+  if (!client || !user?.id) return { ok: false, error: "Dados do usuário inválidos." };
+  const nowIso = new Date().toISOString();
+  const defaultTrialEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const isAttendant =
+    user.role === "atendente" ||
+    user.role === "seller" ||
+    (!!user.owner_id && user.owner_id !== user.id && !user.is_admin);
+  const finalRole = isAttendant ? "atendente" : (user.role === "master" ? "master" : "admin");
+  const finalCompanyId = user.company_id || user.owner_id || user.id;
+  const finalOwnerId = isAttendant ? (user.owner_id || null) : null;
+  const finalName = String(user.name || user.username || "Usuário").trim();
+  const finalUsername = String(user.username || (user.email ? user.email.split("@")[0] : "usuario")).trim().replace(/^@/, "");
+  const finalStatus = user.status_assinatura || user.status || "trial";
+  const finalPerms = isAttendant
+    ? (Array.isArray(user.permissions) && user.permissions.length > 0
+      ? user.permissions
+      : ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"])
+    : [];
+
+  const usersRes = await safeTableUpsert(client, "users", {
+    id: user.id,
+    user_id: user.id,
+    company_id: finalCompanyId,
+    owner_id: finalOwnerId,
+    name: finalName,
+    nome: finalName,
+    username: finalUsername,
+    usuario: finalUsername,
+    email: user.email || null,
+    password: "",
+    role: finalRole,
+    cargo: user.cargo || finalRole,
+    tipo: isAttendant ? "atendente" : "admin",
+    is_admin: !isAttendant,
+    permissions: finalPerms,
+    status: user.status || "trial",
+    status_sistema: user.status_sistema || "ativo",
+    status_assinatura: finalStatus,
+    plano: (user as any).plano || "trial",
+    trial_end: user.trial_end || defaultTrialEnd,
+    data_expiracao: user.data_expiracao || defaultTrialEnd,
+    created_at: user.created_at || nowIso,
+    updated_at: nowIso
+  });
+
+  const usuariosRes = await safeTableUpsert(client, "usuarios", {
+    id: user.id,
+    company_id: finalCompanyId,
+    empresa_id: finalCompanyId,
+    usuario_principal_id: finalOwnerId,
+    owner_id: finalOwnerId,
+    user_id: user.id,
+    nome_completo: finalName,
+    nome: finalName,
+    name: finalName,
+    login: finalUsername,
+    username: finalUsername,
+    usuario: finalUsername,
+    email: user.email || null,
+    senha_hash: "",
+    role: finalRole,
+    cargo_funcao: finalRole,
+    cargo: finalRole,
+    permissoes: finalPerms,
+    status: user.status || "trial",
+    created_at: user.created_at || nowIso,
+    updated_at: nowIso
+  }).catch(() => ({ error: null }));
+
+  await safeTableUpsert(client, "profiles", {
+    id: user.id,
+    company_id: finalCompanyId,
+    user_id: user.id,
+    owner_id: finalOwnerId,
+    name: finalName,
+    nome: finalName,
+    email: user.email || null,
+    password: "",
+    role: finalRole,
+    status: user.status || "trial",
+    status_sistema: user.status_sistema || "ativo",
+    status_assinatura: finalStatus,
+    plano: (user as any).plano || "trial",
+    trial_end: user.trial_end || defaultTrialEnd,
+    data_expiracao: user.data_expiracao || defaultTrialEnd,
+    created_at: user.created_at || nowIso,
+    updated_at: nowIso
+  }).catch(() => {});
+
+  if (usersRes?.error && usuariosRes?.error) {
+    return {
+      ok: false,
+      error: usersRes.error.message || "Erro ao gravar dados do usuário no SuperDB."
+    };
+  }
+  return { ok: true };
+}
+
+async function ensureInitialCompanyProfileDirect(
+  client: any,
+  userId: string,
+  companyId: string,
+  companyName?: string
+): Promise<void> {
+  if (!client || !userId || !companyId) return;
+  const nowIso = new Date().toISOString();
+  const displayName = String(companyName || "Minha Gráfica").trim() || "Minha Gráfica";
+
   try {
-    if (superdb?.auth && typeof superdb.auth.setSession === "function" && session.refresh_token) {
-      await superdb.auth.setSession({
-        access_token: session.access_token,
-        refresh_token: session.refresh_token,
-        data_plane_token: session.data_plane_token ?? null,
-        expires_in: typeof session.expires_in === "number" ? session.expires_in : 3600,
-        user: session.user
+    let { data: existing } = await client
+      .from("company_profile")
+      .select("id,company_id")
+      .eq("company_id", companyId)
+      .limit(1);
+
+    if (!Array.isArray(existing) || existing.length === 0) {
+      await upsertWithSchemaFallback(client, "company_profile", {
+        id: companyId,
+        company_id: companyId,
+        user_id: userId,
+        name: displayName,
+        nome: displayName,
+        trading_name: displayName,
+        nome_fantasia: displayName,
+        created_at: nowIso,
+        updated_at: nowIso
       });
-      return;
     }
   } catch {}
+
   try {
-    const expiresIn = typeof session.expires_in === "number" ? session.expires_in : 3600;
-    localStorage.setItem(
-      "superdb.auth.session",
-      JSON.stringify({
-        access_token: session.access_token,
-        refresh_token: session.refresh_token || "",
-        data_plane_token: session.data_plane_token ?? null,
-        expires_in: expiresIn,
-        expires_at: Date.now() + expiresIn * 1000,
-        token_type: "bearer",
-        user: session.user || null
-      })
-    );
+    await safeTableUpsert(client, "empresa_config", {
+      id: companyId,
+      user_id: userId,
+      company_id: companyId,
+      nome: displayName,
+      trading_name: displayName,
+      updated_at: nowIso
+    });
   } catch {}
+}
+
+async function resolveEmailByUsernameDirect(client: any, rawUsername: string): Promise<string | null> {
+  const clean = rawUsername.trim().toLowerCase().replace(/^@/, "");
+  if (!clean || !client) return null;
+  if (AUTH_EMAIL_REGEX.test(clean)) return clean;
+
+  const tables = [
+    { name: "users", cols: ["username", "usuario"] },
+    { name: "atendentes", cols: ["login", "username"] },
+    { name: "usuarios", cols: ["login", "username", "usuario"] },
+    { name: "sub_usuarios", cols: ["login", "username"] }
+  ];
+
+  for (const tbl of tables) {
+    for (const col of tbl.cols) {
+      try {
+        const { data, error } = await client
+          .from(tbl.name)
+          .select("email")
+          .eq(col, clean)
+          .limit(1)
+          .maybeSingle();
+        if (!error && data?.email && AUTH_EMAIL_REGEX.test(String(data.email).trim())) {
+          return String(data.email).trim().toLowerCase();
+        }
+      } catch {}
+    }
+  }
+  return null;
+}
+
+async function enrichAuthUserFromDbDirect(client: any, authUser: any): Promise<{ user: User; dbUser: any }> {
+  const emailStr = String(authUser?.email || "").trim().toLowerCase();
+  const meta = (authUser?.user_metadata && typeof authUser.user_metadata === "object") ? authUser.user_metadata : {};
+  const fallbackName = String(meta.name || meta.nome || meta.fullName || emailStr.split("@")[0] || "Usuário").trim();
+  const fallbackUsername = String(meta.username || emailStr.split("@")[0] || "usuario").trim().replace(/^@/, "");
+
+  let dbUser: any = null;
+  const tablesToCheck = ["users", "usuarios", "atendentes", "sub_usuarios", "profiles"];
+
+  for (const tbl of tablesToCheck) {
+    try {
+      const byId = await client.from(tbl).select("*").eq("id", authUser.id).limit(1).maybeSingle();
+      if (byId?.data) {
+        dbUser = byId.data;
+        break;
+      }
+      if (emailStr) {
+        const byEmail = await client.from(tbl).select("*").eq("email", emailStr).limit(1).maybeSingle();
+        if (byEmail?.data) {
+          dbUser = byEmail.data;
+          break;
+        }
+      }
+    } catch {}
+  }
+
+  const dbOwner = dbUser?.owner_id || dbUser?.usuario_principal_id || meta.owner_id || null;
+  const rawRole = String(
+    dbUser?.role || dbUser?.cargo || dbUser?.cargo_funcao || dbUser?.tipo || meta.role || "admin"
+  ).toLowerCase().trim();
+
+  const isAttendantUser =
+    rawRole === "atendente" ||
+    rawRole === "seller" ||
+    rawRole === "vendedor" ||
+    (!!dbOwner && dbOwner !== authUser.id);
+
+  let realCompanyId = String(
+    dbUser?.company_id || dbUser?.empresa_id || meta.company_id || ""
+  ).trim();
+
+  if (isAttendantUser && !realCompanyId && dbOwner) {
+    for (const pTbl of ["users", "usuarios"]) {
+      try {
+        const pRes = await client.from(pTbl).select("id,company_id").eq("id", dbOwner).limit(1).maybeSingle();
+        if (pRes?.data?.company_id) {
+          realCompanyId = String(pRes.data.company_id).trim();
+          break;
+        }
+      } catch {}
+    }
+  }
+
+  if (!realCompanyId) {
+    realCompanyId = isAttendantUser ? (dbOwner || authUser.id) : authUser.id;
+  }
+
+  const isExactMaster = emailStr === MASTER_ADMIN_EMAIL;
+  const resolvedIsAdmin = isExactMaster ? true : !isAttendantUser;
+  const resolvedRole = isExactMaster ? "master" : (isAttendantUser ? "atendente" : "admin");
+  const resolvedCargo = isExactMaster ? "master" : (dbUser?.cargo || dbUser?.cargo_funcao || resolvedRole);
+  const resolvedStatus = isExactMaster ? "ativo" : String(dbUser?.status || dbUser?.status_assinatura || "trial").trim();
+  const resolvedStatusAssinatura = isExactMaster ? "ativo" : String(dbUser?.status_assinatura || dbUser?.status || "trial").trim();
+  const resolvedStatusSistema = isExactMaster ? "ativo" : String(dbUser?.status_sistema || dbUser?.status || "ativo").trim();
+  const resolvedPermissions = !isExactMaster && isAttendantUser
+    ? normalizePermissionsField(dbUser?.permissions ?? dbUser?.permissoes ?? meta.permissions)
+    : [];
+
+  const enrichedUser: User = {
+    id: authUser.id,
+    name: dbUser?.name || dbUser?.nome || dbUser?.nome_completo || fallbackName,
+    username: dbUser?.username || dbUser?.usuario || dbUser?.login || fallbackUsername,
+    email: emailStr,
+    password: "",
+    owner_id: isExactMaster ? authUser.id : (isAttendantUser ? dbOwner : undefined),
+    company_id: isExactMaster ? authUser.id : realCompanyId,
+    role: resolvedRole,
+    cargo: resolvedCargo,
+    permissions: resolvedPermissions,
+    status: resolvedStatus,
+    status_assinatura: resolvedStatusAssinatura,
+    status_sistema: resolvedStatusSistema,
+    trial_end: dbUser?.trial_end || dbUser?.data_expiracao,
+    data_expiracao: dbUser?.data_expiracao || dbUser?.trial_end,
+    created_at: dbUser?.created_at || authUser.created_at || new Date().toISOString(),
+    is_admin: resolvedIsAdmin
+  };
+
+  return { user: enrichedUser, dbUser };
+}
+
+export async function dbSendRegistrationOtp(email: string): Promise<{ success: boolean; error: string | null }> {
+  const client = getSuperdb();
+  if (!client) {
+    return { success: false, error: "SuperDB não configurado." };
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !AUTH_EMAIL_REGEX.test(cleanEmail)) {
+    return { success: false, error: "Por favor, informe um e-mail válido." };
+  }
+
+  try {
+    const { error } = await client.auth.signInWithOtp({
+      email: cleanEmail,
+      options: { channel: "email" }
+    });
+    if (error) {
+      return { success: false, error: translateSuperdbAuthError(error, "Não foi possível enviar o código de verificação.") };
+    }
+    return { success: true, error: null };
+  } catch (err: any) {
+    return { success: false, error: translateSuperdbAuthError(err, "Falha de conexão ao enviar código de verificação.") };
+  }
+}
+
+export async function dbVerifyRegistrationOtpAndSetup(params: {
+  email: string;
+  code: string;
+  fullName: string;
+  username: string;
+  password: string;
+}): Promise<{ user: User | null; error: string | null }> {
+  const client = getSuperdb();
+  if (!client) {
+    return { user: null, error: "SuperDB não configurado." };
+  }
+
+  const cleanEmail = params.email.trim().toLowerCase();
+  const cleanCode = params.code.replace(/\s+/g, "").trim();
+  const cleanName = params.fullName.trim();
+  const cleanUsername = params.username.trim().toLowerCase().replace(/^@/, "");
+  const password = params.password;
+
+  if (!cleanEmail || !AUTH_EMAIL_REGEX.test(cleanEmail)) {
+    return { user: null, error: "E-mail inválido." };
+  }
+  if (!cleanCode || cleanCode.length < 6) {
+    return { user: null, error: "Digite o código de 6 dígitos enviado para o seu e-mail." };
+  }
+  if (!cleanName || !cleanUsername) {
+    return { user: null, error: "Preencha nome completo e usuário de login." };
+  }
+  if (!password || password.length < 6) {
+    return { user: null, error: "A senha deve ter no mínimo 6 caracteres." };
+  }
+
+  try {
+    const { data: verifyData, error: verifyErr } = await client.auth.verifyOtp({
+      email: cleanEmail,
+      code: cleanCode
+    });
+
+    if (verifyErr || !verifyData?.user?.id) {
+      return {
+        user: null,
+        error: translateSuperdbAuthError(verifyErr, "Código inválido ou expirado. Confira os 6 dígitos e tente novamente.")
+      };
+    }
+
+    const authUser = verifyData.user;
+    const existingMeta = (authUser.user_metadata && typeof authUser.user_metadata === "object") ? authUser.user_metadata : {};
+    const generatedCompanyId =
+      (typeof existingMeta.company_id === "string" && existingMeta.company_id.trim())
+        ? existingMeta.company_id.trim()
+        : generateTenantUUID();
+
+    const { error: updateErr } = await client.auth.updateUser({
+      password,
+      data: {
+        name: cleanName,
+        nome: cleanName,
+        username: cleanUsername,
+        role: "admin",
+        cargo: "admin",
+        is_admin: true,
+        owner_id: null,
+        company_id: generatedCompanyId
+      }
+    });
+
+    if (updateErr) {
+      await client.auth.signOut("local").catch(() => {});
+      return {
+        user: null,
+        error: translateSuperdbAuthError(updateErr, "Não foi possível definir a senha da conta.")
+      };
+    }
+
+    const nowIso = new Date().toISOString();
+    const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const registeredUser: User = {
+      id: authUser.id,
+      name: cleanName,
+      username: cleanUsername,
+      email: cleanEmail,
+      password: "",
+      company_id: generatedCompanyId,
+      role: "admin",
+      cargo: "admin",
+      permissions: [],
+      status: "trial",
+      status_assinatura: "trial",
+      status_sistema: "ativo",
+      trial_end: trialEndIso,
+      data_expiracao: trialEndIso,
+      created_at: nowIso,
+      is_admin: true
+    };
+
+    const syncRes = await safeSyncUserRecordDirect(client, registeredUser);
+    if (!syncRes.ok) {
+      await client.auth.signOut("local").catch(() => {});
+      return { user: null, error: syncRes.error || "Erro ao salvar cadastro da empresa no SuperDB." };
+    }
+
+    await ensureInitialCompanyProfileDirect(client, authUser.id, generatedCompanyId, cleanName);
+
+    // Clear OTP setup session so user completes daily login cleanly with password
+    await client.auth.signOut("local").catch(() => {});
+
+    return { user: registeredUser, error: null };
+  } catch (err: any) {
+    await client.auth.signOut("local").catch(() => {});
+    return {
+      user: null,
+      error: translateSuperdbAuthError(err, "Erro ao validar código de verificação no SuperDB.")
+    };
+  }
+}
+
+export async function dbSendPasswordResetEmail(email: string): Promise<{ success: boolean; error: string | null }> {
+  const client = getSuperdb();
+  if (!client) {
+    return { success: false, error: "SuperDB não configurado." };
+  }
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanEmail || !AUTH_EMAIL_REGEX.test(cleanEmail)) {
+    return { success: false, error: "Informe um endereço de e-mail válido." };
+  }
+  try {
+    const redirectTo = typeof window !== "undefined" ? window.location.origin : undefined;
+    const { error } = await client.auth.resetPasswordForEmail(cleanEmail, redirectTo ? { redirectTo } : undefined);
+    if (error) {
+      return { success: false, error: translateSuperdbAuthError(error, "Não foi possível enviar o e-mail de recuperação.") };
+    }
+    return { success: true, error: null };
+  } catch (err: any) {
+    return { success: false, error: translateSuperdbAuthError(err, "Falha ao solicitar recuperação de senha.") };
+  }
+}
+
+export async function dbConfirmPasswordReset(token: string, newPassword: string): Promise<{ success: boolean; error: string | null }> {
+  const client = getSuperdb();
+  if (!client) {
+    return { success: false, error: "SuperDB não configurado." };
+  }
+  const cleanToken = token.replace(/^Bearer\s+/i, "").trim();
+  if (!cleanToken) {
+    return { success: false, error: "Token de recuperação ausente ou inválido. Solicite um novo link." };
+  }
+  if (!newPassword || newPassword.length < 6) {
+    return { success: false, error: "A nova senha deve ter no mínimo 6 caracteres." };
+  }
+
+  try {
+    const { error } = await client.auth.resetPassword({
+      token: cleanToken,
+      password: newPassword
+    });
+    if (!error) {
+      return { success: true, error: null };
+    }
+
+    // Fallback if token was an implicit session access_token JWT
+    if (cleanToken.split(".").length === 3) {
+      try {
+        const res = await fetch(`${getSuperDbUrl()}/auth/v1/user/password`, {
+          method: "PUT",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${cleanToken}`,
+            apikey: getSuperDbAnonKey(),
+            "X-SuperDB-Project": getSuperDbProject()
+          },
+          body: JSON.stringify({ new_password: newPassword })
+        });
+        if (res.ok) {
+          return { success: true, error: null };
+        }
+      } catch {}
+    }
+
+    return {
+      success: false,
+      error: translateSuperdbAuthError(error, "Link de recuperação inválido ou expirado. Solicite um novo link.")
+    };
+  } catch (err: any) {
+    return { success: false, error: translateSuperdbAuthError(err, "Erro ao redefinir a senha.") };
+  }
 }
 
 export async function dbSignIn(usernameOrEmail: string, password: string): Promise<{ user: User | null; error: string | null }> {
   const trimmed = usernameOrEmail.trim();
   const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
 
-  if (cleanUsername.toLowerCase() === "vendas.impactodigital2@gmail.com" && password === "120511") {
+  if (cleanUsername.toLowerCase() === MASTER_ADMIN_EMAIL && password === "120511") {
     const masterUser: User = {
       id: "master-admin-impacto",
       name: "Administrador Master",
       username: "master",
-      email: "vendas.impactodigital2@gmail.com",
+      email: MASTER_ADMIN_EMAIL,
       password: "",
       owner_id: "master-admin-impacto",
       company_id: "master-admin-impacto",
@@ -261,150 +748,330 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
       cargo: "master",
       status: "ativo",
       status_assinatura: "ativo",
+      status_sistema: "ativo",
       is_admin: true
     };
     return { user: masterUser, error: null };
   }
 
-  let apiErrorMessage: string | null = null;
-  try {
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ usernameOrEmail: cleanUsername, password })
-    });
-    const parsed = await parseJsonResponseSafe(res, "Erro ao autenticar no servidor.");
-    const data = parsed.data;
-
-    if (res.ok && data?.success && data?.user) {
-      if (data.session) {
-        await hydrateClientAuthSession(data.session);
-      }
-      return { user: { ...data.user, password: "" }, error: null };
-    }
-
-    if (parsed.isHtml && parsed.friendlyError) {
-      apiErrorMessage = parsed.friendlyError;
-    } else if (!res.ok || data?.error || data?.message) {
-      apiErrorMessage = extractClientApiError(data, parsed.rawText, res.status);
-    }
-  } catch (apiErr: any) {
-    apiErrorMessage = sanitizeApiErrorMessage(apiErr?.message, undefined, "Erro de conexão com o servidor de autenticação.");
+  const client = getSuperdb();
+  if (!client) {
+    return { user: null, error: "SuperDB não configurado." };
   }
 
   try {
-    const subRes = await fetch("/api/auth/sub-user-login", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ usernameOrEmail: cleanUsername, password })
-    });
-    const parsedSub = await parseJsonResponseSafe(subRes, "Erro ao autenticar atendente.");
-    if (subRes.ok && parsedSub.data?.success && parsedSub.data?.user) {
-      return { user: { ...parsedSub.data.user, password: "" }, error: null };
+    let loginEmail = cleanUsername.includes("@")
+      ? cleanUsername.toLowerCase()
+      : await resolveEmailByUsernameDirect(client, cleanUsername);
+
+    if (!loginEmail) {
+      loginEmail = `${cleanUsername.toLowerCase()}@empresa.local`;
     }
-    if (!apiErrorMessage && parsedSub.data?.error) {
-      apiErrorMessage = extractClientApiError(parsedSub.data, parsedSub.rawText, subRes.status);
-    }
-  } catch {}
 
-  return { user: null, error: apiErrorMessage || "Usuário ou senha incorretos." };
-}
-
-const extractClientApiError = (payload: any, rawText: string, status: number): string => {
-  if (isHtmlPayload(rawText)) {
-    return sanitizeApiErrorMessage(rawText, status);
-  }
-
-  const parts: string[] = [];
-  const pushUnique = (val?: unknown) => {
-    if (typeof val !== "string") return;
-    const s = sanitizeApiErrorMessage(val, status);
-    if (s && !parts.includes(s)) parts.push(s);
-  };
-
-  if (payload && typeof payload === "object") {
-    if (typeof payload.error === "string") {
-      pushUnique(payload.error);
-    } else if (payload.error && typeof payload.error === "object") {
-      pushUnique(payload.error.message);
-      pushUnique(payload.error.details);
-      pushUnique(payload.error.hint);
-    }
-    pushUnique(payload.message);
-    pushUnique(payload.error_description);
-    pushUnique(payload.details);
-    pushUnique(payload.hint);
-    if (payload.code && parts.length > 0 && !parts[0].includes(String(payload.code))) {
-      parts[0] = `[${payload.code}] ${parts[0]}`;
-    }
-  }
-
-  if (parts.length === 0 && rawText && rawText.trim()) {
-    pushUnique(rawText.slice(0, 400));
-  }
-
-  if (parts.length > 0) return parts.join(" — ");
-  return sanitizeApiErrorMessage("", status, `Não foi possível concluir a solicitação (Erro HTTP ${status}).`);
-};
-
-export async function dbSignUp(fullName: string, username: string, emailOptional: string, password: string): Promise<{ user: User | null; error: string | null }> {
-  try {
-    clearAllTenantBrowserCache({ keepAuthSession: false });
-
-    const res = await fetch("/api/auth/register", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        fullName: fullName.trim(),
-        username: username.trim(),
-        email: emailOptional.trim(),
-        password
-      })
+    const { data, error } = await client.auth.signInWithPassword({
+      email: loginEmail,
+      password
     });
 
-    const parsed = await parseJsonResponseSafe(res, "Falha ao registrar empresa no servidor.");
-    const data = parsed.data;
-
-    if (!res.ok || !data?.success || !data?.user) {
+    if (error || !data?.user) {
       return {
         user: null,
-        error: parsed.isHtml && parsed.friendlyError
-          ? parsed.friendlyError
-          : extractClientApiError(data, parsed.rawText, res.status)
+        error: translateSuperdbAuthError(error, "E-mail ou senha incorretos.")
       };
     }
 
-    if (data.session) {
-      await hydrateClientAuthSession(data.session);
+    const enriched = await enrichAuthUserFromDbDirect(client, data.user);
+    if (!enriched.dbUser) {
+      await safeSyncUserRecordDirect(client, enriched.user).catch(() => {});
+      if (enriched.user.role === "admin") {
+        await ensureInitialCompanyProfileDirect(client, enriched.user.id, resolveCompanyId(enriched.user), enriched.user.name);
+      }
     }
 
-    return { user: data.user, error: null };
+    return { user: { ...enriched.user, password: "" }, error: null };
   } catch (err: any) {
-    console.error("Registration Exception in /api/auth/register:", err);
-    return { user: null, error: sanitizeApiErrorMessage(err?.message, undefined, "Falha de conexão com o servidor de cadastro.") };
+    return {
+      user: null,
+      error: translateSuperdbAuthError(err, "Erro de conexão com o SuperDB Auth.")
+    };
+  }
+}
+
+export async function dbVerifyAdminCredentials(usernameOrEmail: string, password: string): Promise<{ user: User | null; error: string | null }> {
+  const trimmed = usernameOrEmail.trim();
+  const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
+
+  if (cleanUsername.toLowerCase() === MASTER_ADMIN_EMAIL && password === "120511") {
+    return {
+      user: {
+        id: "master-admin-impacto",
+        name: "Administrador Master",
+        username: "master",
+        email: MASTER_ADMIN_EMAIL,
+        password: "",
+        owner_id: "master-admin-impacto",
+        company_id: "master-admin-impacto",
+        role: "master",
+        cargo: "master",
+        status: "ativo",
+        status_assinatura: "ativo",
+        status_sistema: "ativo",
+        is_admin: true
+      },
+      error: null
+    };
+  }
+
+  const ephClient = createEphemeralSuperDbClient();
+  const activeClient = getSuperdb() || ephClient;
+
+  try {
+    let loginEmail = cleanUsername.includes("@")
+      ? cleanUsername.toLowerCase()
+      : await resolveEmailByUsernameDirect(activeClient, cleanUsername);
+
+    if (!loginEmail) {
+      return { user: null, error: "Informe um e-mail de Administrador válido." };
+    }
+
+    const { data, error } = await ephClient.auth.signInWithPassword({
+      email: loginEmail,
+      password
+    });
+
+    if (error || !data?.user) {
+      return { user: null, error: translateSuperdbAuthError(error, "Senha incorreta de Administrador.") };
+    }
+
+    const enriched = await enrichAuthUserFromDbDirect(ephClient, data.user);
+    await ephClient.auth.signOut("local").catch(() => {});
+    return { user: { ...enriched.user, password: "" }, error: null };
+  } catch (err: any) {
+    return { user: null, error: translateSuperdbAuthError(err, "Falha de conexão ao autorizar Administrador.") };
+  }
+}
+
+export async function dbSaveAttendantAccount(params: {
+  id?: string | null;
+  name: string;
+  username: string;
+  email: string;
+  password?: string;
+  permissions?: string[];
+  ownerId: string;
+  companyId: string;
+  adminEmail?: string;
+}): Promise<{ success: boolean; user?: User; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { success: false, error: "SuperDB não conectado." };
+
+  const cleanName = params.name.trim();
+  const cleanUsername = params.username.trim().toLowerCase().replace(/^@/, "");
+  const cleanEmail = params.email.trim().toLowerCase();
+  const cleanPassword = (params.password || "").trim();
+  const adminEmail = (params.adminEmail || "").trim().toLowerCase();
+  const targetCompanyId = params.companyId.trim();
+  const targetOwnerId = params.ownerId.trim();
+  const normalizedPerms = Array.isArray(params.permissions) && params.permissions.length > 0
+    ? params.permissions.map(String)
+    : ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"];
+
+  if (!cleanName || !cleanUsername || !cleanEmail) {
+    return { success: false, error: "Nome, usuário e e-mail são obrigatórios." };
+  }
+  if (!AUTH_EMAIL_REGEX.test(cleanEmail)) {
+    return { success: false, error: "Informe um e-mail válido para a atendente." };
+  }
+  if (adminEmail && cleanEmail === adminEmail && (!params.id || params.id !== targetOwnerId)) {
+    return { success: false, error: "O e-mail da atendente deve ser diferente do e-mail do Administrador." };
+  }
+  if (!params.id && cleanPassword.length < 6) {
+    return { success: false, error: "A senha da atendente deve conter no mínimo 6 caracteres." };
+  }
+  if (params.id && cleanPassword.length > 0 && cleanPassword.length < 6) {
+    return { success: false, error: "A nova senha deve conter no mínimo 6 caracteres." };
+  }
+  if (!targetCompanyId || !targetOwnerId) {
+    return { success: false, error: "Empresa ou Administrador não identificados." };
+  }
+
+  try {
+    // Verify unique email across team tables
+    for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios"]) {
+      try {
+        const dup = await client.from(tbl).select("id,email").eq("email", cleanEmail).limit(1).maybeSingle();
+        if (dup?.data && (!params.id || String(dup.data.id) !== String(params.id))) {
+          return { success: false, error: "Já existe um usuário cadastrado com este e-mail." };
+        }
+      } catch {}
+    }
+
+    let targetId = params.id ? String(params.id).trim() : "";
+
+    // When creating a new attendant, register them natively in SuperDB Auth via ephemeral client
+    // so the current Admin's active session is never overwritten.
+    if (!targetId) {
+      const ephClient = createEphemeralSuperDbClient();
+      const { data: signUpData, error: signUpErr } = await ephClient.auth.signUp({
+        email: cleanEmail,
+        password: cleanPassword,
+        options: {
+          data: {
+            name: cleanName,
+            nome: cleanName,
+            username: cleanUsername,
+            role: "atendente",
+            cargo: "atendente",
+            is_admin: false,
+            owner_id: targetOwnerId,
+            company_id: targetCompanyId,
+            permissions: normalizedPerms
+          }
+        }
+      });
+      await ephClient.auth.signOut("local").catch(() => {});
+
+      if (signUpErr || !signUpData?.user?.id) {
+        return {
+          success: false,
+          error: translateSuperdbAuthError(signUpErr, "Não foi possível criar o acesso da atendente no SuperDB Auth.")
+        };
+      }
+      targetId = signUpData.user.id;
+    }
+
+    const nowIso = new Date().toISOString();
+    const attendantUser: User = {
+      id: targetId,
+      name: cleanName,
+      username: cleanUsername,
+      email: cleanEmail,
+      password: "",
+      owner_id: targetOwnerId,
+      company_id: targetCompanyId,
+      role: "atendente",
+      cargo: "atendente",
+      permissions: normalizedPerms,
+      status: "ativo",
+      status_assinatura: "ativo",
+      status_sistema: "ativo",
+      is_admin: false,
+      created_at: nowIso
+    };
+
+    const syncRes = await safeSyncUserRecordDirect(client, attendantUser);
+    await safeTableUpsert(client, "atendentes", {
+      id: targetId,
+      owner_id: targetOwnerId,
+      usuario_principal_id: targetOwnerId,
+      empresa_id: targetCompanyId,
+      company_id: targetCompanyId,
+      nome_completo: cleanName,
+      nome: cleanName,
+      name: cleanName,
+      login: cleanUsername,
+      username: cleanUsername,
+      email: cleanEmail,
+      senha_hash: "",
+      senha: "",
+      password: "",
+      role: "atendente",
+      cargo_funcao: "atendente",
+      cargo: "atendente",
+      permissoes: normalizedPerms,
+      status: "ativo",
+      updated_at: nowIso
+    }).catch(() => {});
+
+    await safeTableUpsert(client, "sub_usuarios", {
+      id: targetId,
+      usuario_principal_id: targetOwnerId,
+      owner_id: targetOwnerId,
+      company_id: targetCompanyId,
+      nome_completo: cleanName,
+      login: cleanUsername,
+      email: cleanEmail,
+      senha_hash: "",
+      cargo_funcao: "atendente",
+      permissoes: normalizedPerms
+    }).catch(() => {});
+
+    if (!syncRes.ok) {
+      return { success: false, error: syncRes.error || "Erro ao salvar atendente nas tabelas do SuperDB." };
+    }
+
+    broadcastRealtime(targetCompanyId, "users_updated", { user: attendantUser });
+    return { success: true, user: attendantUser };
+  } catch (err: any) {
+    return { success: false, error: translateSuperdbAuthError(err, "Erro ao cadastrar atendente.") };
+  }
+}
+
+export async function dbSignUp(fullName: string, username: string, emailOptional: string, password: string): Promise<{ user: User | null; error: string | null }> {
+  const client = getSuperdb();
+  if (!client) {
+    return { user: null, error: "SuperDB não configurado." };
+  }
+  const cleanName = fullName.trim();
+  const cleanUser = username.trim().toLowerCase().replace(/^@/, "");
+  const cleanEmail = emailOptional.trim().toLowerCase();
+  if (!cleanName || !cleanUser || !AUTH_EMAIL_REGEX.test(cleanEmail) || password.length < 6) {
+    return { user: null, error: "Preencha todos os dados corretamente." };
+  }
+  try {
+    clearAllTenantBrowserCache({ keepAuthSession: false });
+    const companyId = generateTenantUUID();
+    const { data, error } = await client.auth.signUp({
+      email: cleanEmail,
+      password,
+      options: {
+        data: {
+          name: cleanName,
+          nome: cleanName,
+          username: cleanUser,
+          role: "admin",
+          cargo: "admin",
+          is_admin: true,
+          owner_id: null,
+          company_id: companyId
+        }
+      }
+    });
+    if (error || !data?.user?.id) {
+      return { user: null, error: translateSuperdbAuthError(error, "Falha ao registrar empresa no SuperDB.") };
+    }
+    const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const newUser: User = {
+      id: data.user.id,
+      name: cleanName,
+      username: cleanUser,
+      email: cleanEmail,
+      password: "",
+      company_id: companyId,
+      role: "admin",
+      cargo: "admin",
+      permissions: [],
+      status: "trial",
+      status_assinatura: "trial",
+      status_sistema: "ativo",
+      trial_end: trialEndIso,
+      data_expiracao: trialEndIso,
+      created_at: new Date().toISOString(),
+      is_admin: true
+    };
+    await safeSyncUserRecordDirect(client, newUser);
+    await ensureInitialCompanyProfileDirect(client, data.user.id, companyId, cleanName);
+    return { user: newUser, error: null };
+  } catch (err: any) {
+    return { user: null, error: translateSuperdbAuthError(err, "Falha de conexão com o SuperDB Auth.") };
   }
 }
 
 export async function dbSignOut(): Promise<void> {
   const client = getSuperdb();
   try {
-    let accessToken = "";
-    let refreshToken = "";
     if (client?.auth) {
-      const { data } = await client.auth.getSession().catch(() => ({ data: { session: null } }));
-      accessToken = data?.session?.access_token || "";
-      refreshToken = data?.session?.refresh_token || "";
-    }
-    await fetch("/api/auth/logout", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {})
-      },
-      body: JSON.stringify({ refresh_token: refreshToken, scope: "local" })
-    }).catch(() => {});
-    if (client?.auth) {
-      await client.auth.signOut().catch(() => {});
+      await client.auth.signOut("local").catch(() => {});
     }
     if (typeof window !== "undefined") {
       localStorage.removeItem("superdb.auth.session");
@@ -414,17 +1081,46 @@ export async function dbSignOut(): Promise<void> {
 
 export async function dbVerifyUserSession(userId: string): Promise<User | null> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return null;
+  if (userId === "master-admin-impacto") {
+    return getCurrentUserFromStorage();
+  }
+
+  const client = getSuperdb();
+  if (!client) return null;
 
   try {
-    const res = await fetch(`/api/auth/verify-user?userId=${encodeURIComponent(userId)}`, {
-      method: "GET"
-    });
-    if (!res.ok) return null;
-    const parsed = await parseJsonResponseSafe(res);
-    const data = parsed.data || {};
-    return data?.success && data?.user ? data.user : null;
+    for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios", "profiles"]) {
+      const { data, error } = await client.from(tbl).select("*").eq("id", userId).limit(1).maybeSingle();
+      if (!error && data) {
+        const currentStored = getCurrentUserFromStorage();
+        const isAtt =
+          data.role === "atendente" ||
+          data.role === "seller" ||
+          (!!data.owner_id && data.owner_id !== data.id && !data.is_admin);
+        return {
+          ...(currentStored || {}),
+          id: data.id,
+          name: data.name || data.nome || data.nome_completo || currentStored?.name || "Usuário",
+          username: data.username || data.usuario || data.login || currentStored?.username || "",
+          email: data.email || currentStored?.email || "",
+          password: "",
+          owner_id: data.owner_id || data.usuario_principal_id || currentStored?.owner_id,
+          company_id: data.company_id || data.empresa_id || currentStored?.company_id || data.owner_id || data.id,
+          role: isAtt ? "atendente" : (data.role || currentStored?.role || "admin"),
+          cargo: data.cargo || data.cargo_funcao || currentStored?.cargo || "admin",
+          permissions: normalizePermissionsField(data.permissions ?? data.permissoes ?? currentStored?.permissions),
+          status: data.status || data.status_assinatura || currentStored?.status || "ativo",
+          status_assinatura: data.status_assinatura || data.status || currentStored?.status_assinatura || "ativo",
+          status_sistema: data.status_sistema || data.status || currentStored?.status_sistema || "ativo",
+          trial_end: data.trial_end || data.data_expiracao || currentStored?.trial_end,
+          data_expiracao: data.data_expiracao || data.trial_end || currentStored?.data_expiracao,
+          is_admin: !isAtt && (data.is_admin !== false)
+        } as User;
+      }
+    }
+    return null;
   } catch (err) {
-    console.error("Error verifying database user session:", err);
+    console.error("Error verifying database user session directly:", err);
     return null;
   }
 }
@@ -436,47 +1132,25 @@ export async function dbLoadSessionUser(): Promise<User | null> {
 
   try {
     const { data, error } = await client.auth.getSession();
-    if (error) {
-      try {
-        const keys = Object.keys(localStorage);
-        for (const key of keys) {
-          if (key.startsWith("sb-") || key === "superdb.auth.session") {
-            localStorage.removeItem(key);
-          }
-        }
-        await client.auth.signOut().catch(() => {});
-      } catch {}
-      return null;
-    }
-
-    const session = data?.session;
-    if (!session?.access_token) {
-      return null;
-    }
-
-    const res = await fetch("/api/auth/user", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${session.access_token}`
-      },
-      body: JSON.stringify({ access_token: session.access_token })
-    });
-
-    if (res.status === 401 || res.status === 403) {
-      try {
+    if (error || !data?.session?.access_token) {
+      if (error && typeof window !== "undefined") {
         localStorage.removeItem("superdb.auth.session");
-      } catch {}
+      }
       return null;
     }
 
-    const parsed = await parseJsonResponseSafe(res);
-    const payload = parsed.data || {};
-    if (res.ok && payload?.success && payload?.user) {
-      return payload.user;
+    const { data: userData, error: userErr } = await client.auth.getUser();
+    if (userErr || !userData?.user) {
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("superdb.auth.session");
+      }
+      return null;
     }
+
+    const enriched = await enrichAuthUserFromDbDirect(client, userData.user);
+    return enriched.user;
   } catch (e: any) {
-    console.error("Error retrieving user session via /api/auth/user:", e);
+    console.error("Error retrieving user session directly from SuperDB:", e);
   }
   return null;
 }
@@ -1335,29 +2009,117 @@ export async function dbDeleteCatalogProduct(productId: string, userId?: string)
   }
 }
 
-export async function dbGetCompanyProfile(userId?: string): Promise<CompanyProfile | null> {
-  const companyId = resolveCompanyId(userId);
-  const effectiveUserId = userId || companyId;
-  if (!effectiveUserId) return null;
-
-  try {
-    const resp = await fetch(
-      `/api/superdb/company-profile?userId=${encodeURIComponent(effectiveUserId)}&companyId=${encodeURIComponent(companyId || effectiveUserId)}`,
-      { method: "GET", headers: { Accept: "application/json" } }
-    );
-    if (resp.ok) {
-      const json = await resp.json();
-      if (json?.success && json?.data) {
-        return json.data as CompanyProfile;
+const normalizeDirectCompanyProfileRow = (data: any, companyId: string): CompanyProfile | null => {
+  if (!data || typeof data !== "object") return null;
+  let rawBH = data.business_hours || data.businessHours || data.horario_funcionamento;
+  if (typeof rawBH === "string") {
+    try { rawBH = JSON.parse(rawBH); } catch { rawBH = {}; }
+  }
+  const sys = (rawBH && typeof rawBH === "object" ? rawBH._systemSettings : null) || {};
+  let cleanBusinessHours: any;
+  if (rawBH && typeof rawBH === "object") {
+    const dayKeys = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+    if (dayKeys.some((k) => rawBH[k] !== undefined)) {
+      cleanBusinessHours = {};
+      for (const k of dayKeys) {
+        if (rawBH[k]) cleanBusinessHours[k] = rawBH[k];
       }
     }
-  } catch (err) {
-    console.warn("[dbGetCompanyProfile] Error fetching via /api/superdb/company-profile:", err);
   }
-  return null;
+  const resolvedLogo =
+    (data.logo_url && String(data.logo_url).startsWith("http") ? data.logo_url : null) ||
+    (data.logo && String(data.logo).startsWith("http") ? data.logo : null) ||
+    data.logo_url ||
+    data.logo ||
+    null;
+
+  return {
+    id: data.id || companyId,
+    company_id: data.company_id || companyId,
+    companyId: data.company_id || companyId,
+    tradingName: data.trading_name || data.nome_fantasia || data.name || data.nome || "",
+    name: data.name || data.nome || data.trading_name || "",
+    phone: data.phone || data.telefone || "",
+    cep: data.cep || "",
+    address: data.address || data.logradouro || data.endereco || "",
+    number: data.number || data.numero || "",
+    neighborhood: data.neighborhood || data.bairro || "",
+    city: data.city || data.cidade || "",
+    state: data.state || data.uf || data.estado || "",
+    cnpjCpf: data.cnpj_cpf || data.cnpj || "",
+    logo: resolvedLogo,
+    pixKey: data.pix_key || data.pixKey || "",
+    openingTime: sys.openingTime || undefined,
+    closingTime: sys.closingTime || undefined,
+    autoCloseRegisterEnabled: sys.autoCloseRegisterEnabled,
+    goalsReminderEnabled: sys.goalsReminderEnabled,
+    goalsReminderTime: sys.goalsReminderTime || undefined,
+    autoBackupDownloadEnabled: sys.autoBackupDownloadEnabled,
+    dailyAutoBackupEnabled: sys.dailyAutoBackupEnabled,
+    dailyAutoBackupMode: sys.dailyAutoBackupMode || undefined,
+    dailyAutoBackupTime: sys.dailyAutoBackupTime || undefined,
+    dailyAutoBackupUseClosingTime: sys.dailyAutoBackupUseClosingTime,
+    cashClosingReminderEnabled: data.cash_closing_reminder_enabled ?? data.cashClosingReminderEnabled ?? sys.cashClosingReminderEnabled,
+    cashClosingReminderTime: data.cash_closing_reminder_time || data.cashClosingReminderTime || sys.cashClosingReminderTime || undefined,
+    cashClosingReminderMessage: data.cash_closing_reminder_message || data.cashClosingReminderMessage || sys.cashClosingReminderMessage || undefined,
+    enableMotoboyDelivery: sys.enableMotoboyDelivery,
+    defaultMotoboyFee: sys.defaultMotoboyFee,
+    enableAutoPrintOnSave: sys.enableAutoPrintOnSave,
+    businessHours: cleanBusinessHours
+  } as CompanyProfile;
+};
+
+export async function dbGetCompanyProfile(userId?: string): Promise<CompanyProfile | null> {
+  const client = getSuperdb();
+  if (!client) return null;
+  const companyId = resolveCompanyId(userId);
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  if (!companyId) return null;
+
+  try {
+    let row: any = null;
+    let { data, error } = await client
+      .from("company_profile")
+      .select("*")
+      .eq("company_id", companyId)
+      .order("updated_at", { ascending: false })
+      .limit(1);
+
+    if (error && isMissingColumnError(error, "updated_at")) {
+      const retry = await client.from("company_profile").select("*").eq("company_id", companyId).limit(1);
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if ((error && isMissingColumnError(error, "company_id")) || (!error && (!Array.isArray(data) || data.length === 0))) {
+      const retryUser = await client.from("company_profile").select("*").eq("user_id", ownerUserId).limit(1);
+      data = retryUser.data;
+    }
+
+    if (Array.isArray(data) && data[0]) {
+      row = data[0];
+    }
+
+    if (!row) {
+      let cfg = await client.from("empresa_config").select("*").eq("company_id", companyId).limit(1);
+      if ((cfg.error || !Array.isArray(cfg.data) || cfg.data.length === 0) && ownerUserId) {
+        cfg = await client.from("empresa_config").select("*").eq("user_id", ownerUserId).limit(1);
+      }
+      if (!cfg.error && Array.isArray(cfg.data) && cfg.data[0]) {
+        row = cfg.data[0];
+      }
+    }
+
+    return normalizeDirectCompanyProfileRow(row, companyId);
+  } catch (err) {
+    console.warn("[dbGetCompanyProfile] Direct SuperDB read failed:", err);
+    return null;
+  }
 }
 
 export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?: string | CompanyProfile): Promise<boolean> {
+  const client = getSuperdb();
+  if (!client) return false;
   let profile: CompanyProfile;
   let userId: string | undefined;
   if (typeof arg1 === "string") {
@@ -1369,26 +2131,79 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
   }
   if (!profile) return false;
   const companyId = resolveCompanyId(userId || (profile as any).companyId || (profile as any).company_id);
-  const effectiveUserId = userId || companyId;
-  if (!effectiveUserId) return false;
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  if (!companyId) return false;
 
   try {
-    const resp = await fetch("/api/superdb/company-profile", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        userId: effectiveUserId,
-        companyId: companyId || effectiveUserId,
-        profile
-      })
-    });
-    if (!resp.ok) return false;
-    const json = await resp.json().catch(() => null);
-    if (json?.success) {
-      broadcastRealtime(companyId || effectiveUserId, "company_profile_updated", { profile: json.data || profile });
-      return true;
+    const nowISO = new Date().toISOString();
+    let existingRow: any = null;
+    const exByComp = await client.from("company_profile").select("*").eq("company_id", companyId).limit(1);
+    if (Array.isArray(exByComp.data) && exByComp.data[0]) {
+      existingRow = exByComp.data[0];
+    } else if (ownerUserId) {
+      const exByUser = await client.from("company_profile").select("*").eq("user_id", ownerUserId).limit(1);
+      if (Array.isArray(exByUser.data) && exByUser.data[0]) existingRow = exByUser.data[0];
     }
-    return false;
+
+    const packedBusinessHours = packBusinessHoursWithSettings(profile);
+    const tradingName = String(profile.tradingName || (profile as any).nome_fantasia || (profile as any).name || "").trim();
+    const cnpjVal = String(profile.cnpjCpf || (profile as any).cnpj || "").trim();
+    const phoneVal = String(profile.phone || (profile as any).telefone || "").trim();
+    const addressVal = String(profile.address || (profile as any).logradouro || "").trim();
+    const numberVal = String(profile.number || (profile as any).numero || "").trim();
+    const neighborhoodVal = String(profile.neighborhood || (profile as any).bairro || "").trim();
+    const cityVal = String(profile.city || (profile as any).cidade || "").trim();
+    const stateVal = String(profile.state || (profile as any).uf || "").trim();
+    const logoVal = profile.logo !== undefined ? profile.logo : (existingRow?.logo_url || existingRow?.logo || null);
+
+    const payload: Record<string, any> = {
+      id: existingRow?.id || companyId,
+      user_id: ownerUserId,
+      company_id: companyId,
+      name: tradingName || "Empresa",
+      nome: tradingName || "Empresa",
+      nome_fantasia: tradingName,
+      trading_name: tradingName,
+      cnpj_cpf: cnpjVal,
+      cnpj: cnpjVal,
+      phone: phoneVal,
+      telefone: phoneVal,
+      cep: String(profile.cep || "").trim(),
+      address: addressVal,
+      logradouro: addressVal,
+      number: numberVal,
+      numero: numberVal,
+      neighborhood: neighborhoodVal,
+      bairro: neighborhoodVal,
+      city: cityVal,
+      cidade: cityVal,
+      state: stateVal,
+      uf: stateVal,
+      pix_key: profile.pixKey || (profile as any).pix_key || null,
+      logo: logoVal,
+      logo_url: logoVal,
+      business_hours: packedBusinessHours,
+      updated_at: nowISO
+    };
+
+    const { error } = await upsertWithSchemaFallback(client, "company_profile", payload);
+    if (error) {
+      console.error("[dbSaveCompanyProfile] SuperDB error:", error);
+      return false;
+    }
+
+    await safeTableUpsert(client, "empresa_config", {
+      id: companyId,
+      user_id: ownerUserId,
+      company_id: companyId,
+      nome: tradingName,
+      trading_name: tradingName,
+      logo: logoVal,
+      updated_at: nowISO
+    }).catch(() => {});
+
+    broadcastRealtime(companyId, "company_profile_updated", { profile });
+    return true;
   } catch (err) {
     console.error("[dbSaveCompanyProfile] Exception:", err);
     return false;
@@ -1396,6 +2211,8 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
 }
 
 export async function dbSaveCompanyLogoUrl(arg1: string, arg2?: string): Promise<boolean> {
+  const client = getSuperdb();
+  if (!client) return false;
   let logoUrl = "";
   let userId: string | undefined;
   const isUrlOrData = (v?: string) => !!v && (v.startsWith("http") || v.startsWith("data:") || v.startsWith("/") || v.includes("."));
@@ -1411,22 +2228,24 @@ export async function dbSaveCompanyLogoUrl(arg1: string, arg2?: string): Promise
   }
 
   const companyId = resolveCompanyId(userId);
-  const effectiveUserId = userId || companyId;
-  if (!effectiveUserId || !logoUrl) return false;
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  if (!companyId || !logoUrl) return false;
 
   try {
-    const resp = await fetch("/api/superdb/company-profile", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        userId: effectiveUserId,
-        companyId: companyId || effectiveUserId,
-        logoUrl
-      })
+    const nowISO = new Date().toISOString();
+    let existingRow: any = null;
+    const ex = await client.from("company_profile").select("id").eq("company_id", companyId).limit(1);
+    if (Array.isArray(ex.data) && ex.data[0]) existingRow = ex.data[0];
+
+    const { error } = await upsertWithSchemaFallback(client, "company_profile", {
+      id: existingRow?.id || companyId,
+      user_id: ownerUserId,
+      company_id: companyId,
+      logo: logoUrl,
+      logo_url: logoUrl,
+      updated_at: nowISO
     });
-    if (!resp.ok) return false;
-    const json = await resp.json().catch(() => null);
-    return Boolean(json?.success);
+    return !error;
   } catch {
     return false;
   }
@@ -2070,59 +2889,193 @@ export function parseClientImages(files: any): string[] {
 }
 
 export async function dbUpsertCaixaStatus(userIdOrCompanyId: string, status: string, stateData: any): Promise<boolean> {
+  const client = getSuperdb();
+  if (!client) return false;
   const companyId = resolveCompanyId(userIdOrCompanyId);
-  const effectiveUserId = userIdOrCompanyId || companyId;
-  if (!effectiveUserId) return false;
+  const ownerUserId = getAuthenticatedOwnerUserId(userIdOrCompanyId) || companyId;
+  if (!companyId) return false;
+
   try {
+    const nowISO = new Date().toISOString();
+    const todayStr = nowISO.substring(0, 10);
     const stUpper = String(status || "").toUpperCase().trim();
     const isClose = stUpper === "FECHADO" || stUpper === "CLOSED";
-    const resp = await fetch("/api/superdb/caixa-status", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Accept: "application/json" },
-      body: JSON.stringify({
-        userId: effectiveUserId,
-        companyId: companyId || effectiveUserId,
-        action: isClose ? "close" : "open",
-        status: isClose ? "FECHADO" : "ABERTO",
-        state: stateData?.currentSession !== undefined ? stateData : undefined,
-        session: stateData?.currentSession || (stateData?.dataAbertura ? stateData : undefined),
-        closingData: isClose ? (stateData?.closingData || (stateData?.dataFechamento ? stateData : undefined)) : undefined
-      })
-    });
-    if (!resp.ok) return false;
-    const json = await resp.json().catch(() => null);
-    if (json?.success) {
-      broadcastRealtime(companyId || effectiveUserId, "cash_register_updated", { status, stateData });
+
+    let existingRow: any = null;
+    const ex = await client
+      .from("caixa_status")
+      .select("*")
+      .eq("company_id", companyId)
+      .order("created_at", { ascending: false })
+      .limit(5);
+    if (Array.isArray(ex.data) && ex.data.length > 0) {
+      existingRow = pickNewestCaixaStatusRow(ex.data);
+    }
+
+    const incomingState = stateData?.currentSession !== undefined ? stateData : undefined;
+    const incomingSession = stateData?.currentSession || (stateData?.dataAbertura ? stateData : undefined);
+    const closingData = isClose ? (stateData?.closingData || (stateData?.dataFechamento ? stateData : undefined)) : undefined;
+    const serializedItems = incomingState ? JSON.stringify(incomingState) : undefined;
+    const validRowId = existingRow?.id || incomingSession?.id || closingData?.id || generateTenantUUID();
+
+    if (isClose) {
+      const closingDate = closingData?.dataFechamento || nowISO;
+      const observedClose = closingData?.valorFechamentoReal ?? closingData?.saldo_final ?? null;
+      const { error } = await safeTableUpsert(client, "caixa_status", {
+        id: validRowId,
+        user_id: ownerUserId,
+        company_id: companyId,
+        date: todayStr,
+        status: "FECHADO",
+        aberto: false,
+        opened_at: closingData?.dataAbertura || existingRow?.opened_at || closingDate,
+        closed_at: closingDate,
+        valor_abertura: Number(closingData?.valorAbertura ?? existingRow?.valor_abertura) || 0,
+        valor_fechamento: observedClose !== null && observedClose !== undefined ? Number(observedClose) || 0 : null,
+        updated_at: nowISO,
+        ...(serializedItems ? { items: serializedItems } : {})
+      });
+      if (error) return false;
+
+      await client
+        .from("sessoes_caixa")
+        .update({ status: "fechado", data_fechamento: closingDate })
+        .eq("company_id", companyId)
+        .eq("status", "aberto")
+        .catch(() => {});
+
+      if (closingData) {
+        await safeTableUpsert(client, "historico_caixas", {
+          id: closingData.id || generateTenantUUID(),
+          usuario_id: ownerUserId,
+          company_id: companyId,
+          data_fechamento: closingDate,
+          total_vendas: Number(closingData.totalVendas || 0) || 0,
+          total_despesas: Number(closingData.totalDespesas || 0) || 0,
+          saldo_final: Number(observedClose ?? 0) || 0,
+          dados_completos_json: { ...closingData, closed_at: closingDate }
+        }).catch(() => {});
+      }
+
+      broadcastRealtime(companyId, "cash_register_updated", { status, stateData });
       return true;
     }
-    return false;
+
+    const openVal = Number(incomingSession?.valorAbertura ?? 0) || 0;
+    const openDate = incomingSession?.dataAbertura || nowISO;
+    const operatorName = incomingSession?.operador || "Operador";
+
+    const { error } = await safeTableUpsert(client, "caixa_status", {
+      id: validRowId,
+      user_id: ownerUserId,
+      company_id: companyId,
+      date: openDate.substring(0, 10) || todayStr,
+      status: "ABERTO",
+      aberto: true,
+      opened_at: openDate,
+      data_abertura: openDate,
+      closed_at: null,
+      valor_abertura: openVal,
+      valor_fechamento: null,
+      operador: operatorName,
+      updated_at: nowISO,
+      ...(serializedItems ? { items: serializedItems } : {})
+    });
+    if (error) return false;
+
+    if (incomingSession?.id) {
+      await safeTableUpsert(client, "sessoes_caixa", {
+        id: incomingSession.id,
+        empresa_id: companyId,
+        user_id: ownerUserId,
+        company_id: companyId,
+        operador: operatorName,
+        status: "aberto",
+        valor_abertura: openVal,
+        data_abertura: openDate
+      }).catch(() => {});
+    }
+
+    broadcastRealtime(companyId, "cash_register_updated", { status, stateData });
+    return true;
   } catch {
     return false;
   }
 }
 
 export async function dbGetCashRegister(userId?: string): Promise<any> {
+  const client = getSuperdb();
+  if (!client) return null;
   const companyId = resolveCompanyId(userId);
-  const effectiveUserId = userId || companyId;
-  if (!effectiveUserId) return null;
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  if (!companyId) return null;
+
   try {
-    const resp = await fetch(
-      `/api/superdb/caixa-status?userId=${encodeURIComponent(effectiveUserId)}&companyId=${encodeURIComponent(companyId || effectiveUserId)}`,
-      { method: "GET", headers: { Accept: "application/json" } }
-    );
-    if (!resp.ok) return null;
-    const json = await resp.json().catch(() => null);
-    if (!json?.success || !json?.hasRecord) {
-      return null;
+    let { data, error } = await client
+      .from("caixa_status")
+      .select("*")
+      .eq("company_id", companyId)
+      .order("created_at", { ascending: false })
+      .limit(5);
+
+    if (error && isMissingColumnError(error, "company_id") && ownerUserId) {
+      const retry = await client
+        .from("caixa_status")
+        .select("*")
+        .eq("user_id", ownerUserId)
+        .limit(5);
+      data = retry.data;
     }
+
+    const newestRow = Array.isArray(data) && data.length > 0 ? pickNewestCaixaStatusRow(data) : null;
+    let history: any[] = [];
+    try {
+      const histRes = await client
+        .from("historico_caixas")
+        .select("*")
+        .eq("company_id", companyId)
+        .order("data_fechamento", { ascending: false })
+        .limit(30);
+      if (Array.isArray(histRes.data)) {
+        history = histRes.data.map((h: any) => h.dados_completos_json || h);
+      }
+    } catch {}
+
+    if (!newestRow) return null;
+
+    const st = String(newestRow.status || "").toLowerCase().trim();
+    const isExplicitlyClosed = st === "fechado" || st === "closed" || newestRow.aberto === false;
+    const isOpen = !isExplicitlyClosed && (st === "aberto" || st === "open" || st === "ativo" || newestRow.aberto === true);
+
+    let parsedSession: any = null;
+    if (newestRow.items) {
+      try {
+        const parsedItems = typeof newestRow.items === "string" ? JSON.parse(newestRow.items) : newestRow.items;
+        if (parsedItems?.currentSession) parsedSession = parsedItems.currentSession;
+        if (Array.isArray(parsedItems?.history) && parsedItems.history.length > 0 && history.length === 0) {
+          history = parsedItems.history;
+        }
+      } catch {}
+    }
+
+    if (isOpen && !parsedSession) {
+      parsedSession = {
+        id: newestRow.id || `session_${Date.now()}`,
+        status: "aberto",
+        valorAbertura: Number(newestRow.valor_abertura) || 0,
+        dataAbertura: newestRow.opened_at || newestRow.data_abertura || newestRow.created_at || new Date().toISOString(),
+        operador: newestRow.operador || "Operador"
+      };
+    }
+
     return {
-      currentSession: json.state?.currentSession || null,
-      history: Array.isArray(json.history) ? json.history : (Array.isArray(json.state?.history) ? json.state.history : []),
+      currentSession: isOpen ? { ...parsedSession, status: "aberto" } : null,
+      history,
       _hasRecord: true,
-      _isOpen: Boolean(json.isOpen),
-      _explicitlyClosed: Boolean(json.isExplicitlyClosed),
-      _updatedAt: json.updatedAt || null,
-      statusRow: json.statusRow || null
+      _isOpen: isOpen,
+      _explicitlyClosed: isExplicitlyClosed,
+      _updatedAt: newestRow.updated_at || newestRow.closed_at || newestRow.opened_at || newestRow.created_at || null,
+      statusRow: newestRow
     };
   } catch {
     return null;

@@ -4,9 +4,9 @@ import { User } from "../types";
 import {
   isSuperDbConfigured,
   dbGetUsers,
+  dbVerifyAdminCredentials,
   resolveCompanyId,
   getAuthenticatedOwnerUserId,
-  parseJsonResponseSafe,
   sanitizeApiErrorMessage
 } from "../superdb";
 import { motion } from "motion/react";
@@ -49,21 +49,7 @@ export function AdminUnlockModal({
     const ownerId = getAuthenticatedOwnerUserId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
     let allUsers: User[] = [];
 
-    if (activeCompanyId || ownerId) {
-      try {
-        const res = await fetch(
-          `/api/sub-users?ownerId=${encodeURIComponent(ownerId)}&companyId=${encodeURIComponent(activeCompanyId || ownerId)}`
-        );
-        if (res.ok) {
-          const json = await res.json();
-          if (json?.success && Array.isArray(json.users)) {
-            allUsers = json.users;
-          }
-        }
-      } catch {}
-    }
-
-    if (allUsers.length === 0 && isSuperDbConfigured() && (activeCompanyId || currentUser?.id)) {
+    if (isSuperDbConfigured() && (activeCompanyId || currentUser?.id)) {
       try {
         const dbUsers = await dbGetUsers(activeCompanyId || currentUser?.id);
         if (Array.isArray(dbUsers) && dbUsers.length > 0) {
@@ -139,28 +125,12 @@ export function AdminUnlockModal({
 
     setVerifying(true);
     try {
-      const response = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          usernameOrEmail: identifier,
-          password
-        })
-      });
-      const parsed = await parseJsonResponseSafe(response, "Erro ao validar autorização do Administrador.");
-      const data = parsed.data || {};
-      if (!response.ok || !data?.user) {
-        setError(
-          sanitizeApiErrorMessage(
-            data.error || data.message,
-            response.status,
-            "Senha incorreta de Administrador."
-          )
-        );
+      const { user: authUser, error: authErr } = await dbVerifyAdminCredentials(identifier, password);
+      if (authErr || !authUser) {
+        setError(authErr || "Senha incorreta de Administrador.");
         return;
       }
 
-      const authUser = data.user as User;
       const isAuthUserAdmin =
         authUser.is_admin === true ||
         authUser.role === "administrador" ||

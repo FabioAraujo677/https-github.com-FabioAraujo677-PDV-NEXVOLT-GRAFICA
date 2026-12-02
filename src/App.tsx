@@ -913,10 +913,7 @@ export default function App() {
 
     const refreshUserStatus = async () => {
       try {
-        const res = await fetch(`/api/auth/verify-user?userId=${encodeURIComponent(currentUser.id)}`);
-        if (!res.ok) return;
-        const json = await res.json();
-        const u = json?.user;
+        const u = await dbVerifyUserSession(currentUser.id);
         if (!u) return;
 
         const s = String(u.status || "").trim().toLowerCase();

@@ -379,12 +379,13 @@ export function ClientSearchModal({
       return;
     }
 
-    const newBalanceDue = Math.max(0, sale.balanceDue - amountToPay);
+    const rawNewBalance = Number(((sale.balanceDue || 0) - amountToPay).toFixed(2));
+    const finalBalanceDue = rawNewBalance >= 0.01 ? rawNewBalance : 0;
     const updatedSale: Sale = {
       ...sale,
-      downPayment: (sale.downPayment || 0) + amountToPay,
-      balanceDue: newBalanceDue >= 0.01 ? newBalanceDue : 0,
-      materialEntregue: sale.materialEntregue || false,
+      downPayment: Number(((sale.downPayment || 0) + amountToPay).toFixed(2)),
+      balanceDue: finalBalanceDue,
+      materialEntregue: finalBalanceDue > 0 ? false : Boolean(sale.materialEntregue),
       payments: [
         ...(sale.payments || []),
         {
@@ -1172,7 +1173,7 @@ export function ClientSearchModal({
                                 </span>
                               ) : isPendingPayment ? (
                                 <span className="text-[10px] font-mono font-bold uppercase bg-rose-500/10 text-rose-400 border border-rose-500/20 px-2 py-0.5 rounded-md animate-pulse">
-                                  Baixa Pendente
+                                  Pendente • Baixa
                                 </span>
                               ) : !sale.materialEntregue ? (
                                 <span className="text-[10px] font-mono font-bold uppercase bg-yellow-500/10 text-yellow-400 border border-yellow-500/20 px-2 py-0.5 rounded-md">

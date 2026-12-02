@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { X, Search, DollarSign, HandCoins, Printer, MessageCircle, AlertCircle, Calendar, Clock, Check, Coins, Phone, Edit2, Trash2, MapPin, Navigation, ExternalLink } from "lucide-react";
 import { Sale, CompanyProfile, isQuickSaleClient, isPendingRetiradaOrBaixa } from "../types";
 import { jsPDF } from "jspdf";
-import { parseClientImages } from "../superdb";
+import { parseClientImages, parsePriceInput } from "../superdb";
 
 interface PendingSalesModalProps {
   isOpen: boolean;
@@ -757,7 +757,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     const safeTotal = toSafeNumber(sale.totalValue);
 
     const rawVal = paymentAmounts[sale.id];
-    const amountToPay = rawVal ? parseFloat(rawVal) : safeBalance;
+    const amountToPay = rawVal ? parsePriceInput(rawVal) : safeBalance;
 
     if (isNaN(amountToPay) || amountToPay <= 0) {
       alert("Por favor, digite um valor de pagamento válido maior que R$ 0,00.");
@@ -773,7 +773,9 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
     // Compute updated sale metrics
     const newDownPayment = Number((safeDown + amountToPay).toFixed(2));
-    const newBalanceDue = Number((safeTotal - newDownPayment).toFixed(2));
+    const rawNewBalanceDue = Number((safeTotal - newDownPayment).toFixed(2));
+    const finalBalanceDue = rawNewBalanceDue >= 0.01 ? rawNewBalanceDue : 0;
+    const isFullyPaid = finalBalanceDue === 0;
     const newDate = updateDateToToday ? new Date().toISOString() : sale.date;
 
     const currentPayments = sale.payments && sale.payments.length > 0 
@@ -802,10 +804,10 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     const updatedSale: Sale = {
       ...sale,
       downPayment: newDownPayment,
-      balanceDue: newBalanceDue >= 0.01 ? newBalanceDue : 0,
+      balanceDue: finalBalanceDue,
       date: newDate,
-      deliveryDate: new Date().toISOString().substring(0, 10), // Register delivery / withdrawal today
-      materialEntregue: true, // Automatically confirm delivery/withdrawal when checked off
+      deliveryDate: isFullyPaid ? new Date().toISOString().substring(0, 10) : sale.deliveryDate,
+      materialEntregue: isFullyPaid ? true : false,
       orderDate: originalOrderDate,
       payments: updatedPayments,
     };
@@ -814,7 +816,11 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     onSaveSale(updatedSale);
 
     // Provide immediate user visual feedback
-    setSuccessMessage(`Recebimento de ${formatBRL(amountToPay)} registrado e retirada concluída com sucesso para ${sale.clientName.toUpperCase()}!`);
+    setSuccessMessage(
+      isFullyPaid
+        ? `Recebimento de ${formatBRL(amountToPay)} registrado e retirada concluída com sucesso para ${sale.clientName.toUpperCase()}!`
+        : `Pagamento parcial de ${formatBRL(amountToPay)} registrado para ${sale.clientName.toUpperCase()}! Saldo restante: ${formatBRL(finalBalanceDue)} (Status: Pendente).`
+    );
 
     // Reset localized states
     const updatedAmounts = { ...paymentAmounts };
@@ -1165,7 +1171,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                       <div className="min-w-0 flex-1">
                         {safeBalance > 0.001 ? (
                           <span className="px-1.5 py-0.5 rounded bg-yellow-500/15 text-yellow-500 text-[8px] font-mono uppercase tracking-wider font-bold">
-                            Falta Retirar & Pagar
+                            Pendente • Falta Pagar
                           </span>
                         ) : (
                           <span className="px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-400 text-[8px] font-mono uppercase tracking-wider font-black border border-emerald-500/30">

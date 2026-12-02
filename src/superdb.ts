@@ -1287,15 +1287,48 @@ export async function dbDeleteCatalogProduct(productId: string, userId?: string)
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado" };
   const companyId = resolveCompanyId(userId);
+  const authUserId = userId || getAuthenticatedUserIdFromStorage() || companyId;
 
   try {
-    let q = client.from("produtos").delete().eq("id", productId);
-    if (companyId) q = q.eq("company_id", companyId);
-    const { error } = await q;
-    if (error) {
-      await client.from("produtos").delete().eq("id", productId);
+    let lastError: any = null;
+
+    if (companyId) {
+      const res = await client.from("produtos").delete().eq("id", productId).eq("company_id", companyId);
+      lastError = res.error;
     }
-    broadcastRealtime(companyId, "produtos_updated", { productId });
+
+    const { data: checkAfterCompany } = await client
+      .from("produtos")
+      .select("id, company_id, user_id, owner_id")
+      .eq("id", productId);
+
+    if (lastError || (Array.isArray(checkAfterCompany) && checkAfterCompany.length > 0)) {
+      const matchingRow = Array.isArray(checkAfterCompany) ? checkAfterCompany[0] : null;
+      const belongsToTenant =
+        !matchingRow ||
+        (!matchingRow.company_id && !matchingRow.user_id && !matchingRow.owner_id) ||
+        (companyId && (matchingRow.company_id === companyId || matchingRow.owner_id === companyId)) ||
+        (authUserId && (matchingRow.user_id === authUserId || matchingRow.owner_id === authUserId));
+
+      if (belongsToTenant) {
+        const fallbackRes = await client.from("produtos").delete().eq("id", productId);
+        lastError = fallbackRes.error;
+      }
+    }
+
+    const { data: remaining } = await client
+      .from("produtos")
+      .select("id")
+      .eq("id", productId);
+
+    if (Array.isArray(remaining) && remaining.length > 0) {
+      return {
+        success: false,
+        error: lastError?.message || "Produto não pôde ser excluído do banco de dados."
+      };
+    }
+
+    broadcastRealtime(companyId, "produtos_updated", { deletedId: productId, productId });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erro ao excluir produto" };

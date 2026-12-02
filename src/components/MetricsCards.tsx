@@ -92,31 +92,31 @@ export function MetricsCards({
     return true; // "all"
   };
 
-  // 2. Entradas do Período (O que entrou de CAIXA real no período: downPayments + parciais/baixas no período!)
+  // 2. Entradas do Período (Receitas Pagas no período: payments ou sinal legado no período)
   let totalRevenuePaid = 0;
   sales.forEach(sale => {
     if (sale.isBudget) return;
     if (sale.payments && sale.payments.length > 0) {
       sale.payments.forEach(payment => {
         if (isDateInPeriod(payment.date)) {
-          totalRevenuePaid += payment.amount;
+          totalRevenuePaid += Number(payment.amount) || 0;
         }
       });
     } else {
       // Legacy fallback
-      if (sale.downPayment > 0 && isDateInPeriod(sale.date)) {
-        totalRevenuePaid += sale.downPayment;
+      if ((Number(sale.downPayment) || 0) > 0 && isDateInPeriod(sale.date)) {
+        totalRevenuePaid += Number(sale.downPayment) || 0;
       }
     }
   });
 
   // 1. Faturamento Total (Soma de todos os serviços/vendas fechados na data/período selecionada - Bruto Gerado)
   const salesInPeriod = sales.filter((s) => !s.isBudget && isDateInPeriod(getSaleOrderDate(s)));
-  const totalSalesValue = salesInPeriod.reduce((sum, s) => sum + s.totalValue, 0);
+  const totalSalesValue = salesInPeriod.reduce((sum, s) => sum + (Number(s.totalValue) || 0), 0);
 
   // 3. Pendentes de Caixa (Saldo devedor total acumulado geral de clientes identificados - Backlog)
   const pendingSalesList = sales.filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName) && (s.balanceDue || 0) > 0.001);
-  const totalPending = pendingSalesList.reduce((sum, sale) => sum + (sale.balanceDue || 0), 0);
+  const totalPending = pendingSalesList.reduce((sum, sale) => sum + (Number(sale.balanceDue) || 0), 0);
   const activePendingCount = pendingSalesList.length;
 
   // Extra indicators (Discounts and motoboy costs are part of the order date setup)
@@ -125,18 +125,18 @@ export function MetricsCards({
     .reduce((sum, sale) => {
       const orderDate = getSaleOrderDate(sale);
       if (isDateInPeriod(orderDate) && sale.useMotoboy) {
-        return sum + sale.motoboyCost;
+        return sum + (Number(sale.motoboyCost) || 0);
       }
       return sum;
     }, 0);
 
-  // 4. Custos Operacionais do período (standalone expenses + custos diretos de vendas do período + motoboy)
+  // 4. Custos Operacionais do período (Despesas + Custos dos Produtos/Vendas + Motoboy)
   const expensesInPeriod = expenses.filter((e) => {
     const isInPeriod = isDateInPeriod(e.date);
     const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
     return isInPeriod && !isWithdrawal;
   });
-  const totalStandaloneExpenses = expensesInPeriod.reduce((sum, exp) => sum + exp.value, 0);
+  const totalStandaloneExpenses = expensesInPeriod.reduce((sum, exp) => sum + (Number(exp.value) || 0), 0);
   const totalSaleOperationCost = sales
     .filter((s) => !s.isBudget)
     .reduce((sum, sale) => {
@@ -146,10 +146,11 @@ export function MetricsCards({
       }
       return sum;
     }, 0);
-  const totalOperationCost = totalSaleOperationCost + totalStandaloneExpenses + totalMotoboy;
+  const totalProductAndDeliveryCost = totalSaleOperationCost + totalMotoboy;
+  const totalOperationCost = totalProductAndDeliveryCost + totalStandaloneExpenses;
 
-  // 5. Lucro Líquido Real do Período (Recebimentos do período - Custos operacionais do período)
-  const totalNetProfit = totalRevenuePaid - totalOperationCost;
+  // 5. Lucro Líquido Real do Período (Receitas Pagas - Custos dos Produtos - Despesas)
+  const totalNetProfit = totalRevenuePaid - totalProductAndDeliveryCost - totalStandaloneExpenses;
 
   const totalDiscount = sales
     .filter((s) => !s.isBudget)

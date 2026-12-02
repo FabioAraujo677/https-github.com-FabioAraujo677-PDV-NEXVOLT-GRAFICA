@@ -2965,8 +2965,9 @@ export default function App() {
       const ownerId = currentUser?.owner_id || currentUser?.id;
       if (ownerId) {
         dbGetCatalogProducts(ownerId).then((prods) => {
-          if (prods && prods.length > 0) {
+          if (Array.isArray(prods)) {
             setCatalogProducts(prods);
+            try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(prods)); } catch (e) {}
           }
         }).catch(console.warn);
       }
@@ -3290,7 +3291,7 @@ export default function App() {
           window.dispatchEvent(new CustomEvent("sales_remote_sync", { detail: data }));
           if (companyOwnerId && isSuperDbConfigured()) {
             dbGetCatalogProducts(companyOwnerId).then((prods) => {
-              if (prods && prods.length > 0) {
+              if (Array.isArray(prods)) {
                 setCatalogProducts(prods);
                 try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(prods)); } catch (e) {}
               }
@@ -3306,7 +3307,11 @@ export default function App() {
           window.dispatchEvent(new CustomEvent("expenses_remote_sync", { detail: data }));
         } else if (evType === "products_updated" || evType === "products_broadcast") {
           if (data.deletedId) {
-            setCatalogProducts((prev) => prev.filter((p) => p.id !== data.deletedId));
+            setCatalogProducts((prev) => {
+              const next = prev.filter((p) => p.id !== data.deletedId);
+              try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(next)); } catch (e) {}
+              return next;
+            });
           } else if (data.product) {
             setCatalogProducts((prev) => [data.product, ...prev.filter((p) => p.id !== data.product.id)]);
           } else if (data.productId && data.newStock !== undefined) {
@@ -3317,7 +3322,7 @@ export default function App() {
           window.dispatchEvent(new CustomEvent("products_remote_sync", { detail: data }));
           if (companyOwnerId && isSuperDbConfigured()) {
             dbGetCatalogProducts(companyOwnerId).then((prods) => {
-              if (prods && prods.length > 0) {
+              if (Array.isArray(prods)) {
                 setCatalogProducts(prods);
                 try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(prods)); } catch (e) {}
               }
@@ -3865,38 +3870,45 @@ export default function App() {
   }, [sales, expenses]);
 
   const totalNetProfitLive = React.useMemo(() => {
-    let totalSalesNetProfit = 0;
+    let totalRevenuePaid = 0;
+    let totalSalesCosts = 0;
     const auditSalesTotal: any[] = [];
     const safeSales = Array.isArray(sales) ? sales : [];
     const safeExpenses = Array.isArray(expenses) ? expenses : [];
 
     safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      
+
+      const paidForSale = Array.isArray(sale.payments) && sale.payments.length > 0
+        ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
+        : (Number(sale.downPayment) || 0);
       const saleCost = getSaleOperationCost(sale);
-      const motoboyCost = sale.useMotoboy ? (sale.motoboyCost || 0) : 0;
-      const profit = typeof sale.netProfit === 'number' ? sale.netProfit : (sale.totalValue - saleCost - motoboyCost);
-      
-      totalSalesNetProfit += profit;
+      const motoboyCost = sale.useMotoboy ? (Number(sale.motoboyCost) || 0) : 0;
+
+      totalRevenuePaid += paidForSale;
+      totalSalesCosts += saleCost + motoboyCost;
 
       auditSalesTotal.push({
         id: sale.id,
         cliente: sale.clientName,
         valorTotal: sale.totalValue,
-        sinal: sale.downPayment,
+        recebido: paidForSale,
         custoOperacionalTotal: saleCost,
         custoMotoboy: motoboyCost,
-        lucroPrevistoVenda: profit
+        lucroRealVenda: paidForSale - saleCost - motoboyCost
       });
     });
 
-    const totalExpensesValue = safeExpenses.reduce((sum, e) => sum + e.value, 0);
-    const accumulatedNetProfit = totalSalesNetProfit - totalExpensesValue;
+    const totalExpensesValue = safeExpenses
+      .filter(e => !(e.description && /retirada|sangria/i.test(e.description)))
+      .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
+    const accumulatedNetProfit = totalRevenuePaid - totalSalesCosts - totalExpensesValue;
 
-    console.group("📊 [AUDITORIA] LUCRO LÍQUIDO HISTÓRICO ACUMULADO (COMPETÊNCIA DE VENDAS)");
-    console.log("Lucro Total das Vendas (totalSalesNetProfit):", totalSalesNetProfit);
+    console.group("📊 [AUDITORIA] LUCRO LÍQUIDO HISTÓRICO ACUMULADO (RECEITAS PAGAS - CUSTOS - DESPESAS)");
+    console.log("Receitas Pagas Totais (totalRevenuePaid):", totalRevenuePaid);
+    console.log("Custos Operacionais das Vendas (totalSalesCosts):", totalSalesCosts);
     console.log("Soma de todas as Despesas (totalExpensesValue):", totalExpensesValue);
-    console.log(`Cálculo exato acumulado: Lucro das Vendas (${totalSalesNetProfit}) - Despesas (${totalExpensesValue}) = Lucro Líquido Geral: R$ ${accumulatedNetProfit}`);
+    console.log(`Cálculo exato acumulado: (${totalRevenuePaid}) - (${totalSalesCosts}) - (${totalExpensesValue}) = Lucro Real Geral: R$ ${accumulatedNetProfit}`);
     console.log("Detalhamento geral de todas as vendas:", auditSalesTotal);
     console.groupEnd();
 

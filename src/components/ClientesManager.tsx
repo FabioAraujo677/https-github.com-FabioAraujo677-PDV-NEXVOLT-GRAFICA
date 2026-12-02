@@ -5,7 +5,7 @@ import {
   Calendar, DollarSign, ShoppingBag, TrendingUp, Wallet, AlertCircle, ShoppingCart,
   Printer, FileDown, CheckCircle2, Clock, AlertTriangle, Share2, Clipboard, Edit2
 } from "lucide-react";
-import { dbGetClientes, dbSaveCliente, dbDeleteCliente, notifyRealtimeSync } from "../superdb";
+import { dbGetClientes, dbSaveCliente, dbDeleteCliente, notifyRealtimeSync, parsePriceInput } from "../superdb";
 import { jsPDF } from "jspdf";
 
 interface Cliente {
@@ -406,20 +406,22 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
       return;
     }
 
-    const amountPaidNow = parseFloat(baixaAmount) || 0;
+    const amountPaidNow = parsePriceInput(baixaAmount);
     if (amountPaidNow < 0) {
       addToast("O valor do pagamento não pode ser negativo.", "warning");
       return;
     }
 
-    if (amountPaidNow > sale.balanceDue) {
+    if (amountPaidNow > sale.balanceDue + 0.01) {
       if (!confirm(`O valor pago (R$ ${amountPaidNow}) é maior que o saldo devedor (R$ ${sale.balanceDue}). Confirmar mesmo assim?`)) {
         return;
       }
     }
 
-    const updatedDownPayment = sale.downPayment + amountPaidNow;
-    const updatedBalanceDue = Math.max(0, sale.totalValue - updatedDownPayment);
+    const updatedDownPayment = Number((sale.downPayment + amountPaidNow).toFixed(2));
+    const rawBalanceDue = Number((sale.totalValue - updatedDownPayment).toFixed(2));
+    const updatedBalanceDue = rawBalanceDue >= 0.01 ? rawBalanceDue : 0;
+    const isFullyPaid = updatedBalanceDue === 0;
     const updatedNetProfit = sale.totalValue - (sale.operationCost || 0);
 
     const currentPayments = sale.payments && sale.payments.length > 0 
@@ -455,17 +457,21 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
       payments: updatedPayments,
     };
 
-    if (baixaDeliverToday) {
+    if (isFullyPaid && baixaDeliverToday) {
       updatedSale.deliveryDate = new Date().toISOString().substring(0, 10);
       updatedSale.materialEntregue = true;
+    } else if (!isFullyPaid) {
+      updatedSale.materialEntregue = false;
     }
 
     try {
       onSaveSale(updatedSale);
       addToast(
-        amountPaidNow > 0 
-          ? `Baixa registrada com sucesso! Recebido R$ ${amountPaidNow.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}.` 
-          : "Entrega registrada com sucesso!", 
+        amountPaidNow > 0
+          ? isFullyPaid
+            ? `Baixa quitada com sucesso! Recebido R$ ${amountPaidNow.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}.`
+            : `Pagamento parcial de R$ ${amountPaidNow.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} registrado! Saldo restante: R$ ${updatedBalanceDue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Pendente).`
+          : "Entrega registrada com sucesso!",
         "success"
       );
       setBaixaSaleId(null);
@@ -1179,7 +1185,11 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                                 </span>
                               ) : hasBalanceDue ? (
                                 <span className="text-[9px] font-mono font-black uppercase tracking-wider bg-red-500/10 text-red-400 border border-red-500/20 px-2.5 py-1 rounded-md animate-pulse">
-                                  Pendente de Entrega / Saldo
+                                  Pendente
+                                </span>
+                              ) : !sale.materialEntregue ? (
+                                <span className="text-[9px] font-mono font-black uppercase tracking-wider bg-yellow-500/10 text-yellow-400 border border-yellow-500/20 px-2.5 py-1 rounded-md">
+                                  Pago • Aguardando Retirada
                                 </span>
                               ) : (
                                 <span className="text-[9px] font-mono font-black uppercase tracking-wider bg-emerald-500/10 text-emerald-450 border border-emerald-500/20 px-2.5 py-1 rounded-md">

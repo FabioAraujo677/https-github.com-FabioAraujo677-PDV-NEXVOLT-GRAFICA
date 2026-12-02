@@ -37,7 +37,7 @@ import React, { useState, useMemo } from "react";
 import { Sale, CompanyProfile, getSaleOrderDate, isQuickSaleClient, isPendingRetiradaOrBaixa, User } from "../types";
 import { jsPDF } from "jspdf";
 import { motion, AnimatePresence } from "motion/react";
-import { parseClientImages } from "../superdb";
+import { parseClientImages, parsePriceInput } from "../superdb";
 
 interface SalesHistoryProps {
   sales: Sale[];
@@ -1099,8 +1099,10 @@ export function SalesHistory({
 
 
   const executeQuickPay = (sale: Sale, amountPaidNow: number) => {
-    const updatedDownPayment = sale.downPayment + amountPaidNow;
-    const updatedBalanceDue = Math.max(0, sale.totalValue - updatedDownPayment);
+    const updatedDownPayment = Number((sale.downPayment + amountPaidNow).toFixed(2));
+    const rawBalanceDue = Number((sale.totalValue - updatedDownPayment).toFixed(2));
+    const updatedBalanceDue = rawBalanceDue >= 0.01 ? rawBalanceDue : 0;
+    const isFullyPaid = updatedBalanceDue === 0;
     const updatedNetProfit = sale.totalValue - sale.operationCost;
 
     let updatedDate = sale.date;
@@ -1140,7 +1142,9 @@ export function SalesHistory({
       userId: currentUser?.id || "",
       userName: opName,
       userRole: opRole,
-      details: `Baixa de saldo de R$ ${amountPaidNow.toFixed(2)} (${payMethod}). Material entregue ao cliente.`
+      details: isFullyPaid
+        ? `Baixa de saldo de R$ ${amountPaidNow.toFixed(2)} (${payMethod}). Material entregue ao cliente.`
+        : `Pagamento parcial de R$ ${amountPaidNow.toFixed(2)} (${payMethod}). Saldo restante: R$ ${updatedBalanceDue.toFixed(2)} (Pendente).`
     };
 
     const updatedSale: Sale = {
@@ -1149,11 +1153,11 @@ export function SalesHistory({
       balanceDue: updatedBalanceDue,
       netProfit: updatedNetProfit,
       date: updatedDate,
-      deliveryDate: new Date().toISOString(), // Completed material withdrawal / delivery finalized today
-      materialEntregue: true,
-      deliveredBy: opName,
-      deliveredAt: new Date().toISOString(),
-      deliveredRole: opRole,
+      deliveryDate: isFullyPaid ? new Date().toISOString() : sale.deliveryDate,
+      materialEntregue: isFullyPaid ? true : false,
+      deliveredBy: isFullyPaid ? opName : sale.deliveredBy,
+      deliveredAt: isFullyPaid ? new Date().toISOString() : sale.deliveredAt,
+      deliveredRole: isFullyPaid ? opRole : sale.deliveredRole,
       orderDate: originalOrderDate,
       payments: updatedPayments,
       auditLog: [
@@ -1166,7 +1170,11 @@ export function SalesHistory({
     setQuickPaySale(updatedSale);
 
     // Show success confirmation screen
-    setPaySuccessMsg(`Baixa registrada com sucesso! Foi recebido o valor de ${formatBRL(amountPaidNow)}.`);
+    setPaySuccessMsg(
+      isFullyPaid
+        ? `Baixa registrada com sucesso! Foi recebido o valor de ${formatBRL(amountPaidNow)}.`
+        : `Pagamento parcial de ${formatBRL(amountPaidNow)} registrado! Status mantido como Pendente (falta ${formatBRL(updatedBalanceDue)}).`
+    );
   };
 
   // Settle outstanding balance & material withdrawal ("Dar Baixa e entregar")
@@ -1174,7 +1182,7 @@ export function SalesHistory({
     e.preventDefault();
     if (!quickPaySale) return;
 
-    const amountPaidNow = parseFloat(payAmount) || 0;
+    const amountPaidNow = parsePriceInput(payAmount);
     if (amountPaidNow <= 0) {
       alert("Por favor, insira um valor válido de pagamento.");
       return;
@@ -1616,7 +1624,7 @@ export function SalesHistory({
                                   title="Saldo em aberto. Clique para dar baixa"
                                 >
                                   <span className="h-1.5 w-1.5 rounded-full bg-yellow-400 animate-pulse" />
-                                  <span>Falta {formatBRL(sale.balanceDue)}</span>
+                                  <span>Pendente • {formatBRL(sale.balanceDue)}</span>
                                 </button>
                               )}
 
@@ -1722,7 +1730,7 @@ export function SalesHistory({
                             title="Clique para dar baixa no saldo pendente"
                           >
                             <span className="h-1.5 w-1.5 rounded-full bg-yellow-400 animate-pulse"></span>
-                            <span>Falta: {formatBRL(sale.balanceDue)}</span>
+                            <span>Pendente: {formatBRL(sale.balanceDue)}</span>
                           </button>
                         ) : (
                           <div className="inline-flex items-center gap-1 text-[9px] text-emerald-400 font-black uppercase tracking-wider bg-emerald-500/15 border border-emerald-500/30 px-1.5 py-0.5 rounded mt-1 font-mono">

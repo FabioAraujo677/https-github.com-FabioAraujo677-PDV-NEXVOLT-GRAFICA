@@ -269,15 +269,23 @@ export function DashboardCharts({
     }
   });
 
-  const totalExpenses = safeSales
+  const totalSaleCosts = safeSales
     .filter((s) => !s.isBudget)
     .reduce((sum, s) => {
       const orderDate = getSaleOrderDate(s);
       if (isDateInSelectedPeriod(orderDate)) {
-        return sum + getSaleOperationCost(s) + (s.useMotoboy ? (s.motoboyCost || 0) : 0);
+        return sum + getSaleOperationCost(s) + (s.useMotoboy ? (Number(s.motoboyCost) || 0) : 0);
       }
       return sum;
     }, 0);
+  const totalStandaloneExpenses = safeExpenses
+    .filter((e) => {
+      const inPeriod = isDateInSelectedPeriod(e.date);
+      const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
+      return inPeriod && !isWithdrawal;
+    })
+    .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
+  const totalExpenses = totalSaleCosts + totalStandaloneExpenses;
   const totalNetProfit = totalSales - totalExpenses;
   const totalReceived = totalSales;
   const totalPending = safeSales.filter(s => !s.isBudget && !isQuickSaleClient(s.clientName)).reduce((sum, s) => sum + (s.balanceDue || 0), 0);

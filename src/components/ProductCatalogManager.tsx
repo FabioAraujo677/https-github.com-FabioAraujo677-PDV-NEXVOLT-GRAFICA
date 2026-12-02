@@ -17,8 +17,9 @@ import {
   Plus,
   Minus
 } from "lucide-react";
-import { CatalogProduct, User } from "../types";
-import { getSuperdb, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput } from "../superdb";
+import { CatalogProduct, DeletionAuditRecord, User } from "../types";
+import { getSuperdb, isSuperDbConfigured, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput } from "../superdb";
+import { saveLocalDeletionAuditRecord } from "../utils/deletionAudit";
 
 // Helper to generate a valid RFC4122 v4 UUID
 const generateProductUUID = (): string => {
@@ -162,21 +163,30 @@ export function ProductCatalogManager({
 
   const companyOwnerId = currentUser?.owner_id || currentUser?.id || "";
 
+  const syncLocalCatalogCache = (items: CatalogProduct[]) => {
+    try {
+      localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(items));
+    } catch {}
+  };
+
   const loadProducts = async () => {
     if (!companyOwnerId) return;
 
     try {
-      const mappedProducts = await dbGetCatalogProducts(companyOwnerId);
-      if (mappedProducts && mappedProducts.length > 0) {
-        setCatalogProducts(mappedProducts);
-      } else {
-        const localStr = localStorage.getItem("NUCLEO_PRODUCTS");
-        if (localStr) {
-          try {
-            const parsedLocal = JSON.parse(localStr);
-            setCatalogProducts(Array.isArray(parsedLocal) ? parsedLocal : []);
-          } catch (e) {}
+      if (isSuperDbConfigured()) {
+        const mappedProducts = await dbGetCatalogProducts(companyOwnerId);
+        if (Array.isArray(mappedProducts)) {
+          setCatalogProducts(mappedProducts);
+          syncLocalCatalogCache(mappedProducts);
         }
+        return;
+      }
+      const localStr = localStorage.getItem("NUCLEO_PRODUCTS");
+      if (localStr) {
+        try {
+          const parsedLocal = JSON.parse(localStr);
+          setCatalogProducts(Array.isArray(parsedLocal) ? parsedLocal : []);
+        } catch (e) {}
       }
     } catch (err) {
       console.error("Erro ao sincronizar produtos:", err);
@@ -227,9 +237,11 @@ export function ProductCatalogManager({
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: productId });
     }
 
-    setCatalogProducts(prev =>
-      (Array.isArray(prev) ? prev : []).map(p => (p.id === productId ? updatedProduct : p))
-    );
+    setCatalogProducts(prev => {
+      const next = (Array.isArray(prev) ? prev : []).map(p => (p.id === productId ? updatedProduct : p));
+      syncLocalCatalogCache(next);
+      return next;
+    });
 
     addToast("Estoque ajustado rapidamente! 📦⚡", "success");
   };
@@ -367,7 +379,11 @@ export function ProductCatalogManager({
       }
     }
 
-    setCatalogProducts(prev => [...newProducts, ...prev]);
+    setCatalogProducts(prev => {
+      const next = [...newProducts, ...(Array.isArray(prev) ? prev : [])];
+      syncLocalCatalogCache(next);
+      return next;
+    });
     addToast(`${newProducts.length} produtos importados e cadastrados! 🛍️🚀`, "success");
     setImportedItems([]);
   };
@@ -428,7 +444,11 @@ export function ProductCatalogManager({
     if (editingId) {
       const wasDeleted = deletedProducts.some(p => p.id === editingId);
       if (wasDeleted) {
-        setCatalogProducts(prev => [updatedProd, ...prev]);
+        setCatalogProducts(prev => {
+          const next = [updatedProd, ...(Array.isArray(prev) ? prev : [])];
+          syncLocalCatalogCache(next);
+          return next;
+        });
         setDeletedProducts(prev => {
           const next = prev.filter(p => p.id !== editingId);
           localStorage.setItem("NUCLEO_DELETED_PRODUCTS", JSON.stringify(next));
@@ -437,13 +457,19 @@ export function ProductCatalogManager({
         setShowDeletedLog(false);
         addToast("Produto restaurado e atualizado com sucesso! 📦✨", "success");
       } else {
-        setCatalogProducts(prev =>
-          (Array.isArray(prev) ? prev : []).map(p => p.id === editingId ? updatedProd : p)
-        );
+        setCatalogProducts(prev => {
+          const next = (Array.isArray(prev) ? prev : []).map(p => p.id === editingId ? updatedProd : p);
+          syncLocalCatalogCache(next);
+          return next;
+        });
         addToast("Produto atualizado com sucesso! 📦✨", "success");
       }
     } else {
-      setCatalogProducts(prev => [updatedProd, ...prev]);
+      setCatalogProducts(prev => {
+        const next = [updatedProd, ...(Array.isArray(prev) ? prev : [])];
+        syncLocalCatalogCache(next);
+        return next;
+      });
       addToast("Novo produto registrado no catálogo! 🚀", "success");
     }
 
@@ -461,7 +487,11 @@ export function ProductCatalogManager({
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: product.id });
     }
 
-    setCatalogProducts(prev => [product, ...prev]);
+    setCatalogProducts(prev => {
+      const next = [product, ...(Array.isArray(prev) ? prev : []).filter(p => p.id !== product.id)];
+      syncLocalCatalogCache(next);
+      return next;
+    });
 
     setDeletedProducts(prev => {
       const next = prev.filter(p => p.id !== product.id);
@@ -1153,25 +1183,60 @@ export function ProductCatalogManager({
                                 <span className="text-[10px] text-red-400 font-bold">Excluir?</span>
                                 <button
                                   type="button"
-                                  onClick={() => {
+                                  onClick={async () => {
                                     const deletedId = p.id;
                                     const deletedProduct = catalogProducts.find(prod => prod.id === deletedId);
+
+                                    // Remove immediately from active catalog list and local cache
+                                    setCatalogProducts(prev => {
+                                      const next = (Array.isArray(prev) ? prev : []).filter(prod => prod.id !== deletedId);
+                                      syncLocalCatalogCache(next);
+                                      return next;
+                                    });
+                                    setDeleteConfirmId(null);
+
+                                    if (companyOwnerId && isSuperDbConfigured()) {
+                                      const delRes = await dbDeleteCatalogProduct(deletedId, companyOwnerId);
+                                      if (!delRes.success) {
+                                        if (deletedProduct) {
+                                          setCatalogProducts(prev => {
+                                            const restored = [deletedProduct, ...(Array.isArray(prev) ? prev : []).filter(prod => prod.id !== deletedId)];
+                                            syncLocalCatalogCache(restored);
+                                            return restored;
+                                          });
+                                        }
+                                        addToast(delRes.error || "Erro ao excluir produto do banco de dados.", "error");
+                                        return;
+                                      }
+                                      notifyRealtimeSync(companyOwnerId, "products_updated", { deletedId });
+                                    }
+
                                     if (deletedProduct) {
                                       setDeletedProducts(prev => {
                                         const next = [deletedProduct, ...prev.filter(x => x.id !== deletedId)];
                                         localStorage.setItem("NUCLEO_DELETED_PRODUCTS", JSON.stringify(next));
                                         return next;
                                       });
-                                    }
-                                    setCatalogProducts(prev => prev.filter(prod => prod.id !== deletedId));
 
-                                    // Delete remotely from SuperDB
-                                    if (companyOwnerId) {
-                                      dbDeleteCatalogProduct(companyOwnerId, deletedId);
+                                      if (companyOwnerId) {
+                                        const auditRecord: DeletionAuditRecord = {
+                                          id: `del_prod_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
+                                          deletedAt: new Date().toISOString(),
+                                          itemType: "produto",
+                                          itemId: deletedProduct.id,
+                                          itemTitle: deletedProduct.description || "Produto",
+                                          totalValue: Number(deletedProduct.salePrice) || 0,
+                                          details: `Custo: R$ ${(Number(deletedProduct.costPrice) || 0).toFixed(2)} | Venda: R$ ${(Number(deletedProduct.salePrice) || 0).toFixed(2)} | Estoque: ${deletedProduct.currentStock ?? 0}`,
+                                          deletedByUserId: currentUser?.id || "",
+                                          deletedByName: currentUser?.name || "Administrador",
+                                          deletedByUsername: currentUser?.username || "admin",
+                                          deletedByRole: currentUser?.role === "atendente" ? "atendente" : "administrador"
+                                        };
+                                        saveLocalDeletionAuditRecord(auditRecord, companyOwnerId);
+                                      }
                                     }
 
-                                    addToast("Produto movido para itens excluídos.", "info");
-                                    setDeleteConfirmId(null);
+                                    addToast("Produto excluído e registrado no histórico de exclusões.", "info");
                                     if (editingId === deletedId) {
                                       resetForm();
                                     }

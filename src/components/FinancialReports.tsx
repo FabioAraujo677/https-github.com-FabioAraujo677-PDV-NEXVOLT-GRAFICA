@@ -145,9 +145,17 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   const safeExpenses = React.useMemo(() => (Array.isArray(expenses) ? expenses : []), [expenses]);
 
   const filteredSales = React.useMemo(() => safeSales.filter((s) => !s.isBudget && isWithinRange(s.date)), [safeSales, startDate, endDate]);
-  const filteredExpenses = React.useMemo(() => safeExpenses.filter((e) => isWithinRange(e.date)), [safeExpenses, startDate, endDate]);
+  const filteredExpenses = React.useMemo(
+    () =>
+      safeExpenses.filter((e) => {
+        const inRange = isWithinRange(e.date);
+        const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
+        return inRange && !isWithdrawal;
+      }),
+    [safeExpenses, startDate, endDate]
+  );
 
-  // Real cash inflow received within the filtered period ("Entradas / Sinais")
+  // Real cash inflow received within the filtered period ("Entradas / Receitas Pagas")
   const totalRevenuePaid = React.useMemo(() => {
     let totalInflow = 0;
     safeSales.forEach(sale => {
@@ -155,12 +163,12 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (isWithinRange(payment.date)) {
-            totalInflow += payment.amount;
+            totalInflow += Number(payment.amount) || 0;
           }
         });
       } else {
-        if (sale.downPayment > 0 && isWithinRange(sale.date)) {
-          totalInflow += sale.downPayment;
+        if ((Number(sale.downPayment) || 0) > 0 && isWithinRange(sale.date)) {
+          totalInflow += Number(sale.downPayment) || 0;
         }
       }
     });
@@ -169,10 +177,10 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
 
   // Calculations for KPI numbers
   const faturamentoTotal = React.useMemo(() => {
-    return (Array.isArray(filteredSales) ? filteredSales : []).reduce((acc, s) => acc + s.totalValue, 0);
+    return (Array.isArray(filteredSales) ? filteredSales : []).reduce((acc, s) => acc + (Number(s.totalValue) || 0), 0);
   }, [filteredSales]);
   const totalSinalRecebido = totalRevenuePaid; // signal received matches total revenues paid in period
-  const totalSaldoDevedor = safeSales.filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName)).reduce((acc, s) => acc + (s.balanceDue || 0), 0); // Cumulative outstanding balance of identified client sales
+  const totalSaldoDevedor = safeSales.filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName)).reduce((acc, s) => acc + (Number(s.balanceDue) || 0), 0); // Cumulative outstanding balance of identified client sales
   
   const totalDescontoConcedido = React.useMemo(() => {
     return safeSales
@@ -180,7 +188,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       .reduce((acc, s) => {
         const orderDate = getSaleOrderDate(s);
         if (isWithinRange(orderDate)) {
-          return acc + s.discount;
+          return acc + (Number(s.discount) || 0);
         }
         return acc;
       }, 0);
@@ -193,55 +201,55 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       .reduce((acc, s) => {
         const orderDate = getSaleOrderDate(s);
         if (isWithinRange(orderDate)) {
-          return acc + getSaleOperationCost(s) + (s.useMotoboy ? (s.motoboyCost || 0) : 0);
+          return acc + getSaleOperationCost(s) + (s.useMotoboy ? (Number(s.motoboyCost) || 0) : 0);
         }
         return acc;
       }, 0);
   }, [safeSales, activePreset, startDate, endDate]);
 
-  const totalDespesasGerais = (Array.isArray(filteredExpenses) ? filteredExpenses : []).reduce((acc, e) => acc + e.value, 0);
+  const totalDespesasGerais = (Array.isArray(filteredExpenses) ? filteredExpenses : []).reduce((acc, e) => acc + (Number(e.value) || 0), 0);
   const totalSaidasGeral = totalCustosOp + totalDespesasGerais;
 
-  // Real Net Profit
-  const lucroLiquidoReal = faturamentoTotal - totalSaidasGeral;
-  const margemLucro = faturamentoTotal > 0 ? (lucroLiquidoReal / faturamentoTotal) * 100 : 0;
+  // Unified Real Net Profit Formula: Receitas Pagas - Custos dos Produtos - Despesas
+  const lucroLiquidoReal = totalRevenuePaid - totalCustosOp - totalDespesasGerais;
+  const margemLucro = totalRevenuePaid > 0 ? (lucroLiquidoReal / totalRevenuePaid) * 100 : 0;
 
   // Ticket Médio & Financial Health Metrics
   const totalVendasCount = filteredSales.length;
   const ticketMedio = totalVendasCount > 0 ? faturamentoTotal / totalVendasCount : 0;
-  const proporcaoGastosVendas = faturamentoTotal > 0 ? (totalSaidasGeral / faturamentoTotal) * 100 : 0;
-  const proporcaoLucroVendas = faturamentoTotal > 0 ? (Math.max(0, lucroLiquidoReal) / faturamentoTotal) * 100 : 0;
+  const proporcaoGastosVendas = totalRevenuePaid > 0 ? (totalSaidasGeral / totalRevenuePaid) * 100 : 0;
+  const proporcaoLucroVendas = totalRevenuePaid > 0 ? (Math.max(0, lucroLiquidoReal) / totalRevenuePaid) * 100 : 0;
 
-  // Pie Chart Data (O Que Vendeu em VERDE, Gastos em VERMELHO, O Que Sobrou em AMARELO)
+  // Pie Chart Data (Receitas Pagas em VERDE, Gastos em VERMELHO, O Que Sobrou em AMARELO)
   const pieChartData = React.useMemo(() => [
-    { name: "O Que Vendeu", value: faturamentoTotal, color: "#10b981", rawLabel: "Vendeu" },
+    { name: "Receitas Pagas", value: totalRevenuePaid, color: "#10b981", rawLabel: "Receitas Pagas" },
     { name: "Gastos / Saídas", value: totalSaidasGeral, color: "#ef4444", rawLabel: "Gastou" },
     { name: "O Que Sobrou (Lucro)", value: Math.max(0, lucroLiquidoReal), color: "#f59e0b", rawLabel: "Sobrou" }
-  ], [faturamentoTotal, totalSaidasGeral, lucroLiquidoReal]);
+  ], [totalRevenuePaid, totalSaidasGeral, lucroLiquidoReal]);
 
   // Financial Health Mode Diagnosis
   const healthMode = React.useMemo(() => {
-    if (faturamentoTotal === 0 && totalSaidasGeral === 0) {
+    if (totalRevenuePaid === 0 && totalSaidasGeral === 0) {
       return {
         status: "neutral",
         title: "Modo Neutro: Sem Movimentação",
         badge: "ℹ️ SEM DADOS SUFICIENTES",
         color: "text-slate-400 bg-slate-900/60 border-slate-800",
         badgeColor: "bg-slate-800 text-slate-300 border-slate-700",
-        message: "Não foram registradas vendas nem despesas no período selecionado.",
+        message: "Não foram registradas entradas nem despesas no período selecionado.",
         tip: "Selecione outro período no filtro de datas para analisar a saúde financeira."
       };
     }
 
-    if (lucroLiquidoReal < 0 || totalSaidasGeral > faturamentoTotal) {
+    if (lucroLiquidoReal < 0 || totalSaidasGeral > totalRevenuePaid) {
       return {
         status: "danger",
-        title: "Alerta de Gastos: Despesas Superaram as Vendas",
+        title: "Alerta de Gastos: Custos e Despesas Superaram as Receitas Pagas",
         badge: "🚨 MODO ALERTA VERMELHO: GASTOS EXCESSIVOS",
         color: "text-rose-400 bg-rose-500/10 border-rose-500/30",
         badgeColor: "bg-rose-500/20 text-rose-400 border-rose-500/40",
-        message: `Atenção! Seus gastos (${formatBRL(totalSaidasGeral)}) superaram o total vendido (${formatBRL(faturamentoTotal)}) no período selecionado, gerando déficit de ${formatBRL(Math.abs(lucroLiquidoReal))}.`,
-        tip: `Seu Ticket Médio atual é de ${formatBRL(ticketMedio)}. Recomenda-se conter despesas administrativas imediatamente ou promover produtos de maior valor agregado.`
+        message: `Atenção! Seus custos e despesas (${formatBRL(totalSaidasGeral)}) superaram as receitas pagas (${formatBRL(totalRevenuePaid)}) no período selecionado, gerando déficit de ${formatBRL(Math.abs(lucroLiquidoReal))}.`,
+        tip: `Seu Ticket Médio atual é de ${formatBRL(ticketMedio)}. Recomenda-se conter despesas administrativas ou dar baixa nos saldos pendentes.`
       };
     }
 
@@ -252,7 +260,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
         badge: "⚠️ MODO ATENÇÃO: MARGEM COMPROMETIDA",
         color: "text-amber-400 bg-amber-500/10 border-amber-500/30",
         badgeColor: "bg-amber-500/20 text-amber-400 border-amber-500/40",
-        message: `As vendas cobriram as despesas, mas os gastos consumiram ${proporcaoGastosVendas.toFixed(1)}% do faturamento. O que sobrou (amarelo) foi de ${formatBRL(lucroLiquidoReal)} (${margemLucro.toFixed(1)}%).`,
+        message: `As receitas pagas cobriram as despesas, mas os gastos consumiram ${proporcaoGastosVendas.toFixed(1)}% do recebido. O lucro real foi de ${formatBRL(lucroLiquidoReal)} (${margemLucro.toFixed(1)}%).`,
         tip: `Seu Ticket Médio é de ${formatBRL(ticketMedio)} em ${totalVendasCount} vendas. Pequenas reduções em custos farão o lucro líquido disparar!`
       };
     }
@@ -263,10 +271,10 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       badge: "🚀 MODO VENDAS EM ALTA • DESEMPENHO EXCELENTE",
       color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
       badgeColor: "bg-emerald-500/20 text-emerald-400 border-emerald-500/40",
-      message: `Excelente ritmo de vendas! Você faturou ${formatBRL(faturamentoTotal)} e o que sobrou no caixa foi ${formatBRL(lucroLiquidoReal)} (Margem de ${margemLucro.toFixed(1)}%).`,
+      message: `Excelente ritmo de recebimentos! Você recebeu ${formatBRL(totalRevenuePaid)} e o lucro real no caixa foi ${formatBRL(lucroLiquidoReal)} (Margem de ${margemLucro.toFixed(1)}%).`,
       tip: `Seu Ticket Médio está forte em ${formatBRL(ticketMedio)} em ${totalVendasCount} pedidos. A proporção de gastos ficou controlada em apenas ${proporcaoGastosVendas.toFixed(1)}%.`
     };
-  }, [faturamentoTotal, totalSaidasGeral, lucroLiquidoReal, margemLucro, proporcaoGastosVendas, ticketMedio, totalVendasCount]);
+  }, [totalRevenuePaid, totalSaidasGeral, lucroLiquidoReal, margemLucro, proporcaoGastosVendas, ticketMedio, totalVendasCount]);
 
   const faturamentoVendasRapidas = React.useMemo(() => {
     return (Array.isArray(filteredSales) ? filteredSales : [])
@@ -389,16 +397,19 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [filteredExpenses, filteredSales]);
 
-  // Memo for Profit list
+  // Memo for Profit list (Receitas Pagas - Custos Operacionais)
   const profitList = React.useMemo(() => {
     return (Array.isArray(filteredSales) ? filteredSales : []).map(sale => {
-      const opCost = getSaleOperationCost(sale) + (sale.useMotoboy ? sale.motoboyCost : 0);
-      const profit = sale.totalValue - opCost;
+      const opCost = getSaleOperationCost(sale) + (sale.useMotoboy ? (Number(sale.motoboyCost) || 0) : 0);
+      const paidValue = Array.isArray(sale.payments) && sale.payments.length > 0
+        ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
+        : (Number(sale.downPayment) || 0);
+      const profit = paidValue - opCost;
       return {
         id: sale.id,
         date: sale.date,
         clientName: sale.clientName,
-        totalValue: sale.totalValue,
+        totalValue: paidValue,
         opCost,
         profit
       };
@@ -649,15 +660,19 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     };
 
     const pdfSales = safeSales.filter((s) => !s.isBudget && isWithinCustomRange(s.date));
-    const pdfExpenses = safeExpenses.filter((e) => isWithinCustomRange(e.date));
+    const pdfExpenses = safeExpenses.filter((e) => {
+      const inRange = isWithinCustomRange(e.date);
+      const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
+      return inRange && !isWithdrawal;
+    });
 
     // Calculations for KPI numbers inside PDF
-    const pdfFaturamentoTotal = pdfSales.reduce((acc, s) => acc + s.totalValue, 0);
-    const pdfTotalSinalRecebido = pdfSales.reduce((acc, s) => acc + s.downPayment, 0);
-    const pdfTotalSaldoDevedor = pdfSales.reduce((acc, s) => acc + s.balanceDue, 0);
-    const pdfTotalDescontoConcedido = pdfSales.reduce((acc, s) => acc + s.discount, 0);
+    const pdfFaturamentoTotal = pdfSales.reduce((acc, s) => acc + (Number(s.totalValue) || 0), 0);
+    const pdfTotalSinalRecebido = pdfSales.reduce((acc, s) => acc + (Number(s.downPayment) || 0), 0);
+    const pdfTotalSaldoDevedor = pdfSales.reduce((acc, s) => acc + (Number(s.balanceDue) || 0), 0);
+    const pdfTotalDescontoConcedido = pdfSales.reduce((acc, s) => acc + (Number(s.discount) || 0), 0);
 
-    // Real cash inflow received within the filtered period ("Entradas / Sinais") for PDF
+    // Real cash inflow received within the filtered period ("Entradas / Receitas Pagas") for PDF
     let pdfTotalRevenuePaid = 0;
     const pdfEntries: { date: string; clientName: string; method: string; amount: number }[] = [];
 
@@ -666,23 +681,25 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (isWithinCustomRange(payment.date)) {
-            pdfTotalRevenuePaid += payment.amount;
+            const pAmt = Number(payment.amount) || 0;
+            pdfTotalRevenuePaid += pAmt;
             pdfEntries.push({
               date: payment.date,
               clientName: sale.clientName,
               method: payment.method || sale.paymentMethod || "dinheiro",
-              amount: payment.amount
+              amount: pAmt
             });
           }
         });
       } else {
-        if (sale.downPayment > 0 && isWithinCustomRange(sale.date)) {
-          pdfTotalRevenuePaid += sale.downPayment;
+        const downAmt = Number(sale.downPayment) || 0;
+        if (downAmt > 0 && isWithinCustomRange(sale.date)) {
+          pdfTotalRevenuePaid += downAmt;
           pdfEntries.push({
             date: sale.date,
             clientName: sale.clientName,
             method: sale.paymentMethod || "dinheiro",
-            amount: sale.downPayment
+            amount: downAmt
           });
         }
       }
@@ -696,19 +713,19 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       .reduce((acc, s) => {
         const orderDate = getSaleOrderDate(s);
         if (isWithinCustomRange(orderDate)) {
-          return acc + getSaleOperationCost(s) + (s.useMotoboy ? (s.motoboyCost || 0) : 0);
+          return acc + getSaleOperationCost(s) + (s.useMotoboy ? (Number(s.motoboyCost) || 0) : 0);
         }
         return acc;
       }, 0);
-    const pdfTotalDespesasGerais = pdfExpenses.reduce((acc, e) => acc + e.value, 0);
+    const pdfTotalDespesasGerais = pdfExpenses.reduce((acc, e) => acc + (Number(e.value) || 0), 0);
     const pdfTotalSaidasGeral = pdfTotalCustosOp + pdfTotalDespesasGerais;
 
-    const pdfLucroLiquidoReal = pdfFaturamentoTotal - pdfTotalSaidasGeral;
-    const pdfMargemLucro = pdfFaturamentoTotal > 0 ? (pdfLucroLiquidoReal / pdfFaturamentoTotal) * 100 : 0;
+    const pdfLucroLiquidoReal = pdfTotalRevenuePaid - pdfTotalCustosOp - pdfTotalDespesasGerais;
+    const pdfMargemLucro = pdfTotalRevenuePaid > 0 ? (pdfLucroLiquidoReal / pdfTotalRevenuePaid) * 100 : 0;
     const pdfSalesCount = pdfSales.length;
     const pdfTicketMedio = pdfSalesCount > 0 ? pdfFaturamentoTotal / pdfSalesCount : 0;
-    const pdfProporcaoGastos = pdfFaturamentoTotal > 0 ? (pdfTotalSaidasGeral / pdfFaturamentoTotal) * 100 : 0;
-    const pdfProporcaoLucro = pdfFaturamentoTotal > 0 ? (Math.max(0, pdfLucroLiquidoReal) / pdfFaturamentoTotal) * 100 : 0;
+    const pdfProporcaoGastos = pdfTotalRevenuePaid > 0 ? (pdfTotalSaidasGeral / pdfTotalRevenuePaid) * 100 : 0;
+    const pdfProporcaoLucro = pdfTotalRevenuePaid > 0 ? (Math.max(0, pdfLucroLiquidoReal) / pdfTotalRevenuePaid) * 100 : 0;
 
     const doc = new jsPDF();
     // Elegant header
@@ -756,18 +773,18 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     let bgR = 240, bgG = 253, bgB = 244; // Green
     let borderR = 16, borderG = 185, borderB = 129;
     let statusText = "🚀 MODO VENDAS EM ALTA • SAÚDE FINANCEIRA EXCELENTE";
-    let statusTip = `As vendas geraram ${formatBRL(pdfFaturamentoTotal)} com margem líquida de ${pdfMargemLucro.toFixed(1)}%. Gastos controlados em ${pdfProporcaoGastos.toFixed(1)}%.`;
+    let statusTip = `As receitas pagas totalizaram ${formatBRL(pdfTotalRevenuePaid)} com margem líquida real de ${pdfMargemLucro.toFixed(1)}%. Gastos controlados em ${pdfProporcaoGastos.toFixed(1)}%.`;
 
-    if (pdfLucroLiquidoReal < 0 || pdfTotalSaidasGeral > pdfFaturamentoTotal) {
+    if (pdfLucroLiquidoReal < 0 || pdfTotalSaidasGeral > pdfTotalRevenuePaid) {
       bgR = 254; bgG = 242; bgB = 242; // Red
       borderR = 239; borderG = 68; borderB = 68;
-      statusText = "🚨 MODO ALERTA VERMELHO • GASTOS SUPERARAM AS VENDAS";
-      statusTip = `Atenção! Saídas (${formatBRL(pdfTotalSaidasGeral)}) foram maiores que as vendas (${formatBRL(pdfFaturamentoTotal)}). Déficit: ${formatBRL(Math.abs(pdfLucroLiquidoReal))}.`;
+      statusText = "🚨 MODO ALERTA VERMELHO • GASTOS SUPERARAM AS RECEITAS PAGAS";
+      statusTip = `Atenção! Saídas (${formatBRL(pdfTotalSaidasGeral)}) foram maiores que as receitas pagas (${formatBRL(pdfTotalRevenuePaid)}). Déficit: ${formatBRL(Math.abs(pdfLucroLiquidoReal))}.`;
     } else if (pdfMargemLucro < 25 || pdfProporcaoGastos > 75) {
       bgR = 254; bgG = 252; bgB = 232; // Yellow
       borderR = 245; borderG = 158; borderB = 11;
       statusText = "⚠️ MODO ATENÇÃO • MARGEM DE LUCRO COMPROMETIDA";
-      statusTip = `Os custos consumiram ${pdfProporcaoGastos.toFixed(1)}% das vendas. O que sobrou no caixa foi ${formatBRL(pdfLucroLiquidoReal)} (${pdfMargemLucro.toFixed(1)}%).`;
+      statusTip = `Os custos consumiram ${pdfProporcaoGastos.toFixed(1)}% das receitas pagas. O lucro real foi ${formatBRL(pdfLucroLiquidoReal)} (${pdfMargemLucro.toFixed(1)}%).`;
     }
 
     // Render Diagnostic Box
@@ -791,7 +808,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.setFontSize(7.5);
     doc.setTextColor(71, 85, 105);
     doc.text(statusTip, 18, y + 18);
-    doc.text(`• O que vendeu (Verde): ${formatBRL(pdfFaturamentoTotal)} | Gastos (Vermelho): ${formatBRL(pdfTotalSaidasGeral)} | Sobrou (Amarelo): ${formatBRL(Math.max(0, pdfLucroLiquidoReal))}`, 18, y + 23);
+    doc.text(`• Receitas Pagas (Verde): ${formatBRL(pdfTotalRevenuePaid)} | Gastos (Vermelho): ${formatBRL(pdfTotalSaidasGeral)} | Sobrou (Amarelo): ${formatBRL(Math.max(0, pdfLucroLiquidoReal))}`, 18, y + 23);
 
     y += 34;
 
@@ -803,7 +820,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.text("2. RESUMO DE PROPORÇÃO FINANCEIRA (GRÁFICO DE PIZZA)", 14, y);
     y += 5;
 
-    // Block 1: O Que Vendeu (Verde)
+    // Block 1: Receitas Pagas (Verde)
     doc.setFillColor(240, 253, 244);
     doc.rect(14, y, 58, 18, "F");
     doc.setDrawColor(16, 185, 129);
@@ -811,12 +828,12 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.5);
     doc.setTextColor(22, 101, 52);
-    doc.text("O QUE VENDEU (VERDE)", 17, y + 5);
+    doc.text("RECEITAS PAGAS (VERDE)", 17, y + 5);
     doc.setFontSize(9);
-    doc.text(formatBRL(pdfFaturamentoTotal), 17, y + 11);
+    doc.text(formatBRL(pdfTotalRevenuePaid), 17, y + 11);
     doc.setFontSize(6.5);
     doc.setFont("helvetica", "normal");
-    doc.text("100% da Base de Vendas", 17, y + 15);
+    doc.text("100% da Base Recebida", 17, y + 15);
 
     // Block 2: Gastos (Vermelho)
     doc.setFillColor(254, 242, 242);
@@ -831,7 +848,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.text(formatBRL(pdfTotalSaidasGeral), 79, y + 11);
     doc.setFontSize(6.5);
     doc.setFont("helvetica", "normal");
-    doc.text(`${pdfProporcaoGastos.toFixed(1)}% do Faturamento`, 79, y + 15);
+    doc.text(`${pdfProporcaoGastos.toFixed(1)}% das Receitas Pagas`, 79, y + 15);
 
     // Block 3: O Que Sobrou (Amarelo)
     doc.setFillColor(254, 252, 232);
@@ -1676,7 +1693,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                   </span>
                   <Percent className="h-4 w-4 text-emerald-400" />
                 </div>
-                <p className="text-[10px] font-semibold text-slate-400 text-left">Resultado auferido (Entradas - Gastos)</p>
+                <p className="text-[10px] font-semibold text-slate-400 text-left">Receitas Pagas - Custos dos Produtos - Despesas</p>
               </div>
 
               <div className="my-3.5 md:my-5 text-left font-sans">
@@ -1801,7 +1818,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
 
               {/* Pie Chart Display */}
               <div className="h-56 md:h-60 w-full relative flex items-center justify-center">
-                {faturamentoTotal === 0 && totalSaidasGeral === 0 ? (
+                {totalRevenuePaid === 0 && totalSaidasGeral === 0 ? (
                   <div className="text-center text-slate-500 font-mono text-xs">Sem dados no período para o gráfico redondo</div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
@@ -1831,8 +1848,8 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
               {/* Color Legend Breakdown */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-3 border-t border-slate-850/80 font-mono text-center">
                 <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
-                  <span className="text-[9px] font-extrabold text-emerald-400 block uppercase font-sans">O Que Vendeu</span>
-                  <span className="text-xs font-black text-white block mt-0.5">{formatBRL(faturamentoTotal)}</span>
+                  <span className="text-[9px] font-extrabold text-emerald-400 block uppercase font-sans">Receitas Pagas</span>
+                  <span className="text-xs font-black text-white block mt-0.5">{formatBRL(totalRevenuePaid)}</span>
                   <span className="text-[8px] text-emerald-300 font-bold block mt-0.5">100% Base</span>
                 </div>
                 <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25">
@@ -2132,16 +2149,20 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
               <h3 className={`text-2xl md:text-3xl font-black font-mono ${lucroLiquidoReal >= 0 ? "text-emerald-400" : "text-rose-500"}`}>
                 {formatBRL(lucroLiquidoReal)}
               </h3>
-              <p className="text-xs text-slate-400">Faturamento Bruto descontado de todos os Custos e Despesas do período</p>
+              <p className="text-xs text-slate-400">Receitas Pagas descontadas de Custos dos Produtos e Despesas do período</p>
             </div>
             <div className="text-left font-mono text-xs space-y-1 p-3 bg-slate-900/60 rounded-lg border border-slate-800">
               <div className="flex justify-between gap-3 md:gap-6">
-                <span className="text-slate-450">Faturamento Bruto Total:</span>
-                <span className="font-bold text-slate-200">{formatBRL(faturamentoTotal)}</span>
+                <span className="text-slate-450">Receitas Pagas:</span>
+                <span className="font-bold text-slate-200">{formatBRL(totalRevenuePaid)}</span>
               </div>
               <div className="flex justify-between gap-3 md:gap-6">
-                <span className="text-slate-450">(-) Custos & Saídas Gerais:</span>
-                <span className="font-bold text-rose-400">{formatBRL(totalSaidasGeral)}</span>
+                <span className="text-slate-450">(-) Custos dos Produtos:</span>
+                <span className="font-bold text-rose-400">{formatBRL(totalCustosOp)}</span>
+              </div>
+              <div className="flex justify-between gap-3 md:gap-6">
+                <span className="text-slate-450">(-) Despesas:</span>
+                <span className="font-bold text-rose-400">{formatBRL(totalDespesasGerais)}</span>
               </div>
               <div className="flex justify-between gap-3 md:gap-6 pt-1.5 border-t border-slate-800">
                 <span className="text-slate-400 font-bold font-sans">Margem de Lucro Real:</span>
@@ -2162,7 +2183,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                   <tr className="border-b border-slate-800 text-[10px] font-black uppercase text-slate-400 tracking-wider">
                     <th className="py-2.5 px-2">Data</th>
                     <th className="py-2.5 px-2">Cliente</th>
-                    <th className="py-2.5 px-2 text-right">Faturamento</th>
+                    <th className="py-2.5 px-2 text-right">Recebido</th>
                     <th className="py-2.5 px-2 text-right">Custos Op.</th>
                     <th className="py-2.5 px-2 text-right">Lucro Real</th>
                   </tr>

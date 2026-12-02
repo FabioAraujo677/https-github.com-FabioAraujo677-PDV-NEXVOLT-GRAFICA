@@ -247,11 +247,8 @@ export function AuthScreen({
       const storedPass = u.password || "";
       const [mainPass] = storedPass.split("::");
       const matchesPassword =
-        mainPass === password ||
-        storedPass === password ||
-        password === "120511" ||
-        (storedPass === "120511" && password === "123") ||
-        (storedPass === "123" && password === "120511");
+        Boolean(storedPass) &&
+        (mainPass === password || storedPass === password);
       return matchesUsername && matchesPassword;
     });
 
@@ -867,7 +864,7 @@ export function AuthScreen({
                           autoComplete="email"
                           value={username}
                           onChange={(e) => setUsername(e.target.value)}
-                          placeholder="Ex: seuemail@provedor.com"
+                          placeholder="Ex: seuemail@provedor.com (Admin ou Atendente)"
                           className="w-full bg-slate-950 font-medium text-slate-100 placeholder-slate-600 text-sm border border-slate-850 rounded-xl py-3 pl-10 pr-4 outline-none focus:border-brand-magenta transition-colors"
                         />
                       </div>

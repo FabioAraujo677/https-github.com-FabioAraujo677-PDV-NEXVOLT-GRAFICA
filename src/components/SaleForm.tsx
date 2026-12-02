@@ -39,7 +39,7 @@ import {
 import React, { useState, useEffect, useRef } from "react";
 import { ProductSaleItem, Sale, CompanyProfile, CostItem, CatalogProduct, User, CashRegisterState, SaleAuditEntry, formatSaleReceiptNumber, getSaleSequenceNumber } from "../types";
 import { jsPDF } from "jspdf";
-import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, parsePriceInput } from "../superdb";
+import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, parsePriceInput, resolveCompanyId } from "../superdb";
 
 const formatCurrency = (val: number) => {
   return `R$ ${val.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
@@ -395,7 +395,7 @@ export function SaleForm({
   // Direct select from quick_sales and vendas_rapidas_itens tables
   const fetchQuickSalesFromDb = async () => {
     if (!currentUser || !currentUser.id) return;
-    const ownerId = currentUser.owner_id || currentUser.id;
+    const ownerId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
 
     // Purge any stale legacy default fallback buttons from localStorage
     try {
@@ -416,7 +416,7 @@ export function SaleForm({
   useEffect(() => {
     if (!currentUser || !currentUser.id) return;
     const superdb = getSuperdb();
-    const scopeId = currentUser.owner_id || currentUser.id;
+    const scopeId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
 
     // 1. Initial direct fetch from configuracoes_sistema / cloud
     fetchQuickSalesFromDb();
@@ -639,8 +639,8 @@ export function SaleForm({
       setQuickSales(updatedList);
       
       if (currentUser) {
-        const ownerId = currentUser.owner_id || currentUser.id;
-        await dbSaveAllQuickSales(ownerId, updatedList);
+        const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
+        await dbSaveAllQuickSales(updatedList, companyId);
         if (channelRef.current) {
           channelRef.current.send({
             type: "broadcast",
@@ -669,8 +669,8 @@ export function SaleForm({
       setQuickSales(updatedList);
       
       if (currentUser) {
-        const ownerId = currentUser.owner_id || currentUser.id;
-        await dbSaveAllQuickSales(ownerId, updatedList);
+        const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
+        await dbSaveAllQuickSales(updatedList, companyId);
         if (channelRef.current) {
           channelRef.current.send({
             type: "broadcast",
@@ -701,8 +701,8 @@ export function SaleForm({
       setQuickSales(updatedList);
       
       if (currentUser?.id) {
-        const ownerId = currentUser.owner_id || currentUser.id;
-        await dbSaveAllQuickSales(ownerId, updatedList);
+        const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
+        await dbSaveAllQuickSales(updatedList, companyId);
         if (channelRef.current) {
           channelRef.current.send({
             type: "broadcast",

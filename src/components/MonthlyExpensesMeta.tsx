@@ -18,7 +18,7 @@ import {
   StickyNote
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { getSuperdb, notifyRealtimeSync, resolveCompanyId, isMissingColumnError } from "../superdb";
+import { getSuperdb, notifyRealtimeSync, resolveCompanyId, getAuthenticatedOwnerUserId, isMissingColumnError } from "../superdb";
 import { User } from "../types";
 
 export interface MonthlyBill {
@@ -111,8 +111,8 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     }, 4000);
   };
 
-  const companyOwnerId = currentUser?.owner_id || currentUser?.id || "";
-  const targetCompanyId = resolveCompanyId(currentUser) || companyOwnerId;
+  const targetCompanyId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
+  const companyOwnerId = getAuthenticatedOwnerUserId(currentUser) || targetCompanyId;
 
   const fetchMonthlyBills = async () => {
     const superdb = getSuperdb();
@@ -161,10 +161,10 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
 
   // Fetch monthly expenses on mount or company change
   useEffect(() => {
-    if (companyOwnerId) {
+    if (targetCompanyId || companyOwnerId) {
       fetchMonthlyBills();
     }
-  }, [companyOwnerId]);
+  }, [targetCompanyId, companyOwnerId]);
 
   // Real-time synchronization across all devices and terminals
   useEffect(() => {
@@ -183,18 +183,19 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
       window.removeEventListener("backup_restored_sync", handleRemoteSync);
       window.removeEventListener("app_remote_sync", handleRemoteSync);
     };
-  }, [companyOwnerId]);
+  }, [targetCompanyId, companyOwnerId]);
 
   // Helper to save bill in an isolated, schema-safe way
   const dbSaveMonthlyBill = async (billId: string, name: string, value: number, category: string, dueDate: string, observation: string, userId: string): Promise<boolean> => {
     const superdb = getSuperdb();
     if (!superdb) return false;
     const activeCompanyId = targetCompanyId || resolveCompanyId(userId) || userId;
+    const ownerUserId = getAuthenticatedOwnerUserId(currentUser) || userId || activeCompanyId;
 
     // A. EN-Snake payload (no camelCase, since camelCase fails on PostgREST if column is missing)
     const enPayload: any = {
       id: billId,
-      user_id: userId,
+      user_id: ownerUserId,
       company_id: activeCompanyId,
       name: name,
       description: name,
@@ -227,7 +228,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     // B. PT-Snake payload
     const ptPayload: any = {
       id: billId,
-      user_id: userId,
+      user_id: ownerUserId,
       company_id: activeCompanyId,
       nome: name,
       valor: value,
@@ -310,7 +311,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     try {
       if (editingBillId) {
         // 1. Save to SuperDB FIRST
-        if (companyOwnerId) {
+        if (targetCompanyId || companyOwnerId) {
           const ok = await dbSaveMonthlyBill(
             editingBillId,
             formName.trim(),
@@ -318,13 +319,13 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
             formCategory,
             formDueDate,
             formObservation.trim(),
-            companyOwnerId
+            targetCompanyId || companyOwnerId
           );
           if (!ok) {
             showLocalToast("Erro ao salvar gasto mensal no banco de dados.", "error");
             return;
           }
-          notifyRealtimeSync(companyOwnerId, "gastos_mensais_updated", { billId: editingBillId });
+          notifyRealtimeSync(targetCompanyId || companyOwnerId, "gastos_mensais_updated", { billId: editingBillId });
         }
 
         // 2. Update React state
@@ -358,7 +359,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
         };
 
         // 1. Save to SuperDB FIRST
-        if (companyOwnerId) {
+        if (targetCompanyId || companyOwnerId) {
           const ok = await dbSaveMonthlyBill(
             cleanId,
             formName.trim(),
@@ -366,13 +367,13 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
             formCategory,
             formDueDate,
             formObservation.trim(),
-            companyOwnerId
+            targetCompanyId || companyOwnerId
           );
           if (!ok) {
             showLocalToast("Erro ao salvar gasto mensal no banco de dados.", "error");
             return;
           }
-          notifyRealtimeSync(companyOwnerId, "gastos_mensais_updated", { billId: cleanId });
+          notifyRealtimeSync(targetCompanyId || companyOwnerId, "gastos_mensais_updated", { billId: cleanId });
         }
 
         // 2. Update React state

@@ -1,13 +1,18 @@
 import { DeletionAuditRecord } from "../types";
-import { getSuperdb, isSuperDbConfigured, resolveCompanyId, isMissingColumnError } from "../superdb";
+import { getSuperdb, isSuperDbConfigured, resolveCompanyId, getAuthenticatedOwnerUserId, isMissingColumnError } from "../superdb";
 
 const LOCAL_STORAGE_KEY_PREFIX = "NUCLEO_DELETION_AUDIT_LOG_";
+
+function getAuditScopeId(ownerId: string): string {
+  return resolveCompanyId(ownerId) || ownerId;
+}
 
 export function getLocalDeletionAuditRecords(ownerId: string): DeletionAuditRecord[] {
   try {
     if (!ownerId) return [];
-    const key = `${LOCAL_STORAGE_KEY_PREFIX}${ownerId}`;
-    const raw = localStorage.getItem(key);
+    const scopeId = getAuditScopeId(ownerId);
+    const key = `${LOCAL_STORAGE_KEY_PREFIX}${scopeId}`;
+    const raw = localStorage.getItem(key) || (scopeId !== ownerId ? localStorage.getItem(`${LOCAL_STORAGE_KEY_PREFIX}${ownerId}`) : null);
     if (!raw) return [];
     return JSON.parse(raw);
   } catch (err) {
@@ -19,9 +24,10 @@ export function getLocalDeletionAuditRecords(ownerId: string): DeletionAuditReco
 export function saveLocalDeletionAuditRecord(record: DeletionAuditRecord, ownerId: string): DeletionAuditRecord[] {
   try {
     if (!ownerId) return [];
+    const scopeId = getAuditScopeId(ownerId);
     const current = getLocalDeletionAuditRecords(ownerId);
     const updated = [record, ...current.filter(r => r.id !== record.id)];
-    localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${ownerId}`, JSON.stringify(updated));
+    localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${scopeId}`, JSON.stringify(updated));
 
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("deletion-audit-updated", { detail: updated }));
@@ -43,7 +49,11 @@ export function saveLocalDeletionAuditRecord(record: DeletionAuditRecord, ownerI
 export function clearLocalDeletionAuditRecords(ownerId: string): void {
   try {
     if (!ownerId) return;
-    localStorage.removeItem(`${LOCAL_STORAGE_KEY_PREFIX}${ownerId}`);
+    const scopeId = getAuditScopeId(ownerId);
+    localStorage.removeItem(`${LOCAL_STORAGE_KEY_PREFIX}${scopeId}`);
+    if (scopeId !== ownerId) {
+      localStorage.removeItem(`${LOCAL_STORAGE_KEY_PREFIX}${ownerId}`);
+    }
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("deletion-audit-updated", { detail: [] }));
     }
@@ -58,14 +68,15 @@ export function clearLocalDeletionAuditRecords(ownerId: string): void {
 export async function syncDeletionAuditToSuperDB(ownerId: string, records: DeletionAuditRecord[]): Promise<boolean> {
   const superdb = getSuperdb();
   if (!superdb || !ownerId) return false;
-  const companyId = resolveCompanyId(ownerId);
+  const companyId = getAuditScopeId(ownerId);
+  const authOwnerId = getAuthenticatedOwnerUserId(ownerId) || ownerId;
 
   try {
-    const rowId = `deletion_audit_log_${companyId || ownerId}`;
+    const rowId = `deletion_audit_log_${companyId}`;
     const payload: any = {
       id: rowId,
-      user_id: ownerId,
-      company_id: companyId || ownerId,
+      user_id: authOwnerId,
+      company_id: companyId,
       client_name: "DELETION_AUDIT_LOG",
       client_phone: "AUDIT",
       items: records,
@@ -92,10 +103,11 @@ export async function syncDeletionAuditToSuperDB(ownerId: string, records: Delet
 export async function fetchDeletionAuditFromSuperDB(ownerId: string): Promise<DeletionAuditRecord[]> {
   const superdb = getSuperdb();
   if (!superdb || !ownerId) return getLocalDeletionAuditRecords(ownerId);
-  const companyId = resolveCompanyId(ownerId);
+  const companyId = getAuditScopeId(ownerId);
+  const authOwnerId = getAuthenticatedOwnerUserId(ownerId) || ownerId;
 
   try {
-    const rowId = `deletion_audit_log_${companyId || ownerId}`;
+    const rowId = `deletion_audit_log_${companyId}`;
     let { data, error } = await superdb
       .from("sales")
       .select("items")
@@ -107,7 +119,8 @@ export async function fetchDeletionAuditFromSuperDB(ownerId: string): Promise<De
       const retry = await superdb
         .from("sales")
         .select("items")
-        .eq("id", `deletion_audit_log_${ownerId}`)
+        .eq("id", rowId)
+        .eq("user_id", authOwnerId)
         .maybeSingle();
       data = retry.data;
       error = retry.error;
@@ -130,7 +143,7 @@ export async function fetchDeletionAuditFromSuperDB(ownerId: string): Promise<De
         (a, b) => new Date(b.deletedAt).getTime() - new Date(a.deletedAt).getTime()
       );
 
-      localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${ownerId}`, JSON.stringify(merged));
+      localStorage.setItem(`${LOCAL_STORAGE_KEY_PREFIX}${companyId}`, JSON.stringify(merged));
       return merged;
     }
 

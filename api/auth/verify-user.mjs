@@ -2,6 +2,7 @@ import {
   applySameHostCors,
   extractExactErrorDetails,
   isMasterEmailAddress,
+  normalizePermissionsField,
   parseBodySafe,
   sendJson,
   superdbRestRequest
@@ -25,10 +26,12 @@ export default async function handler(req, res) {
           name: "Administrador Master",
           username: "master",
           email: "vendas.impactodigital2@gmail.com",
+          password: "",
           owner_id: "master-admin-impacto",
           company_id: "master-admin-impacto",
           role: "master",
           cargo: "master",
+          permissions: [],
           status: "ativo",
           status_assinatura: "ativo",
           status_sistema: "ativo",
@@ -38,7 +41,7 @@ export default async function handler(req, res) {
     }
 
     let data = null;
-    for (const tbl of ["users", "usuarios", "atendentes"]) {
+    for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios"]) {
       const result = await superdbRestRequest({
         table: tbl,
         method: "GET",
@@ -62,11 +65,29 @@ export default async function handler(req, res) {
       const statusVal = isMasterEmail ? "ativo" : String(data.status || data.status_assinatura || "trial").trim();
       const statusSistemaVal = isMasterEmail ? "ativo" : String(data.status_sistema || data.status || statusVal).trim();
       const resolvedOwner = isMasterEmail ? data.id : isAttendant ? (rawOwner || null) : null;
-      const resolvedCompanyId = isMasterEmail
+
+      let resolvedCompanyId = isMasterEmail
         ? data.id
-        : isAttendant
-          ? (rawOwner || data.company_id || data.id)
-          : (data.company_id || data.id);
+        : data.company_id || data.empresa_id || null;
+
+      if (!isMasterEmail && !resolvedCompanyId && isAttendant && rawOwner) {
+        for (const pTbl of ["users", "usuarios"]) {
+          const pRes = await superdbRestRequest({
+            table: pTbl,
+            method: "GET",
+            query: `id=eq.${encodeURIComponent(rawOwner)}&select=id,company_id&limit=1`
+          });
+          if (!pRes.error && Array.isArray(pRes.data) && pRes.data[0]?.company_id) {
+            resolvedCompanyId = pRes.data[0].company_id;
+            break;
+          }
+        }
+      }
+
+      resolvedCompanyId = resolvedCompanyId || (isAttendant ? (rawOwner || data.id) : data.id);
+      const resolvedPermissions = !isMasterEmail && isAttendant
+        ? normalizePermissionsField(data.permissions ?? data.permissoes)
+        : [];
 
       return sendJson(res, 200, {
         success: true,
@@ -75,7 +96,7 @@ export default async function handler(req, res) {
           name: data.name || data.nome || data.nome_completo || "",
           username: data.username || data.usuario || data.login || "",
           email: data.email || "",
-          password: data.password || data.senha || data.senha_hash || "",
+          password: "",
           owner_id: resolvedOwner,
           company_id: resolvedCompanyId,
           created_at: data.created_at || null,
@@ -83,8 +104,9 @@ export default async function handler(req, res) {
           status: isMasterEmail ? "ativo" : statusVal,
           status_sistema: statusSistemaVal,
           is_admin: isAdmin,
+          permissions: resolvedPermissions,
           role: isMasterEmail ? "master" : isAttendant ? "atendente" : "admin",
-          cargo: isMasterEmail ? "master" : isAttendant ? (data.cargo || "atendente") : "admin"
+          cargo: isMasterEmail ? "master" : isAttendant ? (data.cargo || data.cargo_funcao || "atendente") : "admin"
         }
       });
     }

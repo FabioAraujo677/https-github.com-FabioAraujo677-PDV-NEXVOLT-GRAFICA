@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import {
   applySameHostCors,
+  ensureInitialCompanyProfileWithFetch,
   extractExactErrorDetails,
   getResolvedSuperdbKey,
   getSuperdbProject,
@@ -38,6 +39,7 @@ export default async function handler(req, res) {
     }
 
     const finalEmail = emailOptional || `${cleanUser}@empresa.local`;
+    const generatedCompanyId = crypto.randomUUID();
     const key = getResolvedSuperdbKey();
     const project = getSuperdbProject(key);
     const authEndpoint = `${getSuperdbUrl()}/auth/v1/signup`;
@@ -52,11 +54,19 @@ export default async function handler(req, res) {
       body: JSON.stringify({
         email: finalEmail,
         password,
+        data: {
+          name: fullName,
+          username: cleanUser,
+          role: "admin",
+          owner_id: null,
+          company_id: generatedCompanyId
+        },
         user_metadata: {
           name: fullName,
           username: cleanUser,
           role: "admin",
-          owner_id: null
+          owner_id: null,
+          company_id: generatedCompanyId
         }
       })
     });
@@ -114,6 +124,11 @@ export default async function handler(req, res) {
 
     const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
     const nowIso = new Date().toISOString();
+    const resolvedCompanyId =
+      createdAuthUser?.user_metadata?.company_id ||
+      createdAuthUser?.app_metadata?.company_id ||
+      generatedCompanyId;
+
     const registeredUser = {
       id: createdAuthUser.id,
       user_id: createdAuthUser.id,
@@ -124,7 +139,7 @@ export default async function handler(req, res) {
       email: finalEmail,
       password: "",
       owner_id: null,
-      company_id: createdAuthUser.id,
+      company_id: resolvedCompanyId,
       role: "admin",
       cargo: "admin",
       tipo: "admin",
@@ -158,6 +173,13 @@ export default async function handler(req, res) {
         table: "users"
       });
     }
+
+    await ensureInitialCompanyProfileWithFetch({
+      userId: createdAuthUser.id,
+      companyId: resolvedCompanyId,
+      companyName: fullName,
+      dataPlaneToken: authPayload?.data_plane_token || null
+    }).catch(() => null);
 
     return sendJson(res, 200, {
       success: true,

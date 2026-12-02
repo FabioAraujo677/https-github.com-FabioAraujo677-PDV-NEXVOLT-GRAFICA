@@ -107,9 +107,9 @@ export function CashRegisterModal({
     if (!currentUser?.id) return;
     const superdb = getSuperdb();
     if (!superdb) return;
+    const targetCompanyId = resolveCompanyId(currentUser);
     const companyId = currentUser.owner_id || currentUser.id;
-    const targetCompanyId = resolveCompanyId(currentUser) || companyId;
-    if (!companyId && !targetCompanyId) return;
+    if (!targetCompanyId && !companyId) return;
 
     // 1. Initial query from caixa_status directly scoped by company_id
     (async () => {
@@ -548,9 +548,10 @@ export function CashRegisterModal({
 
     setIsSubmitting(true);
     try {
+      const targetCompanyId = resolveCompanyId(currentUser);
       const companyId = currentUser?.owner_id || currentUser?.id;
-      const targetCompanyId = resolveCompanyId(currentUser) || companyId;
-      if (!companyId) throw new Error("ID da empresa não identificado.");
+      if (!targetCompanyId && !companyId) throw new Error("ID da empresa não identificado.");
+      const scopeId = targetCompanyId || companyId;
       const superdb = getSuperdb();
       const closingDate = new Date().toISOString();
 
@@ -565,12 +566,13 @@ export function CashRegisterModal({
                 data_fechamento: closingDate
               })
               .eq("id", activeSession.id)
-              .eq("company_id", targetCompanyId);
+              .eq("company_id", scopeId);
             if (sessIdErr && isMissingColumnError(sessIdErr, "company_id")) {
               await superdb
                 .from("sessoes_caixa")
                 .update({ status: "fechado", data_fechamento: closingDate })
-                .eq("id", activeSession.id);
+                .eq("id", activeSession.id)
+                .eq("empresa_id", scopeId);
             }
           } catch (e) {}
         }
@@ -582,7 +584,7 @@ export function CashRegisterModal({
               status: "fechado",
               data_fechamento: closingDate
             })
-            .eq("company_id", targetCompanyId)
+            .eq("company_id", scopeId)
             .eq("status", "aberto");
           if (sessCompErr && isMissingColumnError(sessCompErr, "company_id")) {
             await superdb
@@ -591,7 +593,7 @@ export function CashRegisterModal({
                 status: "fechado",
                 data_fechamento: closingDate
               })
-              .eq("empresa_id", companyId)
+              .eq("empresa_id", scopeId)
               .eq("status", "aberto");
           }
         } catch (e) {}
@@ -602,8 +604,8 @@ export function CashRegisterModal({
           const histPayload: any = {
             ...(isUUID ? { id: activeSession.id } : {}),
             usuario_id: companyId,
-            empresa_id: companyId,
-            company_id: targetCompanyId,
+            empresa_id: scopeId,
+            company_id: scopeId,
             data_fechamento: closingDate,
             total_vendas: Number(sessionStats.totalSales || 0),
             total_despesas: Number(sessionStats.expensesTotal || 0),
@@ -625,24 +627,15 @@ export function CashRegisterModal({
           }
         } catch (err) {}
 
-        // 3. Atualizar caixa_status para FECHADO (resiliente ao schema)
+        // 3. Atualizar caixa_status para FECHADO (escopo company_id)
         try {
-          await dbUpsertCaixaStatus(companyId, "fechado", {
+          await dbUpsertCaixaStatus(scopeId, "fechado", {
             data_abertura: activeSession?.dataAbertura || closingDate,
             data_fechamento: closingDate,
             valor_abertura: Number(activeSession?.valorAbertura) || 0,
             valor_fechamento: observed,
             updated_at: closingDate
           });
-          if (currentUser?.id && currentUser.id !== companyId) {
-            await dbUpsertCaixaStatus(currentUser.id, "fechado", {
-              data_abertura: activeSession?.dataAbertura || closingDate,
-              data_fechamento: closingDate,
-              valor_abertura: Number(activeSession?.valorAbertura) || 0,
-              valor_fechamento: observed,
-              updated_at: closingDate
-            });
-          }
         } catch (err) {
           console.warn("Erro ao atualizar caixa_status:", err);
         }

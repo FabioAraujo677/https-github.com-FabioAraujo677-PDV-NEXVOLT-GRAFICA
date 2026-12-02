@@ -1,4 +1,5 @@
 import { Sale } from "../types";
+import { resolveCompanyId } from "../superdb";
 
 export interface SalesWalEntry {
   id: string;
@@ -44,17 +45,24 @@ function saveAllSalesWal(entries: SalesWalEntry[]): void {
 }
 
 /**
- * Returns only pending/uncommitted WAL log entries.
+ * Returns only pending/uncommitted WAL log entries (optionally scoped by company).
  */
-export function getPendingSalesWal(): SalesWalEntry[] {
-  return getAllSalesWal().filter((e) => e.status === "pending" || e.status === "failed");
+export function getPendingSalesWal(companyOwnerId?: string): SalesWalEntry[] {
+  const scopeId = companyOwnerId ? (resolveCompanyId(companyOwnerId) || companyOwnerId) : "";
+  return getAllSalesWal().filter((e) => {
+    const isPending = e.status === "pending" || e.status === "failed";
+    if (!isPending) return false;
+    if (!scopeId) return true;
+    const entryScope = resolveCompanyId(e.companyOwnerId) || e.companyOwnerId;
+    return entryScope === scopeId;
+  });
 }
 
 /**
  * Returns total count of uncommitted WAL entries.
  */
-export function getPendingWalCount(): number {
-  return getPendingSalesWal().length;
+export function getPendingWalCount(companyOwnerId?: string): number {
+  return getPendingSalesWal(companyOwnerId).length;
 }
 
 /**
@@ -153,7 +161,8 @@ export async function flushSalesWalQueue(
   dbSaveSaleFn: (companyId: string, sale: Sale) => Promise<boolean>,
   dbDeleteSaleFn: (id: string) => Promise<boolean>
 ): Promise<{ synced: number; failed: number }> {
-  const pendingEntries = getPendingSalesWal();
+  const scopeId = resolveCompanyId(companyOwnerId) || companyOwnerId;
+  const pendingEntries = getPendingSalesWal(scopeId);
   if (pendingEntries.length === 0) {
     return { synced: 0, failed: 0 };
   }

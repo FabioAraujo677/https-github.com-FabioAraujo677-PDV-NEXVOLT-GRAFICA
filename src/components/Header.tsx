@@ -216,6 +216,20 @@ export function Header({
     (currentUser.owner_id && currentUser.owner_id !== currentUser.id && currentUser.role !== "administrador" && !currentUser.is_admin)
   );
 
+  const hasAttendantPermission = (perm: string): boolean => {
+    if (!isAttendant || adminUnlocked) return true;
+    const perms = Array.isArray(currentUser?.permissions) ? currentUser.permissions : [];
+    if (perms.length === 0) {
+      return ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"].includes(perm);
+    }
+    return perms.includes(perm);
+  };
+
+  const canViewClientes = hasAttendantPermission("ver_clientes");
+  const canViewProdutos = hasAttendantPermission("cadastrar_produtos");
+  const canViewRelatorios = hasAttendantPermission("ver_relatorios");
+  const canOperateCaixa = hasAttendantPermission("registrar_caixa");
+
   // Reminders state & sync
   const [reminders, setReminders] = React.useState<any[]>(() => {
     const saved = localStorage.getItem("NUCLEO_CUSTOM_REMINDERS");
@@ -332,8 +346,13 @@ export function Header({
       return;
     }
 
-    const isRestrictedTab = ["gastos", "gastosMeta", "produtos", "relatorios", "company", "usuarios", "clientes", "atendentes"].includes(tab);
-    
+    const alwaysRestricted = ["gastos", "gastosMeta", "company", "usuarios", "atendentes"].includes(tab);
+    const permRestricted =
+      (tab === "clientes" && !canViewClientes) ||
+      (tab === "produtos" && !canViewProdutos) ||
+      (tab === "relatorios" && !canViewRelatorios);
+    const isRestrictedTab = alwaysRestricted || permRestricted;
+
     if (isAttendant && isRestrictedTab && !adminUnlocked) {
       if (onRequestAdminUnlock) {
         onRequestAdminUnlock(() => {
@@ -443,41 +462,67 @@ export function Header({
               )}
             </button>
 
-            {/* Employee Operational Access Buttons: PDV, Clientes, Produtos */}
+            {/* Employee Operational Access Buttons: Clientes, Produtos, Relatorios (when permitted), Caixa */}
             {isAttendant && !adminUnlocked && (
               <>
-                <button
-                  type="button"
-                  onClick={() => handleTabClick("clientes", "Acesso a Clientes")}
-                  className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    activeTab === "clientes"
-                      ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/25 border border-cyan-550/20"
-                      : "text-slate-300 hover:text-white hover:bg-slate-800/60 bg-slate-900/80 border border-slate-800"
-                  }`}
-                  title="Consultar clientes cadastrados e pedidos"
-                >
-                  <Users className="h-4 w-4 text-cyan-400" />
-                  <span>Clientes</span>
-                </button>
+                {canViewClientes && (
+                  <button
+                    type="button"
+                    onClick={() => handleTabClick("clientes", "Acesso a Clientes")}
+                    className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                      activeTab === "clientes"
+                        ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/25 border border-cyan-550/20"
+                        : "text-slate-300 hover:text-white hover:bg-slate-800/60 bg-slate-900/80 border border-slate-800"
+                    }`}
+                    title="Consultar clientes cadastrados e pedidos"
+                  >
+                    <Users className="h-4 w-4 text-cyan-400" />
+                    <span>Clientes</span>
+                  </button>
+                )}
 
-                <button
-                  type="button"
-                  onClick={() => handleTabClick("produtos", "Acesso ao Catálogo de Produtos")}
-                  className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    activeTab === "produtos"
-                      ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/25 border border-emerald-550/20"
-                      : "text-slate-300 hover:text-white hover:bg-slate-800/60 bg-slate-900/80 border border-slate-800"
-                  }`}
-                  title="Consultar e cadastrar produtos do estoque"
-                >
-                  <Boxes className="h-4 w-4 text-emerald-400" />
-                  <span>Produtos</span>
-                </button>
+                {canViewProdutos && (
+                  <button
+                    type="button"
+                    onClick={() => handleTabClick("produtos", "Acesso ao Catálogo de Produtos")}
+                    className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                      activeTab === "produtos"
+                        ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/25 border border-emerald-550/20"
+                        : "text-slate-300 hover:text-white hover:bg-slate-800/60 bg-slate-900/80 border border-slate-800"
+                    }`}
+                    title="Consultar e cadastrar produtos do estoque"
+                  >
+                    <Boxes className="h-4 w-4 text-emerald-400" />
+                    <span>Produtos</span>
+                  </button>
+                )}
+
+                {canViewRelatorios && (
+                  <button
+                    type="button"
+                    onClick={() => handleTabClick("relatorios", "Acesso aos Relatórios")}
+                    className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                      activeTab === "relatorios"
+                        ? "bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-lg shadow-violet-550/25 border border-violet-550/20"
+                        : "text-slate-300 hover:text-white hover:bg-slate-800/60 bg-slate-900/80 border border-slate-800"
+                    }`}
+                    title="Visualizar relatórios financeiros"
+                  >
+                    <BarChart3 className="h-4 w-4 text-violet-400" />
+                    <span>Relatórios</span>
+                  </button>
+                )}
 
                 {onCashRegisterClick && (
                   <button
                     type="button"
-                    onClick={onCashRegisterClick}
+                    onClick={() => {
+                      if (!canOperateCaixa && onRequestAdminUnlock) {
+                        onRequestAdminUnlock(() => onCashRegisterClick(), "Operação de caixa exige autorização do Administrador.");
+                        return;
+                      }
+                      onCashRegisterClick();
+                    }}
                     className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap border shadow-sm ${
                       isCashRegisterOpen
                         ? "bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-300 border-emerald-500/35"

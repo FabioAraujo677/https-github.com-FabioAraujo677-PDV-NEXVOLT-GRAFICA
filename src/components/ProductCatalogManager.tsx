@@ -18,7 +18,7 @@ import {
   Minus
 } from "lucide-react";
 import { CatalogProduct, DeletionAuditRecord, User } from "../types";
-import { getSuperdb, isSuperDbConfigured, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput } from "../superdb";
+import { getSuperdb, isSuperDbConfigured, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput, resolveCompanyId } from "../superdb";
 import { saveLocalDeletionAuditRecord } from "../utils/deletionAudit";
 
 // Helper to generate a valid RFC4122 v4 UUID
@@ -161,7 +161,7 @@ export function ProductCatalogManager({
     }
   };
 
-  const companyOwnerId = currentUser?.owner_id || currentUser?.id || "";
+  const companyOwnerId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
 
   const syncLocalCatalogCache = (items: CatalogProduct[]) => {
     try {

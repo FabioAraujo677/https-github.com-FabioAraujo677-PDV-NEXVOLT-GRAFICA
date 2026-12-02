@@ -5,7 +5,7 @@ import {
   Calendar, DollarSign, ShoppingBag, TrendingUp, Wallet, AlertCircle, ShoppingCart,
   Printer, FileDown, CheckCircle2, Clock, AlertTriangle, Share2, Clipboard, Edit2
 } from "lucide-react";
-import { dbGetClientes, dbSaveCliente, dbDeleteCliente, notifyRealtimeSync, parsePriceInput } from "../superdb";
+import { dbGetClientes, dbSaveCliente, dbDeleteCliente, notifyRealtimeSync, parsePriceInput, resolveCompanyId } from "../superdb";
 import { jsPDF } from "jspdf";
 
 interface Cliente {
@@ -99,7 +99,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
   const [newDeliveryDate, setNewDeliveryDate] = useState<string>("");
   const [newDeliveryReason, setNewDeliveryReason] = useState<string>("");
 
-  const companyOwnerId = currentUser?.owner_id || currentUser?.id || "";
+  const companyOwnerId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
 
   const fetchClientes = async () => {
     setLoading(true);
@@ -232,8 +232,9 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
     }
 
     try {
-      const success = await dbDeleteCliente(id, companyOwnerId);
-      if (success) {
+      const delRes = await dbDeleteCliente(id, companyOwnerId);
+      const deletedOk = typeof delRes === "object" && delRes !== null ? Boolean(delRes.success) : Boolean(delRes);
+      if (deletedOk) {
         addToast("Cliente excluído com sucesso!", "success");
         notifyRealtimeSync(companyOwnerId, "clients_updated", { deletedId: id });
         await fetchClientes();
@@ -244,7 +245,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
           setSelectedCliente(null);
         }
       } else {
-        addToast("Falha ao excluir o cliente do servidor.", "error");
+        addToast((typeof delRes === "object" && delRes?.error) || "Falha ao excluir o cliente do servidor.", "error");
       }
     } catch (err) {
       console.error("Error deleting client:", err);

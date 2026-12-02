@@ -87,7 +87,7 @@ export const resolveTenantScopeViaRest = async (rawUserId, explicitCompanyId) =>
   const candidateIds = new Set([userId, reqComp].filter(Boolean));
 
   if (userId) {
-    for (const tbl of ["users", "usuarios"]) {
+    for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios"]) {
       try {
         const res = await superdbRestRequest({
           table: tbl,
@@ -98,11 +98,31 @@ export const resolveTenantScopeViaRest = async (rawUserId, explicitCompanyId) =>
         if (row) {
           const ownerRef = row.owner_id || row.usuario_principal_id || null;
           const isAttendant =
+            tbl === "atendentes" ||
+            tbl === "sub_usuarios" ||
             row.role === "atendente" ||
             row.role === "seller" ||
             (!!ownerRef && ownerRef !== row.id);
           canonicalOwnerId = isAttendant && ownerRef ? String(ownerRef) : String(row.id || userId);
-          companyId = String(row.company_id || (isAttendant && ownerRef ? ownerRef : row.id) || reqComp || userId);
+          let resolvedComp = row.company_id || row.empresa_id || null;
+
+          if (!resolvedComp && isAttendant && ownerRef) {
+            for (const pTbl of ["users", "usuarios"]) {
+              try {
+                const pRes = await superdbRestRequest({
+                  table: pTbl,
+                  method: "GET",
+                  query: `id=eq.${encodeURIComponent(String(ownerRef))}&select=id,company_id&limit=1`
+                });
+                if (Array.isArray(pRes.data) && pRes.data[0]?.company_id) {
+                  resolvedComp = pRes.data[0].company_id;
+                  break;
+                }
+              } catch {}
+            }
+          }
+
+          companyId = String(resolvedComp || reqComp || (isAttendant && ownerRef ? ownerRef : row.id) || userId);
           candidateIds.add(canonicalOwnerId);
           candidateIds.add(companyId);
           if (row.id) candidateIds.add(String(row.id));

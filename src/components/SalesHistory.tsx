@@ -173,6 +173,10 @@ export function SalesHistory({
   const [currentView, setCurrentView] = useState<"sales" | "budgets">(initialView);
   const [selectedAttendant, setSelectedAttendant] = useState<string>("all");
 
+  const canDeleteAsAttendant = Boolean(
+    Array.isArray(currentUser?.permissions) && currentUser.permissions.includes("excluir_registros")
+  );
+
   const handleRequestEdit = (sale: Sale) => {
     if (isAttendant && !adminUnlocked) {
       if (onRequestAdminUnlock) {
@@ -188,7 +192,7 @@ export function SalesHistory({
   };
 
   const handleRequestDelete = (sale: Sale) => {
-    if (isAttendant && !adminUnlocked) {
+    if (isAttendant && !adminUnlocked && !canDeleteAsAttendant) {
       if (onRequestAdminUnlock) {
         onRequestAdminUnlock(() => {
           setSaleToDelete(sale);
@@ -216,7 +220,7 @@ export function SalesHistory({
   };
 
   const handleRequestDeleteBudget = (budget: Sale) => {
-    if (isAttendant && !adminUnlocked) {
+    if (isAttendant && !adminUnlocked && !canDeleteAsAttendant) {
       if (onRequestAdminUnlock) {
         onRequestAdminUnlock(() => {
           setBudgetToDelete(budget);

@@ -36,9 +36,17 @@ import {
   Tag,
   HelpCircle,
   TrendingUp,
-  X
+  X,
+  Mail
 } from "lucide-react";
-import { isSuperDbConfigured, dbGetUsers, dbSaveUser, dbDeleteUser } from "../superdb";
+import {
+  isSuperDbConfigured,
+  dbGetUsers,
+  resolveCompanyId,
+  getAuthenticatedOwnerUserId,
+  parseJsonResponseSafe,
+  sanitizeApiErrorMessage
+} from "../superdb";
 
 interface AttendantsManagerProps {
   currentUser: User;
@@ -71,6 +79,7 @@ export function AttendantsManager({
   // New attendant form state
   const [newName, setNewName] = useState("");
   const [newUsername, setNewUsername] = useState("");
+  const [newEmail, setNewEmail] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
@@ -97,34 +106,58 @@ export function AttendantsManager({
   const safeBudgets = useMemo(() => (Array.isArray(budgets) ? budgets : []), [budgets]);
   const safeDeletionRecords = useMemo(() => (Array.isArray(deletionRecords) ? deletionRecords : []), [deletionRecords]);
 
-  // Load attendants
+  // Filter only attendants registered under current owner/company
+  const ownerId = getAuthenticatedOwnerUserId(currentUser) || currentUser.owner_id || currentUser.id;
+  const companyId = resolveCompanyId(currentUser) || ownerId;
+
+  // Load attendants strictly for current company_id
   const loadUsers = async () => {
     setLoadingUsers(true);
     let usersList: User[] = [];
 
     try {
-      const saved = localStorage.getItem("NUCLEO_USERS");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        usersList = Array.isArray(parsed) ? parsed : [];
+      const res = await fetch(
+        `/api/sub-users?ownerId=${encodeURIComponent(ownerId)}&companyId=${encodeURIComponent(companyId)}`
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.success && Array.isArray(json.users)) {
+          usersList = json.users.map((u: User) => ({ ...u, password: "" }));
+        }
       }
     } catch (e) {
-      console.warn("Failed to parse local users:", e);
+      console.warn("Failed fetching /api/sub-users:", e);
     }
 
-    if (isSuperDbConfigured()) {
+    if (usersList.length === 0 && isSuperDbConfigured()) {
       try {
-        const dbUsers = await dbGetUsers(currentUser.id);
+        const dbUsers = await dbGetUsers(companyId);
         if (Array.isArray(dbUsers) && dbUsers.length > 0) {
-          dbUsers.forEach(u => {
-            if (!usersList.some(existing => existing.id === u.id)) {
-              usersList.push(u);
-            }
-          });
+          usersList = dbUsers
+            .filter((u) => (u.company_id ? u.company_id === companyId : (u.owner_id === ownerId || u.id === ownerId)))
+            .map((u) => ({ ...u, password: "" }));
         }
       } catch (err) {
         console.warn("Error fetching SuperDB users:", err);
       }
+    }
+
+    if (usersList.length === 0) {
+      try {
+        const saved = localStorage.getItem("NUCLEO_USERS");
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          usersList = (Array.isArray(parsed) ? parsed : [])
+            .filter((u: User) => (u.company_id ? u.company_id === companyId : (u.owner_id === ownerId || u.id === ownerId)))
+            .map((u: User) => ({ ...u, password: "" }));
+        }
+      } catch (e) {
+        console.warn("Failed to parse local users:", e);
+      }
+    } else {
+      try {
+        localStorage.setItem("NUCLEO_USERS", JSON.stringify(usersList));
+      } catch {}
     }
 
     setAllUsers(Array.isArray(usersList) ? usersList : []);
@@ -133,17 +166,15 @@ export function AttendantsManager({
 
   useEffect(() => {
     loadUsers();
-  }, [currentUser.id]);
+  }, [currentUser.id, companyId]);
 
-  // Filter only attendants registered under current owner/company
-  const ownerId = currentUser.owner_id || currentUser.id;
-  const companyId = currentUser.company_id || currentUser.owner_id || currentUser.id;
   const attendantsList = useMemo(() => {
     return (Array.isArray(allUsers) ? allUsers : []).filter(u => {
-      // Must belong to this company/owner
-      const isMyTeam = (u.company_id && u.company_id === companyId) || u.owner_id === ownerId || u.id === ownerId;
-      // Is an attendant (role === 'atendente' or not the main admin owner)
-      const isAtt = u.role === "atendente" || ((u.owner_id === ownerId || u.company_id === companyId) && u.id !== ownerId);
+      const isMyTeam = u.company_id ? u.company_id === companyId : (u.owner_id === ownerId || u.id === ownerId);
+      const isAtt =
+        u.role === "atendente" ||
+        u.role === "seller" ||
+        (isMyTeam && u.id !== ownerId && !u.is_admin && u.role !== "administrador");
       return isMyTeam && isAtt;
     });
   }, [allUsers, ownerId, companyId]);
@@ -654,79 +685,89 @@ export function AttendantsManager({
       return;
     }
 
-    if (!newName.trim()) {
+    const cleanName = newName.trim();
+    const cleanUsername = newUsername.trim().toLowerCase().replace(/^@/, "");
+    const cleanEmail = newEmail.trim().toLowerCase();
+    const cleanPassword = newPassword.trim();
+    const adminEmail = (currentUser?.email || "").trim().toLowerCase();
+
+    if (!cleanName) {
       setFormError("Informe o nome do atendente.");
       return;
     }
-    if (!newUsername.trim()) {
-      setFormError("Informe o login / usuário do atendente.");
+    if (!cleanUsername || cleanUsername.length < 3) {
+      setFormError("Informe o usuário do atendente com pelo menos 3 caracteres.");
       return;
     }
-    if (!newPassword.trim() || newPassword.length < 3) {
-      setFormError("A senha deve conter no mínimo 3 caracteres.");
+    if (!cleanEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cleanEmail)) {
+      setFormError("Informe um e-mail válido para o acesso do atendente.");
+      return;
+    }
+    if (adminEmail && cleanEmail === adminEmail) {
+      setFormError("O e-mail do atendente deve ser diferente do e-mail do Administrador.");
+      return;
+    }
+    if (!cleanPassword || cleanPassword.length < 4) {
+      setFormError("A senha deve conter no mínimo 4 caracteres.");
       return;
     }
 
     setSavingUser(true);
     try {
-      const cleanUsername = newUsername.trim().toLowerCase().replace(/^@/, "");
-      const adminId = currentUser.id;
-      let savedUser: User | null = null;
+      const adminId = getAuthenticatedOwnerUserId(currentUser) || currentUser.id;
+      const targetCompanyId = resolveCompanyId(currentUser) || adminId;
 
-      try {
-        const res = await fetch("/api/sub-users", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            name: newName.trim(),
-            username: cleanUsername,
-            password: newPassword.trim(),
-            role: "atendente",
-            permissions: ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"],
-            ownerId: adminId,
-            companyId: companyId || adminId
-          })
-        });
-        if (res.ok) {
-          const json = await res.json();
-          if (json?.user) savedUser = json.user;
-        }
-      } catch {}
+      const res = await fetch("/api/sub-users", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: cleanName,
+          username: cleanUsername,
+          email: cleanEmail,
+          password: cleanPassword,
+          role: "atendente",
+          permissions: ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"],
+          ownerId: adminId,
+          companyId: targetCompanyId,
+          adminEmail: currentUser.email || ""
+        })
+      });
 
-      const newAttendantObj: User = savedUser || {
-        id: (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") ? crypto.randomUUID() : `att_${Date.now()}`,
-        name: newName.trim(),
-        username: cleanUsername,
-        password: newPassword.trim(),
-        owner_id: adminId,
-        company_id: companyId || adminId,
-        role: "atendente",
-        status: "ativo",
-        status_assinatura: "ativo",
-        is_admin: false,
-        created_at: new Date().toISOString()
-      };
-
-      // Save locally
-      const currentList = [...(Array.isArray(allUsers) ? allUsers : []).filter(u => u.id !== newAttendantObj.id), newAttendantObj];
-      localStorage.setItem("NUCLEO_USERS", JSON.stringify(currentList));
-
-      // Ensure SuperDB client fallback if /api/sub-users didn't persist
-      if (!savedUser && isSuperDbConfigured()) {
-        await dbSaveUser(newAttendantObj, adminId);
+      const parsed = await parseJsonResponseSafe(res, "Erro ao salvar atendente no servidor.");
+      if (parsed.isHtml && parsed.friendlyError) {
+        throw new Error(parsed.friendlyError);
+      }
+      const json = parsed.data || {};
+      if (!res.ok || !json?.user) {
+        throw new Error(
+          sanitizeApiErrorMessage(json.error || json.message, res.status, "Erro ao cadastrar atendente no banco de dados.")
+        );
       }
 
+      const savedUser: User = {
+        ...json.user,
+        password: "",
+        company_id: json.user.company_id || targetCompanyId
+      };
+
+      const currentList = [
+        ...(Array.isArray(allUsers) ? allUsers : []).filter(u => u.id !== savedUser.id),
+        savedUser
+      ];
+      localStorage.setItem("NUCLEO_USERS", JSON.stringify(currentList));
       setAllUsers(currentList);
-      setFormSuccess(`Atendente ${newAttendantObj.name} cadastrado com sucesso! 🎉`);
+
+      setFormSuccess(`Atendente ${savedUser.name} cadastrado com sucesso (${savedUser.email})! 🎉`);
       setNewName("");
       setNewUsername("");
+      setNewEmail("");
       setNewPassword("");
       setTimeout(() => {
         setActiveTab("atendentes");
         setFormSuccess(null);
       }, 1200);
     } catch (err: any) {
-      setFormError(err.message || "Erro ao salvar atendente.");
+      setFormError(sanitizeApiErrorMessage(err?.message, undefined, "Erro ao salvar atendente."));
     } finally {
       setSavingUser(false);
     }
@@ -2123,7 +2164,27 @@ export function AttendantsManager({
                 />
               </div>
               <span className="text-[10px] text-slate-500 mt-1 block">
-                Utilizado para fazer login no sistema na tela de entrada.
+                Identificador interno da equipe nesta gráfica.
+              </span>
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block mb-1">
+                E-mail de Acesso do Atendente:
+              </label>
+              <div className="relative">
+                <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-500" />
+                <input
+                  type="email"
+                  required
+                  placeholder="atendente@suagrafica.com"
+                  value={newEmail}
+                  onChange={(e) => setNewEmail(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 rounded-xl pl-10 pr-3.5 py-2.5 text-sm text-slate-100 focus:outline-none focus:border-cyan-500"
+                />
+              </div>
+              <span className="text-[10px] text-slate-500 mt-1 block">
+                Obrigatório e diferente do e-mail do Administrador. Usado na tela principal de login.
               </span>
             </div>
 

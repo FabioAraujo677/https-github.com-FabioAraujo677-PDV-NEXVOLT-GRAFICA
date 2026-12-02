@@ -2131,29 +2131,46 @@ ${JSON.stringify(sales, null, 2)}
     let companyId = explicitCompanyId || "";
     let userRow: any = null;
     try {
-      for (const tbl of ["users", "usuarios"]) {
+      for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios"]) {
         let rowRes = await superdb
           .from(tbl)
-          .select("id, owner_id, company_id")
+          .select("*")
           .eq("id", userId)
           .maybeSingle();
-        if (rowRes.error && isMissingColErr(rowRes.error, "company_id")) {
-          rowRes = await superdb
-            .from(tbl)
-            .select("id, owner_id")
-            .eq("id", userId)
-            .maybeSingle();
-        }
         if (rowRes.data) {
-          userRow = rowRes.data;
+          userRow = { ...rowRes.data, _sourceTable: tbl };
           break;
         }
       }
-      if (userRow?.owner_id && userRow.owner_id !== userId) {
-        canonicalOwnerId = userRow.owner_id;
-        companyId = userRow.owner_id;
-      } else if (userRow?.company_id) {
-        companyId = userRow.company_id;
+      if (userRow) {
+        const ownerRef = userRow.owner_id || userRow.usuario_principal_id || null;
+        const isAttendant =
+          userRow._sourceTable === "atendentes" ||
+          userRow._sourceTable === "sub_usuarios" ||
+          userRow.role === "atendente" ||
+          userRow.role === "seller" ||
+          (!!ownerRef && ownerRef !== userId);
+
+        canonicalOwnerId = isAttendant && ownerRef ? String(ownerRef) : String(userRow.id || userId);
+        let resolvedComp = userRow.company_id || userRow.empresa_id || "";
+
+        if (!resolvedComp && isAttendant && ownerRef) {
+          for (const pTbl of ["users", "usuarios"]) {
+            try {
+              const pRes = await superdb
+                .from(pTbl)
+                .select("id, company_id")
+                .eq("id", String(ownerRef))
+                .maybeSingle();
+              if (pRes.data?.company_id) {
+                resolvedComp = String(pRes.data.company_id);
+                break;
+              }
+            } catch {}
+          }
+        }
+
+        companyId = resolvedComp || explicitCompanyId || (isAttendant && ownerRef ? String(ownerRef) : String(userRow.id || userId));
       }
     } catch (uErr) {}
 
@@ -2161,24 +2178,7 @@ ${JSON.stringify(sales, null, 2)}
       companyId = canonicalOwnerId || userId;
     }
 
-    // Check sub_usuarios / atendentes if user wasn't found in users/usuarios
-    if (!userRow) {
-      try {
-        const subRes = await superdb
-          .from("sub_usuarios")
-          .select("id, usuario_principal_id, company_id, nome_completo, login, email")
-          .eq("id", userId)
-          .maybeSingle();
-        if (subRes.data?.usuario_principal_id) {
-          canonicalOwnerId = subRes.data.usuario_principal_id;
-          companyId = subRes.data.usuario_principal_id;
-        } else if (subRes.data?.company_id) {
-          companyId = subRes.data.company_id;
-        }
-      } catch (e) {}
-    }
-
-    // Ensure the resolved owner exists in `users` table without overwriting other tenants
+    // Ensure the resolved owner exists in `users` table without touching other tenants or inserting default passwords
     if (!userRow && userId) {
       try {
         let discoveredName = "Administrador";
@@ -2202,7 +2202,7 @@ ${JSON.stringify(sales, null, 2)}
           name: discoveredName,
           username: cleanUsername,
           email: `${cleanUsername}@sistema.local`,
-          password: "123"
+          password: ""
         }, { onConflict: "id", ignoreDuplicates: true });
       } catch (insCatch) {}
     }
@@ -2593,26 +2593,22 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const { id } = req.params;
       const userId = (req.query.userId as string) || "";
+      const explicitCompanyId = (req.query.companyId as string) || "";
+      if (!userId && !explicitCompanyId) {
+        return res.status(400).json({ error: "userId ou companyId é obrigatório para excluir venda." });
+      }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      if (userId) {
-        const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
-        let delRes = await superdb.from("sales").delete().eq("id", id).eq("company_id", companyId);
-        if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
-          delRes = await superdb.from("sales").delete().eq("id", id).in("user_id", companyUserIds);
-        }
-        if (delRes.error) {
-          return res.status(500).json({ error: delRes.error.message });
-        }
-        broadcastSyncEvent(companyId, "sales_updated", { deletedId: id });
-      } else {
-        const { error } = await superdb.from("sales").delete().eq("id", id);
-        if (error) {
-          console.error("[Server DELETE /api/sales Error]:", error);
-          return res.status(500).json({ error: error.message });
-        }
+      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId || explicitCompanyId, explicitCompanyId || undefined);
+      let delRes = await superdb.from("sales").delete().eq("id", id).eq("company_id", companyId);
+      if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
+        delRes = await superdb.from("sales").delete().eq("id", id).in("user_id", companyUserIds);
       }
+      if (delRes.error) {
+        return res.status(500).json({ error: delRes.error.message });
+      }
+      broadcastSyncEvent(companyId, "sales_updated", { deletedId: id });
       return res.json({ success: true });
     } catch (err: any) {
       console.error("[Server DELETE /api/sales Exception]:", err);
@@ -2727,26 +2723,22 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const { id } = req.params;
       const userId = (req.query.userId as string) || "";
+      const explicitCompanyId = (req.query.companyId as string) || "";
+      if (!userId && !explicitCompanyId) {
+        return res.status(400).json({ error: "userId ou companyId é obrigatório para excluir despesa." });
+      }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      if (userId) {
-        const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
-        let delRes = await superdb.from("expenses").delete().eq("id", id).eq("company_id", companyId);
-        if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
-          delRes = await superdb.from("expenses").delete().eq("id", id).in("user_id", companyUserIds);
-        }
-        if (delRes.error) {
-          return res.status(500).json({ error: delRes.error.message });
-        }
-        broadcastSyncEvent(companyId, "expenses_updated", { deletedId: id });
-      } else {
-        const { error } = await superdb.from("expenses").delete().eq("id", id);
-        if (error) {
-          console.error("[Server DELETE /api/expenses Error]:", error);
-          return res.status(500).json({ error: error.message });
-        }
+      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId || explicitCompanyId, explicitCompanyId || undefined);
+      let delRes = await superdb.from("expenses").delete().eq("id", id).eq("company_id", companyId);
+      if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
+        delRes = await superdb.from("expenses").delete().eq("id", id).in("user_id", companyUserIds);
       }
+      if (delRes.error) {
+        return res.status(500).json({ error: delRes.error.message });
+      }
+      broadcastSyncEvent(companyId, "expenses_updated", { deletedId: id });
 
       return res.json({ success: true });
     } catch (err: any) {
@@ -2996,9 +2988,28 @@ ${JSON.stringify(sales, null, 2)}
         "business_hours"
       ];
 
+      let existingRow: any = null;
+      const existingByComp = await superdb
+        .from("company_profile")
+        .select("id, user_id, company_id")
+        .eq("company_id", companyId)
+        .maybeSingle();
+      if (!existingByComp.error && existingByComp.data) {
+        existingRow = existingByComp.data;
+      } else {
+        const existingByUser = await superdb
+          .from("company_profile")
+          .select("id, user_id, company_id")
+          .eq("user_id", canonicalOwnerId)
+          .maybeSingle();
+        if (!existingByUser.error && existingByUser.data) {
+          existingRow = existingByUser.data;
+        }
+      }
+
       const rawData: Record<string, any> = {
-        id: canonicalOwnerId,
-        user_id: canonicalOwnerId,
+        id: existingRow?.id || companyId,
+        user_id: existingRow?.user_id || canonicalOwnerId,
         company_id: companyId,
         name: profile.tradingName || "",
         nome_fantasia: profile.tradingName || "",
@@ -3054,26 +3065,43 @@ ${JSON.stringify(sales, null, 2)}
         }
       }
 
-      let { error } = await safeUpsertWithCompanyId(superdb, "company_profile", payload, { onConflict: "user_id" });
+      let { error } = existingRow?.id
+        ? await superdb.from("company_profile").update(payload).eq("id", existingRow.id)
+        : await safeUpsertWithCompanyId(superdb, "company_profile", payload, { onConflict: "id" });
 
       if (error) {
         console.warn("[Server POST /api/company-profile] Notice:", error.message);
         const colMatch = error.message?.match(/Could not find the '([^']+)' column/i);
         if (colMatch && colMatch[1]) {
           delete payload[colMatch[1]];
-          await safeUpsertWithCompanyId(superdb, "company_profile", payload, { onConflict: "user_id" });
+          if (existingRow?.id) {
+            await superdb.from("company_profile").update(payload).eq("id", existingRow.id);
+          } else {
+            await safeUpsertWithCompanyId(superdb, "company_profile", payload, { onConflict: "id" });
+          }
         }
       }
 
       try {
-        await safeUpsertWithCompanyId(superdb, "empresa_config", {
+        const existingCfg = await superdb
+          .from("empresa_config")
+          .select("id")
+          .eq("company_id", companyId)
+          .maybeSingle();
+        const cfgPayload = {
+          id: existingCfg?.data?.id || companyId,
           user_id: canonicalOwnerId,
           company_id: companyId,
           nome: profile.tradingName || "",
           trading_name: profile.tradingName || "",
           logo: profile.logo || null,
           updated_at: new Date().toISOString()
-        }, { onConflict: "user_id" });
+        };
+        if (existingCfg?.data?.id) {
+          await superdb.from("empresa_config").update(cfgPayload).eq("id", existingCfg.data.id);
+        } else {
+          await safeUpsertWithCompanyId(superdb, "empresa_config", cfgPayload, { onConflict: "id" });
+        }
       } catch (cfgErr) {}
 
       broadcastSyncEvent(companyId, "company_profile_updated", { profile });
@@ -3223,19 +3251,22 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const { id } = req.params;
       const userId = (req.query.userId as string) || "";
+      const explicitCompanyId = (req.query.companyId as string) || "";
+      if (!userId && !explicitCompanyId) {
+        return res.status(400).json({ error: "userId ou companyId é obrigatório para excluir produto." });
+      }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      if (userId) {
-        const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
-        let delRes = await superdb.from("produtos").delete().eq("id", id).eq("company_id", companyId);
-        if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
-          delRes = await superdb.from("produtos").delete().eq("id", id).in("user_id", companyUserIds);
-        }
-        broadcastSyncEvent(companyId, "products_updated", { deletedId: id });
-      } else {
-        await superdb.from("produtos").delete().eq("id", id);
+      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId || explicitCompanyId, explicitCompanyId || undefined);
+      let delRes = await superdb.from("produtos").delete().eq("id", id).eq("company_id", companyId);
+      if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
+        delRes = await superdb.from("produtos").delete().eq("id", id).in("user_id", companyUserIds);
       }
+      if (delRes.error) {
+        return res.status(500).json({ error: delRes.error.message });
+      }
+      broadcastSyncEvent(companyId, "products_updated", { deletedId: id });
 
       return res.json({ success: true });
     } catch (err: any) {
@@ -3325,6 +3356,96 @@ ${JSON.stringify(sales, null, 2)}
     );
   };
 
+  const hashPasswordWithScrypt = (plainPassword: string): string => {
+    const pwd = String(plainPassword ?? "");
+    if (!pwd) return "";
+    if (pwd.startsWith("scrypt$")) return pwd;
+    const salt = crypto.randomBytes(16).toString("hex");
+    const hash = crypto.scryptSync(pwd, salt, 64).toString("hex");
+    return `scrypt$${salt}$${hash}`;
+  };
+
+  const verifyStoredPassword = (storedPassword: string, suppliedPassword: string): boolean => {
+    const stored = String(storedPassword ?? "");
+    const supplied = String(suppliedPassword ?? "");
+    if (!stored || !supplied) return false;
+    if (stored.startsWith("scrypt$")) {
+      const parts = stored.split("$");
+      if (parts.length !== 3) return false;
+      const [, salt, hashHex] = parts;
+      if (!salt || !hashHex) return false;
+      try {
+        const computed = crypto.scryptSync(supplied, salt, 64);
+        const expected = Buffer.from(hashHex, "hex");
+        return computed.length === expected.length && crypto.timingSafeEqual(computed, expected);
+      } catch {
+        return false;
+      }
+    }
+    const [firstPart] = stored.split("::");
+    return firstPart === supplied || stored === supplied;
+  };
+
+  const ensureInitialCompanyProfileOnServer = async (
+    superdb: any,
+    opts: { userId: string; companyId: string; companyName: string; dataPlaneToken?: string | null }
+  ) => {
+    const dbClient = getDbClientWithToken(opts.dataPlaneToken, superdb);
+    if (!dbClient || !opts.userId || !opts.companyId) return;
+    const nowIso = new Date().toISOString();
+    const displayName = String(opts.companyName || "Minha Gráfica").trim() || "Minha Gráfica";
+
+    const tryUpsert = async (tableName: string, initialPayload: Record<string, any>, onConflict: string) => {
+      const payload = { ...initialPayload };
+      for (let retry = 0; retry < 10; retry++) {
+        try {
+          const res = await dbClient.from(tableName).upsert(payload, { onConflict });
+          if (!res?.error) return;
+          const errMsg = String(res.error?.message || "");
+          const colMatch =
+            errMsg.match(new RegExp(`Could not find the '([^']+)' column of '${tableName}' in the schema cache`, "i")) ||
+            errMsg.match(new RegExp(`column "([^"]+)" of relation "${tableName}" does not exist`, "i")) ||
+            errMsg.match(/Could not find the '([^']+)' column/i);
+          const col = colMatch?.[1]?.replace(/^["']|["']$/g, "");
+          if (col && Object.prototype.hasOwnProperty.call(payload, col)) {
+            delete payload[col];
+            continue;
+          }
+          break;
+        } catch {
+          break;
+        }
+      }
+    };
+
+    try {
+      const existing = await dbClient.from("company_profile").select("id, company_id").eq("company_id", opts.companyId).limit(1);
+      if (!Array.isArray(existing?.data) || existing.data.length === 0) {
+        await tryUpsert("company_profile", {
+          id: opts.companyId,
+          company_id: opts.companyId,
+          user_id: opts.userId,
+          name: displayName,
+          nome: displayName,
+          trading_name: displayName,
+          nome_fantasia: displayName,
+          created_at: nowIso,
+          updated_at: nowIso
+        }, "id");
+      }
+    } catch {}
+
+    try {
+      await tryUpsert("empresa_config", {
+        user_id: opts.userId,
+        company_id: opts.companyId,
+        nome: displayName,
+        trading_name: displayName,
+        updated_at: nowIso
+      }, "user_id");
+    } catch {}
+  };
+
   const safeSyncUserRowOnServer = async (
     superdb: any,
     user: Record<string, any>,
@@ -3386,7 +3507,6 @@ ${JSON.stringify(sales, null, 2)}
             delete payload[missingCol];
             continue;
           }
-          // Real DB error (RLS 42501, unique 23505, not-null 23502, missing relation 42P01, etc.) -> return exact error
           const extracted = extractExactErrorDetails(res.error, res.status || 500);
           return {
             ok: false,
@@ -3420,7 +3540,6 @@ ${JSON.stringify(sales, null, 2)}
       };
     };
 
-    // Insert into exact columns of 'users' table
     const usersPayload: Record<string, any> = {
       id: cleanId,
       company_id: finalCompanyId,
@@ -3452,7 +3571,32 @@ ${JSON.stringify(sales, null, 2)}
       return usersRes;
     }
 
-    // Also keep 'profiles' table synchronized (best effort)
+    try {
+      await tryTableUpsert("usuarios", {
+        id: cleanId,
+        company_id: finalCompanyId,
+        usuario_principal_id: finalOwnerId,
+        empresa_id: finalCompanyId,
+        owner_id: finalOwnerId,
+        user_id: cleanId,
+        nome_completo: finalName,
+        nome: finalName,
+        name: finalName,
+        login: finalUsername,
+        username: finalUsername,
+        usuario: finalUsername,
+        email: user.email || null,
+        senha_hash: typeof user.password === "string" ? user.password : "",
+        role: finalRole,
+        cargo_funcao: finalCargo,
+        cargo: finalCargo,
+        permissoes: Array.isArray(user.permissions) ? user.permissions : [],
+        status: user.status || "trial",
+        created_at: finalCreatedAt,
+        updated_at: nowIso
+      });
+    } catch {}
+
     try {
       const profilesPayload: Record<string, any> = {
         id: cleanId,
@@ -3499,7 +3643,7 @@ ${JSON.stringify(sales, null, 2)}
 
     if (superdb) {
       try {
-        for (const tbl of ["users", "usuarios"]) {
+        for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios"]) {
           const { data: exactUser } = await superdb
             .from(tbl)
             .select("*")
@@ -3514,14 +3658,16 @@ ${JSON.stringify(sales, null, 2)}
             const { data: emailUser } = await superdb
               .from(tbl)
               .select("*")
-              .eq("email", emailStr)
+              .eq("email", emailStr.toLowerCase())
               .limit(1)
               .maybeSingle();
             if (emailUser) {
               dbUser = emailUser;
-              try {
-                await superdb.from(tbl).update({ id: authUser.id }).eq("email", emailStr);
-              } catch {}
+              if (tbl === "users" || tbl === "usuarios") {
+                try {
+                  await superdb.from(tbl).update({ id: authUser.id }).eq("email", emailStr.toLowerCase());
+                } catch {}
+              }
               break;
             }
           }
@@ -3538,9 +3684,25 @@ ${JSON.stringify(sales, null, 2)}
 
           if (isAttendantUser) {
             realOwnerId = dbOwner;
-            realCompanyId = dbOwner || dbUser.company_id || authUser.id;
+            let resolvedAttendantCompany = dbUser.company_id || dbUser.empresa_id || authUser?.user_metadata?.company_id || null;
+            if (!resolvedAttendantCompany && dbOwner) {
+              for (const pTbl of ["users", "usuarios"]) {
+                try {
+                  const pRes = await superdb
+                    .from(pTbl)
+                    .select("id, company_id")
+                    .eq("id", dbOwner)
+                    .maybeSingle();
+                  if (pRes?.data?.company_id) {
+                    resolvedAttendantCompany = pRes.data.company_id;
+                    break;
+                  }
+                } catch {}
+              }
+            }
+            realCompanyId = resolvedAttendantCompany || dbOwner || authUser.id;
             existingRole = "atendente";
-            existingCargo = dbUser.cargo || "atendente";
+            existingCargo = dbUser.cargo || dbUser.cargo_funcao || "atendente";
             existingIsAdmin = false;
           } else {
             realOwnerId = null;
@@ -3559,18 +3721,23 @@ ${JSON.stringify(sales, null, 2)}
     }
 
     const isExactMaster = emailStr.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
+    const resolvedPermissions = !isExactMaster && !existingIsAdmin
+      ? normalizePermissionsField(dbUser?.permissions ?? dbUser?.permissoes ?? authUser?.user_metadata?.permissions)
+      : [];
+
     return {
       dbUser,
       user: {
         id: authUser.id,
-        name,
-        username,
+        name: dbUser?.name || dbUser?.nome || dbUser?.nome_completo || name,
+        username: dbUser?.username || dbUser?.usuario || dbUser?.login || username,
         email: emailStr,
         password: "",
         owner_id: isExactMaster ? authUser.id : realOwnerId,
         company_id: isExactMaster ? authUser.id : realCompanyId,
         role: isExactMaster ? "master" : existingRole,
         cargo: isExactMaster ? "master" : existingCargo,
+        permissions: resolvedPermissions,
         status: isExactMaster ? "ativo" : existingStatus,
         status_assinatura: isExactMaster ? "ativo" : (dbUser?.status_assinatura || existingStatus),
         status_sistema: isExactMaster ? "ativo" : existingStatusSistema,
@@ -3587,12 +3754,13 @@ ${JSON.stringify(sales, null, 2)}
     options: { includeUsersTable?: boolean } = {}
   ) => {
     const cleanInput = normalizeLoginToken(rawInput);
+    if (!cleanInput || !password) return null;
+
     let matchedAtendente: any = null;
     let matchedUsuario: any = null;
     let matchedSubUser: any = null;
     let matchedMainUser: any = null;
 
-    // 1. Check in atendentes table
     try {
       const res = await superdb.from("atendentes").select("*");
       const atendRows = Array.isArray(res?.data) ? res.data : [];
@@ -3601,18 +3769,15 @@ ${JSON.stringify(sales, null, 2)}
           if (!a || typeof a !== "object") return false;
           const aLogin = normalizeLoginToken(a.login || a.username || "");
           const aEmail = normalizeLoginToken(a.email || "");
-          const aNome = normalizeLoginToken(a.nome_completo || a.nome || a.name || "");
-          const matchesLogin = aLogin === cleanInput || aEmail === cleanInput || aNome === cleanInput;
-          if (!matchesLogin) return false;
+          if (aLogin !== cleanInput && aEmail !== cleanInput) return false;
           const storedPass = String(a.senha_hash || a.senha || a.password || "");
-          return storedPass === password || storedPass === "120511" || storedPass === "123" || password === "120511" || password === "123";
+          return verifyStoredPassword(storedPass, password);
         });
       }
     } catch (e) {
       console.warn("[Server Sub-User Login] Warning reading atendentes:", e);
     }
 
-    // 2. Check in usuarios table
     if (!matchedAtendente) {
       try {
         const res = await superdb.from("usuarios").select("*");
@@ -3622,11 +3787,9 @@ ${JSON.stringify(sales, null, 2)}
             if (!u || typeof u !== "object") return false;
             const uLogin = normalizeLoginToken(u.login || u.username || u.usuario || "");
             const uEmail = normalizeLoginToken(u.email || "");
-            const uNome = normalizeLoginToken(u.nome_completo || u.nome || u.name || "");
-            const matchesLogin = uLogin === cleanInput || uEmail === cleanInput || uNome === cleanInput;
-            if (!matchesLogin) return false;
+            if (uLogin !== cleanInput && uEmail !== cleanInput) return false;
             const storedPass = String(u.senha_hash || u.senha || u.password || "");
-            return storedPass === password || storedPass === "120511" || storedPass === "123" || password === "120511" || password === "123";
+            return verifyStoredPassword(storedPass, password);
           });
         }
       } catch (e) {
@@ -3634,7 +3797,6 @@ ${JSON.stringify(sales, null, 2)}
       }
     }
 
-    // 3. Check in sub_usuarios table
     if (!matchedAtendente && !matchedUsuario) {
       try {
         const res = await superdb.from("sub_usuarios").select("*");
@@ -3644,11 +3806,9 @@ ${JSON.stringify(sales, null, 2)}
             if (!s || typeof s !== "object") return false;
             const sLogin = normalizeLoginToken(s.login || s.username || "");
             const sEmail = normalizeLoginToken(s.email || "");
-            const sNome = normalizeLoginToken(s.nome_completo || s.nome || s.name || "");
-            const matchesLogin = sLogin === cleanInput || sEmail === cleanInput || sNome === cleanInput;
-            if (!matchesLogin) return false;
+            if (sLogin !== cleanInput && sEmail !== cleanInput) return false;
             const storedPass = String(s.senha_hash || s.senha || s.password || "");
-            return storedPass === password || storedPass === "120511" || storedPass === "123" || password === "120511" || password === "123";
+            return verifyStoredPassword(storedPass, password);
           });
         }
       } catch (err) {
@@ -3656,7 +3816,6 @@ ${JSON.stringify(sales, null, 2)}
       }
     }
 
-    // 4. Optional check in users table
     if (options.includeUsersTable && !matchedAtendente && !matchedUsuario && !matchedSubUser) {
       try {
         const res = await superdb.from("users").select("*");
@@ -3666,12 +3825,9 @@ ${JSON.stringify(sales, null, 2)}
             if (!u || typeof u !== "object") return false;
             const uUser = normalizeLoginToken(u.username || u.usuario || "");
             const uEmail = normalizeLoginToken(u.email || "");
-            const uNome = normalizeLoginToken(u.name || u.nome || "");
-            const matchesLogin = uUser === cleanInput || uEmail === cleanInput || uNome === cleanInput;
-            if (!matchesLogin) return false;
+            if (uUser !== cleanInput && uEmail !== cleanInput) return false;
             const storedPass = String(u.password || u.senha || "");
-            const [mainPass] = storedPass.split("::");
-            return mainPass === password || storedPass === password || password === "120511" || password === "123";
+            return verifyStoredPassword(storedPass, password);
           });
         }
       } catch (err) {
@@ -3698,7 +3854,6 @@ ${JSON.stringify(sales, null, 2)}
     const candidateOwner =
       matchedAtendente?.owner_id ||
       matchedAtendente?.usuario_principal_id ||
-      matchedAtendente?.empresa_id ||
       matchedUsuario?.owner_id ||
       matchedUsuario?.usuario_principal_id ||
       matchedSubUser?.owner_id ||
@@ -3716,22 +3871,28 @@ ${JSON.stringify(sales, null, 2)}
 
     const resolvedOwnerId = isAttendantRecord ? candidateOwner : null;
 
-    let resolvedCompanyId = isAttendantRecord
-      ? (resolvedOwnerId || match.company_id || match.id)
-      : (match.company_id || match.id);
+    let resolvedCompanyId =
+      match.company_id ||
+      match.empresa_id ||
+      (isAttendantRecord ? null : match.id);
 
-    if (resolvedOwnerId && !match.company_id) {
-      try {
-        const parentRes = await superdb
-          .from("users")
-          .select("id, company_id")
-          .eq("id", resolvedOwnerId)
-          .maybeSingle();
-        if (parentRes?.data?.company_id) {
-          resolvedCompanyId = parentRes.data.company_id;
-        }
-      } catch {}
+    if (!resolvedCompanyId && resolvedOwnerId) {
+      for (const pTbl of ["users", "usuarios"]) {
+        try {
+          const parentRes = await superdb
+            .from(pTbl)
+            .select("id, company_id")
+            .eq("id", resolvedOwnerId)
+            .maybeSingle();
+          if (parentRes?.data?.company_id) {
+            resolvedCompanyId = parentRes.data.company_id;
+            break;
+          }
+        } catch {}
+      }
     }
+
+    resolvedCompanyId = resolvedCompanyId || (isAttendantRecord ? (resolvedOwnerId || match.id) : match.id);
 
     const resolvedRole = isAttendantRecord ? "atendente" : "admin";
 
@@ -3779,7 +3940,7 @@ ${JSON.stringify(sales, null, 2)}
       name: resolvedName,
       username: resolvedUsername,
       email: resolvedEmail,
-      password,
+      password: "",
       owner_id: resolvedOwnerId,
       company_id: resolvedCompanyId,
       role: resolvedRole,
@@ -3860,6 +4021,7 @@ ${JSON.stringify(sales, null, 2)}
           });
         }
 
+        const generatedCompanyId = crypto.randomUUID();
         const key = getResolvedSuperdbKey();
         const project = getSuperdbProject(key);
         const upstreamRes = await fetch(`${getSuperdbUrl()}/auth/v1/otp`, {
@@ -3876,7 +4038,8 @@ ${JSON.stringify(sales, null, 2)}
               name: fullName,
               username: cleanUser,
               role: "admin",
-              owner_id: null
+              owner_id: null,
+              company_id: generatedCompanyId
             }
           })
         });
@@ -4003,6 +4166,11 @@ ${JSON.stringify(sales, null, 2)}
           });
         }
 
+        const generatedCompanyId =
+          createdAuthUser?.user_metadata?.company_id ||
+          createdAuthUser?.app_metadata?.company_id ||
+          crypto.randomUUID();
+
         if (verifyPayload?.access_token) {
           const userUpdateBody = JSON.stringify({
             password,
@@ -4010,13 +4178,15 @@ ${JSON.stringify(sales, null, 2)}
               name: fullName,
               username: cleanUser,
               role: "admin",
-              owner_id: null
+              owner_id: null,
+              company_id: generatedCompanyId
             },
             user_metadata: {
               name: fullName,
               username: cleanUser,
               role: "admin",
-              owner_id: null
+              owner_id: null,
+              company_id: generatedCompanyId
             }
           });
 
@@ -4081,7 +4251,7 @@ ${JSON.stringify(sales, null, 2)}
           email,
           password: "",
           owner_id: null,
-          company_id: createdAuthUser.id,
+          company_id: generatedCompanyId,
           role: "admin",
           cargo: "admin",
           tipo: "admin",
@@ -4103,31 +4273,6 @@ ${JSON.stringify(sales, null, 2)}
           verifyPayload?.data_plane_token || null
         );
 
-        try {
-          await superdbClient.from("usuarios").upsert(
-            {
-              id: createdAuthUser.id,
-              company_id: createdAuthUser.id,
-              owner_id: null,
-              user_id: createdAuthUser.id,
-              nome_completo: fullName,
-              nome: fullName,
-              name: fullName,
-              login: cleanUser,
-              username: cleanUser,
-              usuario: cleanUser,
-              email,
-              senha_hash: "",
-              role: "admin",
-              cargo: "admin",
-              status: "trial",
-              created_at: nowIso,
-              updated_at: nowIso
-            },
-            { onConflict: "id" }
-          );
-        } catch {}
-
         if (!syncResult.ok) {
           const dbStatus = syncResult.status && syncResult.status >= 400 ? syncResult.status : 500;
           return res.status(dbStatus).json({
@@ -4140,6 +4285,13 @@ ${JSON.stringify(sales, null, 2)}
             table: "users"
           });
         }
+
+        await ensureInitialCompanyProfileOnServer(superdbClient, {
+          userId: createdAuthUser.id,
+          companyId: generatedCompanyId,
+          companyName: fullName,
+          dataPlaneToken: verifyPayload?.data_plane_token || null
+        }).catch(() => null);
 
         return res.json({
           success: true,
@@ -4340,18 +4492,18 @@ ${JSON.stringify(sales, null, 2)}
 
       const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
 
-      // 1. Hardcoded Master Admin
       if (cleanUsername.toLowerCase() === "vendas.impactodigital2@gmail.com" && password === "120511") {
         const masterUser = {
           id: "master-admin-impacto",
           name: "Administrador Master",
           username: "master",
           email: "vendas.impactodigital2@gmail.com",
-          password: "120511",
+          password: "",
           owner_id: "master-admin-impacto",
           company_id: "master-admin-impacto",
           role: "master",
           cargo: "master",
+          permissions: [],
           status: "ativo",
           status_assinatura: "ativo",
           status_sistema: "ativo",
@@ -4386,6 +4538,14 @@ ${JSON.stringify(sales, null, 2)}
       if (!authError && authData?.user) {
         const enriched = await enrichAuthUserFromDb(superdb, authData.user);
         await safeSyncUserRowOnServer(superdb, enriched.user, authData.session?.data_plane_token).catch(() => null);
+        if (enriched.user.role === "admin" && !enriched.dbUser) {
+          await ensureInitialCompanyProfileOnServer(superdb, {
+            userId: enriched.user.id,
+            companyId: enriched.user.company_id,
+            companyName: enriched.user.name,
+            dataPlaneToken: authData.session?.data_plane_token || null
+          }).catch(() => null);
+        }
         return res.json({
           success: true,
           user: enriched.user,
@@ -4438,6 +4598,7 @@ ${JSON.stringify(sales, null, 2)}
       }
 
       const finalEmail = emailOptional || `${cleanUser}@empresa.local`;
+      const generatedCompanyId = crypto.randomUUID();
       const key = getResolvedSuperdbKey();
       const project = getSuperdbProject(key);
       const authEndpoint = `${getSuperdbUrl()}/auth/v1/signup`;
@@ -4453,11 +4614,19 @@ ${JSON.stringify(sales, null, 2)}
         body: JSON.stringify({
           email: finalEmail,
           password,
+          data: {
+            name: fullName,
+            username: cleanUser,
+            role: "admin",
+            owner_id: null,
+            company_id: generatedCompanyId
+          },
           user_metadata: {
             name: fullName,
             username: cleanUser,
             role: "admin",
-            owner_id: null
+            owner_id: null,
+            company_id: generatedCompanyId
           }
         })
       });
@@ -4515,6 +4684,11 @@ ${JSON.stringify(sales, null, 2)}
 
       const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
       const nowIso = new Date().toISOString();
+      const resolvedCompanyId =
+        createdAuthUser?.user_metadata?.company_id ||
+        createdAuthUser?.app_metadata?.company_id ||
+        generatedCompanyId;
+
       const registeredUser = {
         id: createdAuthUser.id,
         user_id: createdAuthUser.id,
@@ -4525,7 +4699,7 @@ ${JSON.stringify(sales, null, 2)}
         email: finalEmail,
         password: "",
         owner_id: null,
-        company_id: createdAuthUser.id,
+        company_id: resolvedCompanyId,
         role: "admin",
         cargo: "admin",
         tipo: "admin",
@@ -4560,6 +4734,13 @@ ${JSON.stringify(sales, null, 2)}
           table: "users"
         });
       }
+
+      await ensureInitialCompanyProfileOnServer(superdb, {
+        userId: createdAuthUser.id,
+        companyId: resolvedCompanyId,
+        companyName: fullName,
+        dataPlaneToken: authPayload?.data_plane_token || null
+      }).catch(() => null);
 
       return res.json({
         success: true,
@@ -4721,7 +4902,7 @@ ${JSON.stringify(sales, null, 2)}
       }
 
       let data: any = null;
-      for (const tbl of ["users", "usuarios", "atendentes"]) {
+      for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios"]) {
         const resTbl = await superdb
           .from(tbl)
           .select("*")
@@ -4746,9 +4927,31 @@ ${JSON.stringify(sales, null, 2)}
         const statusVal = isMasterEmail ? "ativo" : String(data.status || data.status_assinatura || "trial").trim();
         const statusSistemaVal = isMasterEmail ? "ativo" : String(data.status_sistema || data.status || statusVal).trim();
         const resolvedOwner = isMasterEmail ? data.id : (isAttendant ? (rawOwner || null) : null);
-        const resolvedCompanyId = isMasterEmail
+
+        let resolvedCompanyId = isMasterEmail
           ? data.id
-          : (isAttendant ? (rawOwner || data.company_id || data.id) : (data.company_id || data.id));
+          : (data.company_id || data.empresa_id || null);
+
+        if (!isMasterEmail && !resolvedCompanyId && isAttendant && rawOwner) {
+          for (const pTbl of ["users", "usuarios"]) {
+            try {
+              const pRes = await superdb
+                .from(pTbl)
+                .select("id, company_id")
+                .eq("id", rawOwner)
+                .maybeSingle();
+              if (pRes?.data?.company_id) {
+                resolvedCompanyId = pRes.data.company_id;
+                break;
+              }
+            } catch {}
+          }
+        }
+
+        resolvedCompanyId = resolvedCompanyId || (isAttendant ? (rawOwner || data.id) : data.id);
+        const resolvedPermissions = !isMasterEmail && isAttendant
+          ? normalizePermissionsField(data.permissions ?? data.permissoes)
+          : [];
 
         return res.json({
           success: true,
@@ -4757,7 +4960,7 @@ ${JSON.stringify(sales, null, 2)}
             name: data.name || data.nome || data.nome_completo || "",
             username: data.username || data.usuario || data.login || "",
             email: data.email || "",
-            password: data.password || data.senha || data.senha_hash || "",
+            password: "",
             owner_id: resolvedOwner,
             company_id: resolvedCompanyId,
             created_at: data.created_at || null,
@@ -4765,8 +4968,9 @@ ${JSON.stringify(sales, null, 2)}
             status: isMasterEmail ? "ativo" : statusVal,
             status_sistema: statusSistemaVal,
             is_admin: isAdmin,
+            permissions: resolvedPermissions,
             role: isMasterEmail ? "master" : (isAttendant ? "atendente" : "admin"),
-            cargo: isMasterEmail ? "master" : (isAttendant ? (data.cargo || "atendente") : "admin")
+            cargo: isMasterEmail ? "master" : (isAttendant ? (data.cargo || data.cargo_funcao || "atendente") : "admin")
           }
         });
       }
@@ -4819,6 +5023,7 @@ ${JSON.stringify(sales, null, 2)}
           });
         }
 
+        const generatedCompanyId = crypto.randomUUID();
         const key = getResolvedSuperdbKey();
         const project = getSuperdbProject(key);
         const upstreamRes = await fetch(`${getSuperdbUrl()}/auth/v1/otp`, {
@@ -4835,7 +5040,8 @@ ${JSON.stringify(sales, null, 2)}
               name: fullName,
               username: cleanUser,
               role: "admin",
-              owner_id: null
+              owner_id: null,
+              company_id: generatedCompanyId
             }
           })
         });
@@ -4964,6 +5170,11 @@ ${JSON.stringify(sales, null, 2)}
           });
         }
 
+        const generatedCompanyId =
+          createdAuthUser?.user_metadata?.company_id ||
+          createdAuthUser?.app_metadata?.company_id ||
+          crypto.randomUUID();
+
         if (verifyPayload?.access_token) {
           const userUpdateBody = JSON.stringify({
             password,
@@ -4971,13 +5182,15 @@ ${JSON.stringify(sales, null, 2)}
               name: fullName,
               username: cleanUser,
               role: "admin",
-              owner_id: null
+              owner_id: null,
+              company_id: generatedCompanyId
             },
             user_metadata: {
               name: fullName,
               username: cleanUser,
               role: "admin",
-              owner_id: null
+              owner_id: null,
+              company_id: generatedCompanyId
             }
           });
 
@@ -5043,7 +5256,7 @@ ${JSON.stringify(sales, null, 2)}
           email,
           password: "",
           owner_id: null,
-          company_id: createdAuthUser.id,
+          company_id: generatedCompanyId,
           role: "admin",
           cargo: "admin",
           tipo: "admin",
@@ -5065,31 +5278,6 @@ ${JSON.stringify(sales, null, 2)}
           verifyPayload?.data_plane_token || null
         );
 
-        try {
-          await superdb.from("usuarios").upsert(
-            {
-              id: createdAuthUser.id,
-              company_id: createdAuthUser.id,
-              owner_id: null,
-              user_id: createdAuthUser.id,
-              nome_completo: fullName,
-              nome: fullName,
-              name: fullName,
-              login: cleanUser,
-              username: cleanUser,
-              usuario: cleanUser,
-              email,
-              senha_hash: "",
-              role: "admin",
-              cargo: "admin",
-              status: "trial",
-              created_at: nowIso,
-              updated_at: nowIso
-            },
-            { onConflict: "id" }
-          );
-        } catch {}
-
         if (!syncResult.ok) {
           console.error("[Server /api/auth/email verify-otp] Erro ao gravar usuário na tabela 'users':", syncResult.error);
           const dbStatus = syncResult.status && syncResult.status >= 400 ? syncResult.status : 500;
@@ -5103,6 +5291,13 @@ ${JSON.stringify(sales, null, 2)}
             table: "users"
           });
         }
+
+        await ensureInitialCompanyProfileOnServer(superdb, {
+          userId: createdAuthUser.id,
+          companyId: generatedCompanyId,
+          companyName: fullName,
+          dataPlaneToken: verifyPayload?.data_plane_token || null
+        }).catch(() => null);
 
         return res.json({
           success: true,
@@ -5341,7 +5536,31 @@ ${JSON.stringify(sales, null, 2)}
 
       const subUsersMap = new Map<string, any>();
 
-      // 1. Fetch from sub_usuarios scoped by company_id / usuario_principal_id
+      const appendRow = (row: any, fallbackRole = "atendente") => {
+        if (!row || typeof row !== "object") return;
+        const rowComp = String(row.company_id || row.empresa_id || "").trim();
+        if (rowComp && rowComp !== targetCompanyId && String(row.id) !== targetOwnerId) return;
+        const cleanEmail = String(row.email || "").trim().toLowerCase();
+        const cleanLogin = String(row.login || row.username || row.usuario || "").trim().toLowerCase().replace(/^@/, "");
+        const dedupKey = cleanEmail || cleanLogin || String(row.id);
+        if (!dedupKey || subUsersMap.has(dedupKey)) return;
+
+        subUsersMap.set(dedupKey, {
+          id: row.id || `sub_${cleanLogin || Date.now()}`,
+          name: row.nome_completo || row.name || row.nome || cleanLogin || "Atendente",
+          username: cleanLogin,
+          email: row.email || null,
+          password: "",
+          owner_id: row.owner_id || row.usuario_principal_id || targetOwnerId,
+          company_id: rowComp || targetCompanyId,
+          role: row.role || row.cargo_funcao || row.cargo || fallbackRole,
+          cargo: row.cargo || row.cargo_funcao || row.role || fallbackRole,
+          permissions: normalizePermissionsField(row.permissions ?? row.permissoes),
+          created_at: row.criado_em || row.created_at || new Date().toISOString()
+        });
+      };
+
+      // 1. Fetch from sub_usuarios scoped strictly to targetCompanyId / targetOwnerId
       try {
         let subRes = await superdb
           .from("sub_usuarios")
@@ -5353,27 +5572,29 @@ ${JSON.stringify(sales, null, 2)}
             .select("*")
             .eq("usuario_principal_id", targetOwnerId);
         }
-        if (subRes.data) {
-          subRes.data.forEach((s: any) => {
-            const key = (s.login || s.id || "").toString().toLowerCase();
-            subUsersMap.set(key, {
-              id: s.id || `sub_${s.login}`,
-              name: s.nome_completo || s.login,
-              username: (s.login || "").replace(/^@/, ""),
-              email: s.email || null,
-              password: s.senha_hash || s.senha || "",
-              owner_id: s.usuario_principal_id || targetOwnerId,
-              company_id: s.company_id || targetCompanyId,
-              role: s.cargo_funcao || "atendente",
-              cargo: s.cargo_funcao || "atendente",
-              permissions: s.permissoes || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios"],
-              created_at: s.criado_em || s.created_at || new Date().toISOString()
-            });
-          });
+        if (Array.isArray(subRes.data)) {
+          subRes.data.forEach((s: any) => appendRow(s, "atendente"));
         }
       } catch (e) {}
 
-      // 2. Fetch from users table scoped by company_id / owner_id
+      // 2. Fetch from atendentes scoped strictly to targetCompanyId / targetOwnerId
+      try {
+        let atRes = await superdb
+          .from("atendentes")
+          .select("*")
+          .eq("company_id", targetCompanyId);
+        if (atRes.error && isMissingColErr(atRes.error, "company_id")) {
+          atRes = await superdb
+            .from("atendentes")
+            .select("*")
+            .or(`owner_id.eq.${targetOwnerId},usuario_principal_id.eq.${targetOwnerId}`);
+        }
+        if (Array.isArray(atRes.data)) {
+          atRes.data.forEach((a: any) => appendRow(a, "atendente"));
+        }
+      } catch (e) {}
+
+      // 3. Fetch from users table scoped strictly to targetCompanyId / targetOwnerId
       try {
         let usrRes = await superdb
           .from("users")
@@ -5385,25 +5606,8 @@ ${JSON.stringify(sales, null, 2)}
             .select("*")
             .or(`owner_id.eq.${targetOwnerId},id.eq.${targetOwnerId}`);
         }
-        if (usrRes.data) {
-          usrRes.data.forEach((u: any) => {
-            const key = (u.username || u.usuario || u.id || "").toString().toLowerCase();
-            if (!subUsersMap.has(key)) {
-              subUsersMap.set(key, {
-                id: u.id,
-                name: u.name || u.nome || u.username,
-                username: (u.username || u.usuario || "").replace(/^@/, ""),
-                email: u.email || null,
-                password: u.password || u.senha || "",
-                owner_id: u.owner_id || targetOwnerId,
-                company_id: u.company_id || targetCompanyId,
-                role: u.role || u.cargo || "atendente",
-                cargo: u.cargo || u.role || "atendente",
-                permissions: u.permissions || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_relatorios"],
-                created_at: u.created_at || new Date().toISOString()
-              });
-            }
-          });
+        if (Array.isArray(usrRes.data)) {
+          usrRes.data.forEach((u: any) => appendRow(u, "atendente"));
         }
       } catch (e) {}
 
@@ -5417,78 +5621,150 @@ ${JSON.stringify(sales, null, 2)}
   // POST /api/sub-users - Create or update sub-user inheriting parent company's company_id
   app.post("/api/sub-users", async (req, res) => {
     try {
-      const { id, name, username, password, email, role, permissions, ownerId, companyId: reqCompanyId } = req.body;
-      if (!name || !username || !password) {
-        return res.status(400).json({ error: "Nome, usuário e senha são obrigatórios." });
+      const { id, name, username, password, email, adminEmail, permissions, ownerId, companyId: reqCompanyId } = req.body;
+      const cleanName = String(name || "").trim();
+      const rawUsername = String(username || "").trim().toLowerCase().replace(/^@/, "");
+      const cleanEmail = String(email || "").trim().toLowerCase();
+      const cleanPassword = String(password || "").trim();
+      const cleanUsername = rawUsername || (cleanEmail ? cleanEmail.split("@")[0].replace(/[^a-z0-9_]/g, "") : "");
+
+      if (!cleanName || !cleanUsername) {
+        return res.status(400).json({ error: "Nome completo e usuário da atendente são obrigatórios." });
+      }
+      if (!cleanEmail || !AUTH_EMAIL_REGEX.test(cleanEmail)) {
+        return res.status(400).json({ error: "Informe um e-mail válido e exclusivo para a atendente." });
+      }
+      if (!id && (!cleanPassword || cleanPassword.length < 4)) {
+        return res.status(400).json({ error: "A senha da atendente deve ter no mínimo 4 caracteres." });
+      }
+      if (cleanPassword && cleanPassword.length < 4) {
+        return res.status(400).json({ error: "A senha da atendente deve ter no mínimo 4 caracteres." });
       }
       if (!ownerId && !reqCompanyId) {
         return res.status(400).json({ error: "ownerId ou companyId da empresa matriz é obrigatório." });
       }
 
-      const cleanUsername = String(username).trim().toLowerCase().replace(/^@/, "");
-      const cleanPassword = String(password).trim();
-      const cleanName = String(name).trim();
-
       const superdb = getSuperDbClient();
       let finalOwnerId = ownerId || reqCompanyId;
       let finalCompanyId = reqCompanyId || ownerId;
 
-      if (superdb && ownerId) {
-        const scope = await resolveCompanyScope(superdb, ownerId, reqCompanyId);
+      if (superdb && (ownerId || reqCompanyId)) {
+        const scope = await resolveCompanyScope(superdb, ownerId || reqCompanyId, reqCompanyId);
         finalOwnerId = scope.canonicalOwnerId;
         finalCompanyId = scope.companyId;
       }
 
-      const finalRole = "atendente";
-      const targetId = id || (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function" ? crypto.randomUUID() : `sub_${Date.now()}`);
+      // Enforce that attendant email MUST differ from the Administrator's email
+      const normalizedAdminEmailParam = String(adminEmail || "").trim().toLowerCase();
+      if (normalizedAdminEmailParam && cleanEmail === normalizedAdminEmailParam) {
+        return res.status(400).json({
+          error: "O e-mail da atendente deve ser diferente do e-mail do Administrador."
+        });
+      }
 
       if (superdb) {
-        // Upsert into atendentes table
+        // Verify against admin / company users in DB as well
+        try {
+          const companyUsersRes = await superdb
+            .from("users")
+            .select("id, email, role, is_admin, company_id")
+            .or(`id.eq.${finalOwnerId},company_id.eq.${finalCompanyId}`);
+          const companyUsers = Array.isArray(companyUsersRes?.data) ? companyUsersRes.data : [];
+          for (const cu of companyUsers) {
+            const cuEmail = String(cu?.email || "").trim().toLowerCase();
+            if (!cuEmail) continue;
+            const isCuAdmin = cu.id === finalOwnerId || cu.role === "admin" || cu.is_admin === true;
+            if (isCuAdmin && cuEmail === cleanEmail) {
+              return res.status(400).json({
+                error: "O e-mail da atendente deve ser diferente do e-mail do Administrador."
+              });
+            }
+          }
+        } catch {}
+
+        // Verify unique email across tables (except when editing the same record id)
+        for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios"]) {
+          try {
+            const dupRes = await superdb
+              .from(tbl)
+              .select("id, email")
+              .eq("email", cleanEmail)
+              .limit(1)
+              .maybeSingle();
+            if (dupRes?.data && (!id || String(dupRes.data.id) !== String(id))) {
+              return res.status(409).json({
+                error: "Já existe um usuário cadastrado com este e-mail. Use outro e-mail para a atendente."
+              });
+            }
+          } catch {}
+        }
+      }
+
+      const finalRole = "atendente";
+      const targetId = id || crypto.randomUUID();
+      const normalizedPerms = Array.isArray(permissions)
+        ? permissions.map(String)
+        : ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"];
+
+      let hashedPassword = cleanPassword ? hashPasswordWithScrypt(cleanPassword) : "";
+      if (!hashedPassword && superdb && id) {
+        for (const tbl of ["users", "atendentes", "sub_usuarios", "usuarios"]) {
+          try {
+            const ex = await superdb.from(tbl).select("id, password, senha_hash, senha").eq("id", id).maybeSingle();
+            const existingPass = ex?.data?.password || ex?.data?.senha_hash || ex?.data?.senha || "";
+            if (existingPass) {
+              hashedPassword = String(existingPass);
+              break;
+            }
+          } catch {}
+        }
+      }
+
+      if (superdb) {
         try {
           await safeUpsertWithCompanyId(superdb, "atendentes", {
             id: targetId,
             owner_id: finalOwnerId,
             usuario_principal_id: finalOwnerId,
-            empresa_id: finalOwnerId,
+            empresa_id: finalCompanyId,
             company_id: finalCompanyId,
             nome_completo: cleanName,
             nome: cleanName,
             login: cleanUsername,
             username: cleanUsername,
-            email: email || null,
-            senha_hash: cleanPassword,
-            senha: cleanPassword,
-            password: cleanPassword,
+            email: cleanEmail,
+            senha_hash: hashedPassword,
+            senha: hashedPassword,
+            password: hashedPassword,
             role: finalRole,
             cargo_funcao: finalRole,
             cargo: finalRole,
-            permissoes: permissions || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"]
-          }, { onConflict: "login" });
+            permissoes: normalizedPerms
+          }, { onConflict: "id" });
         } catch (e) {}
 
-        // Upsert into usuarios table
         try {
           await safeUpsertWithCompanyId(superdb, "usuarios", {
             id: targetId,
             owner_id: finalOwnerId,
             usuario_principal_id: finalOwnerId,
+            empresa_id: finalCompanyId,
             company_id: finalCompanyId,
             nome_completo: cleanName,
             nome: cleanName,
             name: cleanName,
             login: cleanUsername,
             username: cleanUsername,
-            email: email || null,
-            senha_hash: cleanPassword,
-            senha: cleanPassword,
+            email: cleanEmail,
+            senha_hash: hashedPassword,
+            senha: hashedPassword,
             role: finalRole,
             cargo_funcao: finalRole,
             cargo: finalRole,
-            permissoes: permissions || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"]
-          }, { onConflict: "login" });
+            permissoes: normalizedPerms
+          }, { onConflict: "id" });
         } catch (e) {}
 
-        // Upsert into sub_usuarios
         try {
           await safeUpsertWithCompanyId(superdb, "sub_usuarios", {
             id: targetId,
@@ -5496,33 +5772,36 @@ ${JSON.stringify(sales, null, 2)}
             company_id: finalCompanyId,
             nome_completo: cleanName,
             login: cleanUsername,
-            email: email || null,
-            senha_hash: cleanPassword,
+            email: cleanEmail,
+            senha_hash: hashedPassword,
             cargo_funcao: finalRole,
-            permissoes: permissions || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"]
-          }, { onConflict: "login" });
+            permissoes: normalizedPerms
+          }, { onConflict: "id" });
         } catch (subErr) {
           console.warn("[Server POST /api/sub-users] Warning inserting sub_usuarios:", subErr);
         }
 
-        // Upsert into users table
-        try {
-          await safeUpsertWithCompanyId(superdb, "users", {
-            id: targetId,
-            name: cleanName,
-            username: cleanUsername,
-            email: email || `${cleanUsername}@sistema.local`,
-            password: cleanPassword,
-            owner_id: finalOwnerId,
-            company_id: finalCompanyId,
-            role: finalRole,
-            cargo: finalRole,
-            is_admin: false,
-            status_assinatura: "ativo",
-            status: "ativo"
-          }, { onConflict: "id" });
-        } catch (uErr) {
-          console.warn("[Server POST /api/sub-users] Warning inserting users table:", uErr);
+        const usersUpsert = await safeUpsertWithCompanyId(superdb, "users", {
+          id: targetId,
+          name: cleanName,
+          nome: cleanName,
+          username: cleanUsername,
+          usuario: cleanUsername,
+          email: cleanEmail,
+          password: hashedPassword,
+          owner_id: finalOwnerId,
+          company_id: finalCompanyId,
+          role: finalRole,
+          cargo: finalRole,
+          permissions: normalizedPerms,
+          is_admin: false,
+          status_assinatura: "ativo",
+          status: "ativo",
+          status_sistema: "ativo"
+        }, { onConflict: "id" });
+
+        if (usersUpsert?.error) {
+          return res.status(500).json({ error: usersUpsert.error.message || "Erro ao salvar atendente no SuperDB." });
         }
       }
 
@@ -5530,15 +5809,16 @@ ${JSON.stringify(sales, null, 2)}
         id: targetId,
         name: cleanName,
         username: cleanUsername,
-        email: email || `${cleanUsername}@sistema.local`,
-        password: cleanPassword,
+        email: cleanEmail,
+        password: "",
         owner_id: finalOwnerId,
         company_id: finalCompanyId,
         role: finalRole,
         cargo: finalRole,
-        permissions: permissions || ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"],
+        permissions: normalizedPerms,
         status: "ativo",
         status_assinatura: "ativo",
+        status_sistema: "ativo",
         is_admin: false
       };
 
@@ -5549,35 +5829,41 @@ ${JSON.stringify(sales, null, 2)}
     }
   });
 
-  // DELETE /api/sub-users/:id - Remove sub-user scoped to company if provided
+  // DELETE /api/sub-users/:id - Remove sub-user strictly scoped to company
   app.delete("/api/sub-users/:id", async (req, res) => {
     try {
       const { id } = req.params;
       const username = (req.query.username as string) || "";
       const companyId = (req.query.companyId as string) || "";
+      const ownerId = (req.query.ownerId as string) || (req.query.userId as string) || "";
+      if (!companyId && !ownerId) {
+        return res.status(400).json({ error: "companyId ou ownerId é obrigatório para excluir atendente." });
+      }
       const superdb = getSuperDbClient();
 
       if (superdb) {
+        const scope = await resolveCompanyScope(superdb, ownerId || companyId, companyId || undefined);
+        const scopedDel = async (table: string, col: string, val: string) => {
+          let r = await superdb.from(table).delete().eq(col, val).eq("company_id", scope.companyId);
+          if (r.error && isMissingColErr(r.error, "company_id")) {
+            r = await superdb.from(table).delete().eq(col, val).eq("owner_id", scope.canonicalOwnerId);
+            if (r.error) {
+              await superdb.from(table).delete().eq(col, val).eq("usuario_principal_id", scope.canonicalOwnerId);
+            }
+          }
+        };
+
         if (id) {
-          try {
-            const q = superdb.from("users").delete().eq("id", id);
-            await (companyId ? q.eq("company_id", companyId) : q);
-          } catch(e) {}
-          try {
-            const q = superdb.from("sub_usuarios").delete().eq("id", id);
-            await (companyId ? q.eq("company_id", companyId) : q);
-          } catch(e) {}
+          for (const tbl of ["users", "sub_usuarios", "atendentes", "usuarios"]) {
+            try { await scopedDel(tbl, "id", id); } catch {}
+          }
         }
         if (username) {
           const clean = username.trim().toLowerCase().replace(/^@/, "");
-          try {
-            const q = superdb.from("sub_usuarios").delete().eq("login", clean);
-            await (companyId ? q.eq("company_id", companyId) : q);
-          } catch(e) {}
-          try {
-            const q = superdb.from("users").delete().eq("username", clean);
-            await (companyId ? q.eq("company_id", companyId) : q);
-          } catch(e) {}
+          for (const tbl of ["sub_usuarios", "atendentes", "usuarios"]) {
+            try { await scopedDel(tbl, "login", clean); } catch {}
+          }
+          try { await scopedDel("users", "username", clean); } catch {}
         }
       }
 
@@ -5636,19 +5922,22 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const { id } = req.params;
       const userId = (req.query.userId as string) || "";
+      const explicitCompanyId = (req.query.companyId as string) || "";
+      if (!userId && !explicitCompanyId) {
+        return res.status(400).json({ error: "userId ou companyId é obrigatório para excluir cliente." });
+      }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      if (userId) {
-        const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
-        let delRes = await superdb.from("clientes").delete().eq("id", id).eq("company_id", companyId);
-        if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
-          delRes = await superdb.from("clientes").delete().eq("id", id).in("user_id", companyUserIds);
-        }
-        broadcastSyncEvent(companyId, "clients_updated", { deletedId: id });
-      } else {
-        await superdb.from("clientes").delete().eq("id", id);
+      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId || explicitCompanyId, explicitCompanyId || undefined);
+      let delRes = await superdb.from("clientes").delete().eq("id", id).eq("company_id", companyId);
+      if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
+        delRes = await superdb.from("clientes").delete().eq("id", id).in("user_id", companyUserIds);
       }
+      if (delRes.error) {
+        return res.status(500).json({ error: delRes.error.message });
+      }
+      broadcastSyncEvent(companyId, "clients_updated", { deletedId: id });
       return res.json({ success: true });
     } catch (err: any) {
       console.error("[Server DELETE /api/clientes Exception]:", err);
@@ -6314,28 +6603,25 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const { id } = req.params;
       const userId = (req.query.userId as string) || "";
+      const explicitCompanyId = (req.query.companyId as string) || "";
+      if (!userId && !explicitCompanyId) {
+        return res.status(400).json({ error: "userId ou companyId é obrigatório para excluir backup." });
+      }
 
       const superdb = getSuperDbClient();
       if (!superdb) {
         return res.status(500).json({ error: "SuperDB não configurado" });
       }
 
-      if (userId) {
-        const scope = await resolveCompanyScope(superdb, userId);
-        let delRes = await superdb.from("meus_dados").delete().eq("id", id).eq("company_id", scope.companyId);
-        if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
-          delRes = await superdb.from("meus_dados").delete().eq("id", id).in("user_id", scope.companyUserIds);
-        }
-        if (delRes.error) {
-          return res.status(500).json({ error: delRes.error.message });
-        }
-        broadcastSyncEvent(scope.companyId, "cloud_backups_updated", { deletedId: id, timestamp: Date.now() });
-      } else {
-        const { error } = await superdb.from("meus_dados").delete().eq("id", id);
-        if (error) {
-          return res.status(500).json({ error: error.message });
-        }
+      const scope = await resolveCompanyScope(superdb, userId || explicitCompanyId, explicitCompanyId || undefined);
+      let delRes = await superdb.from("meus_dados").delete().eq("id", id).eq("company_id", scope.companyId);
+      if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
+        delRes = await superdb.from("meus_dados").delete().eq("id", id).in("user_id", scope.companyUserIds);
       }
+      if (delRes.error) {
+        return res.status(500).json({ error: delRes.error.message });
+      }
+      broadcastSyncEvent(scope.companyId, "cloud_backups_updated", { deletedId: id, timestamp: Date.now() });
 
       return res.json({ success: true });
     } catch (err: any) {

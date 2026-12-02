@@ -452,6 +452,15 @@ export default function App() {
     (currentUser.owner_id && currentUser.owner_id !== currentUser.id && currentUser.role !== "administrador" && !currentUser.is_admin)
   );
 
+  const hasAttendantPermission = (perm: string): boolean => {
+    if (!isAttendant || adminUnlocked) return true;
+    const perms = Array.isArray(currentUser?.permissions) ? currentUser.permissions : [];
+    if (perms.length === 0) {
+      return ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"].includes(perm);
+    }
+    return perms.includes(perm);
+  };
+
   const requestAdminUnlock = (callback: () => void, message?: string) => {
     if (!isAttendant || adminUnlocked) {
       callback();
@@ -583,7 +592,7 @@ export default function App() {
 
   useEffect(() => {
     if (!currentUser?.id) return;
-    const ownerId = currentUser.owner_id || currentUser.id;
+    const ownerId = resolveCompanyId(currentUser);
     if (!ownerId) return;
 
     // Load from local storage immediately
@@ -607,11 +616,11 @@ export default function App() {
     };
     window.addEventListener("deletion-audit-updated", handleUpdate);
     return () => window.removeEventListener("deletion-audit-updated", handleUpdate);
-  }, [currentUser?.id, currentUser?.owner_id]);
+  }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
 
   const handleClearDeletionRecords = () => {
     if (!currentUser) return;
-    const ownerId = currentUser.owner_id || currentUser.id;
+    const ownerId = resolveCompanyId(currentUser);
     if (ownerId) {
       clearLocalDeletionAuditRecords(ownerId);
       setDeletionAuditRecords([]);
@@ -619,13 +628,25 @@ export default function App() {
     }
   };
 
-  // Hard protection: redirect attendants away from management tabs if admin mode is not unlocked
+  // Hard protection: redirect attendants away from management tabs if not permitted and admin mode is not unlocked
   useEffect(() => {
-    const restrictedTabs = ["dashboard", "company", "usuarios", "relatorios", "gastos", "gastosMeta", "suporte", "atendentes", "adminMaster"];
-    if (isAttendant && !adminUnlocked && restrictedTabs.includes(activeTab)) {
+    if (!isAttendant || adminUnlocked) return;
+    const tabPermissions: Record<string, string> = {
+      clientes: "ver_clientes",
+      produtos: "cadastrar_produtos",
+      relatorios: "ver_relatorios",
+    };
+    if (tabPermissions[activeTab]) {
+      if (!hasAttendantPermission(tabPermissions[activeTab])) {
+        setActiveTab("sale");
+      }
+      return;
+    }
+    const restrictedTabs = ["dashboard", "company", "usuarios", "gastos", "gastosMeta", "suporte", "atendentes", "adminMaster"];
+    if (restrictedTabs.includes(activeTab)) {
       setActiveTab("sale");
     }
-  }, [isAttendant, adminUnlocked, activeTab]);
+  }, [isAttendant, adminUnlocked, activeTab, currentUser?.permissions]);
 
   const [isStandbyActive, setIsStandbyActive] = useState<boolean>(() => {
     try {
@@ -1262,7 +1283,7 @@ export default function App() {
   useEffect(() => {
     let isMounted = true;
     if (!currentUser?.id) return;
-    const companyId = currentUser.owner_id || currentUser.id;
+    const companyId = resolveCompanyId(currentUser);
     if (!companyId) return;
 
     const superdb = getSuperdb();
@@ -1418,15 +1439,15 @@ export default function App() {
       isMounted = false;
       window.removeEventListener("cash_register_remote_sync", handleLocalSync);
     };
-  }, [currentUser?.id, currentUser?.owner_id]);
+  }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
 
   // Realtime channel for company_profile table (instant logo and name sync for header)
   useEffect(() => {
     if (!currentUser?.id) return;
     const superdb = getSuperdb();
     if (!superdb) return;
-    const companyOwnerId = currentUser.owner_id || currentUser.id;
     const targetCompanyId = resolveCompanyId(currentUser);
+    const companyOwnerId = targetCompanyId || currentUser.owner_id || currentUser.id;
     if (!companyOwnerId && !targetCompanyId) return;
 
     // 1. Initial query via /api/superdb/company-profile (SUPERDB_SERVICE_ROLE_KEY)
@@ -1471,12 +1492,12 @@ export default function App() {
     return () => {
       window.removeEventListener("company_remote_sync", handleCompanySync);
     };
-  }, [currentUser?.id, currentUser?.owner_id]);
+  }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
 
   const checkingRegisterRef = useRef<Promise<boolean> | null>(null);
 
   const checkGlobalRegisterStatus = async (userIdToUse?: string): Promise<boolean> => {
-    const companyOwnerId = currentUser?.owner_id || currentUser?.id || userIdToUse;
+    const companyOwnerId = resolveCompanyId(currentUser) || userIdToUse;
     if (!currentUser?.id && (!userIdToUse || !userIdToUse.trim())) return false;
     if (!companyOwnerId || !String(companyOwnerId).trim()) return false;
 
@@ -2193,7 +2214,7 @@ export default function App() {
 
       const activeUserId = activeUser.id;
       const targetCompanyId = resolveCompanyId(activeUser);
-      const companyOwnerId = activeUser.owner_id || activeUserId;
+      const companyOwnerId = targetCompanyId || activeUser.owner_id || activeUserId;
       const prevActiveCompanyId = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
       const isNewCompanyContext =
         (companyLoadedForUserId.current !== null && companyLoadedForUserId.current !== targetCompanyId) ||
@@ -2600,7 +2621,7 @@ export default function App() {
 
       // 4. Update the global register open status state from database (skipped during cooldowns)
       if (!isCloseCooldownActive() && !isOpenCooldownActive()) {
-        await checkGlobalRegisterStatus(companyOwnerId);
+        await checkGlobalRegisterStatus(targetCompanyId || companyOwnerId);
       }
 
       console.log(`SuperDB remote sync completed successfully! (${isBackground ? "background" : "foreground"})`);
@@ -2643,7 +2664,7 @@ export default function App() {
     } finally {
       setArtQueueLoading(false);
     }
-  }, [currentUser?.id, currentUser?.owner_id]);
+  }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
 
   useEffect(() => {
     if (!currentUser?.id) {
@@ -2786,7 +2807,7 @@ export default function App() {
   // Write-Ahead Logging (WAL) Flush Worker: Guarantees zero data loss even after power outage or network drop
   useEffect(() => {
     if (!currentUser) return;
-    const companyOwnerId = currentUser.owner_id || currentUser.id;
+    const companyOwnerId = resolveCompanyId(currentUser);
     if (!companyOwnerId) return;
 
     const runSalesWalFlush = () => {
@@ -2819,7 +2840,7 @@ export default function App() {
       window.removeEventListener("sales_wal_updated", runSalesWalFlush as any);
       clearInterval(interval);
     };
-  }, [currentUser?.id, currentUser?.owner_id]);
+  }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
 
   // Active real-time background sync loop to keep data perfectly synchronized across multiple machines (every 45s fallback)
   useEffect(() => {
@@ -2845,7 +2866,7 @@ export default function App() {
   // Busca e sincroniza vendas e orçamentos da tabela 'sales' em tempo real (com debounce e checagem de igualdade)
   const fetchSales = useCallback(async (immediate = false) => {
     if (!currentUser?.id || !isSuperDbConfigured()) return;
-    const companyOwnerId = currentUser.owner_id || currentUser.id;
+    const companyOwnerId = resolveCompanyId(currentUser);
     if (!companyOwnerId) return;
 
     const doFetch = async () => {
@@ -2915,7 +2936,7 @@ export default function App() {
   // Busca e sincroniza despesas da tabela 'expenses' em tempo real (com debounce e checagem de igualdade)
   const fetchExpenses = useCallback(async (immediate = false) => {
     if (!currentUser?.id || !isSuperDbConfigured()) return;
-    const companyOwnerId = currentUser.owner_id || currentUser.id;
+    const companyOwnerId = resolveCompanyId(currentUser);
     if (!companyOwnerId) return;
 
     const doFetch = async () => {
@@ -2962,7 +2983,7 @@ export default function App() {
       try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(newProds)); } catch (e) {}
     } else {
       // Recarrega catálogo de produtos do SuperDB
-      const ownerId = currentUser?.owner_id || currentUser?.id;
+      const ownerId = resolveCompanyId(currentUser);
       if (ownerId) {
         dbGetCatalogProducts(ownerId).then((prods) => {
           if (Array.isArray(prods)) {
@@ -3081,8 +3102,8 @@ export default function App() {
   // Instant Real-Time Cross-Terminal Synchronizer (SSE Stream + Custom Event Bus)
   useEffect(() => {
     if (!currentUser?.id) return;
-    const companyOwnerId = currentUser.owner_id || currentUser.id;
     const targetCompanyId = resolveCompanyId(currentUser);
+    const companyOwnerId = targetCompanyId || currentUser.owner_id || currentUser.id;
     if (!companyOwnerId && !targetCompanyId) return;
 
     // 1. Window custom event listener for cash register sync
@@ -3406,7 +3427,7 @@ export default function App() {
   // Terminal Heartbeat Poller: verifica exclusivamente caixa_status em tempo real
   useEffect(() => {
     if (!currentUser?.id) return;
-    const companyOwnerId = currentUser.owner_id || currentUser.id;
+    const companyOwnerId = resolveCompanyId(currentUser);
     if (!companyOwnerId || !isSuperDbConfigured()) return;
 
     const interval = setInterval(() => {
@@ -4400,7 +4421,7 @@ export default function App() {
             const effectiveBackupTime = getEffectiveDailyBackupTime(company);
             if (currentHHMM >= effectiveBackupTime) {
               const mode = company.dailyAutoBackupMode || "auto_save_and_download";
-              const ownerId = currentUser.owner_id || currentUser.id;
+              const ownerId = resolveCompanyId(currentUser);
 
               if (mode === "notify_only") {
                 if (!showDailyBackupPrompt) {
@@ -4473,7 +4494,7 @@ export default function App() {
       return false;
     }
     if (currentUser && isSuperDbConfigured()) {
-      const companyOwnerId = currentUser.owner_id || currentUser.id;
+      const companyOwnerId = resolveCompanyId(currentUser);
       try {
         const res = await dbSaveExpense(companyOwnerId, expense);
         if (!res.success) {
@@ -4556,7 +4577,7 @@ export default function App() {
 
         // Sync with SuperDB if configured
         if (isSuperDbConfigured() && currentUser) {
-          const companyOwnerId = currentUser.owner_id || currentUser.id;
+          const companyOwnerId = resolveCompanyId(currentUser);
           dbSaveSale(companyOwnerId, updatedSale)
             .catch((err) => console.error("Error updating sale in SuperDB after cost deletion:", err));
         }
@@ -4566,6 +4587,7 @@ export default function App() {
 
     // Standard standalone expense deletion logic
     const expense = expenses.find((e) => e.id === id);
+    const ownerId = resolveCompanyId(currentUser);
     if (expense) {
       const auditRecord: DeletionAuditRecord = {
         id: `del_exp_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -4581,7 +4603,6 @@ export default function App() {
         deletedByUsername: currentUser?.username || "admin",
         deletedByRole: isAttendant ? "atendente" : "administrador"
       };
-      const ownerId = currentUser?.owner_id || currentUser?.id || "";
       if (ownerId) {
         saveLocalDeletionAuditRecord(auditRecord, ownerId);
         setDeletionAuditRecords(prev => [auditRecord, ...prev]);
@@ -4596,7 +4617,7 @@ export default function App() {
     playAlertSound("delete");
     addToast(`Despesa excluída com sucesso! 🗑️`, "info");
     if (isSuperDbConfigured()) {
-      dbDeleteExpense(id)
+      dbDeleteExpense(id, ownerId)
         .catch((err) => console.error("Error deleting expense from SuperDB:", err));
     }
   };
@@ -4606,7 +4627,7 @@ export default function App() {
     localStorage.setItem("NUCLEO_GOAL_VALUE", String(goalValue));
     localStorage.setItem("NUCLEO_GOAL_TYPE", goalType);
     if (currentUser?.id && isSuperDbConfigured() && goalValue > 0) {
-      const companyOwnerId = currentUser.owner_id || currentUser.id;
+      const companyOwnerId = resolveCompanyId(currentUser);
       dbSaveGoals(companyOwnerId, goalValue, goalType, notifiedGoalValue, notifiedGoalDate)
         .catch((err) => console.error("Error syncing goals to SuperDB:", err));
     }
@@ -4736,7 +4757,7 @@ export default function App() {
     // Play welcome beep
     playLoginBeep();
 
-    const companyId = currentUser?.owner_id || currentUser?.id;
+    const companyId = resolveCompanyId(currentUser);
     if (!companyId) return;
 
     // Direct SuperDB persistence (caixa_status with onConflict: user_id for both profile + auth UID, sessoes_caixa, and sales mirror)
@@ -4942,7 +4963,7 @@ export default function App() {
     // Play closing sound
     playCloseRegisterSound();
 
-    const companyId = currentUser?.owner_id || currentUser?.id;
+    const companyId = resolveCompanyId(currentUser);
     if (!companyId) return;
 
     // Direct SuperDB persistence (caixa_status with onConflict: 'user_id', sessoes_caixa, historico_caixas, sales mirror)
@@ -5003,7 +5024,7 @@ export default function App() {
     if (!currentUser) return;
     setRunningDailyBackupAction(true);
     try {
-      const ownerId = currentUser.owner_id || currentUser.id;
+      const ownerId = resolveCompanyId(currentUser);
       const snap = await runDailyAutoBackup({
         ownerId,
         companyName: company?.tradingName || "empresa",
@@ -5026,7 +5047,7 @@ export default function App() {
     if (!currentUser) return;
     setRunningDailyBackupAction(true);
     try {
-      const ownerId = currentUser.owner_id || currentUser.id;
+      const ownerId = resolveCompanyId(currentUser);
       const snap = await runDailyAutoBackup({
         ownerId,
         companyName: company?.tradingName || "empresa",
@@ -5212,7 +5233,7 @@ export default function App() {
       ...(((newSale as any).created_at || newSale.date) ? { created_at: (newSale as any).created_at || newSale.date } : { created_at: new Date().toISOString() })
     } as Sale;
 
-    const companyOwnerId = currentUser?.owner_id || currentUser?.id || "global";
+    const companyOwnerId = resolveCompanyId(currentUser) || "global";
 
     // 1. WRITE-AHEAD LOGGING (WAL) PRE-COMMIT
     const walEntry = writeToSalesWal("SAVE_SALE", attributedSale, companyOwnerId);
@@ -5356,7 +5377,7 @@ export default function App() {
       sellerRole: newBudget.sellerRole || operatorRole,
     };
 
-    const companyOwnerId = currentUser?.owner_id || currentUser?.id || "global";
+    const companyOwnerId = resolveCompanyId(currentUser) || "global";
 
     // 1. Persist to SuperDB FIRST
     if (currentUser && isSuperDbConfigured()) {
@@ -5401,8 +5422,9 @@ export default function App() {
       addToast("⛔ Ação Bloqueada! Você precisa abrir o caixa antes de remover orçamentos.", "error");
       return;
     }
-    requestAdminUnlock(() => {
+    const runDeleteBudget = () => {
       const budgetToDelete = budgets.find((b) => b.id === id);
+      const ownerId = resolveCompanyId(currentUser) || "global";
       if (budgetToDelete) {
         const auditRecord: DeletionAuditRecord = {
           id: `del_bud_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -5422,8 +5444,7 @@ export default function App() {
           deletedByUsername: currentUser?.username || "admin",
           deletedByRole: isAttendant ? "atendente" : "administrador"
         };
-        const ownerId = currentUser?.owner_id || currentUser?.id || "";
-        if (ownerId) {
+        if (ownerId && ownerId !== "global") {
           saveLocalDeletionAuditRecord(auditRecord, ownerId);
           setDeletionAuditRecords(prev => [auditRecord, ...prev]);
         }
@@ -5435,13 +5456,17 @@ export default function App() {
       if (activeEditingSale?.id === id) {
         setActiveEditingSale(null);
       }
-      const ownerId = currentUser?.owner_id || currentUser?.id || "global";
       broadcastRealtime("sales_updated", { deletedId: id }, ownerId);
       if (isSuperDbConfigured()) {
-        dbDeleteSale(id)
+        dbDeleteSale(id, ownerId)
           .catch((err) => console.error("Error deleting budget from SuperDB:", err));
       }
-    }, "Excluir um orçamento registrado exige autorização do Administrador.");
+    };
+    if (!isAttendant || adminUnlocked || hasAttendantPermission("excluir_registros")) {
+      runDeleteBudget();
+    } else {
+      requestAdminUnlock(runDeleteBudget, "Excluir um orçamento registrado exige autorização do Administrador.");
+    }
   };
 
   const handleBudgetExecuted = (id: string) => {
@@ -5484,8 +5509,9 @@ export default function App() {
       addToast("⛔ Ação Bloqueada! Você precisa abrir o caixa antes de remover vendas do histórico.", "error");
       return;
     }
-    requestAdminUnlock(() => {
+    const runDeleteSale = () => {
       const saleToDelete = sales.find((s) => s.id === id);
+      const companyOwnerId = resolveCompanyId(currentUser) || "global";
       if (saleToDelete) {
         const auditRecord: DeletionAuditRecord = {
           id: `del_sale_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -5505,14 +5531,11 @@ export default function App() {
           deletedByUsername: currentUser?.username || "admin",
           deletedByRole: isAttendant ? "atendente" : "administrador"
         };
-        const ownerId = currentUser?.owner_id || currentUser?.id || "";
-        if (ownerId) {
-          saveLocalDeletionAuditRecord(auditRecord, ownerId);
+        if (companyOwnerId && companyOwnerId !== "global") {
+          saveLocalDeletionAuditRecord(auditRecord, companyOwnerId);
           setDeletionAuditRecords(prev => [auditRecord, ...prev]);
         }
       }
-
-      const companyOwnerId = currentUser?.owner_id || currentUser?.id || "global";
 
       // WRITE-AHEAD LOGGING (WAL) PRE-COMMIT
       const walEntry = writeToSalesWal("DELETE_SALE", id, companyOwnerId);
@@ -5527,7 +5550,7 @@ export default function App() {
       broadcastRealtime("sales_updated", { deletedId: id }, companyOwnerId);
 
       if (isSuperDbConfigured()) {
-        dbDeleteSale(id)
+        dbDeleteSale(id, companyOwnerId)
           .then((ok) => {
             if (ok) updateSalesWalEntryStatus(walEntry.id, "synced");
             else updateSalesWalEntryStatus(walEntry.id, "failed", "dbDeleteSale returned false");
@@ -5537,7 +5560,12 @@ export default function App() {
             updateSalesWalEntryStatus(walEntry.id, "failed", err?.message);
           });
       }
-    }, "Excluir uma venda registrada exige autorização do Administrador.");
+    };
+    if (!isAttendant || adminUnlocked || hasAttendantPermission("excluir_registros")) {
+      runDeleteSale();
+    } else {
+      requestAdminUnlock(runDeleteSale, "Excluir uma venda registrada exige autorização do Administrador.");
+    }
   };
 
   // Restore database from imported backup JSON file
@@ -5546,7 +5574,7 @@ export default function App() {
     playAlertSound("success");
     addToast("Backup importado com sucesso! Restaurando registros... 🔄", "success");
     if (currentUser && isSuperDbConfigured()) {
-      const companyOwnerId = currentUser.owner_id || currentUser.id;
+      const companyOwnerId = resolveCompanyId(currentUser);
       importedSales.forEach((sale) => {
         dbSaveSale(companyOwnerId, sale)
           .catch((err) => console.error("Error syncing imported sale reference:", err));
@@ -5563,8 +5591,18 @@ export default function App() {
       setShowCashRegisterModal(true);
       return;
     }
+    const tabPermissions: Record<string, string> = {
+      clientes: "ver_clientes",
+      produtos: "cadastrar_produtos",
+      relatorios: "ver_relatorios",
+    };
     const isRestrictedTab = ["dashboard", "company", "usuarios", "relatorios", "gastos", "gastosMeta", "suporte", "atendentes", "adminMaster"].includes(tab);
-    if (isAttendant && isRestrictedTab && !adminUnlocked) {
+    const requiresUnlock =
+      isAttendant &&
+      !adminUnlocked &&
+      (tabPermissions[tab] ? !hasAttendantPermission(tabPermissions[tab]) : isRestrictedTab);
+
+    if (requiresUnlock) {
       const messages: Record<string, string> = {
         dashboard: "Acesso ao Painel Geral exige autorização do Administrador.",
         gastos: "Acesso à área de Despesas de Empresa exige autorização do Administrador.",
@@ -5573,7 +5611,9 @@ export default function App() {
         usuarios: "Acesso ao Cadastro de Equipe/Usuários exige autorização do Administrador.",
         gastosMeta: "Acesso ao Planejamento de Metas de Gastos exige autorização do Administrador.",
         suporte: "Acesso ao Suporte exige autorização do Administrador.",
-        atendentes: "Acesso ao Painel de Atendentes exige autorização do Administrador."
+        atendentes: "Acesso ao Painel de Atendentes exige autorização do Administrador.",
+        clientes: "Acesso ao Painel de Clientes exige autorização do Administrador.",
+        produtos: "Acesso ao Catálogo de Produtos exige autorização do Administrador."
       };
       requestAdminUnlock(() => {
         setActiveTab(tab);
@@ -5713,7 +5753,7 @@ export default function App() {
   const handleBackupAndLogout = async () => {
     setExportingOnExit(true);
     try {
-      const ownerId = currentUser ? (currentUser.owner_id || currentUser.id) : null;
+      const ownerId = currentUser ? resolveCompanyId(currentUser) : null;
       if (!ownerId) throw new Error("ID da empresa não identificado para backup.");
       await downloadSystemBackupFile(ownerId, company?.tradingName || "empresa");
       addToast("Backup completo gerado com sucesso! Incluindo dados da empresa e logotipo.", "success");
@@ -6399,7 +6439,7 @@ export default function App() {
                     onBudgetSaved={handleBudgetSaved}
                     onBudgetExecuted={handleBudgetExecuted}
                     onRefreshCatalog={async () => {
-                      const companyOwnerId = currentUser?.owner_id || currentUser?.id;
+                      const companyOwnerId = resolveCompanyId(currentUser);
                       if (!companyOwnerId || !isSuperDbConfigured()) return;
                       try {
                         const fresh = await dbGetCatalogProducts(companyOwnerId);

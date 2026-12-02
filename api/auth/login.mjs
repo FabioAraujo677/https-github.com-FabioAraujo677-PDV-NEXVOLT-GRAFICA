@@ -1,6 +1,8 @@
+import crypto from "crypto";
 import {
   applySameHostCors,
   enrichAuthUserFromDbWithFetch,
+  ensureInitialCompanyProfileWithFetch,
   extractExactErrorDetails,
   findSubOrTableUserWithFetch,
   getResolvedSuperdbKey,
@@ -86,6 +88,7 @@ export default async function handler(req, res) {
         });
       }
 
+      const generatedCompanyId = crypto.randomUUID();
       const key = getResolvedSuperdbKey();
       const project = getSuperdbProject(key);
       const upstreamRes = await fetch(`${getSuperdbUrl()}/auth/v1/otp`, {
@@ -102,7 +105,8 @@ export default async function handler(req, res) {
             name: fullName,
             username: cleanUser,
             role: "admin",
-            owner_id: null
+            owner_id: null,
+            company_id: generatedCompanyId
           }
         })
       });
@@ -220,6 +224,11 @@ export default async function handler(req, res) {
         });
       }
 
+      const generatedCompanyId =
+        createdAuthUser?.user_metadata?.company_id ||
+        createdAuthUser?.app_metadata?.company_id ||
+        crypto.randomUUID();
+
       if (verifyPayload?.access_token) {
         const userUpdateBody = JSON.stringify({
           password,
@@ -227,13 +236,15 @@ export default async function handler(req, res) {
             name: fullName,
             username: cleanUser,
             role: "admin",
-            owner_id: null
+            owner_id: null,
+            company_id: generatedCompanyId
           },
           user_metadata: {
             name: fullName,
             username: cleanUser,
             role: "admin",
-            owner_id: null
+            owner_id: null,
+            company_id: generatedCompanyId
           }
         });
 
@@ -298,7 +309,7 @@ export default async function handler(req, res) {
         email,
         password: "",
         owner_id: null,
-        company_id: createdAuthUser.id,
+        company_id: generatedCompanyId,
         role: "admin",
         cargo: "admin",
         tipo: "admin",
@@ -319,34 +330,6 @@ export default async function handler(req, res) {
         verifyPayload?.data_plane_token || null
       );
 
-      try {
-        await superdbRestRequest({
-          table: "usuarios",
-          method: "POST",
-          query: "on_conflict=id",
-          headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-          body: {
-            id: createdAuthUser.id,
-            company_id: createdAuthUser.id,
-            owner_id: null,
-            user_id: createdAuthUser.id,
-            nome_completo: fullName,
-            nome: fullName,
-            name: fullName,
-            login: cleanUser,
-            username: cleanUser,
-            usuario: cleanUser,
-            email,
-            senha_hash: "",
-            role: "admin",
-            cargo: "admin",
-            status: "trial",
-            created_at: nowIso,
-            updated_at: nowIso
-          }
-        });
-      } catch {}
-
       if (!syncResult.ok) {
         const dbStatus = syncResult.status && syncResult.status >= 400 ? syncResult.status : 500;
         return sendJson(res, dbStatus, {
@@ -359,6 +342,13 @@ export default async function handler(req, res) {
           table: "users"
         });
       }
+
+      await ensureInitialCompanyProfileWithFetch({
+        userId: createdAuthUser.id,
+        companyId: generatedCompanyId,
+        companyName: fullName,
+        dataPlaneToken: verifyPayload?.data_plane_token || null
+      }).catch(() => null);
 
       return sendJson(res, 200, {
         success: true,
@@ -559,7 +549,7 @@ export default async function handler(req, res) {
         name: "Administrador Master",
         username: "master",
         email: "vendas.impactodigital2@gmail.com",
-        password: "120511",
+        password: "",
         owner_id: "master-admin-impacto",
         company_id: "master-admin-impacto",
         role: "master",
@@ -619,6 +609,14 @@ export default async function handler(req, res) {
 
         const enriched = await enrichAuthUserFromDbWithFetch(authPayload.user, authPayload.data_plane_token || null);
         await safeSyncUserRowWithFetch(enriched.user, authPayload.data_plane_token || null).catch(() => null);
+        if (enriched.user.role === "admin" && !enriched.dbUser) {
+          await ensureInitialCompanyProfileWithFetch({
+            userId: enriched.user.id,
+            companyId: enriched.user.company_id,
+            companyName: enriched.user.name,
+            dataPlaneToken: authPayload.data_plane_token || null
+          }).catch(() => null);
+        }
         return sendJson(res, 200, {
           success: true,
           user: enriched.user,

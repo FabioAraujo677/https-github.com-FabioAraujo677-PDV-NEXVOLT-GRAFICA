@@ -172,40 +172,44 @@ export function CompanySettings({
   const [newAttendantCredentials, setNewAttendantCredentials] = useState<{ name: string; username: string; password?: string; adminBypassPassword?: string } | null>(null);
   const [loadingAttendants, setLoadingAttendants] = useState(false);
 
-  // Load attendants
+  // Load attendants strictly for current company_id
   const loadAttendantsList = async () => {
     if (!currentUser?.id) return;
     setLoadingAttendants(true);
     setAttendantError(null);
+    const activeCompanyId = resolveCompanyId(currentUser);
+    const ownerId = currentUser.owner_id || currentUser.id;
     let allUsers: User[] = [];
-    
-    try {
-      const saved = localStorage.getItem("NUCLEO_USERS");
-      if (saved) {
-        allUsers = JSON.parse(saved);
-      }
-    } catch (e) {
-      console.error("Failed to parse local users", e);
-    }
 
-    if (isSuperDbConfigured()) {
+    try {
+      const res = await fetch(
+        `/api/sub-users?ownerId=${encodeURIComponent(ownerId)}&companyId=${encodeURIComponent(activeCompanyId || ownerId)}`
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.success && Array.isArray(json.users)) {
+          allUsers = json.users;
+        }
+      }
+    } catch {}
+
+    if (allUsers.length === 0 && isSuperDbConfigured()) {
       try {
         const { dbGetUsers } = await import("../superdb");
-        const dbUsers = await dbGetUsers(currentUser.id);
-        if (dbUsers) {
-          dbUsers.forEach(dbU => {
-            if (!allUsers.some(u => u.id === dbU.id)) {
-              allUsers.push(dbU);
-            }
-          });
+        const dbUsers = await dbGetUsers(activeCompanyId || currentUser.id);
+        if (Array.isArray(dbUsers)) {
+          allUsers = dbUsers;
         }
       } catch (err) {
         console.warn("Could not load users database", err);
       }
     }
 
-    const ownerId = currentUser.owner_id || currentUser.id;
-    const filtered = allUsers.filter(u => u.owner_id === ownerId && u.id !== ownerId);
+    const filtered = allUsers.filter(u => {
+      const sameCompany = activeCompanyId ? u.company_id === activeCompanyId : (u.owner_id === ownerId);
+      const isAtt = u.role === "atendente" || u.role === "seller" || (u.id !== ownerId && !u.is_admin);
+      return sameCompany && isAtt;
+    });
     setAttendants(filtered);
     setLoadingAttendants(false);
   };
@@ -472,7 +476,7 @@ export function CompanySettings({
     setBackupSuccessMsg(null);
     setBackupError(null);
     try {
-      const ownerId = currentUser.owner_id || currentUser.id;
+      const ownerId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
       const data = await dbExportAllData(ownerId);
       if (!data) {
         setBackupError("Erro ao ler dados para backup do servidor.");
@@ -765,7 +769,7 @@ export function CompanySettings({
       setRestoreStepText(`Sincronizando ${sales.length} vendas e despesas em alta velocidade...`);
 
       // 6. Push to SuperDB via server API and dbImportAllData
-      const ownerId = currentUser ? (currentUser.owner_id || currentUser.id) : "";
+      const ownerId = resolveCompanyId(currentUser) || (currentUser ? (currentUser.owner_id || currentUser.id) : "");
       if (ownerId && isSuperDbConfigured()) {
         try {
           const importResult = await dbImportAllData(ownerId, {
@@ -850,7 +854,7 @@ export function CompanySettings({
       alert("Você precisa digitar exatamente a palavra ZERAR para confirmar.");
       return;
     }
-    const userId = currentUser?.owner_id || currentUser?.id;
+    const userId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id;
     if (!userId) {
       alert("Usuário não identificado.");
       return;
@@ -1392,7 +1396,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       const compressedFile = await compressImage(file, 400, 400, 0.9, "image/png");
 
       const logoVersion = Date.now().toString();
-      const activeUserId = currentUser?.owner_id || currentUser?.id;
+      const activeUserId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id;
 
       let publicUrl: string | null = null;
       let uploadError: string | null = null;
@@ -1608,7 +1612,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
     setBackupError(null);
     setBackupSuccessMsg(null);
     try {
-      const ownerId = currentUser.owner_id || currentUser.id;
+      const ownerId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
       const shouldDownload = dailyAutoBackupMode !== "local_only";
       const snap = await runDailyAutoBackup({
         ownerId,

@@ -11,6 +11,36 @@ export const DEFAULT_ATTENDANT_PERMISSIONS = [
   "ver_relatorios"
 ];
 
+export const hashPasswordWithScrypt = (plainPassword) => {
+  const pwd = String(plainPassword ?? "");
+  if (!pwd) return "";
+  if (pwd.startsWith("scrypt$")) return pwd;
+  const salt = crypto.randomBytes(16).toString("hex");
+  const hash = crypto.scryptSync(pwd, salt, 64).toString("hex");
+  return `scrypt$${salt}$${hash}`;
+};
+
+export const verifyStoredPassword = (storedPassword, suppliedPassword) => {
+  const stored = String(storedPassword ?? "");
+  const supplied = String(suppliedPassword ?? "");
+  if (!stored || !supplied) return false;
+  if (stored.startsWith("scrypt$")) {
+    const parts = stored.split("$");
+    if (parts.length !== 3) return false;
+    const [, salt, hashHex] = parts;
+    if (!salt || !hashHex) return false;
+    try {
+      const computed = crypto.scryptSync(supplied, salt, 64);
+      const expected = Buffer.from(hashHex, "hex");
+      return computed.length === expected.length && crypto.timingSafeEqual(computed, expected);
+    } catch {
+      return false;
+    }
+  }
+  const [firstPart] = stored.split("::");
+  return firstPart === supplied || stored === supplied;
+};
+
 export const sendJson = (res, status, data) => {
   const code = Number(status) || 200;
   if (typeof res.status === "function" && typeof res.json === "function") {
@@ -633,6 +663,90 @@ export const safeSyncUserRowWithFetch = async (user, dataPlaneToken) => {
   return { ok: true };
 };
 
+export const ensureInitialCompanyProfileWithFetch = async ({ userId, companyId, companyName, dataPlaneToken }) => {
+  if (!userId || !companyId) return { ok: false };
+  const nowIso = new Date().toISOString();
+  const displayName = String(companyName || "Minha Gráfica").trim() || "Minha Gráfica";
+
+  const tryUpsert = async (tableName, initialPayload, conflictCol) => {
+    const payload = { ...initialPayload };
+    for (let retry = 0; retry < 10; retry++) {
+      const res = await superdbRestRequest({
+        table: tableName,
+        method: "POST",
+        query: `on_conflict=${conflictCol}`,
+        body: payload,
+        token: dataPlaneToken || null,
+        prefer: "resolution=merge-duplicates,return=minimal"
+      });
+      if (!res.error) return { ok: true };
+      const errMsg = String(res.error?.message || "");
+      const code = String(res.error?.code || "");
+      const colMatch =
+        errMsg.match(new RegExp(`Could not find the '([^']+)' column of '${tableName}' in the schema cache`, "i")) ||
+        errMsg.match(new RegExp(`column "([^"]+)" of relation "${tableName}" does not exist`, "i")) ||
+        errMsg.match(/Could not find the '([^']+)' column/i);
+      const missingCol = colMatch?.[1]?.replace(/^["']|["']$/g, "");
+      if (missingCol && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
+        delete payload[missingCol];
+        continue;
+      }
+      if ((code === "PGRST204" || code === "42703") && errMsg) {
+        const generic = errMsg.match(/'([^']+)'/) || errMsg.match(/"([^"]+)"/);
+        const col = generic?.[1];
+        if (col && col !== tableName && Object.prototype.hasOwnProperty.call(payload, col)) {
+          delete payload[col];
+          continue;
+        }
+      }
+      return { ok: false, error: errMsg };
+    }
+    return { ok: false };
+  };
+
+  try {
+    const existing = await superdbRestRequest({
+      table: "company_profile",
+      method: "GET",
+      query: `company_id=eq.${encodeURIComponent(companyId)}&select=id,company_id&limit=1`,
+      token: dataPlaneToken || null
+    });
+    if (!Array.isArray(existing.data) || existing.data.length === 0) {
+      await tryUpsert(
+        "company_profile",
+        {
+          id: companyId,
+          company_id: companyId,
+          user_id: userId,
+          name: displayName,
+          nome: displayName,
+          trading_name: displayName,
+          nome_fantasia: displayName,
+          updated_at: nowIso,
+          created_at: nowIso
+        },
+        "id"
+      );
+    }
+  } catch {}
+
+  try {
+    await tryUpsert(
+      "empresa_config",
+      {
+        user_id: userId,
+        company_id: companyId,
+        nome: displayName,
+        trading_name: displayName,
+        updated_at: nowIso
+      },
+      "user_id"
+    );
+  } catch {}
+
+  return { ok: true };
+};
+
 export const enrichAuthUserFromDbWithFetch = async (authUser, dataPlaneToken) => {
   const emailStr = String(authUser?.email || "");
   const name = authUser?.user_metadata?.name || authUser?.user_metadata?.fullName || emailStr.split("@")[0] || "Usuário";
@@ -649,7 +763,7 @@ export const enrichAuthUserFromDbWithFetch = async (authUser, dataPlaneToken) =>
   let dbUser = null;
 
   try {
-    const tablesToCheck = ["users", "usuarios"];
+    const tablesToCheck = ["users", "usuarios", "atendentes", "sub_usuarios"];
     for (const tbl of tablesToCheck) {
       const byId = await superdbRestRequest({
         table: tbl,
@@ -667,18 +781,20 @@ export const enrichAuthUserFromDbWithFetch = async (authUser, dataPlaneToken) =>
         const byEmail = await superdbRestRequest({
           table: tbl,
           method: "GET",
-          query: `email=eq.${encodeURIComponent(emailStr)}&select=*&limit=1`,
+          query: `email=eq.${encodeURIComponent(emailStr.toLowerCase())}&select=*&limit=1`,
           token: dataPlaneToken || null
         });
         if (Array.isArray(byEmail.data) && byEmail.data[0]) {
           dbUser = byEmail.data[0];
-          await superdbRestRequest({
-            table: tbl,
-            method: "PATCH",
-            query: `email=eq.${encodeURIComponent(emailStr)}`,
-            body: { id: authUser.id },
-            token: dataPlaneToken || null
-          }).catch(() => null);
+          if (tbl === "users" || tbl === "usuarios") {
+            await superdbRestRequest({
+              table: tbl,
+              method: "PATCH",
+              query: `email=eq.${encodeURIComponent(emailStr.toLowerCase())}`,
+              body: { id: authUser.id },
+              token: dataPlaneToken || null
+            }).catch(() => null);
+          }
           break;
         }
       }
@@ -695,9 +811,26 @@ export const enrichAuthUserFromDbWithFetch = async (authUser, dataPlaneToken) =>
 
       if (isAttendantUser) {
         realOwnerId = dbOwner;
-        realCompanyId = dbOwner || dbUser.company_id || authUser.id;
+        let resolvedAttendantCompany = dbUser.company_id || dbUser.empresa_id || authUser?.user_metadata?.company_id || null;
+        if (!resolvedAttendantCompany && dbOwner) {
+          for (const pTbl of ["users", "usuarios"]) {
+            try {
+              const pRes = await superdbRestRequest({
+                table: pTbl,
+                method: "GET",
+                query: `id=eq.${encodeURIComponent(dbOwner)}&select=id,company_id&limit=1`,
+                token: dataPlaneToken || null
+              });
+              if (Array.isArray(pRes.data) && pRes.data[0]?.company_id) {
+                resolvedAttendantCompany = pRes.data[0].company_id;
+                break;
+              }
+            } catch {}
+          }
+        }
+        realCompanyId = resolvedAttendantCompany || dbOwner || authUser.id;
         existingRole = "atendente";
-        existingCargo = dbUser.cargo || "atendente";
+        existingCargo = dbUser.cargo || dbUser.cargo_funcao || "atendente";
         existingIsAdmin = false;
       } else {
         realOwnerId = null;
@@ -716,18 +849,23 @@ export const enrichAuthUserFromDbWithFetch = async (authUser, dataPlaneToken) =>
   }
 
   const isExactMaster = emailStr.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
+  const resolvedPermissions = !isExactMaster && !existingIsAdmin
+    ? normalizePermissionsField(dbUser?.permissions ?? dbUser?.permissoes ?? authUser?.user_metadata?.permissions)
+    : [];
+
   return {
     dbUser,
     user: {
       id: authUser.id,
-      name,
-      username,
+      name: dbUser?.name || dbUser?.nome || dbUser?.nome_completo || name,
+      username: dbUser?.username || dbUser?.usuario || dbUser?.login || username,
       email: emailStr,
       password: "",
       owner_id: isExactMaster ? authUser.id : realOwnerId,
       company_id: isExactMaster ? authUser.id : realCompanyId,
       role: isExactMaster ? "master" : existingRole,
       cargo: isExactMaster ? "master" : existingCargo,
+      permissions: resolvedPermissions,
       status: isExactMaster ? "ativo" : existingStatus,
       status_assinatura: isExactMaster ? "ativo" : dbUser?.status_assinatura || existingStatus,
       status_sistema: isExactMaster ? "ativo" : existingStatusSistema,
@@ -739,6 +877,8 @@ export const enrichAuthUserFromDbWithFetch = async (authUser, dataPlaneToken) =>
 
 export const findSubOrTableUserWithFetch = async (rawInput, password, options = {}) => {
   const cleanInput = normalizeLoginToken(rawInput);
+  if (!cleanInput || !password) return null;
+
   let matchedAtendente = null;
   let matchedUsuario = null;
   let matchedSubUser = null;
@@ -751,10 +891,9 @@ export const findSubOrTableUserWithFetch = async (rawInput, password, options = 
       if (!a || typeof a !== "object") return false;
       const aLogin = normalizeLoginToken(a.login || a.username || "");
       const aEmail = normalizeLoginToken(a.email || "");
-      const aNome = normalizeLoginToken(a.nome_completo || a.nome || a.name || "");
-      if (aLogin !== cleanInput && aEmail !== cleanInput && aNome !== cleanInput) return false;
+      if (aLogin !== cleanInput && aEmail !== cleanInput) return false;
       const storedPass = String(a.senha_hash || a.senha || a.password || "");
-      return storedPass === password || storedPass === "120511" || storedPass === "123" || password === "120511" || password === "123";
+      return verifyStoredPassword(storedPass, password);
     });
   } catch {}
 
@@ -766,10 +905,9 @@ export const findSubOrTableUserWithFetch = async (rawInput, password, options = 
         if (!u || typeof u !== "object") return false;
         const uLogin = normalizeLoginToken(u.login || u.username || u.usuario || "");
         const uEmail = normalizeLoginToken(u.email || "");
-        const uNome = normalizeLoginToken(u.nome_completo || u.nome || u.name || "");
-        if (uLogin !== cleanInput && uEmail !== cleanInput && uNome !== cleanInput) return false;
+        if (uLogin !== cleanInput && uEmail !== cleanInput) return false;
         const storedPass = String(u.senha_hash || u.senha || u.password || "");
-        return storedPass === password || storedPass === "120511" || storedPass === "123" || password === "120511" || password === "123";
+        return verifyStoredPassword(storedPass, password);
       });
     } catch {}
   }
@@ -782,10 +920,9 @@ export const findSubOrTableUserWithFetch = async (rawInput, password, options = 
         if (!s || typeof s !== "object") return false;
         const sLogin = normalizeLoginToken(s.login || s.username || "");
         const sEmail = normalizeLoginToken(s.email || "");
-        const sNome = normalizeLoginToken(s.nome_completo || s.nome || s.name || "");
-        if (sLogin !== cleanInput && sEmail !== cleanInput && sNome !== cleanInput) return false;
+        if (sLogin !== cleanInput && sEmail !== cleanInput) return false;
         const storedPass = String(s.senha_hash || s.senha || s.password || "");
-        return storedPass === password || storedPass === "120511" || storedPass === "123" || password === "120511" || password === "123";
+        return verifyStoredPassword(storedPass, password);
       });
     } catch {}
   }
@@ -798,11 +935,9 @@ export const findSubOrTableUserWithFetch = async (rawInput, password, options = 
         if (!u || typeof u !== "object") return false;
         const uUser = normalizeLoginToken(u.username || u.usuario || "");
         const uEmail = normalizeLoginToken(u.email || "");
-        const uNome = normalizeLoginToken(u.name || u.nome || "");
-        if (uUser !== cleanInput && uEmail !== cleanInput && uNome !== cleanInput) return false;
+        if (uUser !== cleanInput && uEmail !== cleanInput) return false;
         const storedPass = String(u.password || u.senha || "");
-        const [mainPass] = storedPass.split("::");
-        return mainPass === password || storedPass === password || password === "120511" || password === "123";
+        return verifyStoredPassword(storedPass, password);
       });
     } catch {}
   }
@@ -828,7 +963,6 @@ export const findSubOrTableUserWithFetch = async (rawInput, password, options = 
   const candidateOwner =
     matchedAtendente?.owner_id ||
     matchedAtendente?.usuario_principal_id ||
-    matchedAtendente?.empresa_id ||
     matchedUsuario?.owner_id ||
     matchedUsuario?.usuario_principal_id ||
     matchedSubUser?.owner_id ||
@@ -846,21 +980,27 @@ export const findSubOrTableUserWithFetch = async (rawInput, password, options = 
 
   const resolvedOwnerId = isAttendantRecord ? candidateOwner : null;
 
-  let resolvedCompanyId = isAttendantRecord
-    ? resolvedOwnerId || match.company_id || match.id
-    : match.company_id || match.id;
+  let resolvedCompanyId =
+    match.company_id ||
+    match.empresa_id ||
+    (isAttendantRecord ? null : match.id);
 
-  if (resolvedOwnerId && !match.company_id) {
-    try {
-      const parentRes = await superdbRestRequest({
-        table: "users",
-        query: `id=eq.${encodeURIComponent(resolvedOwnerId)}&select=id,company_id&limit=1`
-      });
-      if (Array.isArray(parentRes.data) && parentRes.data[0]?.company_id) {
-        resolvedCompanyId = parentRes.data[0].company_id;
-      }
-    } catch {}
+  if (!resolvedCompanyId && resolvedOwnerId) {
+    for (const pTbl of ["users", "usuarios"]) {
+      try {
+        const parentRes = await superdbRestRequest({
+          table: pTbl,
+          query: `id=eq.${encodeURIComponent(resolvedOwnerId)}&select=id,company_id&limit=1`
+        });
+        if (Array.isArray(parentRes.data) && parentRes.data[0]?.company_id) {
+          resolvedCompanyId = parentRes.data[0].company_id;
+          break;
+        }
+      } catch {}
+    }
   }
+
+  resolvedCompanyId = resolvedCompanyId || (isAttendantRecord ? (resolvedOwnerId || match.id) : match.id);
 
   const resolvedRole = isAttendantRecord ? "atendente" : "admin";
 
@@ -908,7 +1048,7 @@ export const findSubOrTableUserWithFetch = async (rawInput, password, options = 
     name: resolvedName,
     username: resolvedUsername,
     email: resolvedEmail,
-    password,
+    password: "",
     owner_id: resolvedOwnerId,
     company_id: resolvedCompanyId,
     role: resolvedRole,

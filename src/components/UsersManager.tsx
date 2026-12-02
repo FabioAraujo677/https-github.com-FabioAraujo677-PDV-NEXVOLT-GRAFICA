@@ -17,7 +17,7 @@ import {
   X,
   UserCheck
 } from "lucide-react";
-import { isSuperDbConfigured, dbGetUsers, dbSaveUser, dbDeleteUser, getAdminDomain, normalizeUserString, resolveCompanyId, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../superdb";
+import { isSuperDbConfigured, dbGetUsers, dbDeleteUser, resolveCompanyId, getAuthenticatedOwnerUserId, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../superdb";
 import { motion, AnimatePresence } from "motion/react";
 
 interface UsersManagerProps {
@@ -83,10 +83,6 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     }
 
     let localUsers: User[] = [];
-    
-    // Fallback load local
-
-    // Fallback load local
     try {
       const saved = localStorage.getItem("NUCLEO_USERS");
       if (saved) {
@@ -97,15 +93,20 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       console.error("Failed to parse local users", e);
     }
 
+    const ownerId = getAuthenticatedOwnerUserId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
+    const activeCompanyId = resolveCompanyId(currentUser) || ownerId;
+
     // 1. Try fetching from backend API /api/sub-users first
-    const activeCompanyId = resolveCompanyId(currentUser);
     try {
-      const res = await fetch(`/api/sub-users?ownerId=${encodeURIComponent(currentUser?.owner_id || currentUser?.id || "")}&companyId=${encodeURIComponent(activeCompanyId)}`);
+      const res = await fetch(`/api/sub-users?ownerId=${encodeURIComponent(ownerId)}&companyId=${encodeURIComponent(activeCompanyId)}`);
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.users)) {
-          setUsers(json.users);
-          localStorage.setItem("NUCLEO_USERS", JSON.stringify(json.users));
+          const sanitized = json.users
+            .filter((u: User) => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
+            .map((u: User) => ({ ...u, password: "" }));
+          setUsers(sanitized);
+          localStorage.setItem("NUCLEO_USERS", JSON.stringify(sanitized));
           setLoading(false);
           return;
         }
@@ -114,27 +115,11 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
 
     if (isSuperDbConfigured()) {
       try {
-        const dbUsers = await dbGetUsers(currentUser.id);
+        const dbUsers = await dbGetUsers(activeCompanyId);
         if (Array.isArray(dbUsers)) {
-          const dbUserRecord = dbUsers.find(u => 
-            u.id === currentUser.id ||
-            u.username.toLowerCase() === currentUser.username.toLowerCase() ||
-            (u.email && currentUser.email && u.email.toLowerCase() === currentUser.email.toLowerCase())
-          );
-          
-          const currentUserId = dbUserRecord?.id || currentUser.id;
-          const currentUserOwnerId = dbUserRecord?.owner_id || currentUser.owner_id;
-          const companyOwnerId = (currentUserOwnerId && currentUserOwnerId !== currentUserId)
-            ? currentUserOwnerId
-            : currentUserId;
-
-          const tenantUsers = dbUsers.filter(u => {
-            if (u.id === currentUserId) return true;
-            if (activeCompanyId && u.company_id) {
-              return u.company_id === activeCompanyId;
-            }
-            return u.owner_id === companyOwnerId || u.id === companyOwnerId;
-          });
+          const tenantUsers = dbUsers
+            .filter(u => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
+            .map(u => ({ ...u, password: "" }));
 
           setUsers(tenantUsers);
           localStorage.setItem("NUCLEO_USERS", JSON.stringify(tenantUsers));
@@ -147,49 +132,9 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       }
     }
 
-    // Local compatibility fallback
-    const localUserRecord = localUsers.find(u => 
-      u.id === currentUser.id ||
-      u.username.toLowerCase() === currentUser.username.toLowerCase() ||
-      (u.email && currentUser.email && u.email.toLowerCase() === currentUser.email.toLowerCase())
-    );
-    
-    const localUserId = localUserRecord?.id || currentUser.id;
-    const localUserOwnerId = localUserRecord?.owner_id || currentUser.owner_id;
-
-    const isLocalMarcio = 
-      (currentUser.id && currentUser.id.toLowerCase() === "marcio") ||
-      (currentUser.username && currentUser.username.toLowerCase() === "marcio") ||
-      (currentUser.username && currentUser.username.toLowerCase() === "marcos") ||
-      (currentUser.email && currentUser.email.toLowerCase() === "marcos@gmail.com") ||
-      (currentUser.name && currentUser.name.toLowerCase().includes("marcio")) ||
-      (localUserRecord?.username && localUserRecord.username.toLowerCase() === "marcio") ||
-      (localUserRecord?.email && localUserRecord.email.toLowerCase() === "marcos@gmail.com");
-
-    const localTenantUsers = localUsers.filter(u => {
-      // Always allow self
-      if (u.id === localUserId) return true;
-
-      // Rule 1: Marcio rule
-      if (isLocalMarcio) {
-        return u.owner_id === localUserId;
-      }
-
-      // Rule 2: Hide other administrative users
-      const isLocalOwnerIdEmpty = !localUserOwnerId || localUserOwnerId.trim() === "" || localUserOwnerId === localUserId;
-      if (isLocalOwnerIdEmpty) {
-        const isUAdmin = !u.owner_id || u.owner_id.trim() === "" || u.owner_id === u.id;
-        if (isUAdmin) {
-          return false;
-        }
-      }
-
-      const localCompanyOwnerId = (localUserOwnerId && localUserOwnerId !== localUserId)
-        ? localUserOwnerId
-        : localUserId;
-
-      return u.id === localCompanyOwnerId || u.owner_id === localCompanyOwnerId;
-    });
+    const localTenantUsers = localUsers
+      .filter(u => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
+      .map(u => ({ ...u, password: "" }));
 
     setUsers(localTenantUsers);
     setLoading(false);
@@ -249,12 +194,23 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     setSuccess(null);
 
     const trimmedName = name.trim();
-    const trimmedUsername = username.trim().toLowerCase();
-    const trimmedEmail = email.trim();
+    const trimmedUsername = username.trim().toLowerCase().replace(/^@/, "");
+    const trimmedEmail = email.trim().toLowerCase();
     const trimmedPassword = password.trim();
+    const adminEmail = (currentUser?.email || "").trim().toLowerCase();
 
-    if (!trimmedName || !trimmedUsername || (!isEditing && !trimmedPassword)) {
-      setError("Os campos Nome, Usuário e Senha são obrigatórios.");
+    if (!trimmedName || !trimmedUsername || !trimmedEmail || (!isEditing && !trimmedPassword)) {
+      setError("Os campos Nome, Usuário, E-mail e Senha são obrigatórios.");
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+      setError("Informe um e-mail válido para o acesso do atendente.");
+      return;
+    }
+
+    if (adminEmail && trimmedEmail === adminEmail && (!isEditing || userId !== currentUser.id)) {
+      setError("O e-mail do atendente deve ser diferente do e-mail do Administrador.");
       return;
     }
 
@@ -263,8 +219,8 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       return;
     }
 
-    if (trimmedPassword.length < 3) {
-      setError("A senha deve ter pelo menos 3 caracteres.");
+    if ((!isEditing || trimmedPassword.length > 0) && trimmedPassword.length < 4) {
+      setError("A senha deve ter pelo menos 4 caracteres.");
       return;
     }
 
@@ -296,29 +252,10 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
 
     setLoading(true);
 
-    const adminId = currentUser.owner_id && currentUser.owner_id !== currentUser.id ? currentUser.owner_id : currentUser.id;
+    const adminId = getAuthenticatedOwnerUserId(currentUser) || (currentUser.owner_id && currentUser.owner_id !== currentUser.id ? currentUser.owner_id : currentUser.id);
     const existingUser = isEditing ? users.find(u => u.id === userId) : null;
     const resolvedOwnerId = existingUser?.owner_id || adminId;
-
-    // Helper to generate a valid RFC4122 v4 UUID
-    const generateUserUUID = (): string => {
-      if (typeof window !== "undefined" && window.crypto && typeof window.crypto.randomUUID === "function") {
-        return window.crypto.randomUUID();
-      }
-      return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-        const r = (Math.random() * 16) | 0;
-        const v = c === "x" ? r : (r & 0x3) | 0x8;
-        return v.toString(16);
-      });
-    };
-
-    let finalEmail = trimmedEmail;
-    const derivedDomain = getAdminDomain(currentUser?.email || "", currentUser?.username || "");
-    if (!finalEmail) {
-      finalEmail = `${trimmedUsername}@${derivedDomain}`;
-    } else if (!finalEmail.includes("@")) {
-      finalEmail = `${finalEmail.toLowerCase()}@${derivedDomain}`;
-    }
+    const finalEmail = trimmedEmail;
 
     const selectedPermsList = Object.entries(permissions)
       .filter(([_, val]) => val)
@@ -336,7 +273,8 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       role: finalRole,
       permissions: selectedPermsList,
       ownerId: resolvedOwnerId,
-      companyId: activeCompanyId
+      companyId: activeCompanyId,
+      adminEmail: currentUser.email || ""
     };
 
     try {
@@ -391,19 +329,35 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
     setError(null);
     setSuccess(null);
 
-    // Filter out user from local state
-    const afterDeleteList = users.filter(u => u.id !== userToDelete.id);
-    setUsers(afterDeleteList);
-    localStorage.setItem("NUCLEO_USERS", JSON.stringify(afterDeleteList));
+    const adminId = getAuthenticatedOwnerUserId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
+    const activeCompanyId = resolveCompanyId(currentUser) || adminId;
 
-    let remoteDeleted = true;
-    if (isSuperDbConfigured()) {
+    let remoteDeleted = false;
+    try {
+      const delRes = await fetch(
+        `/api/sub-users/${encodeURIComponent(userToDelete.id)}?companyId=${encodeURIComponent(activeCompanyId)}&ownerId=${encodeURIComponent(adminId)}`,
+        { method: "DELETE" }
+      );
+      if (delRes.ok) {
+        const json = await delRes.json().catch(() => ({}));
+        remoteDeleted = Boolean(json?.success !== false);
+      }
+    } catch {}
+
+    if (!remoteDeleted && isSuperDbConfigured()) {
       try {
-        remoteDeleted = await dbDeleteUser(userToDelete.id);
+        const res = await dbDeleteUser(userToDelete.id, activeCompanyId);
+        remoteDeleted = Boolean(res?.success);
       } catch (err) {
         console.error("Failed to delete user in remote DB", err);
         remoteDeleted = false;
       }
+    }
+
+    const afterDeleteList = users.filter(u => u.id !== userToDelete.id);
+    if (remoteDeleted) {
+      setUsers(afterDeleteList);
+      localStorage.setItem("NUCLEO_USERS", JSON.stringify(afterDeleteList));
     }
 
     const wasCurrentUser = userToDelete.id === currentUser.id;
@@ -415,7 +369,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       setSuccess("Usuário removido com sucesso!");
       loadUsersList();
     } else {
-      setError("A exclusão falhou no SuperDB, mas o usuário foi ocultado localmente.");
+      setError("Não foi possível excluir o usuário no banco de dados.");
     }
 
     // If the active user deletes themselves, they should be logged out!
@@ -565,21 +519,22 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
                   </div>
                 </div>
 
-                {/* Email Input (Optional) */}
+                {/* Email Input (Required & Different from Admin) */}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 font-mono mb-1.5 uppercase">E-mail (Opcional)</label>
+                  <label className="block text-xs font-semibold text-slate-300 font-mono mb-1.5 uppercase">E-mail de Acesso *</label>
                   <div className="relative">
                     <Mail className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-500" />
                     <input
                       type="email"
+                      required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="atendente@suaempresa.com"
+                      placeholder="atendente@suagrafica.com"
                       className="w-full p-3 pl-11 bg-slate-950 border border-slate-850 focus:border-brand-cyan rounded-xl outline-none text-slate-100 text-sm transition-all"
                     />
                   </div>
                   <p className="text-[10px] text-brand-cyan/90 mt-1.5 font-mono leading-relaxed bg-brand-cyan/5 border border-brand-cyan/10 p-2.5 rounded-lg text-left">
-                    📧 <strong>Login de Entrada:</strong> {(email.trim() || username.trim()) ? (email.trim().includes("@") ? email.trim() : `${normalizeUserString(email.trim() || username.trim())}@${getAdminDomain(currentUser?.email || "", currentUser?.username || "")}`) : "Digite o usuário para ver o e-mail de acesso."}
+                    📧 <strong>Login na Tela Principal:</strong> {email.trim() ? email.trim().toLowerCase() : "Informe um e-mail diferente do Administrador para acesso do atendente."}
                   </p>
                 </div>
 
@@ -590,10 +545,10 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
                     <KeyRound className="absolute left-3.5 top-3.5 h-4 w-4 text-slate-500" />
                     <input
                       type={showPassword ? "text" : "password"}
-                      required
+                      required={!isEditing}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Mínimo 3 caracteres"
+                      placeholder={isEditing ? "Deixe em branco para manter a senha atual" : "Mínimo 4 caracteres"}
                       className="w-full p-3 pl-11 pr-11 bg-slate-950 border border-slate-850 focus:border-brand-cyan rounded-xl outline-none text-slate-100 text-sm transition-all font-mono"
                     />
                     <button

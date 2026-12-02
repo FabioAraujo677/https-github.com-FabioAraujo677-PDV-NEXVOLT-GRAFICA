@@ -287,8 +287,11 @@ export function AdminPanel({ isMasterUser }: { isMasterUser: boolean }) {
         // Note: For a real auth user, we'd use superdb.auth.admin.createUser if we had service_role
         // Here we upsert into the public tables which the app uses for login fallback and data scoping.
         const newId = crypto.randomUUID();
+        const newCompanyId = crypto.randomUUID();
         payload.id = newId;
         payload.owner_id = newId;
+        payload.company_id = newCompanyId;
+        payload.empresa_id = newCompanyId;
 
         const { error } = await client.from("users").insert(payload);
         if (error) throw error;

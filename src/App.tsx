@@ -5268,7 +5268,7 @@ export default function App() {
 
           if (currentUser && isSuperDbConfigured()) {
             try {
-              await dbSaveCatalogProduct(companyOwnerId, newCatalogProduct);
+              await dbSaveCatalogProduct(newCatalogProduct, companyOwnerId);
             } catch (err) {
               console.error(`Error auto-registering product "${rawDesc}" in 'produtos':`, err);
             }

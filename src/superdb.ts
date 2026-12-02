@@ -971,31 +971,96 @@ export async function dbDeleteExpense(expenseId: string, userId?: string): Promi
   }
 }
 
+function extractMissingColumnFromPayload(error: any, payload: Record<string, any>): string | null {
+  if (!error) return null;
+  const msg = String(error.message || error.details || error.hint || "");
+  if (!msg) return null;
+  const protectedKeys = new Set(["id", "user_id"]);
+  for (const key of Object.keys(payload)) {
+    if (protectedKeys.has(key)) continue;
+    const lowerMsg = msg.toLowerCase();
+    const lowerKey = key.toLowerCase();
+    if (
+      lowerMsg.includes(`'${lowerKey}'`) ||
+      lowerMsg.includes(`"${lowerKey}"`) ||
+      (lowerMsg.includes(lowerKey) && (lowerMsg.includes("does not exist") || lowerMsg.includes("could not find") || lowerMsg.includes("schema cache")))
+    ) {
+      return key;
+    }
+  }
+  return null;
+}
+
+async function upsertWithSchemaFallback(
+  client: any,
+  table: string,
+  initialPayload: Record<string, any>
+): Promise<{ error: any }> {
+  const payload: Record<string, any> = { ...initialPayload };
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { error } = await client.from(table).upsert(payload, { onConflict: "id" });
+    if (!error) return { error: null };
+    const missingCol = extractMissingColumnFromPayload(error, payload);
+    if (missingCol && missingCol in payload) {
+      delete payload[missingCol];
+      continue;
+    }
+    return { error };
+  }
+  return { error: { message: `Falha de compatibilidade de colunas ao salvar em ${table}.` } };
+}
+
 export async function dbGetClientes(userId?: string): Promise<any[]> {
   const client = getSuperdb();
   if (!client) return [];
   const companyId = resolveCompanyId(userId);
-  if (!companyId) return [];
+  const authUserId = userId || getAuthenticatedUserIdFromStorage() || companyId;
+  if (!companyId && !authUserId) return [];
 
   try {
-    let { data, error } = await client
-      .from("clientes")
-      .select("*")
-      .eq("company_id", companyId)
-      .order("name", { ascending: true });
+    let query = client.from("clientes").select("*").order("name", { ascending: true });
+    if (companyId && authUserId && companyId !== authUserId) {
+      query = query.or(`company_id.eq.${companyId},user_id.eq.${authUserId}`);
+    } else if (companyId) {
+      query = query.eq("company_id", companyId);
+    } else if (authUserId) {
+      query = query.eq("user_id", authUserId);
+    }
+
+    let { data, error } = await query;
 
     if (error && isMissingColumnError(error, "company_id")) {
       const retry = await client
         .from("clientes")
         .select("*")
-        .eq("user_id", userId || companyId)
+        .eq("user_id", authUserId || companyId)
         .order("name", { ascending: true });
       data = retry.data;
       error = retry.error;
     }
 
+    if (error || !data || data.length === 0) {
+      const fallback = await client.from("clientes").select("*");
+      if (!fallback.error && Array.isArray(fallback.data)) {
+        data = fallback.data.filter((row: any) => {
+          const rComp = row.company_id || row.companyId;
+          const rUser = row.user_id || row.userId;
+          return (companyId && rComp === companyId) || (authUserId && rUser === authUserId);
+        });
+        error = null;
+      }
+    }
+
     if (!error && Array.isArray(data)) {
-      return data;
+      return data.map((row: any) => ({
+        ...row,
+        id: row.id,
+        name: row.name || row.nome || "",
+        phone: row.phone || row.telefone || row.celular || "",
+        email: row.email || "",
+        address: row.address || row.endereco || "",
+        notes: row.notes ?? row.observacoes ?? ""
+      }));
     }
   } catch {}
   return [];
@@ -1008,31 +1073,33 @@ export async function dbSaveCliente(clientObj: any, userId?: string): Promise<{ 
   if (!companyId) return { success: false, error: "Empresa não identificada" };
 
   try {
-    const payload = {
+    const cleanName = String(clientObj.name || clientObj.nome || "").trim();
+    const cleanPhone = String(clientObj.phone || clientObj.telefone || clientObj.celular || "").trim();
+    const cleanEmail = clientObj.email ? String(clientObj.email).trim() : null;
+    const cleanAddress = (clientObj.address || clientObj.endereco) ? String(clientObj.address || clientObj.endereco).trim() : null;
+    const cleanNotes = clientObj.notes ?? clientObj.observacoes ?? "";
+    const notesVal = String(cleanNotes).trim();
+
+    const payload: Record<string, any> = {
       id: clientObj.id || `cli_${Date.now()}`,
-      name: clientObj.name || clientObj.nome,
-      nome: clientObj.name || clientObj.nome,
-      phone: clientObj.phone || clientObj.telefone || clientObj.celular,
-      telefone: clientObj.phone || clientObj.telefone || clientObj.celular,
-      email: clientObj.email || null,
-      address: clientObj.address || clientObj.endereco || null,
-      endereco: clientObj.address || clientObj.endereco || null,
-      balance: clientObj.balance || clientObj.saldo || 0,
+      name: cleanName,
+      nome: cleanName,
+      phone: cleanPhone,
+      telefone: cleanPhone,
+      email: cleanEmail,
+      address: cleanAddress,
+      endereco: cleanAddress,
+      notes: notesVal,
+      observacoes: notesVal,
       user_id: userId || companyId,
       company_id: companyId,
+      owner_id: companyId,
       updated_at: new Date().toISOString()
     };
 
-    const { error } = await client.from("clientes").upsert(payload, { onConflict: "id" });
+    const { error } = await upsertWithSchemaFallback(client, "clientes", payload);
     if (error) {
-      if (isMissingColumnError(error, "company_id")) {
-        const fallbackPayload = { ...payload };
-        delete (fallbackPayload as any).company_id;
-        const retry = await client.from("clientes").upsert(fallbackPayload, { onConflict: "id" });
-        if (retry.error) return { success: false, error: retry.error.message };
-      } else {
-        return { success: false, error: error.message };
-      }
+      return { success: false, error: error.message || error.details || "Erro ao salvar cliente no SuperDB" };
     }
     broadcastRealtime(companyId, "clientes_updated", { clientObj });
     return { success: true };
@@ -1085,14 +1152,18 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
     if (error || !data || data.length === 0) {
       const retry = await client
         .from("produtos")
-        .select("*")
-        .order("name", { ascending: true });
+        .select("*");
       if (!retry.error && Array.isArray(retry.data)) {
         data = retry.data.filter((row: any) => {
           if (!companyId && !authUserId) return true;
           const rComp = row.company_id || row.companyId;
           const rUser = row.user_id || row.userId;
-          return (companyId && rComp === companyId) || (authUserId && rUser === authUserId) || (!rComp && !rUser);
+          const rOwner = row.owner_id || row.ownerId;
+          return (
+            (companyId && (rComp === companyId || rOwner === companyId)) ||
+            (authUserId && rUser === authUserId) ||
+            (!rComp && !rUser)
+          );
         });
         error = null;
       }
@@ -1100,32 +1171,35 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
 
     if (!error && Array.isArray(data)) {
       return data.map((row: any) => {
-        const st = Number(row.stock || row.estoque_atual || 10);
-        const cost = Number(row.cost_price || row.preco_custo || 0);
-        const sale = Number(row.sale_price || row.preco_venda || 0);
-        const pName = row.name || row.nome || "";
-        const pCat = row.category || row.categoria || "Geral";
-        const pUnit = row.unit || row.unidade || "un";
+        const st = Number(row.current_stock ?? row.currentStock ?? row.estoque_atual ?? row.stock ?? 0);
+        const cost = Number(row.cost_price ?? row.costPrice ?? row.preco_custo ?? row.valor_custo ?? 0);
+        const sale = Number(row.sale_price ?? row.salePrice ?? row.preco_venda ?? row.valor_venda ?? 0);
+        const minSt = Number(row.min_stock ?? row.minStock ?? row.estoque_minimo ?? 0);
+        const pDesc = row.description || row.name || row.nome || row.descricao || "";
+        const pCat = row.categoria || row.category || "Geral";
+        const pUnit = row.unidade || row.unit || "un";
         const pImages = Array.isArray(row.images) ? row.images : (row.image ? [row.image] : []);
         return {
           id: row.id || `prod_${Date.now()}`,
-          name: pName,
-          nome: pName,
-          description: row.description || "",
+          name: pDesc,
+          nome: pDesc,
+          description: pDesc,
           category: pCat,
           categoria: pCat,
           costPrice: cost,
           preco_custo: cost,
           salePrice: sale,
           preco_venda: sale,
-          profit: sale - cost,
+          profit: Number(row.profit ?? row.lucro ?? (sale - cost)),
           stock: st,
           currentStock: st,
           estoque_atual: st,
-          minStock: Number(row.min_stock || row.estoque_minimo || 2),
+          minStock: minSt,
           unit: pUnit,
           unidade: pUnit,
           images: pImages,
+          status: row.status || "ativo",
+          is_draft: Boolean(row.is_draft),
           userId: row.user_id || row.userId || userId,
           companyId: row.company_id || row.companyId || companyId
         } as unknown as CatalogProduct;
@@ -1135,55 +1209,72 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
   return [];
 }
 
-export async function dbSaveCatalogProduct(product: CatalogProduct, userId?: string): Promise<{ success: boolean; error?: string }> {
+export async function dbSaveCatalogProduct(
+  productOrUserId: CatalogProduct | string,
+  userIdOrProduct?: string | CatalogProduct
+): Promise<{ success: boolean; error?: string }> {
+  // Support canonical (product, userId) and defensively handle reversed (userId, product)
+  let product: any = productOrUserId;
+  let userId: string | undefined = typeof userIdOrProduct === "string" ? userIdOrProduct : undefined;
+  if (typeof productOrUserId === "string" && userIdOrProduct && typeof userIdOrProduct === "object") {
+    userId = productOrUserId;
+    product = userIdOrProduct;
+  }
+
+  if (!product || typeof product !== "object") {
+    return { success: false, error: "Dados do produto inválidos." };
+  }
+
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado" };
-  const companyId = resolveCompanyId(userId);
+  const resolvedAuthId = userId || getAuthenticatedUserIdFromStorage() || "";
+  const companyId = resolveCompanyId(resolvedAuthId);
   if (!companyId) return { success: false, error: "Empresa não identificada" };
 
   try {
-    const pName = (product as any).name || (product as any).nome || "";
-    const pCat = (product as any).category || (product as any).categoria || "Geral";
-    const cost = Number((product as any).costPrice ?? (product as any).preco_custo ?? 0);
-    const sale = Number((product as any).salePrice ?? (product as any).preco_venda ?? 0);
-    const st = Number((product as any).stock ?? (product as any).currentStock ?? (product as any).estoque_atual ?? 10);
-    const minSt = Number((product as any).minStock ?? (product as any).estoque_minimo ?? 2);
-    const pUnit = (product as any).unit || (product as any).unidade || "un";
-    const pImages = (product as any).images || [];
+    const pDesc = String(product.description || product.name || product.nome || product.descricao || "").trim();
+    const cost = Number(product.costPrice ?? product.cost_price ?? product.preco_custo ?? product.valor_custo ?? 0);
+    const sale = Number(product.salePrice ?? product.sale_price ?? product.preco_venda ?? product.valor_venda ?? 0);
+    const st = Number(product.currentStock ?? product.current_stock ?? product.estoque_atual ?? product.stock ?? 0);
+    const minSt = Number(product.minStock ?? product.min_stock ?? product.estoque_minimo ?? 0);
+    const profit = Number(product.profit ?? product.lucro ?? (sale - cost));
+    const pCat = String(product.categoria || product.category || "Geral");
+    const pUnit = String(product.unidade || product.unit || "un");
 
-    const payload = {
+    const payload: Record<string, any> = {
       id: product.id || `prod_${Date.now()}`,
-      name: pName,
-      nome: pName,
-      category: pCat,
-      categoria: pCat,
+      user_id: resolvedAuthId || companyId,
+      company_id: companyId,
+      owner_id: companyId,
+      description: pDesc,
+      descricao: pDesc,
+      name: pDesc,
+      nome: pDesc,
       cost_price: cost,
       preco_custo: cost,
+      valor_custo: cost,
       sale_price: sale,
       preco_venda: sale,
-      stock: st,
-      estoque_atual: st,
+      valor_venda: sale,
+      profit: profit,
+      lucro: profit,
       min_stock: minSt,
       estoque_minimo: minSt,
-      unit: pUnit,
+      current_stock: st,
+      estoque_atual: st,
       unidade: pUnit,
-      images: pImages,
-      image: pImages[0] || null,
-      user_id: userId || companyId,
-      company_id: companyId,
+      categoria: pCat,
+      status: product.status || "ativo",
+      is_draft: Boolean(product.is_draft),
       updated_at: new Date().toISOString()
     };
 
-    const { error } = await client.from("produtos").upsert(payload, { onConflict: "id" });
+    const { error } = await upsertWithSchemaFallback(client, "produtos", payload);
     if (error) {
-      if (isMissingColumnError(error, "company_id")) {
-        const fallbackPayload = { ...payload };
-        delete (fallbackPayload as any).company_id;
-        const retry = await client.from("produtos").upsert(fallbackPayload, { onConflict: "id" });
-        if (retry.error) return { success: false, error: retry.error.message };
-      } else {
-        return { success: false, error: error.message };
-      }
+      return {
+        success: false,
+        error: error.message || error.details || error.hint || "Erro desconhecido ao salvar produto no SuperDB."
+      };
     }
     broadcastRealtime(companyId, "produtos_updated", { product });
     return { success: true };

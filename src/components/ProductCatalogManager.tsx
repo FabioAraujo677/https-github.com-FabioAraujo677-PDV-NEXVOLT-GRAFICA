@@ -149,7 +149,7 @@ export function ProductCatalogManager({
   // Helper to save a single product with high reliability across server and multi-terminal sync
   const dbSaveCatalogProduct = async (prod: CatalogProduct, userId: string): Promise<{ success: boolean; error?: string }> => {
     try {
-      const res = await apiSaveCatalogProduct(userId, prod);
+      const res = await apiSaveCatalogProduct(prod, userId);
       if (typeof res === "object" && res !== null) {
         return { success: Boolean(res.success), error: res.error };
       }
@@ -217,12 +217,13 @@ export function ProductCatalogManager({
     const newStock = Math.max(0, target.currentStock + amount);
     const updatedProduct: CatalogProduct = { ...target, currentStock: newStock };
 
+    const saveRes = await dbSaveCatalogProduct(updatedProduct, companyOwnerId);
+    if (!saveRes.success) {
+      const errText = saveRes.error || "Erro ao salvar ajuste de estoque no SuperDB.";
+      addToast(errText, "error");
+      return;
+    }
     if (companyOwnerId) {
-      const ok = await dbSaveCatalogProduct(updatedProduct, companyOwnerId);
-      if (!ok) {
-        addToast("Erro ao salvar ajuste de estoque no SuperDB.", "error");
-        return;
-      }
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: productId });
     }
 
@@ -350,7 +351,7 @@ export function ProductCatalogManager({
     });
 
     // Save imported products to SuperDB first
-    if (companyOwnerId && newProducts.length > 0) {
+    if (newProducts.length > 0) {
       for (const prod of newProducts) {
         const saveRes = await dbSaveCatalogProduct(prod, companyOwnerId);
         if (!saveRes.success) {
@@ -361,7 +362,9 @@ export function ProductCatalogManager({
           return;
         }
       }
-      notifyRealtimeSync(companyOwnerId, "products_updated", { count: newProducts.length });
+      if (companyOwnerId) {
+        notifyRealtimeSync(companyOwnerId, "products_updated", { count: newProducts.length });
+      }
     }
 
     setCatalogProducts(prev => [...newProducts, ...prev]);
@@ -409,15 +412,15 @@ export function ProductCatalogManager({
     };
 
     // 1. Save to SuperDB FIRST
+    const saveRes = await dbSaveCatalogProduct(updatedProd, companyOwnerId);
+    if (!saveRes.success) {
+      const errText = saveRes.error || "Falha ao salvar produto no SuperDB. Verifique sua conexão.";
+      setErrorMessage(errText);
+      addToast(errText, "error");
+      alert("Erro ao salvar produto: " + errText);
+      return;
+    }
     if (companyOwnerId) {
-      const saveRes = await dbSaveCatalogProduct(updatedProd, companyOwnerId);
-      if (!saveRes.success) {
-        const errText = saveRes.error || "Falha ao salvar produto no SuperDB. Verifique sua conexão.";
-        setErrorMessage(errText);
-        addToast(errText, "error");
-        alert("Erro ao salvar produto: " + errText);
-        return;
-      }
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: targetId });
     }
 
@@ -448,12 +451,13 @@ export function ProductCatalogManager({
   };
 
   const handleRestoreProduct = async (product: CatalogProduct) => {
+    const saveRes = await dbSaveCatalogProduct(product, companyOwnerId);
+    if (!saveRes.success) {
+      const errText = saveRes.error || "Erro ao restaurar produto no SuperDB.";
+      addToast(errText, "error");
+      return;
+    }
     if (companyOwnerId) {
-      const ok = await dbSaveCatalogProduct(product, companyOwnerId);
-      if (!ok) {
-        addToast("Erro ao restaurar produto no SuperDB.", "error");
-        return;
-      }
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: product.id });
     }
 

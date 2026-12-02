@@ -160,7 +160,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
     setPhone(cliente.phone || "");
     setEmail(cliente.email || "");
     setAddress(cliente.address || "");
-    setNotes(cliente.notes || "");
+    setNotes(cliente.notes ?? (cliente as any).observacoes ?? "");
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -175,7 +175,8 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
       phone: phone.trim(),
       email: email.trim(),
       address: address.trim(),
-      notes: notes.trim()
+      notes: notes.trim(),
+      observacoes: notes.trim()
     };
 
     if (isEditing && editingId && !editingId.startsWith("virtual_")) {
@@ -1068,11 +1069,11 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                     )}
                   </div>
 
-                  {selectedCliente.notes && (
+                  {(selectedCliente.notes || (selectedCliente as any).observacoes) && (
                     <div className="bg-slate-900/60 border border-slate-850/60 rounded-xl p-3 text-left">
                       <span className="text-[9px] font-mono font-bold text-slate-500 uppercase tracking-wider block mb-1">Observações Internas</span>
                       <p className="text-[11px] text-slate-400 italic font-serif leading-relaxed">
-                        "{selectedCliente.notes}"
+                        "{selectedCliente.notes || (selectedCliente as any).observacoes}"
                       </p>
                     </div>
                   )}

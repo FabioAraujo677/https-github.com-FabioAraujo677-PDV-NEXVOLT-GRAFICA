@@ -100,12 +100,12 @@ function FuturisticHeaderClock() {
       </div>
 
       {/* Data na Sequência */}
-      <div className="flex items-center gap-1.5 md:gap-2 px-2 py-1 md:px-3 md:py-1.5 bg-slate-950/85 border border-slate-800/80 hover:border-brand-magenta/40 rounded-xl text-slate-200 text-[11px] md:text-xs shadow-inner transition-colors">
+      <div className="flex items-center gap-1.5 md:gap-2 px-2 py-1 md:px-3 md:py-1.5 bg-slate-950/85 border border-slate-800/80 hover:border-brand-magenta/40 rounded-xl text-slate-200 text-[11px] md:text-xs shadow-inner transition-colors whitespace-nowrap">
         <Calendar className="h-3.5 w-3.5 md:h-4 md:w-4 text-brand-magenta shrink-0" />
-        <span className="px-1.5 py-0.5 rounded bg-brand-magenta/15 text-brand-magenta font-mono font-black text-[9px] uppercase border border-brand-magenta/30">
+        <span className="px-1.5 py-0.5 rounded bg-brand-magenta/15 text-brand-magenta font-mono font-black text-[9px] uppercase border border-brand-magenta/30 shrink-0">
           {formattedWeekday}
         </span>
-        <span className="font-semibold text-slate-100 capitalize">
+        <span className="font-semibold text-slate-100 capitalize whitespace-nowrap">
           {formattedDay} de {formattedMonth}
         </span>
       </div>
@@ -372,8 +372,8 @@ export function Header({
   const effectiveTodayExpense = todayExpense ?? 0;
 
   return (
-    <header className="border-b border-slate-800 bg-brand-dark-navy py-2 px-2.5 md:py-2.5 md:px-5 relative md:sticky top-0 z-50 backdrop-blur-md bg-opacity-95 shadow-xl font-sans select-none max-w-full overflow-x-hidden">
-      <div className="max-w-[1700px] 2xl:max-w-[1920px] mx-auto flex flex-col gap-2.5">
+    <header className="border-b border-slate-800 bg-brand-dark-navy py-2 px-2 md:py-2.5 md:px-4 relative md:sticky top-0 z-50 backdrop-blur-md bg-opacity-95 shadow-xl font-sans select-none max-w-full overflow-x-hidden">
+      <div className="max-w-[1700px] 2xl:max-w-[1920px] mx-auto flex flex-col gap-2 md:gap-2.5 w-full overflow-x-hidden">
         
         {/* ========================================================================= */}
         {/* LINHA 1: BARRA SUPERIOR (100% PREENCHIDA COM RESUMO FINANCEIRO DO DIA)   */}
@@ -381,7 +381,7 @@ export function Header({
         <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-2.5 w-full">
           {/* Esquerda: Logo, Nome, Selos, Subtítulo, Relógio Digital e Data */}
           <div className="flex flex-wrap items-center gap-2.5 md:gap-3.5 min-w-0">
-            <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
               <div className="relative flex items-center justify-center shrink-0 group">
                 <div className="absolute -inset-1.5 bg-gradient-to-r from-brand-magenta via-brand-cyan to-purple-600 rounded-2xl opacity-30 blur-lg group-hover:opacity-60 transition duration-1000 animate-pulse"></div>
                 {companyLogo ? (
@@ -405,13 +405,13 @@ export function Header({
               </div>
               <div className="flex flex-col justify-center min-w-0">
                 <h1 className="text-sm md:text-xl font-black tracking-tight text-white flex flex-wrap items-center gap-1.5 leading-none drop-shadow-sm">
-                  <span className="truncate max-w-[260px] sm:max-w-[360px] md:max-w-[440px]">
+                  <span className="truncate max-w-[200px] sm:max-w-[320px] md:max-w-[420px]">
                     {(companyName || "SISTEMA DE VENDAS").toUpperCase()}
                   </span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-brand-magenta/25 text-brand-magenta border border-brand-magenta/40 font-black shadow-sm">
+                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-brand-magenta/25 text-brand-magenta border border-brand-magenta/40 font-black shadow-sm shrink-0">
                     NÚCLEO
                   </span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold hidden sm:inline-flex">
+                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold hidden sm:inline-flex shrink-0">
                     PREMIUM
                   </span>
                 </h1>
@@ -430,65 +430,65 @@ export function Header({
           {/* Direita: 4 Mini-Cards Financeiros Dinâmicos (DATA DE HOJE) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full xl:w-auto shrink-0">
             {/* Card 1 (Verde): Receitas Hoje */}
-            <div className="flex items-center gap-2 px-2.5 py-1.5 bg-emerald-950/40 border border-emerald-500/35 rounded-xl shadow-[0_0_10px_rgba(16,185,129,0.1)] min-w-[125px]">
-              <div className="h-7 w-7 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
-                <TrendingUp className="h-3.5 w-3.5" />
+            <div className="flex items-center gap-2 px-2.5 xl:px-3 py-1.5 md:py-2 bg-emerald-950/40 border border-emerald-500/35 rounded-xl shadow-[0_0_10px_rgba(16,185,129,0.1)] min-w-0">
+              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+                <TrendingUp className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
-              <div className="leading-tight min-w-0">
-                <span className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-emerald-400/80 block">
+              <div className="leading-tight min-w-0 flex-1">
+                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-emerald-400/80 block whitespace-nowrap truncate">
                   Receitas Hoje
                 </span>
-                <span className="text-xs font-mono font-black text-emerald-300 whitespace-nowrap">
+                <span className="text-xs xl:text-sm font-mono font-black text-emerald-300 whitespace-nowrap">
                   {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayRevenue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
 
             {/* Card 2 (Vermelho): Despesas Hoje */}
-            <div className="flex items-center gap-2 px-2.5 py-1.5 bg-rose-950/40 border border-rose-500/35 rounded-xl shadow-[0_0_10px_rgba(244,63,94,0.1)] min-w-[125px]">
-              <div className="h-7 w-7 rounded-lg bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400 shrink-0">
-                <TrendingDown className="h-3.5 w-3.5" />
+            <div className="flex items-center gap-2 px-2.5 xl:px-3 py-1.5 md:py-2 bg-rose-950/40 border border-rose-500/35 rounded-xl shadow-[0_0_10px_rgba(244,63,94,0.1)] min-w-0">
+              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-lg bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400 shrink-0">
+                <TrendingDown className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
-              <div className="leading-tight min-w-0">
-                <span className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-rose-400/80 block">
+              <div className="leading-tight min-w-0 flex-1">
+                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-rose-400/80 block whitespace-nowrap truncate">
                   Despesas Hoje
                 </span>
-                <span className="text-xs font-mono font-black text-rose-300 whitespace-nowrap">
+                <span className="text-xs xl:text-sm font-mono font-black text-rose-300 whitespace-nowrap">
                   {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayExpense.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
 
             {/* Card 3 (Azul): Lucro Hoje */}
-            <div className="flex items-center gap-2 px-2.5 py-1.5 bg-cyan-950/40 border border-cyan-500/35 rounded-xl shadow-[0_0_10px_rgba(6,182,212,0.1)] min-w-[125px]">
-              <div className="h-7 w-7 rounded-lg bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shrink-0">
-                <Wallet className="h-3.5 w-3.5" />
+            <div className="flex items-center gap-2 px-2.5 xl:px-3 py-1.5 md:py-2 bg-cyan-950/40 border border-cyan-500/35 rounded-xl shadow-[0_0_10px_rgba(6,182,212,0.1)] min-w-0">
+              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-lg bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shrink-0">
+                <Wallet className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
-              <div className="leading-tight min-w-0">
-                <span className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-cyan-400/80 block">
+              <div className="leading-tight min-w-0 flex-1">
+                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-cyan-400/80 block whitespace-nowrap truncate">
                   Lucro Hoje
                 </span>
-                <span className={`text-xs font-mono font-black whitespace-nowrap ${todayNetProfitLive >= 0 ? "text-cyan-300" : "text-rose-400"}`}>
+                <span className={`text-xs xl:text-sm font-mono font-black whitespace-nowrap ${todayNetProfitLive >= 0 ? "text-cyan-300" : "text-rose-400"}`}>
                   {hideMetaValues ? "R$ ••••••" : `R$ ${todayNetProfitLive.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
 
             {/* Card 4 (Meta): Meta do Dia */}
-            <div className="flex items-center gap-2 px-2.5 py-1.5 bg-indigo-950/40 border border-indigo-500/35 rounded-xl shadow-[0_0_10px_rgba(99,102,241,0.1)] min-w-[130px]">
-              <div className="h-7 w-7 rounded-lg bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shrink-0">
-                <Trophy className="h-3.5 w-3.5" />
+            <div className="flex items-center gap-2 px-2.5 xl:px-3 py-1.5 md:py-2 bg-indigo-950/40 border border-indigo-500/35 rounded-xl shadow-[0_0_10px_rgba(99,102,241,0.1)] min-w-0">
+              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-lg bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shrink-0">
+                <Trophy className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[8.5px] font-mono font-bold uppercase tracking-wider text-indigo-300/80">
+                  <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-indigo-300/80 whitespace-nowrap truncate">
                     Meta do Dia
                   </span>
-                  <span className="text-[8.5px] font-mono font-black text-indigo-300">
+                  <span className="text-[8.5px] xl:text-[9.5px] font-mono font-black text-indigo-300">
                     {Math.min(100, Math.round(progressPercent))}%
                   </span>
                 </div>
-                <span className="text-xs font-mono font-black text-indigo-200 block whitespace-nowrap">
+                <span className="text-xs xl:text-sm font-mono font-black text-indigo-200 block whitespace-nowrap">
                   {hideMetaValues ? "R$ ••••••" : `R$ ${dailyMetaGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
                 </span>
                 <div className="w-full bg-slate-800 rounded-full h-1 mt-0.5 overflow-hidden">
@@ -509,16 +509,16 @@ export function Header({
         {/* LINHA 2: MENU DE NAVEGAÇÃO PRINCIPAL (2 FILEIRAS ORGANIZADAS)             */}
         {/* ========================================================================= */}
         <div className="flex flex-col gap-2 w-full">
-          {/* FILEIRA DE CIMA (2A): Tela de Descanso, Nova Venda, Painel, Despesas, Gastos & Meta, Produtos, Clientes, Suporte */}
-          <div className="flex flex-wrap items-center bg-slate-900/60 p-1 rounded-xl border border-slate-800 gap-1 w-full">
+          {/* FILEIRA DE CIMA (2A): Tela de Descanso até Suporte — 100% da largura sem buraco à direita */}
+          <div className="w-full flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 md:gap-2 bg-slate-900/60 p-1 rounded-xl border border-slate-800">
             {onOpenStandby && (
               <button
                 type="button"
                 onClick={onOpenStandby}
-                className="flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-extrabold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 hover:scale-[1.01] shadow-sm"
+                className="flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-extrabold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 hover:scale-[1.01] shadow-sm"
                 title="Voltar para a Tela de Início / Standby"
               >
-                <Coffee className="h-4 w-4 text-emerald-400 animate-pulse" />
+                <Coffee className="h-4 w-4 text-emerald-400 animate-pulse shrink-0" />
                 <span>Tela de Descanso</span>
               </button>
             )}
@@ -533,7 +533,7 @@ export function Header({
               }}
               disabled={!isCashRegisterOpen}
               title={!isCashRegisterOpen ? "O Caixa do Dia Está Fechado. Abertura obrigatória para registrar vendas." : "Nova Venda"}
-              className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 whitespace-nowrap ${
+              className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 whitespace-nowrap ${
                 !isCashRegisterOpen
                   ? "bg-slate-900/40 text-slate-500 border border-slate-800 opacity-60 cursor-not-allowed"
                   : activeTab === "sale"
@@ -541,10 +541,10 @@ export function Header({
                     : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40 cursor-pointer"
               }`}
             >
-              <ClipboardList className="h-4 w-4" />
+              <ClipboardList className="h-4 w-4 shrink-0" />
               <span>Nova Venda</span>
               {!isCashRegisterOpen && (
-                <span className="text-[9px] bg-red-950/80 border border-red-800/60 text-red-400 px-1.5 py-0.5 rounded font-mono uppercase font-black">
+                <span className="text-[9px] bg-red-950/80 border border-red-800/60 text-red-400 px-1.5 py-0.5 rounded font-mono uppercase font-black shrink-0">
                   Bloqueado
                 </span>
               )}
@@ -554,25 +554,25 @@ export function Header({
               <>
                 <button
                   onClick={() => handleTabClick("dashboard", "Acesso ao Painel liberado.")}
-                  className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "dashboard"
                       ? "bg-gradient-to-r from-brand-cyan to-brand-cyan/80 text-white shadow-lg shadow-brand-cyan/25"
                       : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                   }`}
                 >
-                  <LayoutDashboard className="h-4 w-4" />
+                  <LayoutDashboard className="h-4 w-4 shrink-0" />
                   <span>Painel</span>
                 </button>
 
                 <button
                   onClick={() => handleTabClick("gastos", "Acesso à área de Despesas.")}
-                  className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "gastos"
                       ? "bg-gradient-to-r from-red-500 to-red-650 text-white shadow-lg shadow-red-500/25 border border-red-550/20"
                       : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                   }`}
                 >
-                  <TrendingDown className="h-4 w-4" />
+                  <TrendingDown className="h-4 w-4 shrink-0" />
                   <span className="flex items-center gap-1">
                     Despesas {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-red-400 shrink-0" />}
                   </span>
@@ -580,13 +580,13 @@ export function Header({
 
                 <button
                   onClick={() => handleTabClick("gastosMeta", "Acesso ao Planejamento de Metas de Gastos.")}
-                  className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "gastosMeta"
                       ? "bg-gradient-to-r from-brand-magenta to-indigo-650 text-white shadow-lg shadow-brand-magenta/25 border border-brand-magenta/20"
                       : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                   }`}
                 >
-                  <Calculator className="h-4 w-4 text-brand-cyan" />
+                  <Calculator className="h-4 w-4 text-brand-cyan shrink-0" />
                   <span className="flex items-center gap-1">
                     Gastos & Meta {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-brand-magenta shrink-0 animate-pulse" />}
                   </span>
@@ -594,13 +594,13 @@ export function Header({
 
                 <button
                   onClick={() => handleTabClick("produtos", "Acesso ao controle de estoque de Produtos.")}
-                  className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "produtos"
                       ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/25 border border-emerald-550/20"
                       : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                   }`}
                 >
-                  <Boxes className="h-4 w-4 text-emerald-300" />
+                  <Boxes className="h-4 w-4 text-emerald-300 shrink-0" />
                   <span className="flex items-center gap-1">
                     Produtos {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-emerald-450 shrink-0" />}
                   </span>
@@ -608,13 +608,13 @@ export function Header({
 
                 <button
                   onClick={() => handleTabClick("clientes", "Acesso ao Cadastro de Clientes.")}
-                  className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "clientes"
                       ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/25 border border-cyan-550/20"
                       : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                   }`}
                 >
-                  <Users className="h-4 w-4 text-cyan-300" />
+                  <Users className="h-4 w-4 text-cyan-300 shrink-0" />
                   <span className="flex items-center gap-1">
                     Clientes {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-cyan-455 shrink-0" />}
                   </span>
@@ -622,16 +622,16 @@ export function Header({
 
                 <button
                   onClick={() => handleTabClick("suporte", "Acesso ao Suporte Técnico.")}
-                  className={`relative flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`relative flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "suporte"
                       ? "bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-lg shadow-violet-500/25 border border-violet-550/20"
                       : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                   }`}
                 >
-                  <Headphones className="h-4 w-4 text-violet-300" />
+                  <Headphones className="h-4 w-4 text-violet-300 shrink-0" />
                   <span>Suporte</span>
                   {isGeneralAdmin && unansweredSupportCount > 0 && (
-                    <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 text-[9px] font-black text-white animate-bounce shadow-md shadow-red-500/20">
+                    <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 text-[9px] font-black text-white animate-bounce shadow-md shadow-red-500/20 shrink-0">
                       {unansweredSupportCount}
                     </span>
                   )}
@@ -644,13 +644,13 @@ export function Header({
                   <button
                     type="button"
                     onClick={() => handleTabClick("produtos", "Acesso ao Catálogo de Produtos")}
-                    className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                       activeTab === "produtos"
                         ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/25"
                         : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                     }`}
                   >
-                    <Boxes className="h-4 w-4 text-emerald-300" />
+                    <Boxes className="h-4 w-4 text-emerald-300 shrink-0" />
                     <span>Produtos</span>
                   </button>
                 )}
@@ -658,25 +658,25 @@ export function Header({
                   <button
                     type="button"
                     onClick={() => handleTabClick("clientes", "Acesso a Clientes")}
-                    className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                       activeTab === "clientes"
                         ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/25"
                         : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                     }`}
                   >
-                    <Users className="h-4 w-4 text-cyan-300" />
+                    <Users className="h-4 w-4 text-cyan-300 shrink-0" />
                     <span>Clientes</span>
                   </button>
                 )}
                 <button
                   onClick={() => handleTabClick("suporte", "Acesso ao Suporte Técnico.")}
-                  className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "suporte"
                       ? "bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-lg shadow-violet-500/25"
                       : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                   }`}
                 >
-                  <Headphones className="h-4 w-4 text-violet-300" />
+                  <Headphones className="h-4 w-4 text-violet-300 shrink-0" />
                   <span>Suporte</span>
                 </button>
               </>
@@ -684,18 +684,18 @@ export function Header({
           </div>
 
           {/* FILEIRA DE BAIXO (2B): À esquerda Relatórios, Empresa, Atendentes, Usuários; À direita Cartão do Usuário */}
-          <div className="flex flex-col lg:flex-row items-center justify-between gap-2 w-full">
-            {/* À esquerda: Relatórios, Empresa, Atendentes, Usuários */}
-            <div className="flex flex-wrap items-center bg-slate-900/60 p-1 rounded-xl border border-slate-800 gap-1 w-full lg:w-auto">
+          <div className="w-full flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2">
+            {/* À esquerda: Relatórios, Empresa, Atendentes, Usuários preenchendo o espaço até encostar no perfil */}
+            <div className="flex-1 flex flex-wrap lg:flex-nowrap items-center bg-slate-900/60 p-1 rounded-xl border border-slate-800 gap-1.5 md:gap-2">
               <button
                 onClick={() => handleTabClick("relatorios", "Acesso aos Relatórios Financeiros.")}
-                className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                   activeTab === "relatorios"
                     ? "bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-lg shadow-violet-550/25 border border-violet-550/20"
                     : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                 }`}
               >
-                <BarChart3 className="h-4 w-4 text-violet-400" />
+                <BarChart3 className="h-4 w-4 text-violet-400 shrink-0" />
                 <span className="flex items-center gap-1">
                   Relatórios {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-violet-400 shrink-0" />}
                 </span>
@@ -705,13 +705,13 @@ export function Header({
                 <>
                   <button
                     onClick={() => handleTabClick("company", "Acesso às Configurações da Empresa.")}
-                    className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                       activeTab === "company"
                         ? "bg-slate-800 text-white border border-slate-700 shadow-md"
                         : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                     }`}
                   >
-                    <Building2 className="h-4 w-4 text-brand-magenta" />
+                    <Building2 className="h-4 w-4 text-brand-magenta shrink-0" />
                     <span className="flex items-center gap-1">
                       Empresa {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-brand-magenta shrink-0" />}
                     </span>
@@ -719,13 +719,13 @@ export function Header({
 
                   <button
                     onClick={() => handleTabClick("atendentes", "Acesso aos Atendentes.")}
-                    className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                       activeTab === "atendentes"
                         ? "bg-gradient-to-r from-cyan-600 via-teal-600 to-blue-600 text-white shadow-lg shadow-cyan-600/30 border border-cyan-400/30"
                         : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                     }`}
                   >
-                    <UserCheck className="h-4 w-4 text-cyan-400" />
+                    <UserCheck className="h-4 w-4 text-cyan-400 shrink-0" />
                     <span className="flex items-center gap-1">
                       Atendentes {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-cyan-400 shrink-0 font-bold" />}
                     </span>
@@ -733,13 +733,13 @@ export function Header({
 
                   <button
                     onClick={() => handleTabClick("usuarios", "Acesso ao controle de Usuários.")}
-                    className={`flex-grow sm:flex-grow-0 flex items-center justify-center gap-2 px-3 py-1.5 text-xs font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
                       activeTab === "usuarios"
                         ? "bg-gradient-to-r from-teal-500 to-teal-700 text-white shadow-lg shadow-teal-500/25 border border-teal-500/20"
                         : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
                     }`}
                   >
-                    <Users className="h-4 w-4 text-brand-cyan" />
+                    <Users className="h-4 w-4 text-brand-cyan shrink-0" />
                     <span className="flex items-center gap-1">
                       Usuários {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-brand-cyan shrink-0 font-bold" />}
                     </span>
@@ -750,24 +750,24 @@ export function Header({
 
             {/* Alinhado à direita: Cartão compacto do usuário logado */}
             {currentUser && (
-              <div className="flex flex-wrap items-center bg-slate-950/60 p-1 px-2.5 rounded-xl border border-slate-800 gap-2 shrink-0 w-full lg:w-auto justify-between lg:justify-end shadow-sm">
+              <div className="flex flex-wrap items-center bg-slate-950/60 p-1 px-2.5 md:px-3 rounded-xl border border-slate-800 gap-2 shrink-0 w-full lg:w-auto justify-between lg:justify-end shadow-sm">
                 <div className="flex items-center gap-2">
                   <div className="h-7 w-7 rounded-lg bg-brand-cyan/10 border border-brand-cyan/25 flex items-center justify-center text-brand-cyan font-semibold shrink-0">
                     <UserIcon className="h-3.5 w-3.5" />
                   </div>
                   <div className="text-left leading-none min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <p className="text-[11px] font-bold text-slate-200 truncate max-w-[130px]">{currentUser.name}</p>
+                      <p className="text-[11px] font-bold text-slate-200 truncate max-w-[110px] sm:max-w-[140px] xl:max-w-[180px]">{currentUser.name}</p>
                       {isMasterUser ? (
-                        <span className="inline-flex items-center px-1.5 py-0.25 rounded text-[8px] font-black uppercase bg-gradient-to-r from-amber-500/25 to-purple-500/25 text-amber-300 border border-amber-500/40">
+                        <span className="inline-flex items-center px-1.5 py-0.25 rounded text-[8px] font-black uppercase bg-gradient-to-r from-amber-500/25 to-purple-500/25 text-amber-300 border border-amber-500/40 shrink-0">
                           👑 MASTER ADMIN
                         </span>
                       ) : isAttendant ? (
-                        <span className="inline-flex items-center px-1.5 py-0.25 rounded text-[7.5px] font-black uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+                        <span className="inline-flex items-center px-1.5 py-0.25 rounded text-[7.5px] font-black uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0">
                           👤 ATENDENTE
                         </span>
                       ) : (
-                        <span className="inline-flex items-center px-1.5 py-0.25 rounded text-[7.5px] font-black uppercase bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        <span className="inline-flex items-center px-1.5 py-0.25 rounded text-[7.5px] font-black uppercase bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
                           👑 ADMINISTRADOR
                         </span>
                       )}
@@ -782,14 +782,14 @@ export function Header({
                               alert("Para assinar ou renovar sua licença, acesse a aba Empresa ou fale com o suporte.");
                             }
                           }}
-                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[7.5px] font-extrabold uppercase bg-amber-500/20 text-amber-400 border border-amber-500/40 cursor-pointer hover:bg-amber-500/30 transition-colors animate-pulse" 
+                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[7.5px] font-extrabold uppercase bg-amber-500/20 text-amber-400 border border-amber-500/40 cursor-pointer hover:bg-amber-500/30 transition-colors animate-pulse shrink-0" 
                           title="Clique aqui para assinar via Asaas."
                         >
                           TESTE / ASSINAR
                         </button>
                       )}
                     </div>
-                    <p className="text-[8px] text-slate-500 font-mono mt-0.5">@{currentUser.username}</p>
+                    <p className="text-[8px] text-slate-500 font-mono mt-0.5 truncate">@{currentUser.username}</p>
                   </div>
                 </div>
 
@@ -904,7 +904,7 @@ export function Header({
         {/* ========================================================================= */}
         {/* LINHA 3: BARRA INFERIOR DE AÇÕES RÁPIDAS (100% DA LARGURA SEM BURACOS)    */}
         {/* ========================================================================= */}
-        <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2 md:gap-2.5 w-full">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2 md:gap-2.5 w-full">
           {/* Botão 1: MATERIAIS DE HOJE */}
           <button
             type="button"
@@ -915,7 +915,7 @@ export function Header({
               }
               onDeliveriesClick();
             }}
-            className={`h-11 md:h-12 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl font-extrabold text-xs transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border shadow-sm ${
+            className={`h-11 md:h-12 w-full flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-xl font-extrabold text-xs xl:text-sm transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border shadow-sm whitespace-nowrap ${
               todaysDeliveriesCount > 0
                 ? "bg-gradient-to-r from-cyan-950/80 to-blue-950/80 border-cyan-500/50 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.15)]"
                 : "bg-slate-900/80 hover:bg-slate-850 border-slate-800 text-slate-300"
@@ -923,7 +923,7 @@ export function Header({
             title="Clique para ver os clientes e materiais com entrega agendada para hoje"
           >
             <Package className={`h-4 w-4 shrink-0 ${todaysDeliveriesCount > 0 ? "text-cyan-400 animate-pulse" : "text-slate-400"}`} />
-            <span className="tracking-wide uppercase font-extrabold truncate">Materiais de Hoje</span>
+            <span className="tracking-wide uppercase font-extrabold truncate whitespace-nowrap">Materiais de Hoje</span>
             {todaysDeliveriesCount > 0 && (
               <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/25 border border-cyan-400/40 text-[10px] font-mono font-black text-cyan-300 shrink-0">
                 {todaysDeliveriesCount}
@@ -941,22 +941,22 @@ export function Header({
               }
               onLocateClientClick?.();
             }}
-            className="h-11 md:h-12 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl font-extrabold text-xs text-white bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 active:scale-95 transition-all duration-200 cursor-pointer shadow-md shadow-blue-900/20 border border-cyan-400/30"
+            className="h-11 md:h-12 w-full flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-xl font-extrabold text-xs xl:text-sm text-white bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 active:scale-95 transition-all duration-200 cursor-pointer shadow-md shadow-blue-900/20 border border-cyan-400/30 whitespace-nowrap"
             title="Buscar Cliente & Histórico de Pedidos"
           >
             <Search className="h-4 w-4 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold truncate">Buscar Cliente & Pedidos</span>
+            <span className="tracking-wide uppercase font-extrabold truncate whitespace-nowrap">Buscar Cliente & Pedidos</span>
           </button>
 
           {/* Botão 3: Fila de Arte */}
           <button
             type="button"
             onClick={onArtQueueClick}
-            className="h-11 md:h-12 w-full flex items-center justify-center gap-2 px-3 py-2 bg-slate-900/80 hover:bg-slate-850 rounded-xl border border-rose-500/40 hover:border-rose-400 text-slate-100 transition-all cursor-pointer text-xs font-extrabold shadow-sm active:scale-95"
+            className="h-11 md:h-12 w-full flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 bg-slate-900/80 hover:bg-slate-850 rounded-xl border border-rose-500/40 hover:border-rose-400 text-slate-100 transition-all cursor-pointer text-xs xl:text-sm font-extrabold shadow-sm active:scale-95 whitespace-nowrap"
             title="Abrir Fila de Artes & Lembretes"
           >
             <Palette className="h-4 w-4 text-rose-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold truncate">Fila de Artes</span>
+            <span className="tracking-wide uppercase font-extrabold truncate whitespace-nowrap">Fila de Artes</span>
             <span
               className={`min-w-[22px] h-5 px-1.5 rounded-md font-mono tabular-nums font-black text-[11px] flex items-center justify-center shrink-0 ${
                 artQueueCount > 0
@@ -978,18 +978,18 @@ export function Header({
               }
               onMetasSemanaClick?.();
             }}
-            className="h-11 md:h-12 w-full flex items-center justify-center gap-2 px-3 py-2 bg-gradient-to-r from-emerald-950/60 to-teal-950/60 hover:from-emerald-900/60 hover:to-teal-900/60 border border-emerald-500/35 hover:border-emerald-400 text-emerald-300 transition-all cursor-pointer text-xs font-extrabold rounded-xl shadow-sm active:scale-95"
+            className="h-11 md:h-12 w-full flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 bg-gradient-to-r from-emerald-950/60 to-teal-950/60 hover:from-emerald-900/60 hover:to-teal-900/60 border border-emerald-500/35 hover:border-emerald-400 text-emerald-300 transition-all cursor-pointer text-xs xl:text-sm font-extrabold rounded-xl shadow-sm active:scale-95 whitespace-nowrap"
             title="Ver Metas da Semana"
           >
             <Trophy className="h-4 w-4 text-emerald-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold truncate">Metas da Semana</span>
+            <span className="tracking-wide uppercase font-extrabold truncate whitespace-nowrap">Metas da Semana</span>
           </button>
 
           {/* Botão 5: Caixa Aberto / Caixa Fechado */}
           <button
             type="button"
             onClick={onCashRegisterClick}
-            className={`h-11 md:h-12 w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl font-extrabold text-xs transition-all cursor-pointer border shadow-sm active:scale-95 ${
+            className={`h-11 md:h-12 w-full flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-xl font-extrabold text-xs xl:text-sm transition-all cursor-pointer border shadow-sm active:scale-95 whitespace-nowrap ${
               isCashRegisterOpen
                 ? "bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-500/40 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
                 : "bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/40 text-rose-300"
@@ -997,7 +997,7 @@ export function Header({
             title={isCashRegisterOpen ? "Caixa Aberto (clique para gerenciar/fechar)" : "Caixa Fechado (clique para abrir o caixa)"}
           >
             <Wallet className="h-4 w-4 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold truncate">
+            <span className="tracking-wide uppercase font-extrabold truncate whitespace-nowrap">
               {isCashRegisterOpen ? "Caixa Aberto" : "Caixa Fechado"}
             </span>
             <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${isCashRegisterOpen ? "bg-emerald-400 animate-pulse" : "bg-rose-400"}`} />
@@ -1007,11 +1007,11 @@ export function Header({
           <button
             type="button"
             onClick={() => setIsCalculatorOpen(true)}
-            className="h-11 md:h-12 w-full flex items-center justify-center gap-2 px-3 py-2 bg-slate-900/80 hover:bg-slate-850 border border-cyan-500/30 hover:border-cyan-400 rounded-xl text-cyan-300 hover:text-cyan-200 transition-all cursor-pointer text-xs font-extrabold shadow-sm active:scale-95"
+            className="h-11 md:h-12 w-full flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 bg-slate-900/80 hover:bg-slate-850 border border-cyan-500/30 hover:border-cyan-400 rounded-xl text-cyan-300 hover:text-cyan-200 transition-all cursor-pointer text-xs xl:text-sm font-extrabold shadow-sm active:scale-95 whitespace-nowrap"
             title="Abrir Calculadora Rápida"
           >
             <Calculator className="h-4 w-4 text-cyan-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold truncate">Calculadora</span>
+            <span className="tracking-wide uppercase font-extrabold truncate whitespace-nowrap">Calculadora</span>
           </button>
         </div>
 

@@ -3887,6 +3887,46 @@ export default function App() {
     return netProfitToday;
   }, [sales, expenses]);
 
+  const todayFinancialSummary = React.useMemo(() => {
+    const localDate = new Date();
+    const year = localDate.getFullYear();
+    const month = String(localDate.getMonth() + 1).padStart(2, '0');
+    const day = String(localDate.getDate()).padStart(2, '0');
+    const todayStr = `${year}-${month}-${day}`;
+
+    const safeSales = Array.isArray(sales) ? sales : [];
+    const safeExpenses = Array.isArray(expenses) ? expenses : [];
+
+    let revenue = 0;
+    safeSales.forEach(sale => {
+      if (sale.isBudget) return;
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
+        sale.payments.forEach(payment => {
+          if (getLocalDateFromISO(payment.date) === todayStr) {
+            revenue += (Number(payment.amount) || 0);
+          }
+        });
+      } else {
+        if (sale.downPayment > 0 && getLocalDateFromISO(sale.date) === todayStr) {
+          revenue += (Number(sale.downPayment) || 0);
+        }
+      }
+    });
+
+    const expense = safeExpenses
+      .filter((e) => {
+        const isToday = e.date && getLocalDateFromISO(e.date) === todayStr;
+        const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
+        return isToday && !isWithdrawal;
+      })
+      .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
+
+    return {
+      revenue,
+      expense
+    };
+  }, [sales, expenses]);
+
   const totalNetProfitLive = React.useMemo(() => {
     let totalRevenuePaid = 0;
     let totalSalesCosts = 0;
@@ -6167,6 +6207,8 @@ export default function App() {
         onOpenStandby={() => setIsStandbyActive(true)}
         dailyMetaGoal={todayEffectiveGoal}
         todayNetProfitLive={todayNetProfitLive}
+        todayRevenue={todayFinancialSummary.revenue}
+        todayExpense={todayFinancialSummary.expense}
         hideMetaValues={hideMetaValues}
         todaysDeliveriesCount={todaysDeliveries.length}
         todaysMaterialsCount={todaysMaterialsCount}

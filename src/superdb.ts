@@ -1064,23 +1064,38 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
   const client = getSuperdb();
   if (!client) return [];
   const companyId = resolveCompanyId(userId);
-  if (!companyId) return [];
+  const authUserId = userId || getAuthenticatedUserIdFromStorage() || companyId;
 
   try {
-    let { data, error } = await client
+    let query = client
       .from("produtos")
       .select("*")
-      .eq("company_id", companyId)
       .order("name", { ascending: true });
 
-    if (error && isMissingColumnError(error, "company_id")) {
+    if (companyId && authUserId && companyId !== authUserId) {
+      query = query.or(`company_id.eq.${companyId},user_id.eq.${authUserId}`);
+    } else if (companyId) {
+      query = query.eq("company_id", companyId);
+    } else if (authUserId) {
+      query = query.eq("user_id", authUserId);
+    }
+
+    let { data, error } = await query;
+
+    if (error || !data || data.length === 0) {
       const retry = await client
         .from("produtos")
         .select("*")
-        .eq("user_id", userId || companyId)
         .order("name", { ascending: true });
-      data = retry.data;
-      error = retry.error;
+      if (!retry.error && Array.isArray(retry.data)) {
+        data = retry.data.filter((row: any) => {
+          if (!companyId && !authUserId) return true;
+          const rComp = row.company_id || row.companyId;
+          const rUser = row.user_id || row.userId;
+          return (companyId && rComp === companyId) || (authUserId && rUser === authUserId) || (!rComp && !rUser);
+        });
+        error = null;
+      }
     }
 
     if (!error && Array.isArray(data)) {

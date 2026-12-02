@@ -354,7 +354,10 @@ export function ProductCatalogManager({
       for (const prod of newProducts) {
         const saveRes = await dbSaveCatalogProduct(prod, companyOwnerId);
         if (!saveRes.success) {
-          addToast(saveRes.error || `Falha ao salvar produto "${prod.description}" no SuperDB.`, "error");
+          const errText = saveRes.error || `Falha ao salvar produto "${prod.description}" no SuperDB.`;
+          setErrorMessage(errText);
+          addToast(errText, "error");
+          alert("Erro ao salvar produto: " + errText);
           return;
         }
       }
@@ -409,7 +412,10 @@ export function ProductCatalogManager({
     if (companyOwnerId) {
       const saveRes = await dbSaveCatalogProduct(updatedProd, companyOwnerId);
       if (!saveRes.success) {
-        setErrorMessage(saveRes.error || "Falha ao salvar produto no SuperDB. Verifique sua conexão.");
+        const errText = saveRes.error || "Falha ao salvar produto no SuperDB. Verifique sua conexão.";
+        setErrorMessage(errText);
+        addToast(errText, "error");
+        alert("Erro ao salvar produto: " + errText);
         return;
       }
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: targetId });

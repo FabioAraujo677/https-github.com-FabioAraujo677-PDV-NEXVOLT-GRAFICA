@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Ruler, Plus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2 } from "lucide-react";
+import { Ruler, Plus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil } from "lucide-react";
 import { jsPDF } from "jspdf";
 
 interface MaterialItem {
@@ -49,26 +49,36 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  // Custom materials from localStorage
+  // Storage key for all materials
+  const MATERIALS_STORAGE_KEY = "NUCLEO_ORCAMENTO_ALL_MATERIALS_V2";
+
+  // All materials from localStorage (Banner, Adesivo, Lona + custom materials)
   const [materials, setMaterials] = useState<MaterialItem[]>(() => {
     try {
-      const saved = localStorage.getItem("NUCLEO_CUSTOM_MATERIALS");
+      const saved = localStorage.getItem(MATERIALS_STORAGE_KEY);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed) && parsed.length > 0) {
-          return [...DEFAULT_MATERIALS, ...parsed.filter((p: any) => !DEFAULT_MATERIALS.some(d => d.id === p.id))];
+          return parsed;
+        }
+      }
+      const legacyCustom = localStorage.getItem("NUCLEO_CUSTOM_MATERIALS");
+      if (legacyCustom) {
+        const parsedLegacy = JSON.parse(legacyCustom);
+        if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0) {
+          return [...DEFAULT_MATERIALS, ...parsedLegacy.filter((p: any) => !DEFAULT_MATERIALS.some(d => d.id === p.id))];
         }
       }
     } catch (e) {}
     return DEFAULT_MATERIALS;
   });
 
-  const [selectedMaterial, setSelectedMaterial] = useState<MaterialItem>(materials[0]);
+  const [selectedMaterial, setSelectedMaterial] = useState<MaterialItem>(() => materials[0] || DEFAULT_MATERIALS[0]);
   
   // Dimensions & Price (m²)
   const [width, setWidth] = useState<string>("1.00");
   const [height, setHeight] = useState<string>("1.00");
-  const [customPricePerM2, setCustomPricePerM2] = useState<string>(materials[0].pricePerM2.toString());
+  const [customPricePerM2, setCustomPricePerM2] = useState<string>(() => (materials[0]?.pricePerM2 || 80).toString());
   const [itemQuantity, setItemQuantity] = useState<string>("1");
 
   // Options
@@ -91,6 +101,11 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
   const [isNewMaterialOpen, setIsNewMaterialOpen] = useState(false);
   const [newMatName, setNewMatName] = useState("");
   const [newMatPrice, setNewMatPrice] = useState("");
+
+  // Edit Material Modal
+  const [editingMaterial, setEditingMaterial] = useState<MaterialItem | null>(null);
+  const [editMatName, setEditMatName] = useState("");
+  const [editMatPrice, setEditMatPrice] = useState("");
 
   // Canvas Drawing & Responsive state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -443,6 +458,15 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
     addToast("PDF do orçamento baixado com sucesso! 📄", "success");
   };
 
+  // Helper to persist materials to storage
+  const persistMaterials = (newMaterials: MaterialItem[]) => {
+    setMaterials(newMaterials);
+    try {
+      localStorage.setItem(MATERIALS_STORAGE_KEY, JSON.stringify(newMaterials));
+      localStorage.setItem("NUCLEO_CUSTOM_MATERIALS", JSON.stringify(newMaterials));
+    } catch (e) {}
+  };
+
   // Cadastrar novo material
   const handleSaveNewMaterial = (e: React.FormEvent) => {
     e.preventDefault();
@@ -460,33 +484,99 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
       name: newMatName.trim(),
       pricePerM2: price,
     };
-    const updatedCustom = materials.filter(m => !DEFAULT_MATERIALS.some(d => d.id === m.id));
-    const newCustomList = [...updatedCustom, newItem];
-    const allMaterials = [...DEFAULT_MATERIALS, ...newCustomList];
-    try {
-      localStorage.setItem("NUCLEO_CUSTOM_MATERIALS", JSON.stringify(newCustomList));
-    } catch (err) {}
-
-    setMaterials(allMaterials);
+    const updated = [...materials, newItem];
+    persistMaterials(updated);
     setSelectedMaterial(newItem);
+    setCustomPricePerM2(price.toString());
     setNewMatName("");
     setNewMatPrice("");
     setIsNewMaterialOpen(false);
     addToast(`Material "${newItem.name}" cadastrado com sucesso!`, "success");
   };
 
-  const handleDeleteCustomMaterial = (id: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    const updatedCustom = materials.filter(m => m.id !== id && !DEFAULT_MATERIALS.some(d => d.id === m.id));
-    const allMaterials = [...DEFAULT_MATERIALS, ...updatedCustom];
-    try {
-      localStorage.setItem("NUCLEO_CUSTOM_MATERIALS", JSON.stringify(updatedCustom));
-    } catch (err) {}
-    setMaterials(allMaterials);
-    if (selectedMaterial.id === id) {
-      setSelectedMaterial(allMaterials[0]);
+  // Abrir modal de edição de material existente
+  const handleOpenEditMaterial = (mat: MaterialItem, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    setEditingMaterial(mat);
+    setEditMatName(mat.name);
+    setEditMatPrice(mat.pricePerM2.toString());
+  };
+
+  // Salvar alterações do material editado
+  const handleSaveEditMaterial = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMaterial) return;
+    if (!editMatName.trim() || !editMatPrice.trim()) {
+      addToast("Preencha o nome e o valor do m².", "error");
+      return;
     }
-    addToast("Material removido do catálogo.", "info");
+    const price = parseFloat(editMatPrice);
+    if (isNaN(price) || price <= 0) {
+      addToast("Informe um valor por m² válido.", "error");
+      return;
+    }
+
+    const updated = materials.map(m => {
+      if (m.id === editingMaterial.id) {
+        return {
+          ...m,
+          name: editMatName.trim(),
+          pricePerM2: price,
+        };
+      }
+      return m;
+    });
+
+    persistMaterials(updated);
+
+    if (selectedMaterial.id === editingMaterial.id) {
+      setSelectedMaterial({
+        ...selectedMaterial,
+        name: editMatName.trim(),
+        pricePerM2: price,
+      });
+      setCustomPricePerM2(price.toString());
+    }
+
+    addToast(`Material "${editMatName.trim()}" atualizado!`, "success");
+    setEditingMaterial(null);
+  };
+
+  // Excluir qualquer material existente
+  const handleDeleteMaterial = (matId: string, matName: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (materials.length <= 1) {
+      addToast("Você precisa manter pelo menos 1 material cadastrado.", "error");
+      return;
+    }
+    if (!window.confirm(`Deseja realmente excluir o material "${matName}"?`)) {
+      return;
+    }
+
+    const updated = materials.filter(m => m.id !== matId);
+    persistMaterials(updated);
+
+    if (selectedMaterial.id === matId) {
+      const nextMat = updated[0];
+      setSelectedMaterial(nextMat);
+      setCustomPricePerM2(nextMat.pricePerM2.toString());
+    }
+
+    if (editingMaterial?.id === matId) {
+      setEditingMaterial(null);
+    }
+
+    addToast(`Material "${matName}" excluído.`, "info");
+  };
+
+  // Restaurar materiais padrões
+  const handleRestoreDefaultMaterials = () => {
+    if (window.confirm("Deseja restaurar a lista inicial com Banner, Adesivo e Lona?")) {
+      persistMaterials(DEFAULT_MATERIALS);
+      setSelectedMaterial(DEFAULT_MATERIALS[0]);
+      setCustomPricePerM2(DEFAULT_MATERIALS[0].pricePerM2.toString());
+      addToast("Materiais originais restaurados com sucesso!", "success");
+    }
   };
 
   const generateQuoteText = () => {
@@ -609,50 +699,84 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
           {calcMode === "m2" ? (
             /* Seleção de Materiais em Linha Compacta */
             <div className="bg-slate-900/90 p-2.5 rounded-2xl border border-slate-800 shadow-md shrink-0">
-              <div className="flex items-center justify-between mb-1.5">
+              <div className="flex items-center justify-between gap-2 mb-2">
                 <span className="text-[10px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
                   <Layers className="h-3.5 w-3.5" />
                   <span>1. Escolha o Material</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setIsNewMaterialOpen(true)}
-                  className="px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg font-bold text-[10px] border border-amber-500/40 flex items-center gap-1 cursor-pointer transition active:scale-95"
-                >
-                  <Plus className="h-3 w-3" />
-                  <span>+ Novo Material</span>
-                </button>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleRestoreDefaultMaterials}
+                    className="px-2 py-1 bg-slate-800/80 hover:bg-slate-750 text-slate-400 hover:text-slate-200 rounded-lg font-bold text-[10px] border border-slate-700/60 flex items-center gap-1 transition cursor-pointer"
+                    title="Restaurar materiais originais (Banner, Adesivo, Lona)"
+                  >
+                    <RotateCcw className="h-2.5 w-2.5" />
+                    <span className="hidden sm:inline">Padrões</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setIsNewMaterialOpen(true)}
+                    className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg font-bold text-[10px] border border-amber-500/40 flex items-center gap-1 cursor-pointer transition active:scale-95 shadow-sm"
+                  >
+                    <Plus className="h-3 w-3" />
+                    <span>Novo Material</span>
+                  </button>
+                </div>
               </div>
 
-              {/* Lista horizontal deslizante de materiais */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-1 custom-scrollbar">
+              {/* Lista horizontal deslizante de materiais com opções de Editar e Excluir */}
+              <div className="flex items-center gap-2 overflow-x-auto pb-1.5 custom-scrollbar">
                 {materials.map((mat) => {
                   const isSelected = selectedMaterial.id === mat.id;
-                  const isCustom = !DEFAULT_MATERIALS.some(d => d.id === mat.id);
                   return (
                     <div
                       key={mat.id}
                       onClick={() => setSelectedMaterial(mat)}
-                      className={`px-3 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
+                      className={`group px-3 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
                         isSelected
-                          ? "bg-amber-500 text-slate-950 border-amber-400 font-black shadow-md shadow-amber-900/40"
-                          : "bg-slate-950/80 hover:bg-slate-950 border-slate-800 text-slate-300"
+                          ? "bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 border-amber-400 font-black shadow-md shadow-amber-950/40"
+                          : "bg-slate-950/80 hover:bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700"
                       }`}
                     >
-                      <span className="text-xs font-extrabold whitespace-nowrap">{mat.name}</span>
-                      <span className={`text-[11px] font-mono ${isSelected ? "text-slate-950 font-black" : "text-amber-400"}`}>
+                      <span className="text-xs font-black whitespace-nowrap">{mat.name}</span>
+                      <span
+                        className={`text-[11px] font-mono px-1.5 py-0.5 rounded ${
+                          isSelected
+                            ? "bg-slate-950/25 text-slate-950 font-black border border-slate-950/20"
+                            : "bg-amber-950/40 text-amber-400 font-bold border border-amber-800/40"
+                        }`}
+                      >
                         R$ {mat.pricePerM2.toFixed(2)}
                       </span>
-                      {isCustom && (
+
+                      {/* Botões rápidos: Editar e Excluir */}
+                      <div className="flex items-center gap-0.5 ml-0.5">
                         <button
                           type="button"
-                          onClick={(e) => handleDeleteCustomMaterial(mat.id, e)}
-                          className="p-0.5 rounded text-rose-400 hover:bg-rose-500/20"
-                          title="Remover"
+                          onClick={(e) => handleOpenEditMaterial(mat, e)}
+                          className={`p-1 rounded-md transition cursor-pointer ${
+                            isSelected
+                              ? "hover:bg-slate-950/25 text-slate-950 hover:text-slate-900"
+                              : "text-slate-400 hover:text-amber-300 hover:bg-slate-800"
+                          }`}
+                          title={`Editar nome e preço de "${mat.name}"`}
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteMaterial(mat.id, mat.name, e)}
+                          className={`p-1 rounded-md transition cursor-pointer ${
+                            isSelected
+                              ? "hover:bg-rose-950/30 text-rose-950 hover:text-rose-900"
+                              : "text-slate-500 hover:text-rose-400 hover:bg-rose-950/30"
+                          }`}
+                          title={`Excluir material "${mat.name}"`}
                         >
                           <Trash2 className="h-3 w-3" />
                         </button>
-                      )}
+                      </div>
                     </div>
                   );
                 })}
@@ -1152,6 +1276,83 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
                 >
                   Salvar
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Editar Material Existente */}
+      {editingMaterial && (
+        <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4 animate-scaleUp">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-white flex items-center gap-2">
+                <Pencil className="h-4 w-4 text-amber-400" />
+                <span>Editar Material</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEditingMaterial(null)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditMaterial} className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 block">Nome do Material</label>
+                <input
+                  type="text"
+                  value={editMatName}
+                  onChange={(e) => setEditMatName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none"
+                  placeholder="Ex: Banner, Adesivo, Lona..."
+                  required
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 block">Valor do m² (R$)</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  min="0.01"
+                  value={editMatPrice}
+                  onChange={(e) => setEditMatPrice(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-mono font-bold outline-none"
+                  placeholder="Ex: 80.00"
+                  required
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => handleDeleteMaterial(editingMaterial.id, editingMaterial.name)}
+                  className="px-2.5 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 border border-rose-500/30 rounded-xl font-bold text-xs transition cursor-pointer flex items-center gap-1"
+                  title="Excluir este material"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Excluir</span>
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingMaterial(null)}
+                    className="px-3 py-1.5 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded-xl font-bold text-xs transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-3.5 py-1.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-lg shadow-amber-900/30"
+                  >
+                    Salvar
+                  </button>
+                </div>
               </div>
             </form>
           </div>

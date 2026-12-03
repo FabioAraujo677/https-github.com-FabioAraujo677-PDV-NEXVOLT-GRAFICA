@@ -6640,6 +6640,7 @@ export default function App() {
                 <React.Suspense fallback={<LazyLoader />}>
                   <OrcamentoView 
                     addToast={addToast} 
+                    onClose={() => setActiveTab("sale")}
                     onSendToSale={(totalAmount, description) => {
                       setPreselectedClient({
                         name: "",

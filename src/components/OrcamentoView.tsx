@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Ruler, Plus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download } from "lucide-react";
+import { Ruler, Plus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2 } from "lucide-react";
 import { jsPDF } from "jspdf";
 
 interface MaterialItem {
@@ -34,9 +34,21 @@ const DEFAULT_MATERIALS: MaterialItem[] = [
 interface OrcamentoViewProps {
   addToast: (msg: string, type?: "success" | "error" | "info") => void;
   onSendToSale: (totalAmount: number, description: string) => void;
+  onClose?: () => void;
 }
 
-export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
+export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoViewProps) {
+  // ESC key listener to exit full screen
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && onClose) {
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [onClose]);
+
   // Custom materials from localStorage
   const [materials, setMaterials] = useState<MaterialItem[]>(() => {
     try {
@@ -53,7 +65,7 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
 
   const [selectedMaterial, setSelectedMaterial] = useState<MaterialItem>(materials[0]);
   
-  // Dimensions & Price
+  // Dimensions & Price (m²)
   const [width, setWidth] = useState<string>("1.00");
   const [height, setHeight] = useState<string>("1.00");
   const [customPricePerM2, setCustomPricePerM2] = useState<string>(materials[0].pricePerM2.toString());
@@ -64,7 +76,7 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
   const [estrutura, setEstrutura] = useState<"Sim" | "Não">("Não");
   const [structureCost, setStructureCost] = useState<string>("50.00");
 
-  // Tab mode: "m2" or "avulso"
+  // Mode: "m2" or "avulso"
   const [calcMode, setCalcMode] = useState<"m2" | "avulso">("m2");
 
   // Avulso form state
@@ -72,7 +84,7 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
   const [avulsoQty, setAvulsoQty] = useState<string>("1");
   const [avulsoUnitPrice, setAvulsoUnitPrice] = useState<string>("");
 
-  // Budget Items List (Lista Detalhada)
+  // Budget Items List
   const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
 
   // New Material Modal
@@ -80,8 +92,10 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
   const [newMatName, setNewMatName] = useState("");
   const [newMatPrice, setNewMatPrice] = useState("");
 
-  // Canvas Drawing state
+  // Canvas Drawing & Responsive state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvasContainerRef = useRef<HTMLDivElement | null>(null);
+  const drawingHistory = useRef<string | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasDrawing, setHasDrawing] = useState(false);
 
@@ -89,18 +103,19 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
     setCustomPricePerM2(selectedMaterial.pricePerM2.toString());
   }, [selectedMaterial]);
 
-  // Handle Canvas Setup & clear
-  const clearCanvas = () => {
+  // Redraw canvas background pattern and restore previous drawing
+  const redrawCanvas = () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#090d16";
+
+    // Draw dark blueprint grid
+    ctx.fillStyle = "#070a12";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = "#1e293b";
+    ctx.strokeStyle = "#172033";
     ctx.lineWidth = 1;
-    const gridSize = 25;
+    const gridSize = 22;
     for (let x = 0; x < canvas.width; x += gridSize) {
       ctx.beginPath();
       ctx.moveTo(x, 0);
@@ -113,26 +128,74 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
       ctx.lineTo(canvas.width, y);
       ctx.stroke();
     }
-    setHasDrawing(false);
+
+    // Restore drawing image if present
+    if (drawingHistory.current) {
+      const img = new Image();
+      img.onload = () => {
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      };
+      img.src = drawingHistory.current;
+    }
   };
 
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    canvas.width = canvas.parentElement?.clientWidth || 500;
-    canvas.height = 320;
-    clearCanvas();
-  }, [calcMode]);
+  const clearCanvas = () => {
+    drawingHistory.current = null;
+    setHasDrawing(false);
+    redrawCanvas();
+  };
 
+  // Responsive Canvas resizing observer
+  useEffect(() => {
+    const updateSize = () => {
+      const container = canvasContainerRef.current;
+      const canvas = canvasRef.current;
+      if (!container || !canvas) return;
+
+      const newWidth = container.clientWidth;
+      const newHeight = container.clientHeight || 240;
+
+      if (newWidth > 0 && newHeight > 0 && (canvas.width !== newWidth || canvas.height !== newHeight)) {
+        if (hasDrawing && canvas.width > 0) {
+          try {
+            drawingHistory.current = canvas.toDataURL("image/png");
+          } catch (e) {}
+        }
+        canvas.width = newWidth;
+        canvas.height = newHeight;
+        redrawCanvas();
+      }
+    };
+
+    updateSize();
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== "undefined" && canvasContainerRef.current) {
+      observer = new ResizeObserver(() => {
+        updateSize();
+      });
+      observer.observe(canvasContainerRef.current);
+    }
+
+    window.addEventListener("resize", updateSize);
+    return () => {
+      window.removeEventListener("resize", updateSize);
+      if (observer) observer.disconnect();
+    };
+  }, [hasDrawing]);
+
+  // Scaled coordinates for 100% precision with finger or mouse
   const getCoordinates = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
     const canvas = canvasRef.current;
     if (!canvas) return { x: 0, y: 0 };
     const rect = canvas.getBoundingClientRect();
+    const scaleX = canvas.width / (rect.width || 1);
+    const scaleY = canvas.height / (rect.height || 1);
     const clientX = "touches" in e ? e.touches[0].clientX : (e as React.MouseEvent).clientX;
     const clientY = "touches" in e ? e.touches[0].clientY : (e as React.MouseEvent).clientY;
     return {
-      x: clientX - rect.left,
-      y: clientY - rect.top,
+      x: (clientX - rect.left) * scaleX,
+      y: (clientY - rect.top) * scaleY,
     };
   };
 
@@ -145,7 +208,7 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
     const { x, y } = getCoordinates(e);
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.strokeStyle = "#06b6d4";
+    ctx.strokeStyle = "#06b6d4"; // Neon cyan
     ctx.lineWidth = 3;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -166,7 +229,15 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
   };
 
   const stopDrawing = () => {
-    setIsDrawing(false);
+    if (isDrawing) {
+      setIsDrawing(false);
+      const canvas = canvasRef.current;
+      if (canvas) {
+        try {
+          drawingHistory.current = canvas.toDataURL("image/png");
+        } catch (e) {}
+      }
+    }
   };
 
   // Calculations for m² mode
@@ -256,7 +327,7 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
     addToast("Item removido do orçamento.", "info");
   };
 
-  // Soma Total de todos os itens da lista
+  // Soma Total
   const grandTotal = budgetItems.reduce((acc, curr) => acc + curr.itemTotal, 0);
 
   // Enviar para Venda
@@ -288,29 +359,29 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     
-    // White background
+    // Fundo branco
     doc.setFillColor(255, 255, 255);
     doc.rect(0, 0, pageWidth, doc.internal.pageSize.getHeight(), "F");
 
-    // Header Title
+    // Cabeçalho GRAFICA TOP PRINT
     doc.setFont("helvetica", "bold");
     doc.setFontSize(22);
-    doc.setTextColor(15, 23, 42); // Slate-900
+    doc.setTextColor(15, 23, 42);
     doc.text("GRAFICA TOP PRINT", pageWidth / 2, 20, { align: "center" });
 
-    doc.setFontSize(12);
-    doc.setTextColor(100, 116, 139); // Slate-500
-    doc.text("ORCAMENTO DE COMUNICACO VISUAL", pageWidth / 2, 27, { align: "center" });
+    doc.setFontSize(11);
+    doc.setTextColor(100, 116, 139);
+    doc.text("ORÇAMENTO DE COMUNICAÇÃO VISUAL", pageWidth / 2, 27, { align: "center" });
 
-    // Date
-    doc.setFontSize(10);
-    doc.text(`Data: ${new Date().toLocaleDateString("pt-BR")} - ${new Date().toLocaleTimeString("pt-BR")}`, 14, 38);
+    // Data
+    doc.setFontSize(9);
+    doc.text(`Data: ${new Date().toLocaleDateString("pt-BR")} - ${new Date().toLocaleTimeString("pt-BR")}`, 14, 37);
 
-    // Divider line
+    // Divisória
     doc.setDrawColor(203, 213, 225);
-    doc.line(14, 42, pageWidth - 14, 42);
+    doc.line(14, 41, pageWidth - 14, 41);
 
-    let y = 50;
+    let y = 48;
 
     budgetItems.forEach((item, index) => {
       if (y > 255) {
@@ -318,42 +389,42 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
         y = 20;
       }
 
-      // Item box
+      // Caixa do item
       doc.setFillColor(248, 250, 252);
-      doc.roundedRect(14, y, pageWidth - 28, 26, 2, 2, "F");
+      doc.roundedRect(14, y, pageWidth - 28, 25, 2, 2, "F");
 
-      // Item number & Name
+      // Número e Nome
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
+      doc.setFontSize(10.5);
       doc.setTextColor(15, 23, 42);
       doc.text(`${index + 1}. ${item.materialName}`, 18, y + 7);
 
-      // Details
+      // Detalhes
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(9);
+      doc.setFontSize(8.5);
       doc.setTextColor(71, 85, 105);
       const details = item.isCustomText 
         ? `Qtd: ${item.quantity} un. | Valor Unit.: R$ ${item.unitPrice?.toFixed(2)}`
         : `Medidas: ${item.width?.toFixed(2)}m x ${item.height?.toFixed(2)}m (${item.area?.toFixed(2)} m²) | Qtd: ${item.quantity} | Ilhós: ${item.ilhoses} | Estrutura: ${item.estrutura}`;
-      doc.text(details, 18, y + 15);
+      doc.text(details, 18, y + 14);
 
-      // Total price right-aligned
+      // Preço
       doc.setFont("helvetica", "bold");
       doc.setFontSize(11);
-      doc.setTextColor(16, 185, 129); // Emerald
+      doc.setTextColor(16, 185, 129);
       doc.text(`R$ ${item.itemTotal.toFixed(2)}`, pageWidth - 48, y + 15, { align: "right" });
 
-      // Thumbnail if present
+      // Miniatura do desenho
       if (item.dataUrl) {
         try {
-          doc.addImage(item.dataUrl, "PNG", pageWidth - 42, y + 2, 22, 22);
+          doc.addImage(item.dataUrl, "PNG", pageWidth - 42, y + 2, 21, 21);
         } catch (e) {}
       }
 
-      y += 30;
+      y += 29;
     });
 
-    // Grand Total Box
+    // Total Box
     y += 4;
     if (y > 260) {
       doc.addPage();
@@ -361,18 +432,18 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
     }
 
     doc.setFillColor(15, 23, 42);
-    doc.roundedRect(14, y, pageWidth - 28, 16, 2, 2, "F");
+    doc.roundedRect(14, y, pageWidth - 28, 15, 2, 2, "F");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(12);
+    doc.setFontSize(11);
     doc.setTextColor(255, 255, 255);
-    doc.text("VALOR TOTAL DO ORCAMENTO:", 20, y + 11);
-    doc.text(`R$ ${grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, pageWidth - 20, y + 11, { align: "right" });
+    doc.text("VALOR TOTAL DO ORÇAMENTO:", 20, y + 10);
+    doc.text(`R$ ${grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, pageWidth - 20, y + 10, { align: "right" });
 
-    doc.save("orcamento_grafica.pdf");
+    doc.save("orcamento_grafica_top_print.pdf");
     addToast("PDF do orçamento baixado com sucesso! 📄", "success");
   };
 
-  // Save new material
+  // Cadastrar novo material
   const handleSaveNewMaterial = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMatName.trim() || !newMatPrice.trim()) {
@@ -420,7 +491,7 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
 
   const generateQuoteText = () => {
     const lines = budgetItems.length > 0 ? budgetItems.map((item, i) => `${i+1}. ${item.materialName} - R$ ${item.itemTotal.toFixed(2)}`).join("\n") : `1. ${selectedMaterial.name} - R$ ${totalItemPrice.toFixed(2)}`;
-    return `📋 *ORÇAMENTO DE COMUNICAÇÃO VISUAL*\n` +
+    return `📋 *ORÇAMENTO DE COMUNICAÇÃO VISUAL - TOP PRINT*\n` +
            lines +
            `\n----------------------------------------\n` +
            `💰 *VALOR TOTAL: R$ ${ (budgetItems.length > 0 ? grandTotal : totalItemPrice).toLocaleString("pt-BR", { minimumFractionDigits: 2 }) }*\n` +
@@ -434,479 +505,577 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
   };
 
   return (
-    <div className="space-y-6 animate-fadeIn pb-12">
-      {/* Header Banner */}
-      <div className="relative overflow-hidden bg-gradient-to-r from-slate-900 via-slate-950 to-brand-dark-navy p-6 rounded-2xl border border-amber-500/30 shadow-xl">
-        <div className="absolute -right-10 -bottom-10 h-40 w-40 bg-amber-500/10 rounded-full blur-3xl pointer-events-none"></div>
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 relative z-10">
-          <div>
-            <div className="flex items-center gap-2 mb-1">
-              <span className="px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono text-[10px] uppercase font-black border border-amber-500/40">
-                MÓDULO DE CÁLCULO & ORÇAMENTO MULTI-ITENS
-              </span>
+    <div className="fixed inset-0 z-[100] w-screen h-screen bg-[#070a12] text-slate-100 flex flex-col overflow-y-auto lg:overflow-hidden select-none animate-fadeIn">
+      {/* ========================================================================= */}
+      {/* 1. BARRA SUPERIOR FIXA: TÍTULO, MODOS, AÇÕES RÁPIDAS E BOTÃO FECHAR       */}
+      {/* ========================================================================= */}
+      <header className="h-14 md:h-16 shrink-0 border-b border-slate-800/80 px-3 md:px-5 bg-slate-950/95 flex items-center justify-between gap-3 backdrop-blur-md z-20">
+        {/* Esquerda: Identificação e Alternador de Modo */}
+        <div className="flex items-center gap-2.5 md:gap-4 min-w-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="h-8 w-8 md:h-9 md:w-9 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400 shrink-0 shadow-[0_0_12px_rgba(245,158,11,0.2)]">
+              <Ruler className="h-4 w-4 md:h-5 md:w-5" />
             </div>
-            <h2 className="text-xl md:text-2xl font-black text-white flex items-center gap-2.5">
-              <Ruler className="h-6 w-6 text-amber-400" />
-              <span>Calculadora de Orçamentos e Medidas</span>
-            </h2>
-            <p className="text-xs md:text-sm text-slate-400 mt-1">
-              Calcule por m², adicione itens avulsos, faça esboços e gere seu orçamento profissional em PDF.
-            </p>
+            <div className="min-w-0">
+              <h1 className="text-xs md:text-sm font-black text-white tracking-tight flex items-center gap-1.5 truncate">
+                <span>ORÇAMENTOS E MEDIDAS</span>
+                <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded text-[8px] font-mono font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                  TELA CHEIA
+                </span>
+              </h1>
+              <p className="text-[10px] text-slate-400 font-medium truncate hidden md:block">
+                Cálculo em m², itens avulsos e croqui com desenho livre
+              </p>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+
+          <div className="h-6 w-px bg-slate-800 hidden sm:block" />
+
+          {/* Seletor de Modo (m² vs Avulso) */}
+          <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 shrink-0">
             <button
               type="button"
-              onClick={copyQuoteToClipboard}
-              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-bold text-xs flex items-center gap-2 border border-slate-700 cursor-pointer transition active:scale-95"
+              onClick={() => setCalcMode("m2")}
+              className={`px-2.5 md:px-3 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer flex items-center gap-1.5 ${
+                calcMode === "m2"
+                  ? "bg-amber-500 text-slate-950 shadow-sm shadow-amber-900/40"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
             >
-              <Copy className="h-4 w-4 text-cyan-400" />
-              <span>Copiar Texto</span>
+              <Ruler className="h-3.5 w-3.5" />
+              <span>Por m²</span>
             </button>
             <button
               type="button"
-              onClick={() => window.print()}
-              className="px-4 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 rounded-xl font-bold text-xs flex items-center gap-2 border border-slate-700 cursor-pointer transition active:scale-95"
+              onClick={() => setCalcMode("avulso")}
+              className={`px-2.5 md:px-3 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer flex items-center gap-1.5 ${
+                calcMode === "avulso"
+                  ? "bg-amber-500 text-slate-950 shadow-sm shadow-amber-900/40"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
             >
-              <Printer className="h-4 w-4 text-amber-400" />
-              <span>Imprimir</span>
+              <FileText className="h-3.5 w-3.5" />
+              <span>Item Avulso</span>
             </button>
           </div>
         </div>
-      </div>
 
-      {/* SELETOR DE MODO: Cálculo por m² ou Item Avulso */}
-      <div className="flex items-center gap-2 bg-slate-900/90 p-1.5 rounded-2xl border border-slate-800 w-fit">
-        <button
-          type="button"
-          onClick={() => setCalcMode("m2")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-            calcMode === "m2"
-              ? "bg-amber-500 text-slate-950 font-black shadow-md shadow-amber-900/30"
-              : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-          }`}
-        >
-          <Ruler className="h-4 w-4" />
-          <span>Cálculo por m² (Banner, Adesivo, Lona)</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => setCalcMode("avulso")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer flex items-center gap-2 ${
-            calcMode === "avulso"
-              ? "bg-amber-500 text-slate-950 font-black shadow-md shadow-amber-900/30"
-              : "text-slate-400 hover:text-slate-200 hover:bg-slate-800"
-          }`}
-        >
-          <FileText className="h-4 w-4" />
-          <span>+ Item Avulso / Escrever</span>
-        </button>
-      </div>
+        {/* Direita: Ações Rápidas e Botão Fechar / Voltar ao Sistema */}
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={copyQuoteToClipboard}
+            className="hidden sm:flex px-2.5 py-1.5 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-white rounded-xl text-xs font-bold items-center gap-1.5 border border-slate-800 transition active:scale-95 cursor-pointer"
+            title="Copiar texto do orçamento"
+          >
+            <Copy className="h-3.5 w-3.5 text-cyan-400" />
+            <span className="hidden xl:inline">Copiar</span>
+          </button>
 
-      {calcMode === "m2" ? (
-        <>
-          {/* 1. CARDS DE MATERIAIS */}
-          <div className="space-y-3">
-            <div className="flex items-center justify-between">
-              <h3 className="text-sm font-black text-slate-200 uppercase tracking-wider flex items-center gap-2">
-                <Layers className="h-4 w-4 text-amber-400" />
-                <span>1. Selecione o Material</span>
-              </h3>
+          <button
+            type="button"
+            onClick={() => window.print()}
+            className="hidden sm:flex px-2.5 py-1.5 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-white rounded-xl text-xs font-bold items-center gap-1.5 border border-slate-800 transition active:scale-95 cursor-pointer"
+            title="Imprimir tela"
+          >
+            <Printer className="h-3.5 w-3.5 text-amber-400" />
+            <span className="hidden xl:inline">Imprimir</span>
+          </button>
+
+          {/* Botão Claro de Fechar / Voltar ao Sistema */}
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-3 md:px-4 py-1.5 md:py-2 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40 hover:border-rose-400 rounded-xl text-xs font-black flex items-center gap-1.5 transition active:scale-95 shadow-sm shadow-rose-950/40 cursor-pointer"
+            title="Fechar calculadora e voltar ao sistema (ESC)"
+          >
+            <X className="h-4 w-4 text-rose-400 stroke-[2.5]" />
+            <span className="whitespace-nowrap">Fechar / Voltar</span>
+            <span className="hidden xl:inline text-[9px] font-mono bg-rose-950/70 px-1 py-0.5 rounded border border-rose-800/50 text-rose-300">
+              ESC
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {/* ========================================================================= */}
+      {/* 2. CONTEÚDO PRINCIPAL: GRADE INTELIGENTE QUE CABE 100% NA TELA            */}
+      {/* ========================================================================= */}
+      <main className="flex-1 min-h-0 w-full p-2.5 md:p-3 overflow-y-auto lg:overflow-hidden flex flex-col lg:flex-row gap-2.5 md:gap-3">
+        {/* ----------------------------------------------------------------------- */}
+        {/* COLUNA 1 (ESQUERDA): MATERIAIS & ÁREA DE DESENHO LIVRE (CANVAS)         */}
+        {/* ----------------------------------------------------------------------- */}
+        <section className="w-full lg:w-[41%] xl:w-[40%] flex flex-col gap-2.5 h-auto lg:h-full overflow-visible lg:overflow-hidden shrink-0">
+          {calcMode === "m2" ? (
+            /* Seleção de Materiais em Linha Compacta */
+            <div className="bg-slate-900/90 p-2.5 rounded-2xl border border-slate-800 shadow-md shrink-0">
+              <div className="flex items-center justify-between mb-1.5">
+                <span className="text-[10px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <Layers className="h-3.5 w-3.5" />
+                  <span>1. Escolha o Material</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setIsNewMaterialOpen(true)}
+                  className="px-2 py-0.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg font-bold text-[10px] border border-amber-500/40 flex items-center gap-1 cursor-pointer transition active:scale-95"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>+ Novo Material</span>
+                </button>
+              </div>
+
+              {/* Lista horizontal deslizante de materiais */}
+              <div className="flex items-center gap-2 overflow-x-auto pb-1 custom-scrollbar">
+                {materials.map((mat) => {
+                  const isSelected = selectedMaterial.id === mat.id;
+                  const isCustom = !DEFAULT_MATERIALS.some(d => d.id === mat.id);
+                  return (
+                    <div
+                      key={mat.id}
+                      onClick={() => setSelectedMaterial(mat)}
+                      className={`px-3 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
+                        isSelected
+                          ? "bg-amber-500 text-slate-950 border-amber-400 font-black shadow-md shadow-amber-900/40"
+                          : "bg-slate-950/80 hover:bg-slate-950 border-slate-800 text-slate-300"
+                      }`}
+                    >
+                      <span className="text-xs font-extrabold whitespace-nowrap">{mat.name}</span>
+                      <span className={`text-[11px] font-mono ${isSelected ? "text-slate-950 font-black" : "text-amber-400"}`}>
+                        R$ {mat.pricePerM2.toFixed(2)}
+                      </span>
+                      {isCustom && (
+                        <button
+                          type="button"
+                          onClick={(e) => handleDeleteCustomMaterial(mat.id, e)}
+                          className="p-0.5 rounded text-rose-400 hover:bg-rose-500/20"
+                          title="Remover"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            /* Banner informativo modo avulso */
+            <div className="bg-slate-900/90 p-2.5 rounded-2xl border border-slate-800 shadow-md shrink-0 flex items-center justify-between">
+              <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5" />
+                <span>Modo Item Avulso Ativo</span>
+              </span>
+              <span className="text-[10px] text-slate-400 font-mono">
+                Desenhe no canvas se desejar anexar um esboço
+              </span>
+            </div>
+          )}
+
+          {/* Área do Canvas de Desenho Livre com Altura Responsiva */}
+          <div className="flex-1 min-h-[220px] lg:min-h-0 flex flex-col bg-slate-900/90 rounded-2xl border border-slate-800 p-2.5 shadow-md overflow-hidden justify-between">
+            <div className="flex items-center justify-between mb-1.5 shrink-0">
+              <span className="text-[10px] font-black text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
+                <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Área de Desenho Livre (Esboço)</span>
+              </span>
               <button
                 type="button"
-                onClick={() => setIsNewMaterialOpen(true)}
-                className="px-3 py-1.5 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-xl font-bold text-xs border border-amber-500/40 flex items-center gap-1.5 cursor-pointer transition active:scale-95"
+                onClick={clearCanvas}
+                className="px-2 py-0.5 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded-lg text-[10px] font-bold flex items-center gap-1 border border-slate-700 cursor-pointer transition active:scale-95"
+                title="Limpar quadro de desenho"
               >
-                <Plus className="h-3.5 w-3.5" />
-                <span>+ Novo Material</span>
+                <RotateCcw className="h-3 w-3 text-cyan-400" />
+                <span>Limpar</span>
               </button>
             </div>
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3">
-              {materials.map((mat) => {
-                const isSelected = selectedMaterial.id === mat.id;
-                const isCustom = !DEFAULT_MATERIALS.some(d => d.id === mat.id);
-                return (
-                  <div
-                    key={mat.id}
-                    onClick={() => setSelectedMaterial(mat)}
-                    className={`relative group p-4 rounded-2xl border transition-all duration-200 cursor-pointer flex flex-col justify-between ${
-                      isSelected
-                        ? "bg-gradient-to-br from-amber-500/20 via-slate-900 to-slate-950 border-amber-500 shadow-[0_0_20px_rgba(245,158,11,0.2)]"
-                        : "bg-slate-900/70 hover:bg-slate-900 border-slate-800 hover:border-slate-700 text-slate-300"
-                    }`}
-                  >
-                    {isSelected && (
-                      <div className="absolute top-2 right-2 h-5 w-5 rounded-full bg-amber-500 text-slate-950 flex items-center justify-center font-black text-[10px] shadow">
-                        ✓
-                      </div>
-                    )}
-                    <div>
-                      <span className="text-[10px] font-mono font-bold text-amber-400 uppercase block tracking-wider">
-                        {isCustom ? "Personalizado" : "Padrão"}
-                      </span>
-                      <h4 className="text-sm font-black text-white mt-1 truncate">{mat.name}</h4>
-                    </div>
-                    <div className="mt-4 pt-2 border-t border-slate-800 flex items-center justify-between">
-                      <span className="text-[10px] text-slate-400 font-mono">Valor m²:</span>
-                      <span className="text-xs font-mono font-black text-amber-300">
-                        R$ {mat.pricePerM2.toFixed(2)}
-                      </span>
-                    </div>
-                    {isCustom && (
-                      <button
-                        type="button"
-                        onClick={(e) => handleDeleteCustomMaterial(mat.id, e)}
-                        className="absolute bottom-2 right-2 p-1 rounded-lg text-rose-400 hover:bg-rose-500/20 opacity-0 group-hover:opacity-100 transition-opacity"
-                        title="Remover material"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
+            {/* Container Responsivo do Canvas com ref */}
+            <div
+              ref={canvasContainerRef}
+              className="flex-1 min-h-[160px] lg:min-h-0 relative rounded-xl overflow-hidden bg-[#070a12] border border-slate-800 shadow-inner cursor-crosshair touch-none"
+            >
+              <canvas
+                ref={canvasRef}
+                onMouseDown={startDrawing}
+                onMouseMove={draw}
+                onMouseUp={stopDrawing}
+                onMouseLeave={stopDrawing}
+                onTouchStart={startDrawing}
+                onTouchMove={draw}
+                onTouchEnd={stopDrawing}
+                className="w-full h-full block touch-none"
+              />
+              {!hasDrawing && (
+                <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-600 text-xs font-mono font-bold select-none p-4 text-center">
+                  [ Rabisque medidas ou flechas com mouse ou dedo ]
+                </div>
+              )}
+            </div>
+
+            <div className="mt-1.5 pt-1.5 border-t border-slate-800 flex items-center justify-between text-[10px] text-slate-400 shrink-0">
+              <span>{hasDrawing ? "✏️ Esboço pronto" : "Quadro vazio"}</span>
+              <span className="text-cyan-400 font-mono">Touch & Mouse 100% Preciso</span>
             </div>
           </div>
+        </section>
 
-          {/* 2. DUAS COLUNAS: ESQUERDA (CANVAS) E DIREITA (CÁLCULOS E OPÇÕES) */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            {/* COLUNA ESQUERDA: Canvas de Desenho Livre */}
-            <div className="lg:col-span-6 bg-slate-900/80 p-5 rounded-2xl border border-slate-800 flex flex-col justify-between shadow-xl">
-              <div>
-                <div className="flex items-center justify-between mb-3">
-                  <h4 className="text-sm font-black text-slate-200 uppercase tracking-wider flex items-center gap-2">
-                    <Sparkles className="h-4 w-4 text-cyan-400" />
-                    <span>Área de Desenho Livre (Esboço)</span>
-                  </h4>
-                  <button
-                    type="button"
-                    onClick={clearCanvas}
-                    className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-bold flex items-center gap-1.5 border border-slate-700 cursor-pointer transition"
-                    title="Limpar desenho"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5 text-cyan-400" />
-                    <span>Limpar</span>
-                  </button>
-                </div>
-                <p className="text-[11px] text-slate-400 mb-3">
-                  Rabisque medidas, flechas ou orientações à mão com o mouse ou dedo.
-                </p>
+        {/* ----------------------------------------------------------------------- */}
+        {/* COLUNA 2 (CENTRO): MEDIDAS, ACABAMENTOS & DISPLAY DIGITAL               */}
+        {/* ----------------------------------------------------------------------- */}
+        <section className="w-full lg:w-[29%] xl:w-[29%] flex flex-col justify-between gap-2.5 h-auto lg:h-full bg-slate-900/90 rounded-2xl border border-slate-800 p-3 shadow-md shrink-0 overflow-visible lg:overflow-hidden">
+          {calcMode === "m2" ? (
+            /* Formulário do Modo por m² */
+            <div className="space-y-3 overflow-y-auto pr-0.5 custom-scrollbar">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+                <span className="text-[11px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <Calculator className="h-3.5 w-3.5 text-emerald-400" />
+                  <span>2. Medidas & Acabamentos</span>
+                </span>
+                <span className="text-xs font-mono font-black text-white px-2 py-0.5 rounded bg-slate-950 border border-slate-800 truncate max-w-[120px]">
+                  {selectedMaterial.name}
+                </span>
               </div>
 
-              <div className="relative rounded-xl overflow-hidden border border-slate-800 bg-[#090d16] shadow-inner cursor-crosshair">
-                <canvas
-                  ref={canvasRef}
-                  onMouseDown={startDrawing}
-                  onMouseMove={draw}
-                  onMouseUp={stopDrawing}
-                  onMouseLeave={stopDrawing}
-                  onTouchStart={startDrawing}
-                  onTouchMove={draw}
-                  onTouchEnd={stopDrawing}
-                  className="w-full h-[320px] touch-none block"
-                />
-                {!hasDrawing && (
-                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-600 text-xs font-mono font-bold select-none">
-                    [ Desenhe aqui o rascunho ou medidas ]
-                  </div>
-                )}
-              </div>
-
-              <div className="mt-3 pt-3 border-t border-slate-800 flex items-center justify-between text-[11px] text-slate-400">
-                <span>Status do rascunho: {hasDrawing ? "✏️ Desenho ativo" : "Vazio"}</span>
-                <span className="font-mono text-cyan-400">Canvas Interativo 2D</span>
-              </div>
-            </div>
-
-            {/* COLUNA DIREITA: Campos de Largura, Altura, m² e Acabamentos */}
-            <div className="lg:col-span-6 bg-slate-900/80 p-5 rounded-2xl border border-slate-800 flex flex-col justify-between shadow-xl space-y-4">
-              <div>
-                <h4 className="text-sm font-black text-slate-200 uppercase tracking-wider flex items-center gap-2 mb-4">
-                  <Calculator className="h-4 w-4 text-emerald-400" />
-                  <span>2. Medidas & Acabamentos ({selectedMaterial.name})</span>
-                </h4>
-
-                {/* Inputs de Largura, Altura, Preço do m² e Quantidade */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold text-slate-300 block">Largura (m)</label>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={width}
-                        onChange={(e) => setWidth(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-sm font-mono font-bold text-white outline-none"
-                        placeholder="Ex: 2.50"
-                      />
-                      <span className="absolute right-3 top-2.5 text-xs text-slate-500 font-mono">m</span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold text-slate-300 block">Altura (m)</label>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={height}
-                        onChange={(e) => setHeight(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-sm font-mono font-bold text-white outline-none"
-                        placeholder="Ex: 1.50"
-                      />
-                      <span className="absolute right-3 top-2.5 text-xs text-slate-500 font-mono">m</span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold text-slate-300 block">Valor do m²</label>
-                    <div className="relative">
-                      <input
-                        type="number"
-                        step="0.01"
-                        min="0.01"
-                        value={customPricePerM2}
-                        onChange={(e) => setCustomPricePerM2(e.target.value)}
-                        className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-sm font-mono font-bold text-amber-300 outline-none"
-                        placeholder="80.00"
-                      />
-                      <span className="absolute right-3 top-2.5 text-xs text-slate-500 font-mono">R$</span>
-                    </div>
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <label className="text-[11px] font-bold text-slate-300 block">Qtd (Pçs)</label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={itemQuantity}
-                      onChange={(e) => setItemQuantity(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-sm font-mono font-bold text-cyan-300 outline-none text-center"
-                      placeholder="1"
-                    />
-                  </div>
-                </div>
-
-                {/* Opções: Ilhós e Estrutura */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4 pt-4 border-t border-slate-800">
-                  {/* Ilhós */}
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-slate-300 block">Precisa de Ilhós?</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setIlhoses("Sim")}
-                        className={`py-2 px-3 rounded-xl font-bold text-xs border transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                          ilhoses === "Sim"
-                            ? "bg-amber-500 text-slate-950 border-amber-400 font-black shadow-md shadow-amber-900/30"
-                            : "bg-slate-950 text-slate-400 border-slate-800 hover:bg-slate-850"
-                        }`}
-                      >
-                        <span>Sim</span>
-                        {ilhoses === "Sim" && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setIlhoses("Não")}
-                        className={`py-2 px-3 rounded-xl font-bold text-xs border transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                          ilhoses === "Não"
-                            ? "bg-slate-800 text-white border-slate-700 font-black"
-                            : "bg-slate-950 text-slate-400 border-slate-800 hover:bg-slate-850"
-                        }`}
-                      >
-                        <span>Não</span>
-                        {ilhoses === "Não" && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Estrutura */}
-                  <div className="space-y-2">
-                    <label className="text-xs font-bold text-slate-300 block">Precisa de Estrutura?</label>
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEstrutura("Sim")}
-                        className={`py-2 px-3 rounded-xl font-bold text-xs border transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                          estrutura === "Sim"
-                            ? "bg-amber-500 text-slate-950 border-amber-400 font-black shadow-md shadow-amber-900/30"
-                            : "bg-slate-950 text-slate-400 border-slate-800 hover:bg-slate-850"
-                        }`}
-                      >
-                        <span>Sim</span>
-                        {estrutura === "Sim" && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setEstrutura("Não")}
-                        className={`py-2 px-3 rounded-xl font-bold text-xs border transition cursor-pointer flex items-center justify-center gap-1.5 ${
-                          estrutura === "Não"
-                            ? "bg-slate-800 text-white border-slate-700 font-black"
-                            : "bg-slate-950 text-slate-400 border-slate-800 hover:bg-slate-850"
-                        }`}
-                      >
-                        <span>Não</span>
-                        {estrutura === "Não" && <Check className="h-3.5 w-3.5" />}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Campo valor da estrutura se Sim */}
-                {estrutura === "Sim" && (
-                  <div className="mt-3 p-3 bg-amber-950/20 border border-amber-500/30 rounded-xl space-y-1.5 animate-fadeIn">
-                    <label className="text-[11px] font-bold text-amber-300 block">Valor da Estrutura (R$)</label>
+              {/* Grade de 4 inputs compactos */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Largura (m)</label>
+                  <div className="relative">
                     <input
                       type="number"
                       step="0.01"
-                      min="0"
-                      value={structureCost}
-                      onChange={(e) => setStructureCost(e.target.value)}
-                      className="w-full bg-slate-950 border border-amber-500/40 focus:border-amber-400 rounded-xl px-3 py-2 text-sm font-mono font-bold text-amber-200 outline-none"
-                      placeholder="Ex: 50.00"
+                      min="0.01"
+                      value={width}
+                      onChange={(e) => setWidth(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-white outline-none"
+                      placeholder="2.50"
                     />
-                  </div>
-                )}
-              </div>
-
-              {/* Resumo de Cálculo Digital + Botão Adicionar ao Orçamento */}
-              <div className="mt-4 p-5 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 rounded-2xl border-2 border-amber-500/50 shadow-[0_0_25px_rgba(245,158,11,0.15)] space-y-4">
-                <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-                  <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-400">
-                    Área: {wNum.toFixed(2)}m × {hNum.toFixed(2)}m ({qtyNum} un.)
-                  </span>
-                  <div className="px-3 py-1 bg-cyan-950/80 border border-cyan-500/50 rounded-xl shadow-[0_0_10px_rgba(6,182,212,0.2)]">
-                    <span className="font-mono font-black text-cyan-300 text-lg md:text-xl tracking-tight drop-shadow-[0_0_8px_rgba(6,182,212,0.8)]">
-                      {(area * qtyNum).toFixed(2)} m²
-                    </span>
+                    <span className="absolute right-2.5 top-2 text-[10px] text-slate-500 font-mono">m</span>
                   </div>
                 </div>
 
-                <div className="flex flex-col items-center justify-center py-3 bg-slate-950/90 rounded-xl border border-amber-500/30 shadow-inner px-4">
-                  <span className="text-[10px] font-mono font-bold uppercase tracking-widest text-amber-400/80 mb-1">
-                    PREVISÃO DE VALOR DO ITEM
-                  </span>
-                  <div className="font-mono font-black text-2xl sm:text-3xl md:text-4xl text-amber-300 tracking-tight drop-shadow-[0_0_15px_rgba(245,158,11,0.85)] animate-pulse">
-                    R$ {totalItemPrice.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Altura (m)</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={height}
+                      onChange={(e) => setHeight(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-white outline-none"
+                      placeholder="1.50"
+                    />
+                    <span className="absolute right-2.5 top-2 text-[10px] text-slate-500 font-mono">m</span>
                   </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleAddBudgetItem}
-                  className="w-full py-3 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black rounded-xl text-xs md:text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-900/40 cursor-pointer transition active:scale-95 uppercase tracking-wider"
-                >
-                  <Plus className="h-4 w-4 stroke-[3]" />
-                  <span>Adicionar ao Orçamento</span>
-                </button>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Valor m² (R$)</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={customPricePerM2}
+                      onChange={(e) => setCustomPricePerM2(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-amber-300 outline-none"
+                      placeholder="80.00"
+                    />
+                    <span className="absolute right-2.5 top-2 text-[10px] text-slate-500 font-mono">R$</span>
+                  </div>
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Quantidade</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={itemQuantity}
+                    onChange={(e) => setItemQuantity(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-1.5 text-xs font-mono font-bold text-cyan-300 outline-none text-center"
+                    placeholder="1"
+                  />
+                </div>
               </div>
-            </div>
-          </div>
-        </>
-      ) : (
-        /* MODO AVULSO / ESCREVER */
-        <div className="bg-slate-900/80 p-6 rounded-2xl border border-slate-800 shadow-xl max-w-2xl mx-auto space-y-5 animate-fadeIn">
-          <div>
-            <h3 className="text-base font-black text-white flex items-center gap-2">
-              <FileText className="h-5 w-5 text-amber-400" />
-              <span>Adicionar Item Avulso (Sem cálculo por m²)</span>
-            </h3>
-            <p className="text-xs text-slate-400 mt-1">
-              Digite manualmente serviços, acabamentos ou produtos avulsos (ex: Instalação, Arte Final, Lâmpada LED).
-            </p>
-          </div>
 
-          <form onSubmit={handleAddAvulsoItem} className="space-y-4">
-            <div className="space-y-1.5">
-              <label className="text-xs font-bold text-slate-300 block">Descrição do Item ou Serviço</label>
-              <input
-                type="text"
-                value={avulsoDesc}
-                onChange={(e) => setAvulsoDesc(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-4 py-3 text-sm text-white font-medium outline-none"
-                placeholder="Ex: Serviço de Instalação no Local"
-                required
-              />
-            </div>
+              {/* Acabamentos: Ilhós e Estrutura */}
+              <div className="grid grid-cols-2 gap-2 pt-2 border-t border-slate-800">
+                {/* Ilhós */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Ilhós?</label>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setIlhoses("Sim")}
+                      className={`py-1 rounded-lg font-bold text-[10px] border transition cursor-pointer flex items-center justify-center gap-1 ${
+                        ilhoses === "Sim"
+                          ? "bg-amber-500 text-slate-950 border-amber-400 font-black shadow-sm"
+                          : "bg-slate-950 text-slate-400 border-slate-800"
+                      }`}
+                    >
+                      <span>Sim</span>
+                      {ilhoses === "Sim" && <Check className="h-3 w-3" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setIlhoses("Não")}
+                      className={`py-1 rounded-lg font-bold text-[10px] border transition cursor-pointer flex items-center justify-center gap-1 ${
+                        ilhoses === "Não"
+                          ? "bg-slate-800 text-white border-slate-700 font-black"
+                          : "bg-slate-950 text-slate-400 border-slate-800"
+                      }`}
+                    >
+                      <span>Não</span>
+                      {ilhoses === "Não" && <Check className="h-3 w-3" />}
+                    </button>
+                  </div>
+                </div>
 
-            <div className="grid grid-cols-2 gap-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-300 block">Quantidade</label>
+                {/* Estrutura */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Estrutura?</label>
+                  <div className="grid grid-cols-2 gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setEstrutura("Sim")}
+                      className={`py-1 rounded-lg font-bold text-[10px] border transition cursor-pointer flex items-center justify-center gap-1 ${
+                        estrutura === "Sim"
+                          ? "bg-amber-500 text-slate-950 border-amber-400 font-black shadow-sm"
+                          : "bg-slate-950 text-slate-400 border-slate-800"
+                      }`}
+                    >
+                      <span>Sim</span>
+                      {estrutura === "Sim" && <Check className="h-3 w-3" />}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEstrutura("Não")}
+                      className={`py-1 rounded-lg font-bold text-[10px] border transition cursor-pointer flex items-center justify-center gap-1 ${
+                        estrutura === "Não"
+                          ? "bg-slate-800 text-white border-slate-700 font-black"
+                          : "bg-slate-950 text-slate-400 border-slate-800"
+                      }`}
+                    >
+                      <span>Não</span>
+                      {estrutura === "Não" && <Check className="h-3 w-3" />}
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Campo de valor da estrutura se Sim */}
+              {estrutura === "Sim" && (
+                <div className="p-2 bg-amber-950/20 border border-amber-500/30 rounded-xl space-y-1">
+                  <label className="text-[10px] font-bold text-amber-300 block">Valor da Estrutura (R$)</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={structureCost}
+                    onChange={(e) => setStructureCost(e.target.value)}
+                    className="w-full bg-slate-950 border border-amber-500/40 rounded-lg px-2.5 py-1 text-xs font-mono font-bold text-amber-200 outline-none"
+                    placeholder="50.00"
+                  />
+                </div>
+              )}
+            </div>
+          ) : (
+            /* Formulário do Modo Avulso */
+            <form onSubmit={handleAddAvulsoItem} className="space-y-3 overflow-y-auto pr-0.5 custom-scrollbar">
+              <div className="border-b border-slate-800 pb-2">
+                <span className="text-[11px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Cadastrar Item Avulso</span>
+                </span>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-300 block">Descrição do Produto/Serviço</label>
                 <input
-                  type="number"
-                  min="1"
-                  value={avulsoQty}
-                  onChange={(e) => setAvulsoQty(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-4 py-3 text-sm text-white font-mono font-bold outline-none"
+                  type="text"
+                  value={avulsoDesc}
+                  onChange={(e) => setAvulsoDesc(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-2 text-xs text-white font-medium outline-none"
+                  placeholder="Ex: Instalação / Arte Final"
                   required
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-300 block">Valor Unitário (R$)</label>
-                <div className="relative">
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Quantidade</label>
+                  <input
+                    type="number"
+                    min="1"
+                    value={avulsoQty}
+                    onChange={(e) => setAvulsoQty(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono font-bold outline-none text-center"
+                    required
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Valor Unit. (R$)</label>
                   <input
                     type="number"
                     step="0.01"
                     min="0.01"
                     value={avulsoUnitPrice}
                     onChange={(e) => setAvulsoUnitPrice(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-4 py-3 text-sm text-amber-300 font-mono font-bold outline-none"
-                    placeholder="150.00"
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-1.5 text-xs text-amber-300 font-mono font-bold outline-none"
+                    placeholder="100.00"
                     required
                   />
-                  <span className="absolute right-4 top-3.5 text-xs text-slate-500 font-mono">R$</span>
                 </div>
               </div>
+            </form>
+          )}
+
+          {/* Display Digital do Item Atual & Botão Adicionar ao Orçamento */}
+          <div className="p-3 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 rounded-2xl border-2 border-amber-500/40 shadow-inner space-y-2.5 shrink-0">
+            {calcMode === "m2" ? (
+              <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
+                <span>Área: {wNum.toFixed(2)}m × {hNum.toFixed(2)}m</span>
+                <span className="font-bold text-cyan-300 bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-500/30">
+                  {(area * qtyNum).toFixed(2)} m²
+                </span>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
+                <span>Item Avulso: {avulsoQty || 1} un.</span>
+                <span className="font-bold text-cyan-300">R$ {parseFloat(avulsoUnitPrice || "0").toFixed(2)}/un</span>
+              </div>
+            )}
+
+            <div className="text-center py-2 bg-slate-950 rounded-xl border border-amber-500/30">
+              <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-amber-400/80 block">
+                PREVISÃO DE VALOR DO ITEM
+              </span>
+              <span className="font-mono font-black text-2xl md:text-3xl text-amber-300 tracking-tight drop-shadow-[0_0_12px_rgba(245,158,11,0.8)]">
+                R$ {(calcMode === "m2" ? totalItemPrice : (parseFloat(avulsoUnitPrice || "0") * parseInt(avulsoQty || "1"))).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+              </span>
             </div>
 
-            <div className="pt-2">
-              <button
-                type="submit"
-                className="w-full py-3 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black rounded-xl text-xs md:text-sm flex items-center justify-center gap-2 shadow-lg shadow-amber-900/40 cursor-pointer transition active:scale-95 uppercase tracking-wider"
-              >
-                <Plus className="h-4 w-4 stroke-[3]" />
-                <span>Adicionar Item Avulso à Lista</span>
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+            <button
+              type="button"
+              onClick={calcMode === "m2" ? handleAddBudgetItem : handleAddAvulsoItem}
+              className="w-full py-2.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-amber-900/40 cursor-pointer transition active:scale-95 uppercase tracking-wider"
+            >
+              <Plus className="h-4 w-4 stroke-[3]" />
+              <span>Adicionar ao Orçamento</span>
+            </button>
+          </div>
+        </section>
 
-      {/* 3. ITENS EM LISTA DETALHADA E SOMA TOTAL (Estilo Itens e Serviços Adicionados) */}
-      <div className="bg-slate-900/90 p-5 rounded-2xl border border-slate-800 shadow-xl space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
-          <div>
-            <h3 className="text-base font-black text-white flex items-center gap-2">
-              <ShoppingCart className="h-5 w-5 text-amber-400" />
-              <span>Itens no Orçamento Atual</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-mono text-xs font-black">
+        {/* ----------------------------------------------------------------------- */}
+        {/* COLUNA 3 (DIREITA): LISTA DETALHADA, SOMA TOTAL & BOTÕES PRINCIPAIS     */}
+        {/* ----------------------------------------------------------------------- */}
+        <section className="w-full lg:flex-1 lg:min-w-0 flex flex-col justify-between h-auto lg:h-full bg-slate-900/90 rounded-2xl border border-slate-800 p-3 shadow-md overflow-hidden">
+          {/* Cabeçalho da Lista */}
+          <div className="flex items-center justify-between pb-2 border-b border-slate-800 shrink-0">
+            <div className="flex items-center gap-2">
+              <ShoppingCart className="h-4 w-4 text-amber-400" />
+              <h3 className="text-xs font-black text-white uppercase tracking-wider">Itens no Orçamento</h3>
+              <span className="px-2 py-0.2 rounded-full bg-amber-500/20 text-amber-300 font-mono text-[11px] font-black">
                 {budgetItems.length}
               </span>
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Lista consolidada de todos os produtos e serviços calculados para o cliente.
-            </p>
+            </div>
+            {budgetItems.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setBudgetItems([])}
+                className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+              >
+                Limpar Todos
+              </button>
+            )}
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            <div className="text-right px-3 py-1.5 bg-slate-950 rounded-xl border border-slate-800">
-              <span className="text-[10px] uppercase font-mono text-slate-400 block">SOMA TOTAL</span>
-              <span className="text-base md:text-lg font-mono font-black text-amber-300">
+          {/* Lista de Itens com Rolagem Interna Limpa */}
+          <div className="flex-1 min-h-[160px] lg:min-h-0 overflow-y-auto space-y-2 py-2 pr-1 custom-scrollbar">
+            {budgetItems.length === 0 ? (
+              <div className="h-full flex flex-col items-center justify-center text-slate-500 text-xs font-mono p-4 text-center">
+                <span>Nenhum item adicionado ainda.</span>
+                <span className="text-[10px] text-slate-600 mt-1">
+                  Calcule produtos ou digite itens avulsos ao lado.
+                </span>
+              </div>
+            ) : (
+              budgetItems.map((item, idx) => (
+                <div
+                  key={item.id}
+                  className="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex items-center justify-between gap-2.5 shadow-sm hover:border-amber-500/30 transition-colors"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="w-5 h-5 rounded bg-amber-500/15 text-amber-400 font-mono font-black text-[10px] flex items-center justify-center shrink-0">
+                      {idx + 1}
+                    </span>
+
+                    {item.dataUrl ? (
+                      <img
+                        src={item.dataUrl}
+                        alt="Miniatura"
+                        className="w-10 h-10 object-cover rounded-lg border border-slate-800 shrink-0 bg-slate-900"
+                        title="Esboço"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-600 text-[8px] font-mono shrink-0">
+                        Sem Foto
+                      </div>
+                    )}
+
+                    <div className="min-w-0 space-y-0.5">
+                      <h4 className="text-xs font-black text-white truncate max-w-[170px] sm:max-w-[220px]">
+                        {item.materialName}
+                      </h4>
+                      <p className="text-[10px] text-slate-400 font-mono truncate">
+                        {item.isCustomText ? (
+                          <>Qtd: {item.quantity} un. × R$ {item.unitPrice?.toFixed(2)}</>
+                        ) : (
+                          <>{item.width?.toFixed(2)}m × {item.height?.toFixed(2)}m ({item.area?.toFixed(2)}m²) | Qtd: {item.quantity} | Ilhós: {item.ilhoses} | Est.: {item.estrutura}</>
+                        )}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span className="text-xs font-mono font-black text-emerald-400">
+                      R$ {item.itemTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveBudgetItem(item.id)}
+                      className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                      title="Remover item"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          {/* Seção Inferior Fixa: Soma Total e Botões de Ação */}
+          <div className="pt-2.5 border-t border-slate-800 space-y-2 shrink-0">
+            {/* Display de Soma Total */}
+            <div className="flex items-center justify-between px-3 py-2 bg-slate-950 rounded-xl border border-amber-500/40 shadow-inner">
+              <span className="text-xs font-mono font-bold text-slate-400 uppercase">Soma Total do Orçamento</span>
+              <span className="text-lg md:text-xl font-mono font-black text-amber-300 drop-shadow-[0_0_8px_rgba(245,158,11,0.6)]">
                 R$ {grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
               </span>
             </div>
 
-            <div className="flex items-center gap-2">
+            {/* Botões Lado a Lado: Baixar PDF e Enviar para Venda */}
+            <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
                 onClick={handleDownloadPdf}
                 disabled={budgetItems.length === 0}
-                className="px-4 py-3 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 disabled:cursor-not-allowed text-cyan-300 font-black rounded-xl text-xs flex items-center gap-2 border border-slate-700 shadow-md cursor-pointer transition active:scale-95 uppercase tracking-wider"
+                className="py-2.5 bg-slate-800 hover:bg-slate-750 disabled:opacity-40 disabled:cursor-not-allowed text-cyan-300 font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 border border-slate-700 shadow-md cursor-pointer transition active:scale-95 uppercase tracking-wide"
               >
-                <Download className="h-4 w-4" />
+                <Download className="h-3.5 w-3.5" />
                 <span>Baixar PDF</span>
               </button>
 
@@ -914,116 +1083,57 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
                 type="button"
                 onClick={handleSendToSale}
                 disabled={budgetItems.length === 0}
-                className="px-5 py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-50 disabled:cursor-not-allowed text-white font-black rounded-xl text-xs flex items-center gap-2 shadow-lg shadow-emerald-950/40 cursor-pointer transition active:scale-95 uppercase tracking-wider"
+                className="py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-950/50 cursor-pointer transition active:scale-95 uppercase tracking-wide"
               >
-                <Send className="h-4 w-4" />
+                <Send className="h-3.5 w-3.5" />
                 <span>Enviar para Venda</span>
               </button>
             </div>
           </div>
-        </div>
-
-        {budgetItems.length === 0 ? (
-          <div className="py-12 text-center text-slate-500 text-xs font-mono">
-            Nenhum item adicionado ao orçamento ainda. Utilize o cálculo por m² ou adicione um item avulso acima.
-          </div>
-        ) : (
-          <div className="space-y-2.5">
-            {budgetItems.map((item, idx) => (
-              <div
-                key={item.id}
-                className="bg-slate-950 p-3.5 rounded-xl border border-slate-800/80 flex items-center justify-between gap-4 shadow-sm hover:border-amber-500/30 transition-colors"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <div className="w-6 h-6 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-300 flex items-center justify-center font-mono font-black text-xs shrink-0">
-                    {idx + 1}
-                  </div>
-
-                  {item.dataUrl ? (
-                    <img
-                      src={item.dataUrl}
-                      alt="Esboço"
-                      className="w-12 h-12 object-cover rounded-lg border border-slate-800 shrink-0 bg-slate-900"
-                      title="Miniatura do desenho"
-                    />
-                  ) : (
-                    <div className="w-12 h-12 rounded-lg bg-slate-900/60 border border-slate-800 flex items-center justify-center text-slate-600 text-[9px] font-mono shrink-0">
-                      Sem Desenho
-                    </div>
-                  )}
-
-                  <div className="min-w-0 space-y-0.5">
-                    <h5 className="text-xs md:text-sm font-black text-white truncate">{item.materialName}</h5>
-                    <p className="text-[11px] text-slate-400 font-mono truncate">
-                      {item.isCustomText ? (
-                        <>Qtd: {item.quantity} un. × R$ {item.unitPrice?.toFixed(2)}</>
-                      ) : (
-                        <>Medidas: {item.width?.toFixed(2)}m × {item.height?.toFixed(2)}m ({item.area?.toFixed(2)} m²) | Qtd: {item.quantity} | Ilhós: {item.ilhoses} | Estrutura: {item.estrutura} {item.estrutura === "Sim" ? `(R$ ${item.structureCost?.toFixed(2)})` : ""}</>
-                      )}
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 shrink-0">
-                  <span className="text-xs md:text-sm font-mono font-black text-emerald-400">
-                    R$ {item.itemTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => handleRemoveBudgetItem(item.id)}
-                    className="p-2 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                    title="Remover item da lista"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
+        </section>
+      </main>
 
       {/* Modal Cadastrar Novo Material */}
       {isNewMaterialOpen && (
-        <div className="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-6 w-full max-w-md shadow-2xl space-y-4 animate-scaleUp">
+        <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4 animate-scaleUp">
             <div className="flex items-center justify-between">
-              <h3 className="text-base font-black text-white flex items-center gap-2">
-                <Plus className="h-5 w-5 text-amber-400" />
+              <h3 className="text-sm font-black text-white flex items-center gap-2">
+                <Plus className="h-4 w-4 text-amber-400" />
                 <span>Cadastrar Novo Material</span>
               </h3>
               <button
                 type="button"
                 onClick={() => setIsNewMaterialOpen(false)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
               >
-                <X className="h-5 w-5" />
+                <X className="h-4 w-4" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveNewMaterial} className="space-y-4">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-300 block">Nome do Material</label>
+            <form onSubmit={handleSaveNewMaterial} className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 block">Nome do Material</label>
                 <input
                   type="text"
                   value={newMatName}
                   onChange={(e) => setNewMatName(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-sm text-white font-medium outline-none"
-                  placeholder="Ex: Tecido Canvas, Adesivo Perfurado..."
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none"
+                  placeholder="Ex: Lona 440g, Adesivo Vinil..."
                   required
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-300 block">Valor do m² (R$)</label>
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 block">Valor do m² (R$)</label>
                 <input
                   type="number"
                   step="0.01"
                   min="0.01"
                   value={newMatPrice}
                   onChange={(e) => setNewMatPrice(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-sm text-white font-mono font-bold outline-none"
-                  placeholder="Ex: 120.00"
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-mono font-bold outline-none"
+                  placeholder="Ex: 85.00"
                   required
                 />
               </div>
@@ -1032,15 +1142,15 @@ export function OrcamentoView({ addToast, onSendToSale }: OrcamentoViewProps) {
                 <button
                   type="button"
                   onClick={() => setIsNewMaterialOpen(false)}
-                  className="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-xl font-bold text-xs transition cursor-pointer"
+                  className="px-3 py-1.5 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded-xl font-bold text-xs transition cursor-pointer"
                 >
                   Cancelar
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-lg shadow-amber-900/30"
+                  className="px-4 py-1.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-lg shadow-amber-900/30"
                 >
-                  Salvar Material
+                  Salvar
                 </button>
               </div>
             </form>

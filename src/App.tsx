@@ -24,6 +24,7 @@ const MonthlyExpensesMeta = React.lazy(() => import("./components/MonthlyExpense
 const SupportPanel = React.lazy(() => import("./components/SupportPanel").then(m => ({ default: m.SupportPanel })));
 const AttendantsManager = React.lazy(() => import("./components/AttendantsManager").then(m => ({ default: m.AttendantsManager })));
 const AdminPanel = React.lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminPanel })));
+const OrcamentoView = React.lazy(() => import("./components/OrcamentoView").then(m => ({ default: m.OrcamentoView })));
 
 const LazyLoader = () => (
   <div className="flex flex-col items-center justify-center min-h-[400px] w-full p-8 rounded-2xl bg-slate-900/40 border border-slate-850/60 animate-fade-in">
@@ -50,7 +51,7 @@ import {
 } from "./utils/dailyBackup";
 import { AuthScreen } from "./components/AuthScreen";
 import { AdminMensalistas } from "./components/AdminMensalistas";
-import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download } from "lucide-react";
+import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { WeeklyGoalModal } from "./components/WeeklyGoalModal";
 import { TrialCountdown } from "./components/TrialCountdown";
@@ -567,10 +568,10 @@ export default function App() {
   }, [currentUser?.id, currentUser?.status, currentUser?.status_assinatura]);
 
 
-  const [activeTab, setActiveTab] = useState<"sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster">(() => {
+  const [activeTab, setActiveTab] = useState<"sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento">(() => {
     try {
       const saved = sessionStorage.getItem("NUCLEO_ACTIVE_TAB") || localStorage.getItem("NUCLEO_ACTIVE_TAB");
-      const validTabs = ["sale", "dashboard", "company", "gastos", "usuarios", "relatorios", "produtos", "gastosMeta", "clientes", "suporte", "atendentes", "adminMaster"];
+      const validTabs = ["sale", "dashboard", "company", "gastos", "usuarios", "relatorios", "produtos", "gastosMeta", "clientes", "suporte", "atendentes", "adminMaster", "orcamento"];
       if (saved && validTabs.includes(saved)) {
         return saved as any;
       }
@@ -6297,6 +6298,11 @@ export default function App() {
                   <UserCheck className="h-3.5 w-3.5 text-cyan-400" />
                   <span className="text-[11px] font-black text-cyan-200 uppercase tracking-wider">Atendentes & Auditoria</span>
                 </>
+              ) : activeTab === "orcamento" ? (
+                <>
+                  <Ruler className="h-3.5 w-3.5 text-amber-400" />
+                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Módulo de Orçamento</span>
+                </>
               ) : (
                 <>
                   <Sparkles className="h-3.5 w-3.5 text-brand-magenta animate-pulse" />
@@ -6628,6 +6634,21 @@ export default function App() {
                 /* Master Admin Profiles Management */
                 <React.Suspense fallback={<LazyLoader />}>
                           <AdminPanel isMasterUser={isMasterUser} />
+                </React.Suspense>
+              ) : activeTab === "orcamento" ? (
+                /* Orcamento calculator and sketching canvas tab */
+                <React.Suspense fallback={<LazyLoader />}>
+                  <OrcamentoView 
+                    addToast={addToast} 
+                    onSendToSale={(totalAmount, description) => {
+                      setPreselectedClient({
+                        name: "",
+                        serviceDescription: description,
+                      });
+                      setActiveTab("sale");
+                      addToast(`Orçamento consolidado de R$ ${totalAmount.toFixed(2)} enviado para a Nova Venda! 🚀`, "success");
+                    }}
+                  />
                 </React.Suspense>
               ) : activeTab === "suporte" ? (
                 /* Secure multi-tenant Support Voice Feedback recording center */

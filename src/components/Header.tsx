@@ -1,4 +1,4 @@
-import { ClipboardList, LayoutDashboard, Building2, TrendingDown, TrendingUp, DollarSign, LogOut, User as UserIcon, Cloud, CloudOff, Users, UserCheck, BarChart3, Boxes, Calculator, Clock, Calendar, Fingerprint, Package, Lock, Bell, Trash2, Check, X, Search, ShieldAlert, Trophy, Wallet, RefreshCw, Sun, Moon, Headphones, Coffee, Maximize, Minimize, Palette } from "lucide-react";
+import { ClipboardList, LayoutDashboard, Building2, TrendingDown, TrendingUp, DollarSign, LogOut, User as UserIcon, Cloud, CloudOff, Users, UserCheck, BarChart3, Boxes, Calculator, Clock, Calendar, Fingerprint, Package, Lock, Bell, Trash2, Check, X, Search, ShieldAlert, Trophy, Wallet, RefreshCw, Sun, Moon, Headphones, Coffee, Maximize, Minimize, Palette, Ruler } from "lucide-react";
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { User } from "../types";
@@ -8,8 +8,8 @@ import { RemindersCalendarModal } from "./RemindersCalendarModal";
 import { CalculatorModal } from "./CalculatorModal";
 
 interface HeaderProps {
-  activeTab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes";
-  setActiveTab: (tab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes") => void;
+  activeTab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento";
+  setActiveTab: (tab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento") => void;
   companyName: string;
   companyLogo?: string | null;
   currentUser?: User | null;
@@ -548,6 +548,18 @@ export function Header({
                   Bloqueado
                 </span>
               )}
+            </button>
+
+            <button
+              onClick={() => handleTabClick("orcamento", "Acesso ao módulo de Orçamento.")}
+              className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                activeTab === "orcamento"
+                  ? "bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-lg shadow-amber-500/25"
+                  : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+              }`}
+            >
+              <Ruler className="h-4 w-4 text-amber-400 shrink-0" />
+              <span>Orçamento</span>
             </button>
 
             {(!isAttendant || adminUnlocked) ? (

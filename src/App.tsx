@@ -6657,6 +6657,7 @@ export default function App() {
                   <OrcamentoView 
                     addToast={addToast} 
                     company={company}
+                    userId={currentUser?.id}
                     onClose={() => setActiveTab("sale")}
                     onSendToSale={(totalAmount, description, structuredData) => {
                       setPreselectedClient({

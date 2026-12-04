@@ -1,7 +1,16 @@
 import React, { useState, useRef, useEffect } from "react";
 import { Ruler, Plus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings } from "lucide-react";
 import { jsPDF } from "jspdf";
-import { getIndexedDbItem, setIndexedDbItem } from "../utils/indexedDb";
+import {
+  dbGetOrcamentos,
+  dbSaveOrcamento,
+  dbDeleteOrcamento,
+  dbGetOrcamentoMateriais,
+  dbSaveOrcamentoMaterial,
+  dbDeleteOrcamentoMaterial,
+  dbReplaceOrcamentoMateriais,
+  resolveCompanyId,
+} from "../superdb";
 import { CompanyProfile } from "../types";
 
 interface MaterialItem {
@@ -68,9 +77,10 @@ interface OrcamentoViewProps {
   ) => void;
   onClose?: () => void;
   company?: CompanyProfile;
+  userId?: string;
 }
 
-export function OrcamentoView({ addToast, onSendToSale, onClose, company }: OrcamentoViewProps) {
+export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId }: OrcamentoViewProps) {
   // ESC key listener to exit full screen
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -82,36 +92,16 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [onClose]);
 
-  // Storage key for all materials
-  const MATERIALS_STORAGE_KEY = "NUCLEO_ORCAMENTO_ALL_MATERIALS_V2";
+  // All materials loaded from SuperDB (fallback inicial: Banner, Adesivo, Lona)
+  const [materials, setMaterials] = useState<MaterialItem[]>(DEFAULT_MATERIALS);
+  const [materialsFromDb, setMaterialsFromDb] = useState(false);
 
-  // All materials from localStorage (Banner, Adesivo, Lona + custom materials)
-  const [materials, setMaterials] = useState<MaterialItem[]>(() => {
-    try {
-      const saved = localStorage.getItem(MATERIALS_STORAGE_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed;
-        }
-      }
-      const legacyCustom = localStorage.getItem("NUCLEO_CUSTOM_MATERIALS");
-      if (legacyCustom) {
-        const parsedLegacy = JSON.parse(legacyCustom);
-        if (Array.isArray(parsedLegacy) && parsedLegacy.length > 0) {
-          return [...DEFAULT_MATERIALS, ...parsedLegacy.filter((p: any) => !DEFAULT_MATERIALS.some(d => d.id === p.id))];
-        }
-      }
-    } catch (e) {}
-    return DEFAULT_MATERIALS;
-  });
-
-  const [selectedMaterial, setSelectedMaterial] = useState<MaterialItem>(() => materials[0] || DEFAULT_MATERIALS[0]);
+  const [selectedMaterial, setSelectedMaterial] = useState<MaterialItem>(() => DEFAULT_MATERIALS[0]);
   
   // Dimensions & Price (m²)
   const [width, setWidth] = useState<string>("1.00");
   const [height, setHeight] = useState<string>("1.00");
-  const [customPricePerM2, setCustomPricePerM2] = useState<string>(() => (materials[0]?.pricePerM2 || 80).toString());
+  const [customPricePerM2, setCustomPricePerM2] = useState<string>(() => DEFAULT_MATERIALS[0].pricePerM2.toString());
   const [itemQuantity, setItemQuantity] = useState<string>("1");
 
   // Options
@@ -131,43 +121,52 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
   // Budget Items List
   const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
 
-  // Saved Budgets storage & state
-  const SAVED_ORCAMENTOS_KEY = "NUCLEO_SAVED_ORCAMENTOS_V1";
-  const [savedOrcamentos, setSavedOrcamentos] = useState<SavedOrcamento[]>(() => {
-    try {
-      const saved = localStorage.getItem(SAVED_ORCAMENTOS_KEY);
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) return parsed;
-      }
-    } catch (e) {}
-    return [];
-  });
+  // Saved Budgets synced directly with SuperDB SQL
+  const [savedOrcamentos, setSavedOrcamentos] = useState<SavedOrcamento[]>([]);
+  const [isLoadingOrcamentos, setIsLoadingOrcamentos] = useState(false);
+  const [isSavingOrcamento, setIsSavingOrcamento] = useState(false);
 
-  // Sync with IndexedDB
-  useEffect(() => {
-    getIndexedDbItem<SavedOrcamento[]>(SAVED_ORCAMENTOS_KEY).then((fromIdb) => {
-      if (fromIdb && Array.isArray(fromIdb) && fromIdb.length > 0) {
-        setSavedOrcamentos((curr) => {
-          if (curr.length === 0) {
-            try {
-              localStorage.setItem(SAVED_ORCAMENTOS_KEY, JSON.stringify(fromIdb));
-            } catch (e) {}
-            return fromIdb;
-          }
-          return curr;
-        });
-      }
-    });
-  }, []);
-
-  const persistSavedOrcamentos = (list: SavedOrcamento[]) => {
-    setSavedOrcamentos(list);
+  const loadOrcamentosFromDb = async (silent = true) => {
+    setIsLoadingOrcamentos(true);
     try {
-      localStorage.setItem(SAVED_ORCAMENTOS_KEY, JSON.stringify(list));
-    } catch (e) {}
-    setIndexedDbItem(SAVED_ORCAMENTOS_KEY, list).catch(() => {});
+      const { data, error } = await dbGetOrcamentos(userId);
+      if (error) {
+        if (!silent) addToast(`Erro ao carregar orçamentos do banco: ${error}`, "error");
+        return;
+      }
+      setSavedOrcamentos(data as SavedOrcamento[]);
+    } finally {
+      setIsLoadingOrcamentos(false);
+    }
   };
+
+  const loadMaterialsFromDb = async () => {
+    const { data, error } = await dbGetOrcamentoMateriais(userId);
+    if (error) return;
+    if (data.length > 0) {
+      setMaterials(data);
+      setMaterialsFromDb(true);
+      setSelectedMaterial((curr) => {
+        const match = data.find((m) => m.id === curr.id || m.name === curr.name);
+        return match || data[0];
+      });
+    } else {
+      setMaterials(DEFAULT_MATERIALS);
+      setMaterialsFromDb(false);
+    }
+  };
+
+  useEffect(() => {
+    loadOrcamentosFromDb(true);
+    loadMaterialsFromDb();
+
+    const handleRemoteSync = () => {
+      loadOrcamentosFromDb(true);
+      loadMaterialsFromDb();
+    };
+    window.addEventListener("app_remote_sync", handleRemoteSync);
+    return () => window.removeEventListener("app_remote_sync", handleRemoteSync);
+  }, [userId]);
 
   // Currently active/loaded budget client metadata
   const [activeBudgetClient, setActiveBudgetClient] = useState<{ id?: string; name: string; phone?: string } | null>(null);
@@ -575,16 +574,17 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
     setIsSaveModalOpen(true);
   };
 
-  // Confirmar salvamento do orçamento
-  const handleConfirmSaveOrcamento = (e: React.FormEvent) => {
+  // Confirmar salvamento do orçamento no SuperDB SQL
+  const handleConfirmSaveOrcamento = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingOrcamento) return;
     if (!saveClientName.trim()) {
       addToast("Por favor, informe o nome do cliente ou identificação.", "error");
       return;
     }
 
     const newRecord: SavedOrcamento = {
-      id: activeBudgetClient?.id || `orc-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+      id: activeBudgetClient?.id || `orc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       clientName: saveClientName.trim(),
       clientPhone: saveClientPhone.trim() || undefined,
       notes: saveNotes.trim() || undefined,
@@ -595,19 +595,30 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
       installments: installments,
     };
 
-    const existingIndex = savedOrcamentos.findIndex(o => o.id === newRecord.id);
-    let updated: SavedOrcamento[];
-    if (existingIndex >= 0) {
-      updated = [...savedOrcamentos];
-      updated[existingIndex] = newRecord;
-    } else {
-      updated = [newRecord, ...savedOrcamentos];
-    }
+    setIsSavingOrcamento(true);
+    try {
+      const res = await dbSaveOrcamento(newRecord, userId);
+      if (!res.success) {
+        addToast(`Erro ao guardar orçamento no banco: ${res.error || "verifique a tabela SQL"}`, "error");
+        return;
+      }
 
-    persistSavedOrcamentos(updated);
-    setActiveBudgetClient({ id: newRecord.id, name: newRecord.clientName, phone: newRecord.clientPhone });
-    setIsSaveModalOpen(false);
-    addToast(`Orçamento de "${newRecord.clientName}" guardado com sucesso! 💾`, "success");
+      const existingIndex = savedOrcamentos.findIndex(o => o.id === newRecord.id);
+      let updated: SavedOrcamento[];
+      if (existingIndex >= 0) {
+        updated = [...savedOrcamentos];
+        updated[existingIndex] = newRecord;
+      } else {
+        updated = [newRecord, ...savedOrcamentos];
+      }
+
+      setSavedOrcamentos(updated);
+      setActiveBudgetClient({ id: newRecord.id, name: newRecord.clientName, phone: newRecord.clientPhone });
+      setIsSaveModalOpen(false);
+      addToast(`Orçamento de "${newRecord.clientName}" salvo na nuvem com sucesso!`, "success");
+    } finally {
+      setIsSavingOrcamento(false);
+    }
   };
 
   // Carregar orçamento guardado na tela para visualização e edição
@@ -616,6 +627,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
     setActiveBudgetClient({ id: saved.id, name: saved.clientName, phone: saved.clientPhone });
     setSaveClientName(saved.clientName);
     if (saved.clientPhone) setSaveClientPhone(saved.clientPhone);
+    if (saved.notes) setSaveNotes(saved.notes);
     if (saved.cardTotal !== undefined && saved.cardTotal > 0) {
       setCustomCardTotal(String(saved.cardTotal));
     } else {
@@ -630,19 +642,23 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
     addToast(`Orçamento de "${saved.clientName}" carregado na tela!`, "success");
   };
 
-  // Excluir orçamento guardado
-  const handleDeleteSavedOrcamento = (id: string, clientName: string, e?: React.MouseEvent) => {
+  // Excluir orçamento guardado do SuperDB SQL
+  const handleDeleteSavedOrcamento = async (id: string, clientName: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (window.confirm(`Deseja realmente excluir o orçamento guardado de "${clientName}"?`)) {
-      const updated = savedOrcamentos.filter(o => o.id !== id);
-      persistSavedOrcamentos(updated);
+      const res = await dbDeleteOrcamento(id, userId);
+      if (!res.success) {
+        addToast(`Erro ao excluir orçamento no banco: ${res.error || "tente novamente"}`, "error");
+        return;
+      }
+      setSavedOrcamentos((prev) => prev.filter(o => o.id !== id));
       if (viewingSavedOrcamento?.id === id) {
         setViewingSavedOrcamento(null);
       }
       if (activeBudgetClient?.id === id) {
         setActiveBudgetClient(null);
       }
-      addToast(`Orçamento de "${clientName}" excluído.`, "info");
+      addToast(`Orçamento de "${clientName}" excluído do banco.`, "info");
     }
   };
 
@@ -959,17 +975,26 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
     addToast("PDF comercial de alta qualidade gerado com sucesso! 📄", "success");
   };
 
-  // Helper to persist materials to storage
-  const persistMaterials = (newMaterials: MaterialItem[]) => {
-    setMaterials(newMaterials);
-    try {
-      localStorage.setItem(MATERIALS_STORAGE_KEY, JSON.stringify(newMaterials));
-      localStorage.setItem("NUCLEO_CUSTOM_MATERIALS", JSON.stringify(newMaterials));
-    } catch (e) {}
+  // Garante que materiais padrões iniciais sejam gravados no banco na primeira edição/criação
+  const ensureDefaultMaterialsSeeded = async (currentList: MaterialItem[]): Promise<MaterialItem[] | null> => {
+    if (materialsFromDb) return currentList;
+    const companyId = resolveCompanyId(userId) || "default";
+    const seeded: MaterialItem[] = [];
+    for (const mat of currentList) {
+      const scopedId = mat.id.startsWith(`${companyId}_`) ? mat.id : `${companyId}_${mat.id}`;
+      const res = await dbSaveOrcamentoMaterial({ id: scopedId, name: mat.name, pricePerM2: mat.pricePerM2 }, userId);
+      if (!res.success) {
+        addToast(`Erro ao sincronizar materiais no banco: ${res.error || "verifique a tabela SQL"}`, "error");
+        return null;
+      }
+      seeded.push({ id: scopedId, name: mat.name, pricePerM2: mat.pricePerM2 });
+    }
+    setMaterialsFromDb(true);
+    return seeded;
   };
 
-  // Cadastrar novo material
-  const handleSaveNewMaterial = (e: React.FormEvent) => {
+  // Cadastrar novo material no SuperDB SQL
+  const handleSaveNewMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newMatName.trim() || !newMatPrice.trim()) {
       addToast("Preencha o nome e o valor do m² do novo material.", "error");
@@ -980,19 +1005,31 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
       addToast("Informe um valor por m² válido.", "error");
       return;
     }
+
+    const baseList = await ensureDefaultMaterialsSeeded(materials);
+    if (!baseList) return;
+
+    const companyId = resolveCompanyId(userId) || "default";
     const newItem: MaterialItem = {
-      id: `mat-${Date.now()}`,
+      id: `mat-${companyId.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       name: newMatName.trim(),
       pricePerM2: price,
     };
-    const updated = [...materials, newItem];
-    persistMaterials(updated);
+
+    const res = await dbSaveOrcamentoMaterial(newItem, userId);
+    if (!res.success) {
+      addToast(`Erro ao cadastrar material no banco: ${res.error || "verifique a tabela SQL"}`, "error");
+      return;
+    }
+
+    const updated = [...baseList, newItem];
+    setMaterials(updated);
     setSelectedMaterial(newItem);
     setCustomPricePerM2(price.toString());
     setNewMatName("");
     setNewMatPrice("");
     setIsNewMaterialOpen(false);
-    addToast(`Material "${newItem.name}" cadastrado com sucesso!`, "success");
+    addToast(`Material "${newItem.name}" salvo na nuvem com sucesso!`, "success");
   };
 
   // Abrir modal de edição de material existente
@@ -1003,8 +1040,8 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
     setEditMatPrice(mat.pricePerM2.toString());
   };
 
-  // Salvar alterações do material editado
-  const handleSaveEditMaterial = (e: React.FormEvent) => {
+  // Salvar alterações do material editado no SuperDB SQL
+  const handleSaveEditMaterial = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingMaterial) return;
     if (!editMatName.trim() || !editMatPrice.trim()) {
@@ -1017,34 +1054,42 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
       return;
     }
 
-    const updated = materials.map(m => {
-      if (m.id === editingMaterial.id) {
-        return {
-          ...m,
-          name: editMatName.trim(),
-          pricePerM2: price,
-        };
-      }
-      return m;
-    });
+    const baseList = await ensureDefaultMaterialsSeeded(materials);
+    if (!baseList) return;
 
-    persistMaterials(updated);
+    const companyId = resolveCompanyId(userId) || "default";
+    const targetId = materialsFromDb
+      ? editingMaterial.id
+      : editingMaterial.id.startsWith(`${companyId}_`)
+        ? editingMaterial.id
+        : `${companyId}_${editingMaterial.id}`;
 
-    if (selectedMaterial.id === editingMaterial.id) {
-      setSelectedMaterial({
-        ...selectedMaterial,
-        name: editMatName.trim(),
-        pricePerM2: price,
-      });
+    const editedItem: MaterialItem = {
+      id: targetId,
+      name: editMatName.trim(),
+      pricePerM2: price,
+    };
+
+    const res = await dbSaveOrcamentoMaterial(editedItem, userId);
+    if (!res.success) {
+      addToast(`Erro ao atualizar material no banco: ${res.error || "verifique a tabela SQL"}`, "error");
+      return;
+    }
+
+    const updated = baseList.map((m) => (m.id === targetId ? editedItem : m));
+    setMaterials(updated);
+
+    if (selectedMaterial.id === editingMaterial.id || selectedMaterial.id === targetId) {
+      setSelectedMaterial(editedItem);
       setCustomPricePerM2(price.toString());
     }
 
-    addToast(`Material "${editMatName.trim()}" atualizado!`, "success");
+    addToast(`Material "${editedItem.name}" atualizado na nuvem!`, "success");
     setEditingMaterial(null);
   };
 
-  // Excluir qualquer material existente
-  const handleDeleteMaterial = (matId: string, matName: string, e?: React.MouseEvent) => {
+  // Excluir qualquer material existente no SuperDB SQL
+  const handleDeleteMaterial = async (matId: string, matName: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (materials.length <= 1) {
       addToast("Você precisa manter pelo menos 1 material cadastrado.", "error");
@@ -1054,29 +1099,51 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
       return;
     }
 
-    const updated = materials.filter(m => m.id !== matId);
-    persistMaterials(updated);
+    const baseList = await ensureDefaultMaterialsSeeded(materials);
+    if (!baseList) return;
 
-    if (selectedMaterial.id === matId) {
+    const companyId = resolveCompanyId(userId) || "default";
+    const targetId = materialsFromDb
+      ? matId
+      : matId.startsWith(`${companyId}_`)
+        ? matId
+        : `${companyId}_${matId}`;
+
+    const res = await dbDeleteOrcamentoMaterial(targetId, userId);
+    if (!res.success) {
+      addToast(`Erro ao excluir material no banco: ${res.error || "tente novamente"}`, "error");
+      return;
+    }
+
+    const updated = baseList.filter((m) => m.id !== targetId);
+    setMaterials(updated);
+
+    if (selectedMaterial.id === matId || selectedMaterial.id === targetId) {
       const nextMat = updated[0];
       setSelectedMaterial(nextMat);
       setCustomPricePerM2(nextMat.pricePerM2.toString());
     }
 
-    if (editingMaterial?.id === matId) {
+    if (editingMaterial?.id === matId || editingMaterial?.id === targetId) {
       setEditingMaterial(null);
     }
 
-    addToast(`Material "${matName}" excluído.`, "info");
+    addToast(`Material "${matName}" excluído do banco.`, "info");
   };
 
-  // Restaurar materiais padrões
-  const handleRestoreDefaultMaterials = () => {
+  // Restaurar materiais padrões no SuperDB SQL
+  const handleRestoreDefaultMaterials = async () => {
     if (window.confirm("Deseja restaurar a lista inicial com Banner, Adesivo e Lona?")) {
-      persistMaterials(DEFAULT_MATERIALS);
-      setSelectedMaterial(DEFAULT_MATERIALS[0]);
-      setCustomPricePerM2(DEFAULT_MATERIALS[0].pricePerM2.toString());
-      addToast("Materiais originais restaurados com sucesso!", "success");
+      const res = await dbReplaceOrcamentoMateriais(DEFAULT_MATERIALS, userId);
+      if (!res.success || !res.data) {
+        addToast(`Erro ao restaurar materiais no banco: ${res.error || "verifique a tabela SQL"}`, "error");
+        return;
+      }
+      setMaterials(res.data);
+      setMaterialsFromDb(true);
+      setSelectedMaterial(res.data[0]);
+      setCustomPricePerM2(res.data[0].pricePerM2.toString());
+      addToast("Materiais originais restaurados na nuvem com sucesso!", "success");
     }
   };
 
@@ -1159,7 +1226,10 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
           {/* Botão Orçamentos Guardados */}
           <button
             type="button"
-            onClick={() => setIsSavedListOpen(true)}
+            onClick={() => {
+              setIsSavedListOpen(true);
+              loadOrcamentosFromDb(false);
+            }}
             className="flex px-2.5 sm:px-3 py-1.5 md:py-2 bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 text-amber-300 hover:text-amber-200 rounded-xl text-xs font-black items-center gap-1.5 border border-amber-500/40 transition active:scale-95 cursor-pointer shadow-sm"
             title="Listar, visualizar, editar ou enviar para venda orçamentos salvos"
           >
@@ -2140,13 +2210,24 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
                   <p className="text-[10px] text-slate-400">Recupere, edite, baixe PDF ou envie qualquer orçamento direto para a venda</p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setIsSavedListOpen(false)}
-                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800"
-              >
-                <X className="h-4 w-4" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => loadOrcamentosFromDb(false)}
+                  disabled={isLoadingOrcamentos}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-amber-300 hover:bg-slate-800 disabled:opacity-50 cursor-pointer"
+                  title="Atualizar lista do banco"
+                >
+                  <RotateCcw className={`h-4 w-4 ${isLoadingOrcamentos ? "animate-spin" : ""}`} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsSavedListOpen(false)}
+                  className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             </div>
 
             {/* Barra de Busca */}

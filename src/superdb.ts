@@ -3585,6 +3585,382 @@ export function parsePriceInput(val: any): number {
   return isNaN(num) ? 0 : num;
 }
 
+// =============================================================================
+// MÓDULO DE ORÇAMENTOS E MATERIAIS (m²) - SINCRONIZAÇÃO SQL VIA SUPERDB
+// =============================================================================
+
+export interface DbOrcamentoMaterial {
+  id: string;
+  name: string;
+  pricePerM2: number;
+}
+
+export interface DbSavedOrcamento {
+  id: string;
+  clientName: string;
+  clientPhone?: string;
+  notes?: string;
+  createdAt: string;
+  items: any[];
+  totalAmount: number;
+  cardTotal?: number;
+  installments?: number;
+}
+
+function sanitizeOrcamentoItems(items: any[]): any[] {
+  if (!Array.isArray(items)) return [];
+  return items.map((item) => {
+    const safeUrl =
+      typeof item?.dataUrl === "string" && item.dataUrl.startsWith("data:image/")
+        ? item.dataUrl
+        : undefined;
+    return {
+      ...item,
+      dataUrl: safeUrl,
+    };
+  });
+}
+
+export async function dbGetOrcamentos(
+  userId?: string
+): Promise<{ data: DbSavedOrcamento[]; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { data: [], error: "SuperDB não conectado" };
+  const companyId = resolveCompanyId(userId);
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  if (!companyId) return { data: [], error: "Empresa não identificada" };
+
+  try {
+    let { data, error } = await client
+      .from("orcamentos")
+      .select("*")
+      .eq("company_id", companyId)
+      .order("created_at", { ascending: false });
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await client
+        .from("orcamentos")
+        .select("*")
+        .eq("user_id", ownerUserId)
+        .order("created_at", { ascending: false });
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        data: [],
+        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao buscar orçamentos"),
+      };
+    }
+
+    if (Array.isArray(data)) {
+      const mapped: DbSavedOrcamento[] = data.map((row: any) => {
+        let parsedItems: any[] = [];
+        if (Array.isArray(row.items)) {
+          parsedItems = row.items;
+        } else if (typeof row.items === "string") {
+          try {
+            const p = JSON.parse(row.items);
+            if (Array.isArray(p)) parsedItems = p;
+          } catch {}
+        }
+        return {
+          id: String(row.id),
+          clientName: String(row.client_name || row.clientName || "Sem identificação"),
+          clientPhone: row.client_phone || row.clientPhone || undefined,
+          notes: row.notes || undefined,
+          createdAt: row.created_at || row.createdAt || new Date().toISOString(),
+          items: sanitizeOrcamentoItems(parsedItems),
+          totalAmount: Number(row.total_amount ?? row.totalAmount ?? 0) || 0,
+          cardTotal:
+            row.card_total !== null && row.card_total !== undefined
+              ? Number(row.card_total)
+              : undefined,
+          installments:
+            row.installments !== null && row.installments !== undefined
+              ? Math.max(1, Math.min(12, parseInt(String(row.installments), 10) || 1))
+              : undefined,
+        };
+      });
+      return { data: mapped };
+    }
+    return { data: [] };
+  } catch (err: any) {
+    return { data: [], error: err?.message || "Erro ao carregar orçamentos" };
+  }
+}
+
+export async function dbSaveOrcamento(
+  record: DbSavedOrcamento,
+  userId?: string
+): Promise<{ success: boolean; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { success: false, error: "SuperDB não conectado" };
+  const companyId = resolveCompanyId(userId);
+  if (!companyId) return { success: false, error: "Empresa não identificada" };
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+
+  const cleanClientName = String(record.clientName || "").trim();
+  if (!cleanClientName) {
+    return { success: false, error: "Nome do cliente é obrigatório." };
+  }
+
+  const safeTotal = Number.isFinite(Number(record.totalAmount)) ? Math.max(0, Number(record.totalAmount)) : 0;
+  const safeCardTotal =
+    record.cardTotal !== undefined && Number.isFinite(Number(record.cardTotal))
+      ? Math.max(0, Number(record.cardTotal))
+      : safeTotal;
+  const safeInstallments = Math.max(1, Math.min(12, parseInt(String(record.installments ?? 1), 10) || 1));
+
+  try {
+    const payload: Record<string, any> = {
+      id: record.id || `orc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      user_id: ownerUserId,
+      company_id: companyId,
+      owner_id: ownerUserId,
+      client_name: cleanClientName,
+      client_phone: record.clientPhone ? String(record.clientPhone).trim() : null,
+      notes: record.notes ? String(record.notes).trim() : null,
+      items: sanitizeOrcamentoItems(record.items),
+      total_amount: safeTotal,
+      card_total: safeCardTotal,
+      installments: safeInstallments,
+      created_at: record.createdAt || new Date().toISOString(),
+      updated_at: new Date().toISOString(),
+    };
+
+    const { error } = await upsertWithSchemaFallback(client, "orcamentos", payload);
+    if (error) {
+      return {
+        success: false,
+        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao salvar orçamento no SuperDB"),
+      };
+    }
+    broadcastRealtime(companyId, "orcamentos_updated", { id: payload.id });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao salvar orçamento" };
+  }
+}
+
+export async function dbDeleteOrcamento(
+  orcamentoId: string,
+  userId?: string
+): Promise<{ success: boolean; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { success: false, error: "SuperDB não conectado" };
+  const companyId = resolveCompanyId(userId);
+  if (!companyId) return { success: false, error: "Empresa não identificada" };
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+
+  try {
+    let { error } = await client
+      .from("orcamentos")
+      .delete()
+      .eq("id", orcamentoId)
+      .eq("company_id", companyId);
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await client
+        .from("orcamentos")
+        .delete()
+        .eq("id", orcamentoId)
+        .eq("user_id", ownerUserId);
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        success: false,
+        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao excluir orçamento"),
+      };
+    }
+    broadcastRealtime(companyId, "orcamentos_updated", { id: orcamentoId });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao excluir orçamento" };
+  }
+}
+
+export async function dbGetOrcamentoMateriais(
+  userId?: string
+): Promise<{ data: DbOrcamentoMaterial[]; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { data: [], error: "SuperDB não conectado" };
+  const companyId = resolveCompanyId(userId);
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  if (!companyId) return { data: [], error: "Empresa não identificada" };
+
+  try {
+    let { data, error } = await client
+      .from("orcamento_materiais")
+      .select("*")
+      .eq("company_id", companyId)
+      .order("created_at", { ascending: true });
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await client
+        .from("orcamento_materiais")
+        .select("*")
+        .eq("user_id", ownerUserId)
+        .order("created_at", { ascending: true });
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        data: [],
+        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao buscar materiais"),
+      };
+    }
+
+    if (Array.isArray(data)) {
+      return {
+        data: data.map((row: any) => ({
+          id: String(row.id),
+          name: String(row.name || row.nome || ""),
+          pricePerM2: Number(row.price_per_m2 ?? row.pricePerM2 ?? 0) || 0,
+        })),
+      };
+    }
+    return { data: [] };
+  } catch (err: any) {
+    return { data: [], error: err?.message || "Erro ao carregar materiais" };
+  }
+}
+
+export async function dbSaveOrcamentoMaterial(
+  material: DbOrcamentoMaterial,
+  userId?: string
+): Promise<{ success: boolean; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { success: false, error: "SuperDB não conectado" };
+  const companyId = resolveCompanyId(userId);
+  if (!companyId) return { success: false, error: "Empresa não identificada" };
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+
+  const cleanName = String(material.name || "").trim();
+  const safePrice = Number(material.pricePerM2);
+  if (!cleanName || !Number.isFinite(safePrice) || safePrice <= 0) {
+    return { success: false, error: "Informe nome e valor por m² válidos." };
+  }
+
+  try {
+    const payload: Record<string, any> = {
+      id: material.id || `mat-${companyId.slice(0, 8)}-${Date.now()}`,
+      user_id: ownerUserId,
+      company_id: companyId,
+      owner_id: ownerUserId,
+      name: cleanName,
+      price_per_m2: safePrice,
+      updated_at: new Date().toISOString(),
+    };
+
+    const { error } = await upsertWithSchemaFallback(client, "orcamento_materiais", payload);
+    if (error) {
+      return {
+        success: false,
+        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao salvar material no SuperDB"),
+      };
+    }
+    broadcastRealtime(companyId, "orcamento_materiais_updated", { id: payload.id });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao salvar material" };
+  }
+}
+
+export async function dbDeleteOrcamentoMaterial(
+  materialId: string,
+  userId?: string
+): Promise<{ success: boolean; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { success: false, error: "SuperDB não conectado" };
+  const companyId = resolveCompanyId(userId);
+  if (!companyId) return { success: false, error: "Empresa não identificada" };
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+
+  try {
+    let { error } = await client
+      .from("orcamento_materiais")
+      .delete()
+      .eq("id", materialId)
+      .eq("company_id", companyId);
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await client
+        .from("orcamento_materiais")
+        .delete()
+        .eq("id", materialId)
+        .eq("user_id", ownerUserId);
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        success: false,
+        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao excluir material"),
+      };
+    }
+    broadcastRealtime(companyId, "orcamento_materiais_updated", { id: materialId });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao excluir material" };
+  }
+}
+
+export async function dbReplaceOrcamentoMateriais(
+  materials: DbOrcamentoMaterial[],
+  userId?: string
+): Promise<{ success: boolean; data?: DbOrcamentoMaterial[]; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { success: false, error: "SuperDB não conectado" };
+  const companyId = resolveCompanyId(userId);
+  if (!companyId) return { success: false, error: "Empresa não identificada" };
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+
+  try {
+    let { error: delErr } = await client
+      .from("orcamento_materiais")
+      .delete()
+      .eq("company_id", companyId);
+
+    if (delErr && isMissingColumnError(delErr, "company_id")) {
+      const retry = await client
+        .from("orcamento_materiais")
+        .delete()
+        .eq("user_id", ownerUserId);
+      delErr = retry.error;
+    }
+
+    if (delErr) {
+      return {
+        success: false,
+        error: sanitizeApiErrorMessage(delErr.message || delErr.details, delErr.status, "Erro ao restaurar materiais"),
+      };
+    }
+
+    const savedList: DbOrcamentoMaterial[] = [];
+    for (const mat of materials) {
+      const tenantScopedId = mat.id.startsWith(`${companyId}_`) ? mat.id : `${companyId}_${mat.id}`;
+      const res = await dbSaveOrcamentoMaterial(
+        { id: tenantScopedId, name: mat.name, pricePerM2: mat.pricePerM2 },
+        userId
+      );
+      if (!res.success) {
+        return { success: false, error: res.error };
+      }
+      savedList.push({ id: tenantScopedId, name: mat.name, pricePerM2: mat.pricePerM2 });
+    }
+
+    return { success: true, data: savedList };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao restaurar materiais" };
+  }
+}
+
 export default superdb;
 
 

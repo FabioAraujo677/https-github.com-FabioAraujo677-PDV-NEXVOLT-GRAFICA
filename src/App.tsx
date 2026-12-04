@@ -51,7 +51,7 @@ import {
 } from "./utils/dailyBackup";
 import { AuthScreen } from "./components/AuthScreen";
 import { AdminMensalistas } from "./components/AdminMensalistas";
-import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler } from "lucide-react";
+import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { WeeklyGoalModal } from "./components/WeeklyGoalModal";
 import { TrialCountdown } from "./components/TrialCountdown";
@@ -1681,6 +1681,8 @@ export default function App() {
   const [showWeeklyGoalModal, setShowWeeklyGoalModal] = useState<boolean>(false);
   const [showCashRegisterModal, setShowCashRegisterModal] = useState<boolean>(false);
   const [showAutoClosePrompt, setShowAutoClosePrompt] = useState<boolean>(false);
+  const [isTestingAutoClose, setIsTestingAutoClose] = useState<boolean>(false);
+  const [testAutoClosePreview, setTestAutoClosePreview] = useState<{ message?: string; time?: string } | null>(null);
 
   const playCloseRegisterSound = () => {
     if (!soundEnabled) return;
@@ -1710,58 +1712,177 @@ export default function App() {
 
   const [closingAlarmMuted, setClosingAlarmMuted] = useState<boolean>(false);
 
-  const playContinuousCashClosingAlarm = () => {
-    if (!soundEnabled || closingAlarmMuted) return;
+  const closingAudioCtxRef = useRef<AudioContext | null>(null);
+
+  const stopClosingMelodyAudio = () => {
     try {
-      const audioCtx = new (window.AudioContext || (window as any).webkitAudioContext)();
-      const now = audioCtx.currentTime;
-      const playTone = (freq: number, start: number, duration: number, vol = 0.28) => {
+      if (closingAudioCtxRef.current && closingAudioCtxRef.current.state !== "closed") {
+        void closingAudioCtxRef.current.close().catch(() => {});
+      }
+    } catch {}
+    closingAudioCtxRef.current = null;
+  };
+
+  const playContinuousCashClosingAlarm = (forcePlay = false) => {
+    if ((!forcePlay && !soundEnabled) || (!forcePlay && closingAlarmMuted)) return;
+    try {
+      stopClosingMelodyAudio();
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const audioCtx = new AudioCtx();
+      closingAudioCtxRef.current = audioCtx;
+      if (audioCtx.state === "suspended") {
+        void audioCtx.resume().catch(() => {});
+      }
+      const now = audioCtx.currentTime + 0.04;
+
+      const playBellNote = (
+        freq: number,
+        start: number,
+        duration: number,
+        vol = 0.16,
+        type: OscillatorType = "triangle"
+      ) => {
         const osc = audioCtx.createOscillator();
+        const overtone = audioCtx.createOscillator();
         const gainNode = audioCtx.createGain();
-        osc.type = "sine";
+        const overtoneGain = audioCtx.createGain();
+
+        osc.type = type;
         osc.frequency.setValueAtTime(freq, start);
-        gainNode.gain.setValueAtTime(vol, start);
+
+        // Soft octave shimmer for a joyful music-box / marimba feel
+        overtone.type = "sine";
+        overtone.frequency.setValueAtTime(freq * 2, start);
+
+        gainNode.gain.setValueAtTime(0.0001, start);
+        gainNode.gain.linearRampToValueAtTime(vol, start + 0.025);
         gainNode.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+
+        overtoneGain.gain.setValueAtTime(0.0001, start);
+        overtoneGain.gain.linearRampToValueAtTime(vol * 0.22, start + 0.02);
+        overtoneGain.gain.exponentialRampToValueAtTime(0.0001, start + duration * 0.65);
+
         osc.connect(gainNode);
+        overtone.connect(overtoneGain);
         gainNode.connect(audioCtx.destination);
+        overtoneGain.connect(audioCtx.destination);
+
         osc.start(start);
-        osc.stop(start + duration);
+        overtone.start(start);
+        osc.stop(start + duration + 0.02);
+        overtone.stop(start + duration + 0.02);
       };
-      // High-audibility pleasant alarm chime: E5 - A5 - C#6 - E6
-      playTone(659.25, now, 0.35, 0.25);
-      playTone(880.00, now + 0.22, 0.35, 0.28);
-      playTone(1108.73, now + 0.44, 0.40, 0.30);
-      playTone(1318.51, now + 0.66, 0.70, 0.32);
+
+      // Cheerful uplifting end-of-shift melody in C Major (C5 - E5 - G5 - A5 - G5 - E5 - G5 - C6 - D6 - C6)
+      const melody: Array<{ f: number; t: number; d: number; v: number }> = [
+        { f: 523.25, t: 0.0, d: 0.28, v: 0.15 },  // C5
+        { f: 659.25, t: 0.16, d: 0.28, v: 0.16 }, // E5
+        { f: 783.99, t: 0.32, d: 0.32, v: 0.17 }, // G5
+        { f: 880.0, t: 0.50, d: 0.28, v: 0.17 },  // A5
+        { f: 783.99, t: 0.68, d: 0.36, v: 0.16 }, // G5
+        { f: 659.25, t: 0.92, d: 0.26, v: 0.15 }, // E5
+        { f: 783.99, t: 1.08, d: 0.28, v: 0.16 }, // G5
+        { f: 1046.5, t: 1.26, d: 0.34, v: 0.19 }, // C6
+        { f: 1174.66, t: 1.48, d: 0.28, v: 0.17 },// D6
+        { f: 1046.5, t: 1.68, d: 0.85, v: 0.20 }, // C6 (warm finale)
+      ];
+
+      // Gentle warm harmony pads beneath the melody
+      playBellNote(261.63, now + 0.0, 0.9, 0.07, "sine");   // C4
+      playBellNote(349.23, now + 0.50, 0.65, 0.06, "sine"); // F4
+      playBellNote(392.0, now + 0.92, 0.55, 0.06, "sine");  // G4
+      playBellNote(523.25, now + 1.68, 0.9, 0.08, "sine");  // C5
+      playBellNote(659.25, now + 1.68, 0.9, 0.07, "sine");  // E5
+      playBellNote(783.99, now + 1.68, 0.9, 0.07, "sine");  // G5
+
+      melody.forEach((n) => playBellNote(n.f, now + n.t, n.d, n.v, "triangle"));
+
+      setTimeout(() => {
+        if (closingAudioCtxRef.current === audioCtx && audioCtx.state !== "closed") {
+          void audioCtx.close().catch(() => {});
+          closingAudioCtxRef.current = null;
+        }
+      }, 2900);
     } catch (e) {
-      console.warn("Audio closing alarm failed:", e);
+      console.warn("Audio closing melody failed:", e);
     }
   };
 
-  // Continuous alarm sound loop for cash closing reminder until the user clicks any button - ONLY IF LOGGED IN AND CONFIGURED
+  // Trigger celebratory confetti burst when the cash closing reminder modal opens
   useEffect(() => {
-    if (!currentUser || !showAutoClosePrompt || closingAlarmMuted || company?.cashClosingReminderEnabled !== true) return;
+    if (!currentUser || !showAutoClosePrompt) return;
+    if (!isTestingAutoClose && company?.cashClosingReminderEnabled !== true) return;
+    try {
+      const colors = ["#F59E0B", "#FBBF24", "#38BDF8", "#34D399", "#FB7185", "#FEF08A"];
+      confetti({
+        particleCount: 48,
+        spread: 70,
+        origin: { y: 0.52 },
+        colors,
+        zIndex: 10050,
+        disableForReducedMotion: true,
+      });
+      const secondBurst = setTimeout(() => {
+        try {
+          confetti({
+            particleCount: 24,
+            angle: 60,
+            spread: 50,
+            origin: { x: 0.12, y: 0.6 },
+            colors,
+            zIndex: 10050,
+            disableForReducedMotion: true,
+          });
+          confetti({
+            particleCount: 24,
+            angle: 120,
+            spread: 50,
+            origin: { x: 0.88, y: 0.6 },
+            colors,
+            zIndex: 10050,
+            disableForReducedMotion: true,
+          });
+        } catch {}
+      }, 320);
+      return () => clearTimeout(secondBurst);
+    } catch {}
+  }, [currentUser, showAutoClosePrompt, isTestingAutoClose, company?.cashClosingReminderEnabled]);
+
+  // Cheerful melody loop for cash closing reminder until user dismisses or mutes
+  useEffect(() => {
+    const canShow = isTestingAutoClose || company?.cashClosingReminderEnabled === true;
+    if (!currentUser || !showAutoClosePrompt || closingAlarmMuted || !canShow) {
+      stopClosingMelodyAudio();
+      return;
+    }
 
     // Play immediately
-    playContinuousCashClosingAlarm();
+    playContinuousCashClosingAlarm(isTestingAutoClose);
 
-    // Loop alarm sound every 2.4 seconds until user clicks a button to dismiss, close, snooze, or mute
+    // Repeat cheerful melody gently every 4.2 seconds until dismissed or muted
     const interval = setInterval(() => {
-      playContinuousCashClosingAlarm();
-    }, 2400);
+      playContinuousCashClosingAlarm(isTestingAutoClose);
+    }, 4200);
 
-    return () => clearInterval(interval);
-  }, [currentUser, showAutoClosePrompt, closingAlarmMuted, soundEnabled, company?.cashClosingReminderEnabled]);
+    return () => {
+      clearInterval(interval);
+      stopClosingMelodyAudio();
+    };
+  }, [currentUser, showAutoClosePrompt, closingAlarmMuted, soundEnabled, isTestingAutoClose, company?.cashClosingReminderEnabled]);
 
   const playPleasantClosingChime = () => {
-    playContinuousCashClosingAlarm();
+    playContinuousCashClosingAlarm(true);
   };
 
   // Test event listener for cash closing reminder from CompanySettings
   useEffect(() => {
-    const handleTestReminder = () => {
+    const handleTestReminder = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ message?: string; time?: string }>)?.detail;
+      setTestAutoClosePreview(detail ? { message: detail.message, time: detail.time } : null);
+      setIsTestingAutoClose(true);
       setClosingAlarmMuted(false);
       setShowAutoClosePrompt(true);
-      playContinuousCashClosingAlarm();
     };
     const handleTestDailyBackup = () => {
       setDailyBackupPromptMode(
@@ -4451,13 +4572,19 @@ export default function App() {
           }
         }
 
-        // 3. CHECK CASH CLOSING REMINDER AT END OF BUSINESS HOURS - ONLY IF CONFIGURED (EXPLICITLY ENABLED)
+        // 3. CHECK CASH CLOSING REMINDER AT END OF BUSINESS HOURS - GLOBAL (ANY SCREEN, ONCE PER DAY)
         const isReminderEnabled = company?.cashClosingReminderEnabled === true;
-        if (isReminderEnabled && cashRegister?.currentSession && isCashSessionActiveOrOpen(cashRegister.currentSession)) {
+        if (isReminderEnabled) {
+          const compScope = resolveCompanyId(currentUser) || "default";
+          const triggeredKey = `NUCLEO_TRIGGERED_AUTOCLOSE_DATE_${compScope}`;
           const dismissedDate = localStorage.getItem("NUCLEO_DISMISSED_AUTOCLOSE_DATE");
-          const snoozeUntil = localStorage.getItem("NUCLEO_SNOOZE_CASH_CLOSING_UNTIL");
-          const isSnoozed = snoozeUntil ? Date.now() < Number(snoozeUntil) : false;
+          const triggeredDate = localStorage.getItem(triggeredKey);
+          const snoozeUntilRaw = localStorage.getItem("NUCLEO_SNOOZE_CASH_CLOSING_UNTIL");
+          const snoozeUntilNum = snoozeUntilRaw ? Number(snoozeUntilRaw) : 0;
+          const isSnoozed = snoozeUntilNum > 0 && Date.now() < snoozeUntilNum;
+          const snoozeExpired = snoozeUntilNum > 0 && Date.now() >= snoozeUntilNum;
           const isDismissedToday = dismissedDate === todayDateStr;
+          const alreadyTriggeredToday = triggeredDate === todayDateStr && !snoozeExpired;
 
           // Determinar horário de fechamento efetivo de acordo com a configuração da empresa
           let effectiveTime = (company?.cashClosingReminderTime || "").trim();
@@ -4475,11 +4602,16 @@ export default function App() {
             effectiveTime = company?.closingTime || "18:00";
           }
 
-          // A tela de lembrete só aparece quando o horário atual >= encerramento configurado
+          // A tela de lembrete aparece uma vez por dia quando o horário atual >= horário configurado
           const isPastClosing = currentHHMM >= effectiveTime;
 
-          // Trigger reminder prompt SOMENTE quando ativado e fora do horário, sem fechar sozinho
-          if (isPastClosing && !isDismissedToday && !isSnoozed && !showAutoClosePrompt) {
+          if (isPastClosing && !isDismissedToday && !isSnoozed && !alreadyTriggeredToday && !showAutoClosePrompt) {
+            localStorage.setItem(triggeredKey, todayDateStr);
+            if (snoozeExpired) {
+              localStorage.removeItem("NUCLEO_SNOOZE_CASH_CLOSING_UNTIL");
+            }
+            setIsTestingAutoClose(false);
+            setTestAutoClosePreview(null);
             setClosingAlarmMuted(false);
             setShowAutoClosePrompt(true);
           }
@@ -4549,7 +4681,7 @@ export default function App() {
     };
 
     checkRemindersAndGoals();
-    const interval = setInterval(checkRemindersAndGoals, 20000);
+    const interval = setInterval(checkRemindersAndGoals, 15000);
     return () => clearInterval(interval);
   }, [currentUser?.id, company, dailyMetaGoal, todayNetProfitLive, progressPercent, targetMissingValue, soundEnabled, cashRegister?.currentSession?.status, showAutoClosePrompt, showDailyBackupPrompt]);
 
@@ -5153,30 +5285,45 @@ export default function App() {
   };
 
   const handleAutoCloseSnooze = () => {
-    const snoozeTime = Date.now() + 15 * 60 * 1000;
-    localStorage.setItem("NUCLEO_SNOOZE_CASH_CLOSING_UNTIL", String(snoozeTime));
+    stopClosingMelodyAudio();
+    if (!isTestingAutoClose) {
+      const snoozeTime = Date.now() + 15 * 60 * 1000;
+      localStorage.setItem("NUCLEO_SNOOZE_CASH_CLOSING_UNTIL", String(snoozeTime));
+      addToast("⏰ Lembrete de fechamento adiado por 15 minutos. Bom trabalho!", "info");
+    }
+    setIsTestingAutoClose(false);
+    setTestAutoClosePreview(null);
     setShowAutoClosePrompt(false);
-    addToast("⏰ Lembrete de fechamento adiado por 15 minutos. Bom trabalho!", "info");
   };
 
   const handleAutoCloseDismiss = () => {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, "0");
-    const day = String(now.getDate()).padStart(2, "0");
-    const todayDateStr = `${year}-${month}-${day}`;
-    
-    localStorage.setItem("NUCLEO_DISMISSED_AUTOCLOSE_DATE", todayDateStr);
+    stopClosingMelodyAudio();
+    if (!isTestingAutoClose) {
+      const now = new Date();
+      const year = now.getFullYear();
+      const month = String(now.getMonth() + 1).padStart(2, "0");
+      const day = String(now.getDate()).padStart(2, "0");
+      const todayDateStr = `${year}-${month}-${day}`;
+      localStorage.setItem("NUCLEO_DISMISSED_AUTOCLOSE_DATE", todayDateStr);
+      addToast("🌙 Lembrete encerrado por hoje. Bom descanso!", "info");
+    }
+    setIsTestingAutoClose(false);
+    setTestAutoClosePreview(null);
     setShowAutoClosePrompt(false);
-    addToast("🌙 Lembrete mantido para mais tarde. Lembre-se de fechar o caixa antes de fechar o programa!", "info");
   };
 
   const handleOpenCashRegisterFromReminder = () => {
+    stopClosingMelodyAudio();
+    setIsTestingAutoClose(false);
+    setTestAutoClosePreview(null);
     setShowAutoClosePrompt(false);
     setShowCashRegisterModal(true);
   };
 
   const handleAutoCloseConfirm = () => {
+    stopClosingMelodyAudio();
+    setIsTestingAutoClose(false);
+    setTestAutoClosePreview(null);
     if (!cashRegister?.currentSession) {
       setShowAutoClosePrompt(false);
       return;
@@ -7957,136 +8104,249 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* 🌅 NOTIFICAÇÃO AGRADÁVEL DE FECHAMENTO DE CAIXA / FIM DE EXPEDIENTE - ONLY IF CONFIGURED AND LOGGED IN */}
+      {/* 🌅 NOTIFICAÇÃO FESTIVA E AGRADÁVEL DE FECHAMENTO DE CAIXA / FIM DE EXPEDIENTE */}
       <AnimatePresence>
-        {currentUser && showAutoClosePrompt && company?.cashClosingReminderEnabled === true && (() => {
+        {currentUser && showAutoClosePrompt && (isTestingAutoClose || company?.cashClosingReminderEnabled === true) && (() => {
+          const hasOpenSession = Boolean(
+            cashRegister?.currentSession && isCashSessionActiveOrOpen(cashRegister.currentSession)
+          );
           const session = cashRegister?.currentSession || {
             id: "preview-sessao",
             status: "aberto" as const,
             dataAbertura: new Date().toISOString(),
             operador: currentUser?.name || "Operador Atual",
-            valorAbertura: 100.00
+            valorAbertura: 0
           };
           const reminderMsg =
+            (isTestingAutoClose && testAutoClosePreview?.message?.trim()) ||
             company?.cashClosingReminderMessage ||
             "Excelente dia de trabalho! O horário de encerramento do expediente foi atingido. Deseja realizar o fechamento do caixa e salvar seus relatórios antes de fechar o programa?";
-          const closingHour = company?.cashClosingReminderTime || company?.closingTime || "18:00";
+          const closingHour =
+            (isTestingAutoClose && testAutoClosePreview?.time?.trim()) ||
+            company?.cashClosingReminderTime ||
+            company?.closingTime ||
+            "18:00";
+
+          const floatingParticles = [
+            { left: "10%", delay: 0, duration: 3.4, color: "bg-amber-400", size: "w-2 h-2" },
+            { left: "22%", delay: 0.4, duration: 3.9, color: "bg-cyan-400", size: "w-1.5 h-3" },
+            { left: "34%", delay: 0.9, duration: 3.2, color: "bg-rose-400", size: "w-2 h-2" },
+            { left: "48%", delay: 0.2, duration: 4.1, color: "bg-yellow-300", size: "w-2.5 h-1.5" },
+            { left: "62%", delay: 0.7, duration: 3.5, color: "bg-emerald-400", size: "w-1.5 h-2.5" },
+            { left: "76%", delay: 0.1, duration: 3.8, color: "bg-amber-300", size: "w-2 h-2" },
+            { left: "88%", delay: 0.5, duration: 3.3, color: "bg-sky-300", size: "w-2 h-1.5" },
+          ];
 
           return (
-            <div className="fixed inset-0 z-[10000] flex items-center justify-center p-2.5 md:p-4 bg-slate-950/85 backdrop-blur-md animate-fade-in">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.25 }}
+              className="fixed inset-0 z-[10000] flex items-center justify-center p-2.5 md:p-4 bg-slate-950/85 backdrop-blur-md overflow-hidden"
+            >
+              {/* Soft golden/neon ambient radial aura behind modal */}
               <motion.div
-                initial={{ scale: 0.92, opacity: 0, y: 15 }}
+                aria-hidden="true"
+                initial={{ scale: 0.8, opacity: 0 }}
+                animate={{ scale: [1, 1.08, 1], opacity: [0.35, 0.55, 0.35] }}
+                transition={{ duration: 4, repeat: Infinity, ease: "easeInOut" }}
+                className="pointer-events-none absolute w-[460px] h-[460px] rounded-full bg-gradient-to-tr from-amber-500/30 via-orange-400/20 to-cyan-400/25 blur-3xl"
+              />
+
+              {/* Subtle animated confetti particles */}
+              <div aria-hidden="true" className="pointer-events-none absolute inset-0 overflow-hidden">
+                {floatingParticles.map((p, idx) => (
+                  <motion.span
+                    key={idx}
+                    style={{ left: p.left }}
+                    initial={{ y: "-8%", opacity: 0, rotate: 0 }}
+                    animate={{
+                      y: ["-8%", "108%"],
+                      opacity: [0, 0.9, 0.9, 0],
+                      rotate: [0, idx % 2 === 0 ? 220 : -220],
+                      x: [0, idx % 2 === 0 ? 18 : -18, 0],
+                    }}
+                    transition={{
+                      duration: p.duration,
+                      delay: p.delay,
+                      repeat: Infinity,
+                      ease: "linear",
+                    }}
+                    className={`absolute top-0 rounded-sm ${p.color} ${p.size} shadow-sm`}
+                  />
+                ))}
+              </div>
+
+              <motion.div
+                initial={{ scale: 0.84, opacity: 0, y: 28 }}
                 animate={{ scale: 1, opacity: 1, y: 0 }}
-                exit={{ scale: 0.92, opacity: 0, y: 15 }}
-                transition={{ type: "spring", damping: 25, stiffness: 300 }}
-                className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto bg-gradient-to-b from-slate-900 via-slate-900 to-slate-950 border border-amber-500/30 rounded-2xl md:rounded-3xl p-4 md:p-7 shadow-2xl shadow-amber-950/20 font-sans"
+                exit={{ scale: 0.9, opacity: 0, y: 18 }}
+                transition={{ type: "spring", damping: 20, stiffness: 280 }}
+                className="relative w-full max-w-md max-h-[92dvh] overflow-y-auto bg-gradient-to-b from-slate-900 via-slate-900/95 to-slate-950 border-2 border-amber-400/50 rounded-2xl md:rounded-3xl p-4 md:p-7 shadow-[0_0_60px_rgba(245,158,11,0.32),0_0_24px_rgba(56,189,248,0.18)] font-sans"
               >
                 {/* Decorative glowing gradient top bar */}
-                <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-400 via-rose-400 to-amber-500" />
-                
+                <div className="absolute top-0 left-0 right-0 h-1.5 bg-gradient-to-r from-amber-400 via-yellow-200 to-cyan-400" />
+
                 {/* Close 'X' in corner */}
                 <button
                   type="button"
                   onClick={handleAutoCloseDismiss}
-                  className="absolute top-4 right-4 p-2 text-slate-400 hover:text-white rounded-full bg-slate-800/40 hover:bg-slate-800 transition-colors cursor-pointer"
+                  className="absolute top-4 right-4 p-2 text-slate-400 hover:text-white rounded-full bg-slate-800/60 hover:bg-slate-700/80 transition-colors cursor-pointer z-10"
                   title="Fechar lembrete"
                 >
                   <X className="h-4 w-4" />
                 </button>
 
                 <div className="flex flex-col items-center text-center space-y-4">
-                  {/* Sunset / Sparkles Icon with soft pulsating ambient background */}
-                  <div className="relative">
-                    <div className="p-4 bg-gradient-to-br from-amber-500/20 via-orange-500/15 to-rose-500/20 border border-amber-500/30 rounded-2xl text-amber-400 flex items-center justify-center shadow-lg shadow-amber-500/10">
-                      <Sunset className="h-9 w-9 text-amber-400" />
-                    </div>
-                    <div className="absolute -top-1 -right-1 p-1 bg-amber-400 text-slate-950 rounded-full shadow">
+                  {/* Animated End-of-Shift Festive Icon Cluster */}
+                  <div className="relative pt-1">
+                    <motion.div
+                      animate={{ scale: [1, 1.18, 1], opacity: [0.45, 0.8, 0.45] }}
+                      transition={{ duration: 2.2, repeat: Infinity, ease: "easeInOut" }}
+                      className="absolute -inset-2 rounded-3xl bg-gradient-to-tr from-amber-400/35 via-orange-400/25 to-cyan-400/30 blur-lg"
+                    />
+                    <motion.div
+                      animate={{ y: [0, -5, 0], rotate: [0, -3, 3, 0] }}
+                      transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
+                      className="relative p-4 bg-gradient-to-br from-amber-400/25 via-orange-500/20 to-rose-500/20 border border-amber-400/50 rounded-2xl text-amber-300 flex items-center justify-center shadow-[0_0_25px_rgba(251,191,36,0.35)]"
+                    >
+                      <Sunset className="h-10 w-10 text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.6)]" />
+                    </motion.div>
+
+                    <motion.div
+                      animate={{ rotate: [-12, 14, -12], scale: [1, 1.15, 1] }}
+                      transition={{ duration: 1.8, repeat: Infinity, ease: "easeInOut" }}
+                      className="absolute -top-1.5 -right-2 p-1.5 bg-gradient-to-br from-amber-300 to-orange-400 text-slate-950 rounded-full shadow-lg shadow-amber-500/40"
+                    >
+                      <PartyPopper className="h-3.5 w-3.5" />
+                    </motion.div>
+
+                    <motion.div
+                      animate={{ scale: [0.9, 1.25, 0.9], opacity: [0.7, 1, 0.7] }}
+                      transition={{ duration: 1.6, delay: 0.4, repeat: Infinity, ease: "easeInOut" }}
+                      className="absolute -bottom-1 -left-2 p-1.5 bg-gradient-to-br from-cyan-400 to-sky-500 text-slate-950 rounded-full shadow-lg shadow-cyan-500/40"
+                    >
                       <Sparkles className="h-3 w-3" />
-                    </div>
+                    </motion.div>
                   </div>
 
                   {/* Title & subtitle */}
-                  <div className="space-y-1.5 px-2">
-                    {/* Pulsing Alarm Active Banner */}
-                    <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 text-xs mb-2 animate-pulse shadow-sm">
-                      <div className="flex items-center gap-2">
-                        <Bell className="h-4 w-4 text-amber-400 animate-bounce" />
-                        <span className="font-extrabold uppercase tracking-wide text-[11px]">
-                          {closingAlarmMuted ? "Alarme Silenciado 🔇" : "Alarme Contínuo Tocando 🔔"}
+                  <div className="space-y-2 px-1 w-full">
+                    {/* Cheerful Melody Control Bar */}
+                    <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-gradient-to-r from-amber-500/20 via-orange-500/15 to-cyan-500/15 border border-amber-400/40 text-amber-200 text-xs shadow-sm">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <motion.div
+                          animate={closingAlarmMuted ? {} : { rotate: [-10, 10, -10], scale: [1, 1.12, 1] }}
+                          transition={{ duration: 0.9, repeat: Infinity, ease: "easeInOut" }}
+                          className="shrink-0"
+                        >
+                          {closingAlarmMuted ? (
+                            <VolumeX className="h-4 w-4 text-slate-400" />
+                          ) : (
+                            <Music className="h-4 w-4 text-amber-300" />
+                          )}
+                        </motion.div>
+                        <span className="font-extrabold uppercase tracking-wide text-[10.5px] truncate">
+                          {closingAlarmMuted ? "Música Silenciada" : "Música Alegre Tocando"}
                         </span>
                       </div>
                       <button
                         type="button"
-                        onClick={() => setClosingAlarmMuted(!closingAlarmMuted)}
-                        className="px-2.5 py-1 rounded-lg bg-amber-500/30 hover:bg-amber-500/50 text-amber-200 text-[10px] font-bold uppercase transition-all cursor-pointer"
-                        title={closingAlarmMuted ? "Reativar o som do alarme" : "Silenciar o toque contínuo"}
+                        onClick={() => setClosingAlarmMuted((prev) => !prev)}
+                        className="px-2.5 py-1 rounded-lg bg-amber-400/25 hover:bg-amber-400/40 text-amber-100 text-[10px] font-bold uppercase transition-all cursor-pointer shrink-0 flex items-center gap-1"
+                        title={closingAlarmMuted ? "Reativar música alegre" : "Silenciar música"}
                       >
-                        {closingAlarmMuted ? "Reativar Som" : "Silenciar"}
+                        {closingAlarmMuted ? (
+                          <>
+                            <Volume2 className="h-3 w-3" />
+                            Reativar
+                          </>
+                        ) : (
+                          <>
+                            <VolumeX className="h-3 w-3" />
+                            Silenciar
+                          </>
+                        )}
                       </button>
                     </div>
 
-                    <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[11px] font-bold uppercase tracking-wider mb-1">
-                      <Clock className="h-3 w-3" />
-                      Fim de Expediente • {closingHour}
+                    <div className="flex items-center justify-center gap-2 flex-wrap pt-0.5">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-amber-400/15 border border-amber-400/40 text-amber-300 text-[11px] font-bold uppercase tracking-wider">
+                        <Clock className="h-3 w-3" />
+                        Fim de Expediente • {closingHour}
+                      </span>
+                      {isTestingAutoClose && (
+                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-300 text-[10px] font-bold uppercase tracking-wider">
+                          <Sparkles className="h-3 w-3" />
+                          Modo Teste
+                        </span>
+                      )}
                     </div>
-                    <h3 className="text-base font-extrabold text-white tracking-tight">
-                      Lembrete de Fechamento de Caixa
+
+                    <h3 className="text-lg font-black bg-gradient-to-r from-amber-200 via-white to-amber-200 bg-clip-text text-transparent tracking-tight">
+                      Missão Cumprida! Hora de Fechar o Caixa
                     </h3>
-                    <p className="text-xs text-amber-100/90 leading-relaxed italic bg-amber-950/20 p-3 rounded-xl border border-amber-500/15 text-left">
-                      "{reminderMsg}"
+
+                    <p className="text-xs text-amber-50/95 leading-relaxed bg-gradient-to-br from-amber-500/10 via-slate-950/60 to-cyan-500/10 p-3.5 rounded-xl border border-amber-400/25 text-left shadow-inner">
+                      &ldquo;{reminderMsg}&rdquo;
                     </p>
                   </div>
 
                   {/* Summary Card of Current Register Session */}
-                  <div className="w-full bg-slate-950/80 p-3.5 rounded-2xl border border-slate-800 text-left space-y-2 text-xs">
+                  <div className="w-full bg-slate-950/85 p-3.5 rounded-2xl border border-slate-800 text-left space-y-2 text-xs">
                     <div className="flex justify-between items-center text-slate-400">
                       <span className="flex items-center gap-1.5">
-                        <UserCheck className="h-3.5 w-3.5 text-slate-500" />
+                        <UserCheck className="h-3.5 w-3.5 text-amber-400/80" />
                         Operador Responsável
                       </span>
-                      <strong className="text-slate-200 font-semibold">{session.operador || "Não Informado"}</strong>
+                      <strong className="text-slate-100 font-semibold">{session.operador || "Não Informado"}</strong>
                     </div>
                     <div className="flex justify-between items-center text-slate-400 border-t border-slate-850/60 pt-2">
                       <span className="flex items-center gap-1.5">
-                        <Wallet className="h-3.5 w-3.5 text-slate-500" />
-                        Fundo Inicial de Troco
+                        <Wallet className="h-3.5 w-3.5 text-emerald-400/80" />
+                        {hasOpenSession ? "Fundo Inicial de Troco" : "Status do Caixa"}
                       </span>
-                      <span className="text-emerald-400 font-mono font-bold">
-                        R$ {Number(session.valorAbertura || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                      </span>
+                      {hasOpenSession ? (
+                        <span className="text-emerald-400 font-mono font-bold">
+                          R$ {Number(session.valorAbertura || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                        </span>
+                      ) : (
+                        <span className="text-cyan-300 font-semibold text-[11px]">
+                          Pronto para conferência
+                        </span>
+                      )}
                     </div>
                   </div>
-
-                  <p className="text-[11px] text-slate-400 leading-snug">
-                    💡 <strong className="text-slate-300">Dica:</strong> Fechar o caixa agora garante que os totais fiquem organizados e seguros antes de fechar o programa.
-                  </p>
 
                   {/* Action Buttons */}
                   <div className="flex flex-col gap-2 w-full pt-1">
                     <button
                       type="button"
                       onClick={handleOpenCashRegisterFromReminder}
-                      className="w-full py-3 bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-emerald-500 text-slate-950 rounded-xl text-xs font-black transition-all cursor-pointer shadow-lg shadow-emerald-500/20 active:scale-[0.98] flex items-center justify-center gap-2 uppercase tracking-wide"
+                      className="w-full py-3 bg-gradient-to-r from-amber-400 via-amber-500 to-emerald-400 hover:from-amber-300 hover:to-emerald-300 text-slate-950 rounded-xl text-xs font-black transition-all cursor-pointer shadow-lg shadow-amber-500/25 active:scale-[0.98] flex items-center justify-center gap-2 uppercase tracking-wide"
                     >
                       <Wallet className="h-4 w-4" />
-                      Conferir e Fechar Caixa Agora 🔒
+                      Conferir e Fechar Caixa Agora
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={handleAutoCloseConfirm}
-                      className="w-full py-2.5 bg-slate-800/80 hover:bg-slate-800 text-amber-300 rounded-xl text-xs font-bold transition-all cursor-pointer border border-amber-500/30 hover:border-amber-500/50 active:scale-[0.98] flex items-center justify-center gap-2"
-                      title="Fechar automaticamente utilizando os totais calculados pelo sistema"
-                    >
-                      <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                      Fechamento Rápido com Valores do Sistema
-                    </button>
+                    {hasOpenSession && (
+                      <button
+                        type="button"
+                        onClick={handleAutoCloseConfirm}
+                        className="w-full py-2.5 bg-slate-800/80 hover:bg-slate-800 text-amber-300 rounded-xl text-xs font-bold transition-all cursor-pointer border border-amber-500/30 hover:border-amber-400/60 active:scale-[0.98] flex items-center justify-center gap-2"
+                        title="Fechar automaticamente utilizando os totais calculados pelo sistema"
+                      >
+                        <Trophy className="h-3.5 w-3.5 text-amber-400" />
+                        Fechamento Rápido com Valores do Sistema
+                      </button>
+                    )}
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-2 pt-1">
                       <button
                         type="button"
                         onClick={handleAutoCloseSnooze}
-                        className="py-2.5 px-3 bg-slate-900 hover:bg-slate-850 text-slate-300 rounded-xl text-[11px] font-semibold transition-all cursor-pointer border border-slate-800 active:scale-[0.98] flex items-center justify-center gap-1.5"
+                        className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-slate-300 rounded-xl text-[11px] font-semibold transition-all cursor-pointer border border-slate-800 active:scale-[0.98] flex items-center justify-center gap-1.5"
                       >
                         <Clock className="h-3.5 w-3.5 text-amber-400" />
                         Lembrar em 15 min
@@ -8094,16 +8354,16 @@ export default function App() {
                       <button
                         type="button"
                         onClick={handleAutoCloseDismiss}
-                        className="py-2.5 px-3 bg-slate-900 hover:bg-slate-850 text-slate-400 hover:text-slate-200 rounded-xl text-[11px] font-semibold transition-all cursor-pointer border border-slate-800 active:scale-[0.98] flex items-center justify-center gap-1.5"
+                        className="py-2.5 px-3 bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white rounded-xl text-[11px] font-semibold transition-all cursor-pointer border border-slate-800 active:scale-[0.98] flex items-center justify-center gap-1.5"
                       >
-                        <Moon className="h-3.5 w-3.5 text-slate-500" />
-                        Manter Aberto
+                        <Moon className="h-3.5 w-3.5 text-cyan-400" />
+                        {isTestingAutoClose ? "Fechar Teste" : "Manter Aberto"}
                       </button>
                     </div>
                   </div>
                 </div>
               </motion.div>
-            </div>
+            </motion.div>
           );
         })()}
       </AnimatePresence>

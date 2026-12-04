@@ -2183,6 +2183,9 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
       logo: logoVal,
       logo_url: logoVal,
       business_hours: packedBusinessHours,
+      cash_closing_reminder_enabled: Boolean(profile.cashClosingReminderEnabled),
+      cash_closing_reminder_time: profile.cashClosingReminderTime ? String(profile.cashClosingReminderTime).trim() : null,
+      cash_closing_reminder_message: profile.cashClosingReminderMessage ? String(profile.cashClosingReminderMessage).trim() : null,
       updated_at: nowISO
     };
 

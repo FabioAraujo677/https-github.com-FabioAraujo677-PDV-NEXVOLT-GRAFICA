@@ -138,6 +138,8 @@ export function CompanySettings({
   const [cashClosingReminderMessage, setCashClosingReminderMessage] = useState<string>(
     company.cashClosingReminderMessage || "Excelente dia de trabalho! O horário de encerramento do expediente foi atingido. Deseja realizar o fechamento do caixa e salvar seus relatórios antes de fechar o programa?"
   );
+  const [savingCashReminderConfig, setSavingCashReminderConfig] = useState(false);
+  const [cashReminderFeedback, setCashReminderFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   
   const [businessHours, setBusinessHours] = useState<BusinessHours>(() => {
     return company.businessHours || defaultBusinessHours;
@@ -1539,9 +1541,72 @@ CREATE TABLE IF NOT EXISTS meus_dados (
     }
   };
 
+  const handleSaveCashClosingReminder = async (overrides?: Partial<CompanyProfile>, feedbackText?: string) => {
+    setSavingCashReminderConfig(true);
+    setCashReminderFeedback(null);
+    try {
+      const updatedProfile: CompanyProfile = {
+        ...company,
+        tradingName: tradingName.trim() || company.tradingName,
+        phone: phone.trim(),
+        cep: cep.trim(),
+        address: address.trim(),
+        number: number.trim(),
+        neighborhood: neighborhood.trim(),
+        city: city.trim(),
+        state: state.trim(),
+        cnpjCpf: cnpjCpf.trim(),
+        logo: logo,
+        pixKey: pixKey.trim(),
+        goalsReminderEnabled,
+        goalsReminderTime,
+        openingTime,
+        closingTime,
+        autoCloseRegisterEnabled,
+        autoBackupDownloadEnabled,
+        dailyAutoBackupEnabled,
+        dailyAutoBackupMode,
+        dailyAutoBackupTime,
+        dailyAutoBackupUseClosingTime,
+        businessHours,
+        cashClosingReminderEnabled,
+        cashClosingReminderTime,
+        cashClosingReminderMessage,
+        ...overrides,
+      };
+
+      const ok = await onSaveCompany(updatedProfile);
+      if (ok === false) {
+        throw new Error("Falha ao sincronizar no SuperDB.");
+      }
+
+      setCashReminderFeedback({
+        type: "success",
+        text: feedbackText || "Salvo e sincronizado no SuperDB!",
+      });
+      setTimeout(() => setCashReminderFeedback(null), 3500);
+    } catch (err: any) {
+      console.error("[CompanySettings] Erro ao salvar lembrete de fechamento:", err);
+      setCashReminderFeedback({
+        type: "error",
+        text: "Erro ao salvar lembrete: " + (err?.message || "Verifique sua conexão."),
+      });
+      setTimeout(() => setCashReminderFeedback(null), 5000);
+    } finally {
+      setSavingCashReminderConfig(false);
+    }
+  };
+
   const handleTestCashClosingReminder = () => {
-    window.dispatchEvent(new CustomEvent("TEST_CASH_CLOSING_REMINDER"));
-    setStatusMessage("Notificação agradável de teste disparada na tela! ✨");
+    window.dispatchEvent(
+      new CustomEvent("TEST_CASH_CLOSING_REMINDER", {
+        detail: {
+          message: cashClosingReminderMessage,
+          time: cashClosingReminderTime || closingTime || "18:00",
+        },
+      })
+    );
+    setStatusMessage("Notificação festiva de teste disparada na tela!");
     setTimeout(() => setStatusMessage(null), 4000);
   };
 
@@ -2041,29 +2106,117 @@ CREATE TABLE IF NOT EXISTS meus_dados (
 
             <div className="flex items-center justify-between p-4 bg-slate-950 rounded-xl border border-slate-850">
               <div className="space-y-0.5 pr-4">
-                <span className="text-xs font-semibold text-slate-200 block">Ativar Lembrete de Fechamento de Caixa</span>
-                <p className="text-[11px] text-slate-400">Exibe uma mensagem carinhosa quando o horário limite for atingido.</p>
+                <span className="text-xs font-semibold text-slate-200 flex items-center gap-2">
+                  <span>Ativar Lembrete de Fechamento de Caixa</span>
+                  {savingCashReminderConfig && (
+                    <span className="text-[10px] font-bold text-amber-400 animate-pulse">Salvando...</span>
+                  )}
+                </span>
+                <p className="text-[11px] text-slate-400">
+                  Exibe uma notificação festiva com música alegre quando o horário limite for atingido. Salva automaticamente ao alterar.
+                </p>
               </div>
               <label className="relative inline-flex items-center cursor-pointer select-none shrink-0">
                 <input
                   type="checkbox"
                   checked={cashClosingReminderEnabled}
-                  onChange={(e) => setCashClosingReminderEnabled(e.target.checked)}
+                  disabled={savingCashReminderConfig}
+                  onChange={(e) => {
+                    const nextEnabled = e.target.checked;
+                    setCashClosingReminderEnabled(nextEnabled);
+                    const nextTime = cashClosingReminderTime || closingTime || "18:00";
+                    if (nextEnabled && !cashClosingReminderTime) {
+                      setCashClosingReminderTime(nextTime);
+                    }
+                    void handleSaveCashClosingReminder(
+                      {
+                        cashClosingReminderEnabled: nextEnabled,
+                        cashClosingReminderTime: nextEnabled ? nextTime : cashClosingReminderTime,
+                      },
+                      nextEnabled
+                        ? "Lembrete ativado e salvo na nuvem!"
+                        : "Lembrete desativado e salvo na nuvem."
+                    );
+                  }}
                   className="sr-only peer"
                 />
-                <div className="w-11 h-6 bg-slate-900 border border-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:bg-gradient-to-r peer-checked:from-amber-500 peer-checked:to-orange-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all"></div>
+                <div className="w-11 h-6 bg-slate-900 border border-slate-800 rounded-full peer peer-checked:after:translate-x-full peer-checked:bg-gradient-to-r peer-checked:from-amber-500 peer-checked:to-orange-500 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-disabled:opacity-60"></div>
               </label>
             </div>
 
+            {cashReminderFeedback && (
+              <div
+                className={`px-3.5 py-2 rounded-xl text-[11px] font-semibold border flex items-center gap-2 ${
+                  cashReminderFeedback.type === "success"
+                    ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-300"
+                    : "bg-rose-500/10 border-rose-500/30 text-rose-300"
+                }`}
+              >
+                <span>{cashReminderFeedback.text}</span>
+              </div>
+            )}
+
             {cashClosingReminderEnabled && (
-              <div className="space-y-3">
-                <label className="text-xs font-semibold text-slate-300 block">Mensagem Agradável Exibida na Notificação</label>
-                <textarea
-                  rows={2}
-                  value={cashClosingReminderMessage}
-                  onChange={(e) => setCashClosingReminderMessage(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-200 focus:outline-none focus:border-amber-500 resize-none"
-                />
+              <div className="space-y-3.5 pt-1">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3.5 bg-slate-950 rounded-xl border border-slate-850">
+                  <div className="space-y-0.5">
+                    <label className="text-xs font-semibold text-slate-200 block">
+                      Horário Limite do Lembrete
+                    </label>
+                    <p className="text-[11px] text-slate-400">
+                      Dispara uma vez por dia em qualquer tela do sistema ao atingir este horário.
+                    </p>
+                  </div>
+                  <input
+                    type="time"
+                    value={cashClosingReminderTime || closingTime || "18:00"}
+                    disabled={savingCashReminderConfig}
+                    onChange={(e) => {
+                      const nextTime = e.target.value;
+                      setCashClosingReminderTime(nextTime);
+                      void handleSaveCashClosingReminder(
+                        { cashClosingReminderTime: nextTime },
+                        `Horário atualizado para ${nextTime} e salvo!`
+                      );
+                    }}
+                    className="bg-slate-900 border border-amber-500/40 rounded-xl px-3.5 py-2 text-sm font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400 cursor-pointer shrink-0"
+                  />
+                </div>
+
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-xs font-semibold text-slate-300 block">
+                      Mensagem Agradável Exibida na Notificação
+                    </label>
+                    <button
+                      type="button"
+                      disabled={savingCashReminderConfig}
+                      onClick={() =>
+                        void handleSaveCashClosingReminder(
+                          { cashClosingReminderMessage },
+                          "Mensagem do lembrete salva!"
+                        )
+                      }
+                      className="px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 text-[10px] font-bold uppercase tracking-wide cursor-pointer transition-colors disabled:opacity-50"
+                    >
+                      Salvar Mensagem
+                    </button>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={cashClosingReminderMessage}
+                    onChange={(e) => setCashClosingReminderMessage(e.target.value)}
+                    onBlur={() => {
+                      if (cashClosingReminderMessage !== (company.cashClosingReminderMessage || "")) {
+                        void handleSaveCashClosingReminder(
+                          { cashClosingReminderMessage },
+                          "Mensagem do lembrete salva!"
+                        );
+                      }
+                    }}
+                    className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-slate-200 focus:outline-none focus:border-amber-500 resize-none"
+                  />
+                </div>
               </div>
             )}
           </div>

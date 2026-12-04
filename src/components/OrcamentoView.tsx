@@ -126,6 +126,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
   const [avulsoDesc, setAvulsoDesc] = useState<string>("");
   const [avulsoQty, setAvulsoQty] = useState<string>("1");
   const [avulsoUnitPrice, setAvulsoUnitPrice] = useState<string>("");
+  const avulsoDescInputRef = useRef<HTMLInputElement | null>(null);
 
   // Budget Items List
   const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
@@ -1137,7 +1138,10 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
             </button>
             <button
               type="button"
-              onClick={() => setCalcMode("avulso")}
+              onClick={() => {
+                setCalcMode("avulso");
+                setTimeout(() => avulsoDescInputRef.current?.focus(), 50);
+              }}
               className={`px-2.5 md:px-3 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer flex items-center gap-1.5 ${
                 calcMode === "avulso"
                   ? "bg-amber-500 text-slate-950 shadow-sm shadow-amber-900/40"
@@ -1240,104 +1244,100 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
         {/* COLUNA 1 (ESQUERDA): MATERIAIS & ÁREA DE DESENHO LIVRE (CANVAS)         */}
         {/* ----------------------------------------------------------------------- */}
         <section className="w-full lg:w-[41%] xl:w-[40%] flex flex-col gap-2.5 h-auto lg:h-full overflow-visible lg:overflow-hidden shrink-0">
-          {calcMode === "m2" ? (
-            /* Seleção de Materiais em Linha Compacta */
-            <div className="bg-slate-900/90 p-2.5 rounded-2xl border border-slate-800 shadow-md shrink-0">
-              <div className="flex items-center justify-between gap-2 mb-2">
-                <span className="text-[10px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <Layers className="h-3.5 w-3.5" />
-                  <span>1. Escolha o Material</span>
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={handleRestoreDefaultMaterials}
-                    className="px-2 py-1 bg-slate-800/80 hover:bg-slate-750 text-slate-400 hover:text-slate-200 rounded-lg font-bold text-[10px] border border-slate-700/60 flex items-center gap-1 transition cursor-pointer"
-                    title="Restaurar materiais originais (Banner, Adesivo, Lona)"
-                  >
-                    <RotateCcw className="h-2.5 w-2.5" />
-                    <span className="hidden sm:inline">Padrões</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setIsNewMaterialOpen(true)}
-                    className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg font-bold text-[10px] border border-amber-500/40 flex items-center gap-1 cursor-pointer transition active:scale-95 shadow-sm"
-                  >
-                    <Plus className="h-3 w-3" />
-                    <span>Novo Material</span>
-                  </button>
-                </div>
+          {/* Seleção de Materiais em Linha Compacta (Sempre acessível) */}
+          <div className="bg-slate-900/90 p-2.5 rounded-2xl border border-slate-800 shadow-md shrink-0">
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <span className="text-[10px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
+                <Layers className="h-3.5 w-3.5" />
+                <span>1. Escolha o Material</span>
+                {calcMode === "avulso" && (
+                  <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-bold border border-amber-500/30">
+                    Modo Avulso
+                  </span>
+                )}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleRestoreDefaultMaterials}
+                  className="px-2 py-1 bg-slate-800/80 hover:bg-slate-750 text-slate-400 hover:text-slate-200 rounded-lg font-bold text-[10px] border border-slate-700/60 flex items-center gap-1 transition cursor-pointer"
+                  title="Restaurar materiais originais (Banner, Adesivo, Lona)"
+                >
+                  <RotateCcw className="h-2.5 w-2.5" />
+                  <span className="hidden sm:inline">Padrões</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsNewMaterialOpen(true)}
+                  className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg font-bold text-[10px] border border-amber-500/40 flex items-center gap-1 cursor-pointer transition active:scale-95 shadow-sm"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>Novo Material</span>
+                </button>
               </div>
+            </div>
 
-              {/* Lista horizontal deslizante de materiais com opções de Editar e Excluir */}
-              <div className="flex items-center gap-2 overflow-x-auto pb-1.5 custom-scrollbar">
-                {materials.map((mat) => {
-                  const isSelected = selectedMaterial.id === mat.id;
-                  return (
-                    <div
-                      key={mat.id}
-                      onClick={() => setSelectedMaterial(mat)}
-                      className={`group px-3 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
+            {/* Lista horizontal deslizante de materiais com opções de Editar e Excluir */}
+            <div className="flex items-center gap-2 overflow-x-auto pb-1.5 custom-scrollbar">
+              {materials.map((mat) => {
+                const isSelected = calcMode === "m2" && selectedMaterial.id === mat.id;
+                return (
+                  <div
+                    key={mat.id}
+                    onClick={() => {
+                      setSelectedMaterial(mat);
+                      setCalcMode("m2");
+                    }}
+                    className={`group px-3 py-1.5 rounded-xl border transition-all cursor-pointer flex items-center gap-2 shrink-0 ${
+                      isSelected
+                        ? "bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 border-amber-400 font-black shadow-md shadow-amber-950/40"
+                        : "bg-slate-950/80 hover:bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700"
+                    }`}
+                    title={`Clique para calcular ${mat.name} por m²`}
+                  >
+                    <span className="text-xs font-black whitespace-nowrap">{mat.name}</span>
+                    <span
+                      className={`text-[11px] font-mono px-1.5 py-0.5 rounded ${
                         isSelected
-                          ? "bg-gradient-to-r from-amber-500 to-amber-600 text-slate-950 border-amber-400 font-black shadow-md shadow-amber-950/40"
-                          : "bg-slate-950/80 hover:bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700"
+                          ? "bg-slate-950/25 text-slate-950 font-black border border-slate-950/20"
+                          : "bg-amber-950/40 text-amber-400 font-bold border border-amber-800/40"
                       }`}
                     >
-                      <span className="text-xs font-black whitespace-nowrap">{mat.name}</span>
-                      <span
-                        className={`text-[11px] font-mono px-1.5 py-0.5 rounded ${
-                          isSelected
-                            ? "bg-slate-950/25 text-slate-950 font-black border border-slate-950/20"
-                            : "bg-amber-950/40 text-amber-400 font-bold border border-amber-800/40"
-                        }`}
-                      >
-                        R$ {mat.pricePerM2.toFixed(2)}
-                      </span>
+                      R$ {mat.pricePerM2.toFixed(2)}
+                    </span>
 
-                      {/* Botões rápidos: Editar e Excluir */}
-                      <div className="flex items-center gap-0.5 ml-0.5">
-                        <button
-                          type="button"
-                          onClick={(e) => handleOpenEditMaterial(mat, e)}
-                          className={`p-1 rounded-md transition cursor-pointer ${
-                            isSelected
-                              ? "hover:bg-slate-950/25 text-slate-950 hover:text-slate-900"
-                              : "text-slate-400 hover:text-amber-300 hover:bg-slate-800"
-                          }`}
-                          title={`Editar nome e preço de "${mat.name}"`}
-                        >
-                          <Pencil className="h-3 w-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => handleDeleteMaterial(mat.id, mat.name, e)}
-                          className={`p-1 rounded-md transition cursor-pointer ${
-                            isSelected
-                              ? "hover:bg-rose-950/30 text-rose-950 hover:text-rose-900"
-                              : "text-slate-500 hover:text-rose-400 hover:bg-rose-950/30"
-                          }`}
-                          title={`Excluir material "${mat.name}"`}
-                        >
-                          <Trash2 className="h-3 w-3" />
-                        </button>
-                      </div>
+                    {/* Botões rápidos: Editar e Excluir */}
+                    <div className="flex items-center gap-0.5 ml-0.5">
+                      <button
+                        type="button"
+                        onClick={(e) => handleOpenEditMaterial(mat, e)}
+                        className={`p-1 rounded-md transition cursor-pointer ${
+                          isSelected
+                            ? "hover:bg-slate-950/25 text-slate-950 hover:text-slate-900"
+                            : "text-slate-400 hover:text-amber-300 hover:bg-slate-800"
+                        }`}
+                        title={`Editar nome e preço de "${mat.name}"`}
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => handleDeleteMaterial(mat.id, mat.name, e)}
+                        className={`p-1 rounded-md transition cursor-pointer ${
+                          isSelected
+                            ? "hover:bg-rose-950/30 text-rose-950 hover:text-rose-900"
+                            : "text-slate-500 hover:text-rose-400 hover:bg-rose-950/30"
+                        }`}
+                        title={`Excluir material "${mat.name}"`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
                     </div>
-                  );
-                })}
-              </div>
+                  </div>
+                );
+              })}
             </div>
-          ) : (
-            /* Banner informativo modo avulso */
-            <div className="bg-slate-900/90 p-2.5 rounded-2xl border border-slate-800 shadow-md shrink-0 flex items-center justify-between">
-              <span className="text-xs font-bold text-amber-300 flex items-center gap-1.5">
-                <FileText className="h-3.5 w-3.5" />
-                <span>Modo Item Avulso Ativo</span>
-              </span>
-              <span className="text-[10px] text-slate-400 font-mono">
-                Desenhe no canvas se desejar anexar um esboço
-              </span>
-            </div>
-          )}
+          </div>
 
           {/* Área do Canvas de Desenho Livre com Altura Responsiva */}
           <div className="flex-1 min-h-[220px] lg:min-h-0 flex flex-col bg-slate-900/90 rounded-2xl border border-slate-800 p-2.5 shadow-md overflow-hidden justify-between">
@@ -1547,30 +1547,73 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
                   />
                 </div>
               )}
+
+              {/* Botão Item Avulso posicionado abaixo de Estrutura */}
+              <div className="pt-2.5 border-t border-slate-800 space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCalcMode("avulso");
+                    setTimeout(() => avulsoDescInputRef.current?.focus(), 60);
+                  }}
+                  className="w-full py-2.5 px-3 bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 hover:from-amber-500/20 hover:to-orange-500/20 text-amber-300 hover:text-amber-200 font-extrabold rounded-xl text-xs flex items-center justify-center gap-2 border border-amber-500/40 hover:border-amber-400 shadow-sm cursor-pointer transition active:scale-95 group"
+                  title="Cadastrar produto ou serviço sem medidas por m² (digitar descrição, valor e quantidade)"
+                >
+                  <FileText className="h-4 w-4 text-amber-400 group-hover:scale-110 transition shrink-0" />
+                  <span className="font-extrabold tracking-wide">Item Avulso (Descrição, Valor e Qtd)</span>
+                </button>
+              </div>
             </div>
           ) : (
             /* Formulário do Modo Avulso */
             <form onSubmit={handleAddAvulsoItem} className="space-y-3 overflow-y-auto pr-0.5 custom-scrollbar">
-              <div className="border-b border-slate-800 pb-2">
+              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
                 <span className="text-[11px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <FileText className="h-3.5 w-3.5" />
-                  <span>Cadastrar Item Avulso</span>
+                  <FileText className="h-3.5 w-3.5 text-amber-400" />
+                  <span>2. Item Avulso (Sem m²)</span>
                 </span>
+                <button
+                  type="button"
+                  onClick={() => setCalcMode("m2")}
+                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-[10px] font-bold border border-slate-700 flex items-center gap-1 cursor-pointer transition active:scale-95"
+                  title="Voltar para cálculo por medidas m²"
+                >
+                  <Ruler className="h-3 w-3 text-cyan-400" />
+                  <span>Voltar p/ Medidas (m²)</span>
+                </button>
               </div>
 
               <div className="space-y-1">
                 <label className="text-[10px] font-bold text-slate-300 block">Descrição do Produto/Serviço</label>
                 <input
+                  ref={avulsoDescInputRef}
                   type="text"
                   value={avulsoDesc}
                   onChange={(e) => setAvulsoDesc(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-2 text-xs text-white font-medium outline-none"
-                  placeholder="Ex: Instalação / Arte Final"
+                  placeholder="Ex: Instalação / Arte Final / Placa PVC"
                   required
                 />
               </div>
 
               <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Valor Unit. (R$)</label>
+                  <div className="relative">
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0.01"
+                      value={avulsoUnitPrice}
+                      onChange={(e) => setAvulsoUnitPrice(e.target.value)}
+                      className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-1.5 text-xs text-amber-300 font-mono font-bold outline-none"
+                      placeholder="100.00"
+                      required
+                    />
+                    <span className="absolute right-2.5 top-2 text-[10px] text-slate-500 font-mono">R$</span>
+                  </div>
+                </div>
+
                 <div className="space-y-1">
                   <label className="text-[10px] font-bold text-slate-300 block">Quantidade</label>
                   <input
@@ -1578,24 +1621,24 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company }: Orca
                     min="1"
                     value={avulsoQty}
                     onChange={(e) => setAvulsoQty(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-1.5 text-xs text-white font-mono font-bold outline-none text-center"
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-1.5 text-xs text-cyan-300 font-mono font-bold outline-none text-center"
+                    placeholder="1"
                     required
                   />
                 </div>
+              </div>
 
-                <div className="space-y-1">
-                  <label className="text-[10px] font-bold text-slate-300 block">Valor Unit. (R$)</label>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0.01"
-                    value={avulsoUnitPrice}
-                    onChange={(e) => setAvulsoUnitPrice(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-1.5 text-xs text-amber-300 font-mono font-bold outline-none"
-                    placeholder="100.00"
-                    required
-                  />
-                </div>
+              <div className="pt-2 border-t border-slate-800 flex items-center justify-between">
+                <span className="text-[10px] text-slate-500">
+                  ✏️ Pode rabiscar medidas no canvas
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCalcMode("m2")}
+                  className="text-[10px] text-slate-400 hover:text-amber-400 underline cursor-pointer"
+                >
+                  ← Cancelar e voltar p/ m²
+                </button>
               </div>
             </form>
           )}

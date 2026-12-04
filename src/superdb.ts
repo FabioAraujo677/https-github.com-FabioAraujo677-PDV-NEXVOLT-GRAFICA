@@ -1504,33 +1504,114 @@ export async function dbSaveSale(arg1: Sale | string, arg2?: string | Sale): Pro
   }
 }
 
-export async function dbDeleteSale(saleId: string, userId?: string): Promise<boolean> {
+export async function dbDeleteSaleDetailed(
+  saleId: string,
+  userId?: string
+): Promise<{ success: boolean; error?: string; deletedCount?: number }> {
   const client = getSuperdb();
-  if (!client || !saleId) return false;
+  if (!client) {
+    return { success: false, error: "Conexão com o SuperDB não configurada." };
+  }
+  const cleanId = String(saleId || "").trim();
+  if (!cleanId) {
+    return { success: false, error: "ID do pedido inválido para exclusão." };
+  }
   const companyId = resolveCompanyId(userId);
-  if (!companyId) return false;
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
 
   try {
-    let { error } = await client
-      .from("sales")
-      .delete()
-      .eq("id", saleId)
-      .eq("company_id", companyId);
-    if (error && isMissingColumnError(error, "company_id")) {
-      const retry = await client
+    let deletedCount = 0;
+    let lastError: any = null;
+
+    // 1. Delete scoped by id + company_id
+    if (companyId) {
+      const resByComp = await client
         .from("sales")
         .delete()
-        .eq("id", saleId)
-        .eq("user_id", ownerUserId);
-      error = retry.error;
+        .eq("id", cleanId)
+        .eq("company_id", companyId)
+        .select("id");
+
+      if (resByComp.error) {
+        if (!isMissingColumnError(resByComp.error, "company_id")) {
+          lastError = resByComp.error;
+        }
+      } else if (Array.isArray(resByComp.data)) {
+        deletedCount += resByComp.data.length;
+      }
     }
-    if (error) return false;
-    broadcastRealtime(companyId, "sales_updated", { saleId });
-    return true;
-  } catch {
-    return false;
+
+    // 2. Fallback for legacy rows scoped by user_id when 0 rows matched company_id
+    if (deletedCount === 0 && !lastError && ownerUserId) {
+      const resByUser = await client
+        .from("sales")
+        .delete()
+        .eq("id", cleanId)
+        .eq("user_id", ownerUserId)
+        .select("id");
+
+      if (resByUser.error) {
+        if (!isMissingColumnError(resByUser.error, "user_id")) {
+          lastError = resByUser.error;
+        }
+      } else if (Array.isArray(resByUser.data)) {
+        deletedCount += resByUser.data.length;
+      }
+    }
+
+    // 3. Fallback: direct delete by primary key id (respects DB RLS policies)
+    if (deletedCount === 0 && !lastError) {
+      const resById = await client
+        .from("sales")
+        .delete()
+        .eq("id", cleanId)
+        .select("id");
+
+      if (resById.error) {
+        lastError = resById.error;
+      } else if (Array.isArray(resById.data)) {
+        deletedCount += resById.data.length;
+      }
+    }
+
+    if (lastError) {
+      const msg = lastError?.message || lastError?.details || "Erro desconhecido ao excluir na tabela sales.";
+      console.error("[dbDeleteSaleDetailed] SuperDB delete error:", lastError);
+      return { success: false, error: msg };
+    }
+
+    // 4. Verify the row is actually gone if PostgREST returned 0 rows (e.g. silent RLS block on DELETE)
+    if (deletedCount === 0) {
+      const checkRes = await client
+        .from("sales")
+        .select("id")
+        .eq("id", cleanId)
+        .limit(1);
+
+      if (!checkRes.error && Array.isArray(checkRes.data) && checkRes.data.length > 0) {
+        const rlsMsg =
+          "O pedido não pôde ser removido do SuperDB (bloqueado por permissão/RLS de DELETE na tabela sales).";
+        console.error("[dbDeleteSaleDetailed] Row still exists after DELETE:", cleanId);
+        return { success: false, error: rlsMsg };
+      }
+    }
+
+    if (companyId) {
+      broadcastRealtime(companyId, "sales_updated", { deletedId: cleanId, saleId: cleanId });
+    }
+    return { success: true, deletedCount };
+  } catch (err: any) {
+    console.error("[dbDeleteSaleDetailed Exception]:", err);
+    return {
+      success: false,
+      error: err?.message || "Falha de comunicação ao excluir o pedido no SuperDB.",
+    };
   }
+}
+
+export async function dbDeleteSale(saleId: string, userId?: string): Promise<boolean> {
+  const res = await dbDeleteSaleDetailed(saleId, userId);
+  return res.success;
 }
 
 export async function dbGetExpenses(userId?: string): Promise<Expense[]> {

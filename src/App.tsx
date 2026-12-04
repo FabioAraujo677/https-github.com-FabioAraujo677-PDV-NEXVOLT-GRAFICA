@@ -66,6 +66,7 @@ import {
   dbGetSales,
   dbSaveSale,
   dbDeleteSale,
+  dbDeleteSaleDetailed,
   dbGetExpenses,
   dbSaveExpense,
   dbDeleteExpense,
@@ -5644,9 +5645,23 @@ export default function App() {
       addToast("⛔ Ação Bloqueada! Você precisa abrir o caixa antes de remover orçamentos.", "error");
       return;
     }
-    const runDeleteBudget = () => {
+    const runDeleteBudget = async () => {
       const budgetToDelete = budgets.find((b) => b.id === id);
       const ownerId = resolveCompanyId(currentUser) || "global";
+
+      if (isSuperDbConfigured()) {
+        const delResult = await dbDeleteSaleDetailed(id, ownerId);
+        if (!delResult.success) {
+          console.error("[handleDeleteBudget] Falha ao excluir no SuperDB:", delResult.error);
+          playAlertSound("error");
+          addToast(
+            `❌ Não foi possível excluir o orçamento no SuperDB: ${delResult.error || "Erro desconhecido."}`,
+            "error"
+          );
+          return;
+        }
+      }
+
       if (budgetToDelete) {
         const auditRecord: DeletionAuditRecord = {
           id: `del_bud_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -5674,20 +5689,17 @@ export default function App() {
 
       setBudgets((prev) => prev.filter((b) => b.id !== id));
       playAlertSound("delete");
-      addToast("Orçamento excluído com sucesso! 🗑️", "info");
+      addToast("Orçamento excluído definitivamente do SuperDB! 🗑️", "success");
       if (activeEditingSale?.id === id) {
         setActiveEditingSale(null);
       }
       broadcastRealtime("sales_updated", { deletedId: id }, ownerId);
-      if (isSuperDbConfigured()) {
-        dbDeleteSale(id, ownerId)
-          .catch((err) => console.error("Error deleting budget from SuperDB:", err));
-      }
+      void fetchSales(true);
     };
     if (!isAttendant || adminUnlocked || hasAttendantPermission("excluir_registros")) {
-      runDeleteBudget();
+      void runDeleteBudget();
     } else {
-      requestAdminUnlock(runDeleteBudget, "Excluir um orçamento registrado exige autorização do Administrador.");
+      requestAdminUnlock(() => { void runDeleteBudget(); }, "Excluir um orçamento registrado exige autorização do Administrador.");
     }
   };
 
@@ -5725,15 +5737,32 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
-  // Delete sale record
-  const handleDeleteSale = (id: string) => {
+  // Delete sale record (deletes directly in SuperDB before updating local state and counters)
+  const handleDeleteSale = async (id: string): Promise<boolean> => {
     if (!cashRegister.currentSession) {
       addToast("⛔ Ação Bloqueada! Você precisa abrir o caixa antes de remover vendas do histórico.", "error");
-      return;
+      return false;
     }
-    const runDeleteSale = () => {
+
+    const runDeleteSale = async (): Promise<boolean> => {
       const saleToDelete = sales.find((s) => s.id === id);
       const companyOwnerId = resolveCompanyId(currentUser) || "global";
+
+      // 1. Real deletion in SuperDB FIRST so errors are clearly shown and nothing vanishes only locally
+      if (isSuperDbConfigured()) {
+        const delResult = await dbDeleteSaleDetailed(id, companyOwnerId);
+        if (!delResult.success) {
+          console.error("[handleDeleteSale] Falha ao excluir no SuperDB:", delResult.error);
+          playAlertSound("error");
+          addToast(
+            `❌ Não foi possível excluir o pedido no SuperDB: ${delResult.error || "Erro desconhecido."}`,
+            "error"
+          );
+          return false;
+        }
+      }
+
+      // 2. Register deletion audit log after confirmed DB deletion
       if (saleToDelete) {
         const auditRecord: DeletionAuditRecord = {
           id: `del_sale_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
@@ -5759,34 +5788,30 @@ export default function App() {
         }
       }
 
-      // WRITE-AHEAD LOGGING (WAL) PRE-COMMIT
+      // 3. Remove any superseded pending WAL entry and update state (immediately refreshes Retiradas, Receitas Hoje & Lucro Hoje)
       const walEntry = writeToSalesWal("DELETE_SALE", id, companyOwnerId);
+      updateSalesWalEntryStatus(walEntry.id, "synced");
 
       setSales((prev) => prev.filter((s) => s.id !== id));
-      playAlertSound("delete");
-      addToast("Registro de venda excluído com sucesso! 🗑️", "info");
       if (activeEditingSale?.id === id) {
         setActiveEditingSale(null);
       }
 
-      broadcastRealtime("sales_updated", { deletedId: id }, companyOwnerId);
+      playAlertSound("delete");
+      addToast("Pedido excluído definitivamente do SuperDB! 🗑️", "success");
 
-      if (isSuperDbConfigured()) {
-        dbDeleteSale(id, companyOwnerId)
-          .then((ok) => {
-            if (ok) updateSalesWalEntryStatus(walEntry.id, "synced");
-            else updateSalesWalEntryStatus(walEntry.id, "failed", "dbDeleteSale returned false");
-          })
-          .catch((err) => {
-            console.error("Error deleting sale from SuperDB via WAL:", err);
-            updateSalesWalEntryStatus(walEntry.id, "failed", err?.message);
-          });
-      }
+      // 4. Sync other connected devices & refresh global counters (Retiradas, Fila de Artes, Receitas Hoje, Lucro Hoje)
+      broadcastRealtime("sales_updated", { deletedId: id }, companyOwnerId);
+      void fetchSales(true);
+      void refreshArtQueue();
+      return true;
     };
+
     if (!isAttendant || adminUnlocked || hasAttendantPermission("excluir_registros")) {
-      runDeleteSale();
+      return await runDeleteSale();
     } else {
-      requestAdminUnlock(runDeleteSale, "Excluir uma venda registrada exige autorização do Administrador.");
+      requestAdminUnlock(() => { void runDeleteSale(); }, "Excluir uma venda registrada exige autorização do Administrador.");
+      return false;
     }
   };
 

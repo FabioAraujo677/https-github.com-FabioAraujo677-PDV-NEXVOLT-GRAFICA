@@ -159,7 +159,7 @@ export function removeSalesWalEntry(id: string): void {
 export async function flushSalesWalQueue(
   companyOwnerId: string,
   dbSaveSaleFn: (companyId: string, sale: Sale) => Promise<boolean>,
-  dbDeleteSaleFn: (id: string) => Promise<boolean>
+  dbDeleteSaleFn: (id: string, userId?: string) => Promise<boolean>
 ): Promise<{ synced: number; failed: number }> {
   const scopeId = resolveCompanyId(companyOwnerId) || companyOwnerId;
   const pendingEntries = getPendingSalesWal(scopeId);
@@ -187,7 +187,7 @@ export async function flushSalesWalQueue(
           failed++;
         }
       } else if (entry.action === "DELETE_SALE" && typeof entry.payload === "string") {
-        const ok = await dbDeleteSaleFn(entry.payload);
+        const ok = await dbDeleteSaleFn(entry.payload, effectiveCompanyId);
         if (ok) {
           updateSalesWalEntryStatus(entry.id, "synced");
           synced++;

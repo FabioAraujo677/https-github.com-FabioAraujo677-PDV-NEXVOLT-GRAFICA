@@ -11,7 +11,7 @@ interface PendingSalesModalProps {
   onSaveSale: (sale: Sale) => void;
   company: CompanyProfile;
   onEditSale?: (sale: Sale) => void;
-  onDeleteSale?: (id: string) => void;
+  onDeleteSale?: (id: string) => void | Promise<boolean | void>;
 }
 
 const toSafeNumber = (val: any): number => {
@@ -103,6 +103,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
   const [pendingSettlementFilter, setPendingSettlementFilter] = useState<"all" | "balance_due" | "delivery">("all");
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [editingPayment, setEditingPayment] = useState<{ saleId: string; paymentId: string; amount: string; method: 'dinheiro' | 'cartão' | 'pix' } | null>(null);
+  const [deletingSaleId, setDeletingSaleId] = useState<string | null>(null);
 
   const safeSales = (Array.isArray(sales) ? sales : []).filter(isValidNonRegisterSale);
 
@@ -1205,12 +1206,21 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                           {onDeleteSale && (
                             <button
                               type="button"
-                              onClick={() => onDeleteSale(sale.id)}
+                              disabled={deletingSaleId === sale.id}
+                              onClick={async () => {
+                                if (deletingSaleId) return;
+                                setDeletingSaleId(sale.id);
+                                try {
+                                  await onDeleteSale(sale.id);
+                                } finally {
+                                  setDeletingSaleId(null);
+                                }
+                              }}
                               title="Excluir/Cancelar Venda"
-                              className="bg-slate-900 hover:bg-red-500/15 border border-slate-850 hover:border-red-500/30 text-slate-400 hover:text-red-400 px-2 py-0.5 rounded text-[9px] font-semibold transition-all cursor-pointer flex items-center gap-1"
+                              className="bg-slate-900 hover:bg-red-500/15 border border-slate-850 hover:border-red-500/30 text-slate-400 hover:text-red-400 px-2 py-0.5 rounded text-[9px] font-semibold transition-all cursor-pointer flex items-center gap-1 disabled:opacity-50"
                             >
                               <Trash2 className="h-2.5 w-2.5" />
-                              <span>Cancelar</span>
+                              <span>{deletingSaleId === sale.id ? "Excluindo..." : "Cancelar"}</span>
                             </button>
                           )}
                         </div>

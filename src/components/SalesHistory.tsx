@@ -42,7 +42,7 @@ import { parseClientImages, parsePriceInput } from "../superdb";
 interface SalesHistoryProps {
   sales: Sale[];
   budgets?: Sale[];
-  onDeleteSale?: (id: string) => void;
+  onDeleteSale?: (id: string) => void | Promise<boolean | void>;
   onDeleteBudget?: (id: string) => void;
   onEditSale?: (sale: Sale) => void;
   onEditBudget?: (budget: Sale) => void;
@@ -97,6 +97,8 @@ export function SalesHistory({
   // Local reactive state synchronized with props for instantaneous optimistic UI updates
   const [localSales, setLocalSales] = useState<Sale[]>(Array.isArray(sales) ? sales : []);
   const [localBudgets, setLocalBudgets] = useState<Sale[]>(Array.isArray(budgets) ? budgets : []);
+
+  const [isDeletingSale, setIsDeletingSale] = useState(false);
 
   React.useEffect(() => {
     setLocalSales(Array.isArray(sales) ? sales : []);
@@ -2298,21 +2300,29 @@ export function SalesHistory({
               <div className="flex items-center gap-3">
                 <button
                   type="button"
+                  disabled={isDeletingSale}
                   onClick={() => setSaleToDelete(null)}
-                  className="flex-grow py-2.5 border border-slate-800 text-slate-300 hover:bg-slate-900 rounded-xl text-xs font-semibold transition-all cursor-pointer"
+                  className="flex-grow py-2.5 border border-slate-800 text-slate-300 hover:bg-slate-900 rounded-xl text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
                 >
                   Cancelar
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    onDeleteSale(saleToDelete.id);
-                    setSaleToDelete(null);
+                  disabled={isDeletingSale}
+                  onClick={async () => {
+                    if (isDeletingSale) return;
+                    setIsDeletingSale(true);
+                    try {
+                      await onDeleteSale(saleToDelete.id);
+                    } finally {
+                      setIsDeletingSale(false);
+                      setSaleToDelete(null);
+                    }
                   }}
-                  className="flex-grow py-2.5 bg-gradient-to-r from-red-500 to-red-650 hover:from-red-650 text-white font-bold rounded-xl text-xs transition-all shadow-lg shadow-red-500/10 cursor-pointer flex items-center justify-center gap-1.5"
+                  className="flex-grow py-2.5 bg-gradient-to-r from-red-500 to-red-650 hover:from-red-650 text-white font-bold rounded-xl text-xs transition-all shadow-lg shadow-red-500/10 cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-60"
                 >
                   <Trash2 className="h-4 w-4" />
-                  <span>Excluir Registro</span>
+                  <span>{isDeletingSale ? "Excluindo..." : "Excluir Registro"}</span>
                 </button>
               </div>
             </motion.div>

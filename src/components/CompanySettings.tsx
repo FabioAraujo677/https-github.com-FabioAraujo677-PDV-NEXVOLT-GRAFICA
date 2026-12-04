@@ -677,38 +677,98 @@ export function CompanySettings({
 
     try {
       const parsed = backupPreview.rawParsedData;
-      const source = (parsed.data && typeof parsed.data === "object" && !Array.isArray(parsed.data)) ? parsed.data : 
+      const source = (parsed.data && typeof parsed.data === "object" && !Array.isArray(parsed.data)) ? parsed.data :
                      (parsed.backup && typeof parsed.backup === "object" && !Array.isArray(parsed.backup)) ? parsed.backup : parsed;
 
-      setRestoreProgress(25);
-      setRestoreStepText("Carregando logotipo e dados cadastrais...");
-
-      // 1. Unpack full LocalStorage Dump
-      const dumpCandidate = source.localStorageDump || parsed.localStorageDump || source;
-      if (dumpCandidate && typeof dumpCandidate === "object" && !Array.isArray(dumpCandidate)) {
-        Object.keys(dumpCandidate).forEach((k) => {
-          if (k.startsWith("NUCLEO_") || k.startsWith("COMPANY_") || k.startsWith("nexvolt_")) {
-            try {
-              const val = typeof dumpCandidate[k] === "string" ? dumpCandidate[k] : JSON.stringify(dumpCandidate[k]);
-              localStorage.setItem(k, val);
-            } catch (e) {}
-          }
-        });
+      // Always anchor restore strictly to the CURRENTLY logged-in company/user
+      const activeCompanyId = resolveCompanyId(currentUser) || (currentUser ? (currentUser.owner_id || currentUser.id) : "");
+      const activeUserId = currentUser?.owner_id || currentUser?.id || activeCompanyId;
+      if (!activeCompanyId) {
+        throw new Error("Usuário/empresa logada não identificada. Faça login novamente antes de restaurar.");
       }
 
-      // 2. Extract Data Collections
-      const sales: any[] = Array.isArray(source) ? source : (source.sales || source.vendas || source.pedidos || parsed.sales || parsed.vendas || parsed.pedidos || []);
-      const produtos: any[] = source.produtos || source.products || parsed.produtos || parsed.products || [];
-      const expenses: any[] = source.expenses || source.despesas || source.gastos || parsed.expenses || parsed.despesas || [];
-      const gastos_mensais: any[] = source.gastos_mensais || source.faturas || parsed.gastos_mensais || [];
-      const clientes: any[] = source.clientes || source.clients || parsed.clientes || parsed.clients || [];
-      const sub_usuarios: any[] = source.sub_usuarios || source.users || source.sub_users || parsed.sub_usuarios || parsed.users || [];
-      const vendas_rapidas_itens: any[] = source.vendas_rapidas_itens || source.quick_sales || parsed.vendas_rapidas_itens || [];
-      const goals = source.goals || source.metas || parsed.goals || null;
-      const cash_register_state = source.cash_register_state || source.cashRegister || source.cash_register || parsed.cash_register || null;
-      const custom_reminders = source.custom_reminders || source.reminders || parsed.custom_reminders || [];
+      // Strip any legacy tenant/user IDs and stamp the active account IDs
+      const rebindRecord = <T extends Record<string, any>>(item: T): T => {
+        if (!item || typeof item !== "object" || Array.isArray(item)) return item;
+        const copy: Record<string, any> = { ...item };
+        delete copy.company_id;
+        delete copy.companyId;
+        delete copy.user_id;
+        delete copy.userId;
+        delete copy.owner_id;
+        delete copy.ownerId;
+        delete copy.tenant_id;
+        delete copy.tenantId;
+        delete copy.account_id;
+        delete copy.accountId;
+        return {
+          ...copy,
+          companyId: activeCompanyId,
+          userId: activeUserId,
+        } as T;
+      };
 
-      // 3. Save to localStorage
+      const parseArr = (val: any): any[] => {
+        if (Array.isArray(val)) return val;
+        if (typeof val === "string") {
+          try {
+            const p = JSON.parse(val);
+            return Array.isArray(p) ? p : [];
+          } catch {
+            return [];
+          }
+        }
+        return [];
+      };
+
+      setRestoreProgress(20);
+      setRestoreStepText("Convertendo IDs antigos para a conta atual...");
+
+      // 1. Read optional legacy localStorageDump WITHOUT overwriting auth/session/tenant isolation keys!
+      // (Copying NUCLEO_ACTIVE_COMPANY_ID or session keys from old backups caused "[Data Isolation] Tenant shift detected")
+      const dumpCandidate =
+        (source.localStorageDump && typeof source.localStorageDump === "object" && !Array.isArray(source.localStorageDump)
+          ? source.localStorageDump
+          : parsed.localStorageDump && typeof parsed.localStorageDump === "object" && !Array.isArray(parsed.localStorageDump)
+            ? parsed.localStorageDump
+            : null);
+
+      const getFromDump = (key: string): any => {
+        if (!dumpCandidate || !(key in dumpCandidate)) return null;
+        const raw = dumpCandidate[key];
+        if (typeof raw === "string") {
+          try { return JSON.parse(raw); } catch { return raw; }
+        }
+        return raw;
+      };
+
+      // 2. Extract Data Collections (filtering & rebinding every record to the logged-in tenant)
+      const rawSales: any[] = Array.isArray(source)
+        ? source
+        : parseArr(source.sales || source.vendas || source.pedidos || parsed.sales || parsed.vendas || parsed.pedidos || getFromDump("NUCLEO_SALES"));
+      const sales = rawSales
+        .filter((s) => {
+          if (!s || typeof s !== "object") return false;
+          const cname = String(s.clientName || s.client_name || "").trim().toUpperCase();
+          const idStr = String(s.id || "");
+          return cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER") && !idStr.startsWith("cash_register_state");
+        })
+        .map(rebindRecord);
+
+      const produtos = parseArr(source.produtos || source.products || parsed.produtos || parsed.products || getFromDump("NUCLEO_PRODUCTS")).map(rebindRecord);
+      const expenses = parseArr(source.expenses || source.despesas || source.gastos || parsed.expenses || parsed.despesas || getFromDump("NUCLEO_EXPENSES")).map(rebindRecord);
+      const gastos_mensais = parseArr(source.gastos_mensais || source.faturas || parsed.gastos_mensais || getFromDump("NUCLEO_MONTHLY_BILLS")).map(rebindRecord);
+      const clientes = parseArr(source.clientes || source.clients || parsed.clientes || parsed.clients || getFromDump("NUCLEO_CLIENTS")).map(rebindRecord);
+      const vendas_rapidas_itens = parseArr(source.vendas_rapidas_itens || source.quickSales || source.quick_sales || parsed.vendas_rapidas_itens || parsed.quickSales || getFromDump("NUCLEO_QUICK_SALES")).map(rebindRecord);
+      const orcamentos = parseArr(source.orcamentos || source.saved_budgets || parsed.orcamentos || getFromDump("NUCLEO_SAVED_ORCAMENTOS")).map(rebindRecord);
+      const orcamento_materiais = parseArr(source.orcamento_materiais || source.materiais || source.materials || parsed.orcamento_materiais || parsed.materiais || getFromDump("NUCLEO_ORCAMENTO_MATERIAIS")).map(rebindRecord);
+      const goals = source.goals || source.metas || parsed.goals || getFromDump("NUCLEO_GOALS") || null;
+      const custom_reminders = parseArr(source.custom_reminders || source.reminders || parsed.custom_reminders || getFromDump("NUCLEO_CUSTOM_REMINDERS")).map(rebindRecord);
+
+      // 3. Keep local tenant anchor locked to the currently logged-in company!
+      localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", activeCompanyId);
+
+      // Save ONLY sanitized data caches (never old user sessions, old sub_users, WAL queues, or old company IDs)
       if (sales.length > 0) localStorage.setItem("NUCLEO_SALES", JSON.stringify(sales));
       if (expenses.length > 0) localStorage.setItem("NUCLEO_EXPENSES", JSON.stringify(expenses));
       if (produtos.length > 0) localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(produtos));
@@ -717,14 +777,14 @@ export function CompanySettings({
         localStorage.setItem("NUCLEO_RECURRING_EXPENSES", JSON.stringify(gastos_mensais));
       }
       if (clientes.length > 0) localStorage.setItem("NUCLEO_CLIENTS", JSON.stringify(clientes));
-      if (sub_usuarios.length > 0) localStorage.setItem("NUCLEO_USERS", JSON.stringify(sub_usuarios));
       if (vendas_rapidas_itens.length > 0) localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(vendas_rapidas_itens));
       if (goals) localStorage.setItem("NUCLEO_GOALS", JSON.stringify(goals));
-      if (cash_register_state) localStorage.setItem("NUCLEO_CASH_REGISTER", JSON.stringify(cash_register_state));
       if (custom_reminders.length > 0) localStorage.setItem("NUCLEO_CUSTOM_REMINDERS", JSON.stringify(custom_reminders));
 
-      // 4. Update Company Profile & Logo
-      const restoredComp = backupPreview.restoredCompanyProfile;
+      // 4. Update Company Profile & Logo (stripped of old tenant IDs)
+      const restoredComp: CompanyProfile = {
+        ...rebindRecord(backupPreview.restoredCompanyProfile as any),
+      };
       localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(restoredComp));
       if (restoredComp.tradingName) {
         localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", restoredComp.tradingName);
@@ -752,59 +812,73 @@ export function CompanySettings({
       setPixKey(restoredComp.pixKey || "");
       if (restoredComp.businessHours) setBusinessHours(restoredComp.businessHours);
 
-      // 5. Instantly update App.tsx and Top-Left Header without refresh!
-      onSaveCompany(restoredComp);
+      setRestoreProgress(50);
+      setRestoreStepText(`Gravando definitivamente ${sales.length} vendas, ${clientes.length} clientes, ${produtos.length} produtos e ${expenses.length} despesas no SuperDB...`);
 
-      setRestoreProgress(60);
-      setRestoreStepText(`Sincronizando ${sales.length} vendas e despesas em alta velocidade...`);
-
-      // 6. Push to SuperDB via server API and dbImportAllData
-      const ownerId = resolveCompanyId(currentUser) || (currentUser ? (currentUser.owner_id || currentUser.id) : "");
-      if (ownerId && isSuperDbConfigured()) {
-        try {
-          const importResult = await dbImportAllData(ownerId, {
-            ...parsed,
-            sales,
-            vendas: sales,
-            pedidos: sales,
-            produtos,
-            expenses,
-            gastos_mensais,
-            clientes,
-            sub_usuarios,
-            vendas_rapidas_itens,
+      // 5. Persist strictly sanitized & schema-filtered records directly to SuperDB (with correct arg order!)
+      let cloudSummaryText = "";
+      if (isSuperDbConfigured()) {
+        const importResult = await dbImportAllData(
+          {
             company_profile: restoredComp,
             company_logo: restoredComp.logo,
-            empresa: restoredComp,
+            sales,
+            produtos,
+            expenses,
+            clientes,
+            quickSales: vendas_rapidas_itens,
+            orcamentos,
+            orcamento_materiais,
             goals,
-            cash_register: cash_register_state,
-            localStorageDump: dumpCandidate
-          });
+          },
+          activeCompanyId
+        );
 
-          if (importResult && importResult.success === false && importResult.error) {
-            alert("⚠️ Erro ao gravar vendas no SuperDB:\n" + importResult.error);
-            if (addToast) addToast("⚠️ Erro ao salvar vendas no SuperDB: " + importResult.error, "error");
-          } else {
-            const count = (importResult as any)?.counts?.sales || (importResult as any)?.count || sales.length;
-            alert(`✅ Backup importado com sucesso!\n\n• ${count} vendas gravadas com sucesso no SuperDB e atualizadas na tela.`);
-            if (addToast) addToast(`✅ ${count} vendas gravadas com sucesso no SuperDB!`, "success");
-          }
-        } catch (e: any) {
-          alert("⚠️ Erro na importação para o SuperDB: " + (e?.message || e));
-          console.warn("dbImportAllData exception:", e);
+        if (!importResult.success) {
+          throw new Error(importResult.error || "Falha ao gravar os dados restaurados no SuperDB.");
+        }
+
+        const c = importResult.counts;
+        if (c) {
+          const parts = [
+            `${c.sales} vendas`,
+            `${c.clientes} clientes`,
+            `${c.produtos} produtos`,
+            `${c.expenses} despesas`,
+          ];
+          if (c.materiais > 0) parts.push(`${c.materiais} materiais`);
+          if (c.orcamentos > 0) parts.push(`${c.orcamentos} orçamentos`);
+          if (c.quickSales > 0) parts.push(`${c.quickSales} itens rápidos`);
+          cloudSummaryText = parts.join(", ");
+        } else {
+          cloudSummaryText = `${importResult.count} registros`;
+        }
+
+        if (importResult.failed && importResult.failed > 0) {
+          cloudSummaryText += ` (${importResult.failed} ignorados/incompatíveis)`;
+        }
+
+        if (addToast) {
+          addToast(`✅ Backup gravado no SuperDB: ${cloudSummaryText}!`, "success");
         }
       }
 
-      setRestoreProgress(90);
-      setRestoreStepText("Atualizando telas e interface em tempo real...");
+      // 6. Update global company profile state without re-triggering duplicate remote write
+      await onSaveCompany(restoredComp, isSuperDbConfigured());
 
-      // 7. Refresh all system data across all tabs immediately
+      // Guarantee tenant anchor remains locked to current user before refresh
+      localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", activeCompanyId);
+
+      setRestoreProgress(90);
+      setRestoreStepText("Atualizando telas e sincronizando com a nuvem...");
+
+      // 7. Refresh all system data across all tabs directly from SuperDB
       if (onRefreshData) {
         await onRefreshData(currentUser || undefined, false, true);
       }
 
       // 8. Dispatch custom events so all views, modals, and terminals update
-      window.dispatchEvent(new CustomEvent("backup_restored_sync", { detail: parsed }));
+      window.dispatchEvent(new CustomEvent("backup_restored_sync", { detail: { companyId: activeCompanyId } }));
       window.dispatchEvent(new CustomEvent("cloud_backups_updated"));
       window.dispatchEvent(new CustomEvent("products_updated"));
       window.dispatchEvent(new CustomEvent("sales_updated"));
@@ -812,23 +886,26 @@ export function CompanySettings({
       window.dispatchEvent(new CustomEvent("clients_updated"));
       window.dispatchEvent(new Event("storage"));
 
-      // 9. Reload attendants list if on that sub-tab
       loadAttendantsList();
       fetchCloudBackups();
 
       clearInterval(timerInterval);
       setRestoreProgress(100);
       setRestoreCountdown(0);
-      setRestoreStepText("✅ Restauração finalizada com sucesso!");
+      setRestoreStepText("✅ Restauração gravada no SuperDB com sucesso!");
 
-      await new Promise(res => setTimeout(res, 500));
+      await new Promise(res => setTimeout(res, 400));
 
-      setBackupSuccessMsg(`✅ Backup restaurado com sucesso! Logotipo da empresa e dados (${sales.length} vendas, ${produtos.length} produtos, ${clientes.length} clientes, ${sub_usuarios.length} sub-usuários) ativos de imediato.`);
+      setBackupSuccessMsg(
+        `✅ Backup restaurado e gravado na nuvem com os IDs da conta atual (${cloudSummaryText || `${sales.length} vendas, ${produtos.length} produtos, ${clientes.length} clientes`}).`
+      );
       setBackupPreview(null);
     } catch (err: any) {
       clearInterval(timerInterval);
       console.error("Erro na restauração:", err);
-      setBackupError("Falha ao restaurar backup: " + (err.message || err));
+      const errMsg = err?.message || String(err);
+      setBackupError("Falha ao restaurar backup no SuperDB: " + errMsg);
+      if (addToast) addToast("❌ Falha ao restaurar backup: " + errMsg, "error");
     } finally {
       setIsConfirmingRestore(false);
     }

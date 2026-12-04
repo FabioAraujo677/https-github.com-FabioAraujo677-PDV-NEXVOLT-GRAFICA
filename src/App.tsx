@@ -5815,17 +5815,52 @@ export default function App() {
     }
   };
 
-  // Restore database from imported backup JSON file
-  const handleImportBackup = (importedSales: Sale[]) => {
-    setSales(importedSales);
-    playAlertSound("success");
-    addToast("Backup importado com sucesso! Restaurando registros... 🔄", "success");
-    if (currentUser && isSuperDbConfigured()) {
-      const companyOwnerId = resolveCompanyId(currentUser);
-      importedSales.forEach((sale) => {
-        dbSaveSale(companyOwnerId, sale)
-          .catch((err) => console.error("Error syncing imported sale reference:", err));
-      });
+  // Restore database from imported backup JSON file (strips legacy tenant IDs and persists to SuperDB)
+  const handleImportBackup = async (importedSales: Sale[]) => {
+    const activeCompanyId = resolveCompanyId(currentUser);
+    const activeUserId = currentUser?.owner_id || currentUser?.id || activeCompanyId;
+    const sanitized = (Array.isArray(importedSales) ? importedSales : []).map((raw: any) => {
+      const copy = { ...raw };
+      delete copy.company_id;
+      delete copy.companyId;
+      delete copy.user_id;
+      delete copy.userId;
+      delete copy.owner_id;
+      delete copy.ownerId;
+      delete copy.tenant_id;
+      delete copy.tenantId;
+      return {
+        ...copy,
+        companyId: activeCompanyId,
+        userId: activeUserId,
+      } as Sale;
+    });
+
+    if (activeCompanyId) {
+      localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", activeCompanyId);
+    }
+    setSales(sanitized);
+    addToast(`Restaurando e gravando ${sanitized.length} pedidos no SuperDB... 🔄`, "info");
+
+    if (currentUser && activeCompanyId && isSuperDbConfigured()) {
+      let saved = 0;
+      let failed = 0;
+      for (const sale of sanitized) {
+        const ok = await dbSaveSale(activeCompanyId, sale).catch(() => false);
+        if (ok) saved++;
+        else failed++;
+      }
+      if (failed > 0 && saved === 0) {
+        playAlertSound("error");
+        addToast(`❌ Falha ao gravar pedidos no SuperDB (${failed} erros).`, "error");
+      } else {
+        playAlertSound("success");
+        addToast(
+          `✅ ${saved} pedidos gravados definitivamente no SuperDB${failed > 0 ? ` (${failed} ignorados)` : ""}!`,
+          "success"
+        );
+        void fetchSales(true);
+      }
     }
   };
 

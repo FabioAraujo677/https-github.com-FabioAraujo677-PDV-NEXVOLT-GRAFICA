@@ -2908,45 +2908,415 @@ export async function dbExportAllData(userId?: string): Promise<any> {
   };
 }
 
-export async function dbImportAllData(jsonData: any, userId?: string): Promise<{ success: boolean; count: number; error?: string }> {
-  const companyId = resolveCompanyId(userId);
+export async function dbImportAllData(
+  arg1: any,
+  arg2?: any
+): Promise<{
+  success: boolean;
+  count: number;
+  counts?: {
+    sales: number;
+    expenses: number;
+    clientes: number;
+    produtos: number;
+    quickSales: number;
+    orcamentos: number;
+    materiais: number;
+    profile: number;
+  };
+  failed?: number;
+  warnings?: string[];
+  error?: string;
+}> {
+  // Support both (jsonData, userId) and legacy (userId, jsonData) call signatures safely
+  let jsonData: any;
+  let userId: string | undefined;
+  if (typeof arg1 === "string" && arg2 && typeof arg2 === "object") {
+    userId = arg1;
+    jsonData = arg2;
+  } else {
+    jsonData = arg1;
+    userId = typeof arg2 === "string" ? arg2 : (arg2?.id || arg2?.company_id || undefined);
+  }
+
   if (!jsonData || typeof jsonData !== "object") {
     return { success: false, count: 0, error: "Arquivo de backup inválido." };
   }
 
-  let count = 0;
+  const client = getSuperdb();
+  if (!client) {
+    return { success: false, count: 0, error: "Conexão com o SuperDB não configurada." };
+  }
+
+  const companyId = resolveCompanyId(userId);
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  if (!companyId) {
+    return {
+      success: false,
+      count: 0,
+      error: "Não foi possível identificar a empresa/usuário logado para vincular os dados do backup.",
+    };
+  }
+
+  // Unwrap nested backup formats (.data / .backup / root)
+  const source =
+    jsonData.data && typeof jsonData.data === "object" && !Array.isArray(jsonData.data)
+      ? jsonData.data
+      : jsonData.backup && typeof jsonData.backup === "object" && !Array.isArray(jsonData.backup)
+        ? jsonData.backup
+        : jsonData;
+
+  const parseMaybeJsonArray = (val: any): any[] => {
+    if (Array.isArray(val)) return val;
+    if (typeof val === "string") {
+      try {
+        const parsed = JSON.parse(val);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch {
+        return [];
+      }
+    }
+    return [];
+  };
+
+  const makeSafeId = (rawId: any, prefix: string, idx: number): string => {
+    const str = String(rawId || "").trim();
+    if (str && !str.startsWith("cash_register_state")) return str;
+    return `${prefix}_${Date.now()}_${idx}_${Math.random().toString(36).slice(2, 7)}`;
+  };
+
+  const counts = {
+    sales: 0,
+    expenses: 0,
+    clientes: 0,
+    produtos: 0,
+    quickSales: 0,
+    orcamentos: 0,
+    materiais: 0,
+    profile: 0,
+  };
+  let failed = 0;
+  const warnings: string[] = [];
+
   try {
-    if (jsonData.profile) {
-      await dbSaveCompanyProfile({ ...jsonData.profile, companyId: companyId || jsonData.profile.companyId }, userId);
-    }
-    if (Array.isArray(jsonData.sales)) {
-      for (const s of jsonData.sales) {
-        const ok = await dbSaveSale({ ...s, companyId: companyId || s.companyId }, userId);
-        if (ok) count++;
-      }
-    }
-    if (Array.isArray(jsonData.expenses)) {
-      for (const e of jsonData.expenses) {
-        await dbSaveExpense({ ...e, companyId: companyId || e.companyId }, userId);
-      }
-    }
-    if (Array.isArray(jsonData.clientes)) {
-      for (const c of jsonData.clientes) {
-        await dbSaveCliente({ ...c, companyId: companyId || c.companyId }, userId);
-      }
-    }
-    if (Array.isArray(jsonData.produtos)) {
-      for (const p of jsonData.produtos) {
-        await dbSaveCatalogProduct({ ...p, companyId: companyId || p.companyId }, userId);
-      }
-    }
-    if (Array.isArray(jsonData.quickSales)) {
-      await dbSaveAllQuickSales(jsonData.quickSales, userId);
+    // 1. Company Profile (only compatible fields, strictly bound to current tenant)
+    const rawProfile =
+      source.company_profile ||
+      source.profile ||
+      source.empresa ||
+      jsonData.company_profile ||
+      jsonData.profile ||
+      jsonData.empresa ||
+      null;
+    if (rawProfile && typeof rawProfile === "object" && !Array.isArray(rawProfile)) {
+      const cleanProfile: CompanyProfile = {
+        tradingName: String(rawProfile.tradingName || rawProfile.trading_name || rawProfile.nome_fantasia || rawProfile.nome || rawProfile.name || "Empresa").trim(),
+        phone: String(rawProfile.phone || rawProfile.telefone || "").trim(),
+        cep: String(rawProfile.cep || "").trim(),
+        address: String(rawProfile.address || rawProfile.endereco || rawProfile.logradouro || "").trim(),
+        number: String(rawProfile.number || rawProfile.numero || "").trim(),
+        neighborhood: String(rawProfile.neighborhood || rawProfile.bairro || "").trim(),
+        city: String(rawProfile.city || rawProfile.cidade || "").trim(),
+        state: String(rawProfile.state || rawProfile.estado || rawProfile.uf || "").trim(),
+        cnpjCpf: String(rawProfile.cnpjCpf || rawProfile.cnpj_cpf || rawProfile.cnpj || "").trim(),
+        logo: source.company_logo || jsonData.company_logo || rawProfile.logo || rawProfile.logo_url || null,
+        pixKey: String(rawProfile.pixKey || rawProfile.pix_key || "").trim(),
+        businessHours: rawProfile.businessHours || rawProfile.business_hours || undefined,
+        openingTime: rawProfile.openingTime || rawProfile.opening_time || undefined,
+        closingTime: rawProfile.closingTime || rawProfile.closing_time || undefined,
+        goalsReminderEnabled: rawProfile.goalsReminderEnabled,
+        goalsReminderTime: rawProfile.goalsReminderTime,
+        autoCloseRegisterEnabled: rawProfile.autoCloseRegisterEnabled,
+        autoBackupDownloadEnabled: rawProfile.autoBackupDownloadEnabled,
+        dailyAutoBackupEnabled: rawProfile.dailyAutoBackupEnabled,
+        dailyAutoBackupMode: rawProfile.dailyAutoBackupMode,
+        dailyAutoBackupTime: rawProfile.dailyAutoBackupTime,
+        dailyAutoBackupUseClosingTime: rawProfile.dailyAutoBackupUseClosingTime,
+        cashClosingReminderEnabled: rawProfile.cashClosingReminderEnabled ?? rawProfile.cash_closing_reminder_enabled,
+        cashClosingReminderTime: rawProfile.cashClosingReminderTime ?? rawProfile.cash_closing_reminder_time,
+        cashClosingReminderMessage: rawProfile.cashClosingReminderMessage ?? rawProfile.cash_closing_reminder_message,
+        enableMotoboyDelivery: rawProfile.enableMotoboyDelivery,
+        defaultMotoboyFee: rawProfile.defaultMotoboyFee,
+        enableAutoPrintOnSave: rawProfile.enableAutoPrintOnSave,
+      };
+      const okProf = await dbSaveCompanyProfile(companyId, cleanProfile);
+      if (okProf) counts.profile = 1;
+      else warnings.push("Perfil da empresa não pôde ser atualizado na nuvem.");
     }
 
-    return { success: true, count };
+    // 2. Sales / Pedidos (strictly re-bound to current companyId + ownerUserId, filtering out obsolete columns)
+    const rawSales = Array.isArray(source)
+      ? source
+      : parseMaybeJsonArray(
+          source.sales ||
+            source.vendas ||
+            source.pedidos ||
+            jsonData.sales ||
+            jsonData.vendas ||
+            jsonData.pedidos
+        );
+    for (let i = 0; i < rawSales.length; i++) {
+      const s = rawSales[i];
+      if (!s || typeof s !== "object") continue;
+      const cname = String(s.clientName || s.client_name || "").trim().toUpperCase();
+      const rawIdStr = String(s.id || "");
+      if (cname === "CASH_REGISTER_SYNCED_STATE" || cname.startsWith("CASH_REGISTER") || rawIdStr.startsWith("cash_register_state")) {
+        continue;
+      }
+      const totalVal = toSafeNum(s.totalValue ?? s.total_value ?? s.total, 0);
+      const downPay = toSafeNum(s.downPayment ?? s.down_payment ?? s.amountPaid, 0);
+      const opCost = toSafeNum(s.operationCost ?? s.operation_cost, 0);
+      const nowIso = new Date().toISOString();
+      const cleanSale: Sale = {
+        id: makeSafeId(s.id, "sale", i),
+        clientName: String(s.clientName || s.client_name || "Cliente").trim(),
+        clientPhone: String(s.clientPhone || s.client_phone || "").trim(),
+        items: parseMaybeJsonArray(s.items),
+        useMotoboy: Boolean(s.useMotoboy ?? s.use_motoboy),
+        motoboyCost: toSafeNum(s.motoboyCost ?? s.motoboy_cost, 0),
+        deliveryAddress: s.deliveryAddress || s.delivery_address || undefined,
+        discount: toSafeNum(s.discount, 0),
+        downPayment: downPay,
+        operationCost: opCost,
+        costItems: parseMaybeJsonArray(s.costItems ?? s.cost_items),
+        totalValue: totalVal,
+        balanceDue: s.balanceDue !== undefined || s.balance_due !== undefined
+          ? toSafeNum(s.balanceDue ?? s.balance_due, Math.max(0, totalVal - downPay))
+          : Math.max(0, totalVal - downPay),
+        netProfit: s.netProfit !== undefined || s.net_profit !== undefined
+          ? toSafeNum(s.netProfit ?? s.net_profit, totalVal - opCost)
+          : totalVal - opCost,
+        clientImage: s.clientImage ?? s.client_image ?? null,
+        date: s.date || s.created_at || nowIso,
+        created_at: s.created_at || s.date || nowIso,
+        isBudget: Boolean(s.isBudget ?? s.is_budget),
+        paymentMethod: (s.paymentMethod || s.payment_method || "dinheiro") as any,
+        orderDate: s.orderDate || s.order_date || undefined,
+        deliveryDate: s.deliveryDate || s.delivery_date || undefined,
+        deliveryReason: s.deliveryReason || s.delivery_reason || undefined,
+        payments: parseMaybeJsonArray(s.payments ?? s.payment_history ?? s.paymentHistory),
+        materialEntregue: Boolean(s.materialEntregue ?? s.material_entregue),
+        sellerId: s.sellerId || s.seller_id || undefined,
+        sellerName: s.sellerName || s.seller_name || undefined,
+        sellerRole: s.sellerRole || s.seller_role || undefined,
+        deliveredBy: s.deliveredBy || s.delivered_by || undefined,
+        deliveredAt: s.deliveredAt || s.delivered_at || undefined,
+        deliveredRole: s.deliveredRole || s.delivered_role || undefined,
+        auditLog: parseMaybeJsonArray(s.auditLog ?? s.audit_log),
+        orderNumber: s.orderNumber ?? s.order_number ?? undefined,
+        userId: ownerUserId,
+        companyId,
+      };
+      const ok = await dbSaveSale(companyId, cleanSale);
+      if (ok) counts.sales++;
+      else failed++;
+    }
+
+    // 3. Expenses / Despesas
+    const rawExpenses = parseMaybeJsonArray(
+      source.expenses || source.despesas || source.gastos || jsonData.expenses || jsonData.despesas
+    );
+    for (let i = 0; i < rawExpenses.length; i++) {
+      const e = rawExpenses[i];
+      if (!e || typeof e !== "object") continue;
+      const cleanExp: Expense = {
+        id: makeSafeId(e.id, "exp", i),
+        description: String(e.description || e.descricao || "Despesa").trim(),
+        category: String(e.category || e.categoria || "Geral").trim(),
+        value: toSafeNum(e.value ?? e.amount ?? e.valor, 0),
+        date: e.date || e.created_at || new Date().toISOString(),
+        paymentMethod: e.paymentMethod || e.payment_method || undefined,
+        notes: e.notes || e.observacao || undefined,
+      } as Expense;
+      const res = await dbSaveExpense(companyId, cleanExp);
+      if (res?.success) counts.expenses++;
+      else failed++;
+    }
+
+    // 4. Clientes
+    const rawClientes = parseMaybeJsonArray(
+      source.clientes || source.clients || jsonData.clientes || jsonData.clients
+    );
+    for (let i = 0; i < rawClientes.length; i++) {
+      const c = rawClientes[i];
+      if (!c || typeof c !== "object") continue;
+      const cleanClient = {
+        id: makeSafeId(c.id, "cli", i),
+        name: String(c.name || c.nome || "Cliente").trim(),
+        phone: String(c.phone || c.telefone || c.whatsapp || "").trim(),
+        email: String(c.email || "").trim(),
+        cpfCnpj: String(c.cpfCnpj || c.cpf_cnpj || c.cnpj_cpf || c.document || "").trim(),
+        cep: String(c.cep || "").trim(),
+        address: String(c.address || c.endereco || c.logradouro || "").trim(),
+        number: String(c.number || c.numero || "").trim(),
+        neighborhood: String(c.neighborhood || c.bairro || "").trim(),
+        city: String(c.city || c.cidade || "").trim(),
+        state: String(c.state || c.estado || c.uf || "").trim(),
+        notes: String(c.notes || c.observacoes || "").trim(),
+        companyId,
+        userId: ownerUserId,
+      };
+      const res = await dbSaveCliente(cleanClient, companyId);
+      if (res?.success) counts.clientes++;
+      else failed++;
+    }
+
+    // 5. Produtos / Catálogo
+    const rawProdutos = parseMaybeJsonArray(
+      source.produtos || source.products || jsonData.produtos || jsonData.products
+    );
+    for (let i = 0; i < rawProdutos.length; i++) {
+      const p = rawProdutos[i];
+      if (!p || typeof p !== "object") continue;
+      const cleanProd = {
+        id: makeSafeId(p.id, "prod", i),
+        name: String(p.name || p.nome || p.title || "Produto").trim(),
+        description: String(p.description || p.descricao || "").trim(),
+        category: String(p.category || p.categoria || "Geral").trim(),
+        price: toSafeNum(p.price ?? p.preco ?? p.sale_price ?? p.valor, 0),
+        cost: toSafeNum(p.cost ?? p.custo ?? p.cost_price, 0),
+        unit: String(p.unit || p.unidade || "un").trim(),
+        stock: toSafeNum(p.stock ?? p.estoque ?? p.quantity, 0),
+        minStock: toSafeNum(p.minStock ?? p.min_stock, 0),
+        sku: String(p.sku || p.code || p.codigo || "").trim(),
+        active: p.active !== undefined ? Boolean(p.active) : (p.ativo !== undefined ? Boolean(p.ativo) : true),
+        companyId,
+        userId: ownerUserId,
+      };
+      const ok = await dbSaveCatalogProduct(cleanProd as any, companyId);
+      if (ok) counts.produtos++;
+      else failed++;
+    }
+
+    // 6. Vendas Rápidas
+    const rawQuickSales = parseMaybeJsonArray(
+      source.quickSales ||
+        source.vendas_rapidas_itens ||
+        source.quick_sales ||
+        jsonData.quickSales ||
+        jsonData.vendas_rapidas_itens
+    );
+    if (rawQuickSales.length > 0) {
+      const cleanQuick = rawQuickSales
+        .filter((q: any) => q && typeof q === "object")
+        .map((q: any, i: number) => ({
+          id: makeSafeId(q.id, "qs", i),
+          name: String(q.name || q.nome || q.description || "Item").trim(),
+          price: toSafeNum(q.price ?? q.preco ?? q.valor, 0),
+          cost: toSafeNum(q.cost ?? q.custo, 0),
+          category: String(q.category || q.categoria || "Rápido").trim(),
+          active: q.active !== undefined ? Boolean(q.active) : true,
+          companyId,
+          userId: ownerUserId,
+        }));
+      const okQuick = await dbSaveAllQuickSales(cleanQuick, companyId);
+      if (okQuick) counts.quickSales = cleanQuick.length;
+    }
+
+    // 7. Materiais de Orçamento (orcamento_materiais - ignora silenciosamente se a tabela não existir)
+    const rawMateriais = parseMaybeJsonArray(
+      source.orcamento_materiais ||
+        source.materiais ||
+        source.materials ||
+        jsonData.orcamento_materiais ||
+        jsonData.materiais
+    );
+    for (let i = 0; i < rawMateriais.length; i++) {
+      const m = rawMateriais[i];
+      if (!m || typeof m !== "object") continue;
+      const mName = String(m.name || m.nome || "").trim();
+      const mPrice = toSafeNum(m.pricePerM2 ?? m.price_per_m2 ?? m.valor_m2 ?? m.price ?? m.preco, 0);
+      if (!mName || mPrice <= 0) continue;
+      const res = await dbSaveOrcamentoMaterial(
+        {
+          id: makeSafeId(m.id, `mat-${companyId.slice(0, 8)}`, i),
+          name: mName,
+          pricePerM2: mPrice,
+          costPerM2: m.costPerM2 ?? m.cost_per_m2 ?? m.custo_m2 ?? undefined,
+          category: m.category || m.categoria || undefined,
+          description: m.description || m.descricao || undefined,
+        } as any,
+        companyId
+      ).catch(() => ({ success: false, error: "Tabela orcamento_materiais indisponível" }));
+      if (res?.success) counts.materiais++;
+    }
+
+    // 8. Orçamentos Guardados (orcamentos - ignora silenciosamente se a tabela não existir)
+    const rawOrcamentos = parseMaybeJsonArray(
+      source.orcamentos || source.saved_budgets || jsonData.orcamentos || jsonData.saved_budgets
+    );
+    for (let i = 0; i < rawOrcamentos.length; i++) {
+      const o = rawOrcamentos[i];
+      if (!o || typeof o !== "object") continue;
+      const clientName = String(o.clientName || o.client_name || o.cliente || "").trim();
+      if (!clientName) continue;
+      const res = await dbSaveOrcamento(
+        {
+          id: makeSafeId(o.id, "orc", i),
+          clientName,
+          clientPhone: String(o.clientPhone || o.client_phone || o.telefone || "").trim(),
+          notes: String(o.notes || o.observacoes || "").trim(),
+          items: parseMaybeJsonArray(o.items ?? o.itens),
+          totalAmount: toSafeNum(o.totalAmount ?? o.total_amount ?? o.total, 0),
+          cardTotalAmount: o.cardTotalAmount ?? o.card_total_amount ?? undefined,
+          installments: o.installments ?? o.parcelas ?? undefined,
+          validUntil: o.validUntil || o.valid_until || undefined,
+          createdAt: o.createdAt || o.created_at || new Date().toISOString(),
+        } as any,
+        companyId
+      ).catch(() => ({ success: false, error: "Tabela orcamentos indisponível" }));
+      if (res?.success) counts.orcamentos++;
+    }
+
+    // 9. Metas (goals)
+    const rawGoals = source.goals || source.metas || jsonData.goals || null;
+    if (rawGoals && typeof rawGoals === "object") {
+      await dbSaveGoals(
+        {
+          goalValue: toSafeNum(rawGoals.goalValue ?? rawGoals.goal_value ?? rawGoals.value, 0),
+          goalType: rawGoals.goalType || rawGoals.goal_type || "daily",
+        },
+        companyId
+      ).catch(() => false);
+    }
+
+    const totalSaved =
+      counts.sales +
+      counts.expenses +
+      counts.clientes +
+      counts.produtos +
+      counts.quickSales +
+      counts.orcamentos +
+      counts.materiais;
+
+    if (totalSaved === 0 && failed > 0) {
+      return {
+        success: false,
+        count: 0,
+        counts,
+        failed,
+        warnings,
+        error: `Nenhum registro pôde ser gravado no SuperDB (${failed} falhas). Verifique permissões/RLS das tabelas.`,
+      };
+    }
+
+    broadcastRealtime(companyId, "sales_updated", { restored: true });
+    return {
+      success: true,
+      count: totalSaved,
+      counts,
+      failed,
+      warnings: warnings.length > 0 ? warnings : undefined,
+    };
   } catch (err: any) {
-    return { success: false, count, error: err?.message || "Erro ao importar backup." };
+    console.error("[dbImportAllData Exception]:", err);
+    return {
+      success: false,
+      count: counts.sales,
+      counts,
+      failed,
+      error: err?.message || "Erro ao importar backup para o SuperDB.",
+    };
   }
 }
 

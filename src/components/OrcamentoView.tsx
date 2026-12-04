@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Ruler, Plus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings } from "lucide-react";
+import { Ruler, Plus, Minus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings, Type, Move } from "lucide-react";
 import { jsPDF } from "jspdf";
 import {
   dbGetOrcamentos,
@@ -18,6 +18,20 @@ interface MaterialItem {
   name: string;
   pricePerM2: number;
 }
+
+interface CanvasTextItem {
+  id: string;
+  x: number; // normalized 0..1 center X
+  y: number; // normalized 0..1 center Y
+  text: string;
+  color: string;
+  fontSize: number; // CSS px (12..72)
+}
+
+const SKETCH_COLORS = [
+  { hex: "#F59E0B", label: "Laranja / Dourado" },
+  { hex: "#38BDF8", label: "Azul Ciano" },
+] as const;
 
 interface BudgetItem {
   id: string;
@@ -245,12 +259,214 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
   const [editMatName, setEditMatName] = useState("");
   const [editMatPrice, setEditMatPrice] = useState("");
 
-  // Canvas Drawing & Responsive state
+  // Canvas Drawing, Colors, Text Tool & Responsive state
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
   const drawingHistory = useRef<string | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasDrawing, setHasDrawing] = useState(false);
+  const [sketchTool, setSketchTool] = useState<"draw" | "text">("draw");
+  const [strokeColor, setStrokeColor] = useState<string>(SKETCH_COLORS[0].hex);
+  const [textItems, setTextItems] = useState<CanvasTextItem[]>([]);
+  const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
+  const [editingTextId, setEditingTextId] = useState<string | null>(null);
+  const textInteractionRef = useRef<
+    | {
+        mode: "drag";
+        id: string;
+        startClientX: number;
+        startClientY: number;
+        startX: number;
+        startY: number;
+        moved: boolean;
+      }
+    | {
+        mode: "resize";
+        id: string;
+        corner: "nw" | "ne" | "sw" | "se";
+        startClientX: number;
+        startClientY: number;
+        startFontSize: number;
+      }
+    | null
+  >(null);
+
+  const hasSketchContent = hasDrawing || textItems.some((t) => t.text.trim().length > 0);
+
+  const commitAndDeselectText = () => {
+    setTextItems((prev) => prev.filter((item) => item.text.trim().length > 0));
+    setSelectedTextId(null);
+    setEditingTextId(null);
+  };
+
+  const handleSelectSketchColor = (hex: string) => {
+    setStrokeColor(hex);
+    if (selectedTextId) {
+      setTextItems((prev) =>
+        prev.map((item) => (item.id === selectedTextId ? { ...item, color: hex } : item))
+      );
+    }
+  };
+
+  const handleCreateTextItem = (normX?: number, normY?: number) => {
+    const offset = (textItems.length % 4) * 0.04;
+    const x = normX !== undefined ? Math.min(0.92, Math.max(0.08, normX)) : Math.min(0.8, 0.5 + offset);
+    const y = normY !== undefined ? Math.min(0.9, Math.max(0.12, normY)) : Math.min(0.8, 0.5 + offset);
+    const newId = `txt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newItem: CanvasTextItem = {
+      id: newId,
+      x,
+      y,
+      text: "",
+      color: strokeColor,
+      fontSize: 20,
+    };
+    setTextItems((prev) => [...prev.filter((item) => item.text.trim().length > 0), newItem]);
+    setSelectedTextId(newId);
+    setEditingTextId(newId);
+    setSketchTool("text");
+  };
+
+  const handleAdjustTextSize = (id: string, delta: number) => {
+    setTextItems((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, fontSize: Math.max(12, Math.min(72, Math.round(item.fontSize + delta))) }
+          : item
+      )
+    );
+  };
+
+  const handleDeleteTextItem = (id: string) => {
+    setTextItems((prev) => prev.filter((item) => item.id !== id));
+    if (selectedTextId === id) setSelectedTextId(null);
+    if (editingTextId === id) setEditingTextId(null);
+  };
+
+  const handleTextPointerDown = (
+    e: React.PointerEvent<HTMLElement>,
+    item: CanvasTextItem,
+    mode: "drag" | "resize",
+    corner: "nw" | "ne" | "sw" | "se" = "se"
+  ) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    setSelectedTextId(item.id);
+    setStrokeColor(item.color);
+    if (mode === "drag") {
+      textInteractionRef.current = {
+        mode: "drag",
+        id: item.id,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startX: item.x,
+        startY: item.y,
+        moved: false,
+      };
+    } else {
+      textInteractionRef.current = {
+        mode: "resize",
+        id: item.id,
+        corner,
+        startClientX: e.clientX,
+        startClientY: e.clientY,
+        startFontSize: item.fontSize,
+      };
+    }
+  };
+
+  const handleTextPointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    const state = textInteractionRef.current;
+    const container = canvasContainerRef.current;
+    if (!state || !container) return;
+    e.stopPropagation();
+
+    const rect = container.getBoundingClientRect();
+    const dx = e.clientX - state.startClientX;
+    const dy = e.clientY - state.startClientY;
+
+    if (state.mode === "drag") {
+      if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+        state.moved = true;
+      }
+      const nextX = Math.min(0.95, Math.max(0.05, state.startX + dx / (rect.width || 1)));
+      const nextY = Math.min(0.94, Math.max(0.08, state.startY + dy / (rect.height || 1)));
+      setTextItems((prev) =>
+        prev.map((item) => (item.id === state.id ? { ...item, x: nextX, y: nextY } : item))
+      );
+    } else {
+      const signX = state.corner === "ne" || state.corner === "se" ? 1 : -1;
+      const signY = state.corner === "sw" || state.corner === "se" ? 1 : -1;
+      const delta = (dx * signX + dy * signY) * 0.22;
+      const nextSize = Math.max(12, Math.min(72, Math.round(state.startFontSize + delta)));
+      setTextItems((prev) =>
+        prev.map((item) => (item.id === state.id ? { ...item, fontSize: nextSize } : item))
+      );
+    }
+  };
+
+  const handleTextPointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    const state = textInteractionRef.current;
+    if (!state) return;
+    e.stopPropagation();
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+    textInteractionRef.current = null;
+  };
+
+  // Exporta canvas com traços + textos renderizados juntos em uma única imagem PNG
+  const exportCompositeSketch = (): string | undefined => {
+    const canvas = canvasRef.current;
+    if (!canvas) return undefined;
+    const validTexts = textItems.filter((t) => t.text.trim().length > 0);
+    if (!hasDrawing && validTexts.length === 0) return undefined;
+
+    if (validTexts.length === 0) {
+      return canvas.toDataURL("image/png");
+    }
+
+    const offscreen = document.createElement("canvas");
+    offscreen.width = canvas.width;
+    offscreen.height = canvas.height;
+    const ctx = offscreen.getContext("2d");
+    if (!ctx) return canvas.toDataURL("image/png");
+
+    ctx.drawImage(canvas, 0, 0);
+
+    const container = canvasContainerRef.current;
+    const scaleX = canvas.width / (container?.clientWidth || canvas.width || 1);
+    const scaleY = canvas.height / (container?.clientHeight || canvas.height || 1);
+    const fontScale = (scaleX + scaleY) / 2;
+
+    validTexts.forEach((item) => {
+      const scaledFont = Math.max(10, Math.round(item.fontSize * fontScale));
+      const lines = item.text.split("\n");
+      const lineHeight = scaledFont * 1.2;
+      const centerX = item.x * canvas.width;
+      const centerY = item.y * canvas.height;
+      const startY = centerY - ((lines.length - 1) * lineHeight) / 2;
+
+      ctx.save();
+      ctx.font = `700 ${scaledFont}px ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif`;
+      ctx.fillStyle = item.color;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.shadowColor = "rgba(0, 0, 0, 0.75)";
+      ctx.shadowBlur = 4;
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = 1;
+
+      lines.forEach((line, idx) => {
+        ctx.fillText(line, centerX, startY + idx * lineHeight);
+      });
+      ctx.restore();
+    });
+
+    return offscreen.toDataURL("image/png");
+  };
 
   useEffect(() => {
     setCustomPricePerM2(selectedMaterial.pricePerM2.toString());
@@ -295,6 +511,9 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
   const clearCanvas = () => {
     drawingHistory.current = null;
     setHasDrawing(false);
+    setTextItems([]);
+    setSelectedTextId(null);
+    setEditingTextId(null);
     redrawCanvas();
   };
 
@@ -354,14 +573,28 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
 
   const startDrawing = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
     e.preventDefault();
+    // Se havia uma caixa de texto selecionada/em edição, apenas fixa/deseleciona ao clicar fora
+    if (selectedTextId || editingTextId) {
+      commitAndDeselectText();
+      return;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return;
+    if (sketchTool === "text") {
+      const rect = canvas.getBoundingClientRect();
+      const clientX = "touches" in e ? e.touches[0].clientX : (e as React.MouseEvent).clientX;
+      const clientY = "touches" in e ? e.touches[0].clientY : (e as React.MouseEvent).clientY;
+      const normX = (clientX - rect.left) / (rect.width || 1);
+      const normY = (clientY - rect.top) / (rect.height || 1);
+      handleCreateTextItem(normX, normY);
+      return;
+    }
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const { x, y } = getCoordinates(e);
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.strokeStyle = "#06b6d4"; // Neon cyan
+    ctx.strokeStyle = strokeColor;
     ctx.lineWidth = 3;
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
@@ -409,8 +642,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
       addToast("Informe largura e altura válidas.", "error");
       return;
     }
-    const canvas = canvasRef.current;
-    const dataUrl = canvas && hasDrawing ? canvas.toDataURL("image/png") : undefined;
+    const dataUrl = exportCompositeSketch();
 
     const newItem: BudgetItem = {
       id: `item-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
@@ -453,8 +685,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
       return;
     }
 
-    const canvas = canvasRef.current;
-    const dataUrl = canvas && hasDrawing ? canvas.toDataURL("image/png") : undefined;
+    const dataUrl = exportCompositeSketch();
 
     const newItem: BudgetItem = {
       id: `avulso-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
@@ -1427,11 +1658,76 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
               </button>
             </div>
 
-            {/* Container Responsivo do Canvas com ref */}
+            {/* Container Responsivo do Canvas com barra flutuante e textos livres */}
             <div
               ref={canvasContainerRef}
-              className="flex-1 min-h-[160px] lg:min-h-0 relative rounded-xl overflow-hidden bg-[#070a12] border border-slate-800 shadow-inner cursor-crosshair touch-none"
+              className={`flex-1 min-h-[160px] lg:min-h-0 relative rounded-xl overflow-hidden bg-[#070a12] border border-slate-800 shadow-inner touch-none ${
+                sketchTool === "text" ? "cursor-text" : "cursor-crosshair"
+              }`}
             >
+              {/* Barra de Ferramentas Flutuante (Canto superior direito, abaixo de Limpar) */}
+              <div
+                onMouseDown={(e) => e.stopPropagation()}
+                onTouchStart={(e) => e.stopPropagation()}
+                className="absolute top-2 right-2 z-20 flex items-center gap-1.5 sm:gap-2 px-2 py-1.5 rounded-xl bg-slate-900/90 backdrop-blur-md border border-slate-700/80 shadow-xl"
+              >
+                {/* Seletor de 2 cores do lápis / texto */}
+                {SKETCH_COLORS.map((c) => {
+                  const active = strokeColor === c.hex;
+                  return (
+                    <button
+                      key={c.hex}
+                      type="button"
+                      onClick={() => handleSelectSketchColor(c.hex)}
+                      title={`Cor: ${c.label}`}
+                      aria-label={`Selecionar cor ${c.label}`}
+                      className={`w-5 h-5 sm:w-6 sm:h-6 rounded-full transition-all cursor-pointer shrink-0 ${
+                        c.hex === "#F59E0B" ? "bg-amber-500" : "bg-sky-400"
+                      } ${
+                        active
+                          ? "ring-2 ring-white ring-offset-2 ring-offset-slate-900 scale-110 shadow-md"
+                          : "opacity-80 hover:opacity-100 hover:scale-105"
+                      }`}
+                    />
+                  );
+                })}
+
+                <div className="w-px h-5 bg-slate-700/80 mx-0.5" />
+
+                {/* Ferramenta Lápis (Desenho livre) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    commitAndDeselectText();
+                    setSketchTool("draw");
+                  }}
+                  title="Desenho livre (lápis)"
+                  aria-label="Ferramenta de desenho livre"
+                  className={`p-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
+                    sketchTool === "draw"
+                      ? "bg-slate-800 text-white border border-slate-500/80 shadow-inner"
+                      : "text-slate-400 hover:text-white hover:bg-slate-800/70 border border-transparent"
+                  }`}
+                >
+                  <Pencil className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                </button>
+
+                {/* Ferramenta Texto Livre ("T") */}
+                <button
+                  type="button"
+                  onClick={() => handleCreateTextItem()}
+                  title="Inserir caixa de texto livre"
+                  aria-label="Inserir texto no esboço"
+                  className={`p-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
+                    sketchTool === "text"
+                      ? "bg-slate-800 text-white border border-slate-500/80 shadow-inner"
+                      : "text-slate-400 hover:text-white hover:bg-slate-800/70 border border-transparent"
+                  }`}
+                >
+                  <Type className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                </button>
+              </div>
+
               <canvas
                 ref={canvasRef}
                 onMouseDown={startDrawing}
@@ -1443,16 +1739,196 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
                 onTouchEnd={stopDrawing}
                 className="w-full h-full block touch-none"
               />
-              {!hasDrawing && (
+
+              {/* Camada de Textos Livres (arrastáveis, redimensionáveis e editáveis) */}
+              {textItems.map((item) => {
+                const isSelected = selectedTextId === item.id;
+                const isEditing = editingTextId === item.id;
+
+                return (
+                  <div
+                    key={item.id}
+                    style={{
+                      left: `${item.x * 100}%`,
+                      top: `${item.y * 100}%`,
+                    }}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onTouchStart={(e) => e.stopPropagation()}
+                    className={`absolute -translate-x-1/2 -translate-y-1/2 select-none ${
+                      isSelected ? "z-10" : "z-[5]"
+                    }`}
+                  >
+                    {isSelected && (
+                      /* Alça superior de arraste (ícone de mover) */
+                      <div
+                        onPointerDown={(e) => handleTextPointerDown(e, item, "drag")}
+                        onPointerMove={handleTextPointerMove}
+                        onPointerUp={handleTextPointerUp}
+                        title="Arraste para mover o texto"
+                        className="absolute -top-6 left-1/2 -translate-x-1/2 p-1 rounded-md bg-slate-900/90 border border-slate-600/80 text-white cursor-grab active:cursor-grabbing touch-none shadow-md"
+                      >
+                        <Move className="h-3 w-3" />
+                      </div>
+                    )}
+
+                    <div
+                      onPointerDown={(e) => {
+                        if (!isEditing) {
+                          handleTextPointerDown(e, item, "drag");
+                        }
+                      }}
+                      onPointerMove={handleTextPointerMove}
+                      onPointerUp={handleTextPointerUp}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedTextId(item.id);
+                        setStrokeColor(item.color);
+                      }}
+                      onDoubleClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedTextId(item.id);
+                        setEditingTextId(item.id);
+                      }}
+                      className={`relative px-2.5 py-1 rounded-sm transition-colors touch-none ${
+                        isSelected
+                          ? "border border-white/90 bg-slate-950/65 shadow-lg"
+                          : "border border-transparent hover:border-slate-500/60 cursor-pointer"
+                      }`}
+                    >
+                      {isEditing ? (
+                        <input
+                          type="text"
+                          autoFocus
+                          value={item.text}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setTextItems((prev) =>
+                              prev.map((t) => (t.id === item.id ? { ...t, text: val } : t))
+                            );
+                          }}
+                          onKeyDown={(e) => {
+                            e.stopPropagation();
+                            if (e.key === "Enter" || e.key === "Escape") {
+                              commitAndDeselectText();
+                            }
+                          }}
+                          placeholder="DIGITE SEU TEXTO..."
+                          style={{
+                            color: item.color,
+                            fontSize: `${item.fontSize}px`,
+                            width: `${Math.max(14, (item.text || "DIGITE SEU TEXTO...").length + 1)}ch`,
+                          }}
+                          className="bg-transparent outline-none font-bold text-center max-w-[260px] sm:max-w-[360px] placeholder:opacity-60 leading-tight"
+                        />
+                      ) : (
+                        <span
+                          style={{
+                            color: item.color,
+                            fontSize: `${item.fontSize}px`,
+                          }}
+                          className="font-bold whitespace-pre block text-center leading-tight drop-shadow-[0_1px_3px_rgba(0,0,0,0.85)]"
+                        >
+                          {item.text || "DIGITE SEU TEXTO..."}
+                        </span>
+                      )}
+
+                      {/* 4 Alças de redimensionamento nos cantos */}
+                      {isSelected && (
+                        <>
+                          {(["nw", "ne", "sw", "se"] as const).map((corner) => {
+                            const posClass =
+                              corner === "nw"
+                                ? "-top-1.5 -left-1.5 cursor-nwse-resize"
+                                : corner === "ne"
+                                  ? "-top-1.5 -right-1.5 cursor-nesw-resize"
+                                  : corner === "sw"
+                                    ? "-bottom-1.5 -left-1.5 cursor-nesw-resize"
+                                    : "-bottom-1.5 -right-1.5 cursor-nwse-resize";
+                            return (
+                              <span
+                                key={corner}
+                                onPointerDown={(e) => handleTextPointerDown(e, item, "resize", corner)}
+                                onPointerMove={handleTextPointerMove}
+                                onPointerUp={handleTextPointerUp}
+                                title="Arraste para redimensionar a fonte"
+                                className={`absolute w-3 h-3 bg-slate-950 border border-white rounded-[2px] touch-none ${posClass}`}
+                              />
+                            );
+                          })}
+                        </>
+                      )}
+                    </div>
+
+                    {/* Controles rápidos (+/- tamanho, editar e excluir) */}
+                    {isSelected && (
+                      <div className="absolute -bottom-8 left-1/2 -translate-x-1/2 flex items-center gap-1 px-1.5 py-0.5 rounded-lg bg-slate-900/95 border border-slate-700 shadow-lg whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAdjustTextSize(item.id, -3);
+                          }}
+                          className="p-0.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded cursor-pointer"
+                          title="Diminuir fonte"
+                        >
+                          <Minus className="h-3 w-3" />
+                        </button>
+                        <span className="text-[10px] font-mono font-bold text-slate-300 px-0.5">
+                          {item.fontSize}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleAdjustTextSize(item.id, 3);
+                          }}
+                          className="p-0.5 text-slate-300 hover:text-white hover:bg-slate-800 rounded cursor-pointer"
+                          title="Aumentar fonte"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                        {!isEditing && (
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setEditingTextId(item.id);
+                            }}
+                            className="p-0.5 text-sky-300 hover:text-sky-200 hover:bg-slate-800 rounded cursor-pointer ml-0.5"
+                            title="Editar texto"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleDeleteTextItem(item.id);
+                          }}
+                          className="p-0.5 text-rose-400 hover:text-rose-300 hover:bg-rose-950/60 rounded cursor-pointer ml-0.5"
+                          title="Remover texto"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+
+              {!hasSketchContent && textItems.length === 0 && (
                 <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-600 text-xs font-mono font-bold select-none p-4 text-center">
-                  [ Rabisque medidas ou flechas com mouse ou dedo ]
+                  [ Rabisque medidas ou clique em &quot;T&quot; para inserir texto ]
                 </div>
               )}
             </div>
 
             <div className="mt-1.5 pt-1.5 border-t border-slate-800 flex items-center justify-between text-[10px] text-slate-400 shrink-0">
-              <span>{hasDrawing ? "✏️ Esboço pronto" : "Quadro vazio"}</span>
-              <span className="text-cyan-400 font-mono">Touch & Mouse 100% Preciso</span>
+              <span>{hasSketchContent ? "✏️ Esboço pronto" : "Quadro vazio"}</span>
+              <span className="text-cyan-400 font-mono">
+                {sketchTool === "text" ? "Modo Texto (clique no quadro)" : "Touch & Mouse 100% Preciso"}
+              </span>
             </div>
           </div>
         </section>

@@ -9,9 +9,10 @@ import {
   dbSaveOrcamentoMaterial,
   dbDeleteOrcamentoMaterial,
   dbReplaceOrcamentoMateriais,
+  dbMigrateLegacyOrcamentosFromBrowser,
   resolveCompanyId,
 } from "../superdb";
-import { CompanyProfile } from "../types";
+import { CompanyProfile, User as AppUser } from "../types";
 
 interface MaterialItem {
   id: string;
@@ -91,10 +92,13 @@ interface OrcamentoViewProps {
   ) => void;
   onClose?: () => void;
   company?: CompanyProfile;
+  currentUser?: AppUser | null;
   userId?: string;
 }
 
-export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId }: OrcamentoViewProps) {
+export function OrcamentoView({ addToast, onSendToSale, onClose, company, currentUser, userId }: OrcamentoViewProps) {
+  const tenantRef = currentUser || userId;
+  const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}|${userId || ""}`;
   // ESC key listener to exit full screen
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -143,7 +147,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
   const loadOrcamentosFromDb = async (silent = true) => {
     setIsLoadingOrcamentos(true);
     try {
-      const { data, error } = await dbGetOrcamentos(userId);
+      const { data, error } = await dbGetOrcamentos(tenantRef);
       if (error) {
         if (!silent) addToast(`Erro ao carregar orçamentos do banco: ${error}`, "error");
         return;
@@ -154,9 +158,12 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
     }
   };
 
-  const loadMaterialsFromDb = async () => {
-    const { data, error } = await dbGetOrcamentoMateriais(userId);
-    if (error) return;
+  const loadMaterialsFromDb = async (silent = true) => {
+    const { data, error } = await dbGetOrcamentoMateriais(tenantRef);
+    if (error) {
+      if (!silent) addToast(`Erro ao carregar materiais do banco: ${error}`, "error");
+      return;
+    }
     if (data.length > 0) {
       setMaterials(data);
       setMaterialsFromDb(true);
@@ -171,16 +178,33 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
   };
 
   useEffect(() => {
-    loadOrcamentosFromDb(true);
-    loadMaterialsFromDb();
+    let cancelled = false;
+    const syncFromCloud = async () => {
+      try {
+        const { migratedOrcamentos, migratedMateriais } = await dbMigrateLegacyOrcamentosFromBrowser(tenantRef);
+        if (!cancelled && (migratedOrcamentos > 0 || migratedMateriais > 0)) {
+          addToast(
+            `${migratedOrcamentos} orçamento(s) e ${migratedMateriais} material(is) antigos enviados para a nuvem.`,
+            "success"
+          );
+        }
+      } catch {}
+      if (!cancelled) {
+        await Promise.all([loadOrcamentosFromDb(true), loadMaterialsFromDb(true)]);
+      }
+    };
+    syncFromCloud();
 
     const handleRemoteSync = () => {
       loadOrcamentosFromDb(true);
-      loadMaterialsFromDb();
+      loadMaterialsFromDb(true);
     };
     window.addEventListener("app_remote_sync", handleRemoteSync);
-    return () => window.removeEventListener("app_remote_sync", handleRemoteSync);
-  }, [userId]);
+    return () => {
+      cancelled = true;
+      window.removeEventListener("app_remote_sync", handleRemoteSync);
+    };
+  }, [tenantKey]);
 
   // Currently active/loaded budget client metadata
   const [activeBudgetClient, setActiveBudgetClient] = useState<{ id?: string; name: string; phone?: string } | null>(null);
@@ -828,7 +852,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
 
     setIsSavingOrcamento(true);
     try {
-      const res = await dbSaveOrcamento(newRecord, userId);
+      const res = await dbSaveOrcamento(newRecord, tenantRef);
       if (!res.success) {
         addToast(`Erro ao guardar orçamento no banco: ${res.error || "verifique a tabela SQL"}`, "error");
         return;
@@ -877,7 +901,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
   const handleDeleteSavedOrcamento = async (id: string, clientName: string, e?: React.MouseEvent) => {
     if (e) e.stopPropagation();
     if (window.confirm(`Deseja realmente excluir o orçamento guardado de "${clientName}"?`)) {
-      const res = await dbDeleteOrcamento(id, userId);
+      const res = await dbDeleteOrcamento(id, tenantRef);
       if (!res.success) {
         addToast(`Erro ao excluir orçamento no banco: ${res.error || "tente novamente"}`, "error");
         return;
@@ -1209,11 +1233,11 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
   // Garante que materiais padrões iniciais sejam gravados no banco na primeira edição/criação
   const ensureDefaultMaterialsSeeded = async (currentList: MaterialItem[]): Promise<MaterialItem[] | null> => {
     if (materialsFromDb) return currentList;
-    const companyId = resolveCompanyId(userId) || "default";
+    const companyId = resolveCompanyId(tenantRef) || "default";
     const seeded: MaterialItem[] = [];
     for (const mat of currentList) {
       const scopedId = mat.id.startsWith(`${companyId}_`) ? mat.id : `${companyId}_${mat.id}`;
-      const res = await dbSaveOrcamentoMaterial({ id: scopedId, name: mat.name, pricePerM2: mat.pricePerM2 }, userId);
+      const res = await dbSaveOrcamentoMaterial({ id: scopedId, name: mat.name, pricePerM2: mat.pricePerM2 }, tenantRef);
       if (!res.success) {
         addToast(`Erro ao sincronizar materiais no banco: ${res.error || "verifique a tabela SQL"}`, "error");
         return null;
@@ -1240,14 +1264,14 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
     const baseList = await ensureDefaultMaterialsSeeded(materials);
     if (!baseList) return;
 
-    const companyId = resolveCompanyId(userId) || "default";
+    const companyId = resolveCompanyId(tenantRef) || "default";
     const newItem: MaterialItem = {
       id: `mat-${companyId.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       name: newMatName.trim(),
       pricePerM2: price,
     };
 
-    const res = await dbSaveOrcamentoMaterial(newItem, userId);
+    const res = await dbSaveOrcamentoMaterial(newItem, tenantRef);
     if (!res.success) {
       addToast(`Erro ao cadastrar material no banco: ${res.error || "verifique a tabela SQL"}`, "error");
       return;
@@ -1288,7 +1312,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
     const baseList = await ensureDefaultMaterialsSeeded(materials);
     if (!baseList) return;
 
-    const companyId = resolveCompanyId(userId) || "default";
+    const companyId = resolveCompanyId(tenantRef) || "default";
     const targetId = materialsFromDb
       ? editingMaterial.id
       : editingMaterial.id.startsWith(`${companyId}_`)
@@ -1301,7 +1325,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
       pricePerM2: price,
     };
 
-    const res = await dbSaveOrcamentoMaterial(editedItem, userId);
+    const res = await dbSaveOrcamentoMaterial(editedItem, tenantRef);
     if (!res.success) {
       addToast(`Erro ao atualizar material no banco: ${res.error || "verifique a tabela SQL"}`, "error");
       return;
@@ -1333,14 +1357,14 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
     const baseList = await ensureDefaultMaterialsSeeded(materials);
     if (!baseList) return;
 
-    const companyId = resolveCompanyId(userId) || "default";
+    const companyId = resolveCompanyId(tenantRef) || "default";
     const targetId = materialsFromDb
       ? matId
       : matId.startsWith(`${companyId}_`)
         ? matId
         : `${companyId}_${matId}`;
 
-    const res = await dbDeleteOrcamentoMaterial(targetId, userId);
+    const res = await dbDeleteOrcamentoMaterial(targetId, tenantRef);
     if (!res.success) {
       addToast(`Erro ao excluir material no banco: ${res.error || "tente novamente"}`, "error");
       return;
@@ -1365,7 +1389,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, userId
   // Restaurar materiais padrões no SuperDB SQL
   const handleRestoreDefaultMaterials = async () => {
     if (window.confirm("Deseja restaurar a lista inicial com Banner, Adesivo e Lona?")) {
-      const res = await dbReplaceOrcamentoMateriais(DEFAULT_MATERIALS, userId);
+      const res = await dbReplaceOrcamentoMateriais(DEFAULT_MATERIALS, tenantRef);
       if (!res.success || !res.data) {
         addToast(`Erro ao restaurar materiais no banco: ${res.error || "verifique a tabela SQL"}`, "error");
         return;

@@ -3621,13 +3621,21 @@ function sanitizeOrcamentoItems(items: any[]): any[] {
   });
 }
 
+function resolveOrcamentoTenantIds(userOrId?: User | string | null): {
+  companyId: string;
+  ownerUserId: string;
+} {
+  const companyId = resolveCompanyId(userOrId);
+  const ownerUserId = getAuthenticatedOwnerUserId(userOrId) || companyId;
+  return { companyId, ownerUserId };
+}
+
 export async function dbGetOrcamentos(
-  userId?: string
+  userOrId?: User | string | null
 ): Promise<{ data: DbSavedOrcamento[]; error?: string }> {
   const client = getSuperdb();
   if (!client) return { data: [], error: "SuperDB não conectado" };
-  const companyId = resolveCompanyId(userId);
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
   if (!companyId) return { data: [], error: "Empresa não identificada" };
 
   try {
@@ -3645,6 +3653,15 @@ export async function dbGetOrcamentos(
         .order("created_at", { ascending: false });
       data = retry.data;
       error = retry.error;
+    } else if (!error && Array.isArray(data) && data.length === 0 && ownerUserId && ownerUserId !== companyId) {
+      const retryOwner = await client
+        .from("orcamentos")
+        .select("*")
+        .eq("user_id", ownerUserId)
+        .order("created_at", { ascending: false });
+      if (!retryOwner.error && Array.isArray(retryOwner.data) && retryOwner.data.length > 0) {
+        data = retryOwner.data;
+      }
     }
 
     if (error) {
@@ -3693,13 +3710,12 @@ export async function dbGetOrcamentos(
 
 export async function dbSaveOrcamento(
   record: DbSavedOrcamento,
-  userId?: string
+  userOrId?: User | string | null
 ): Promise<{ success: boolean; error?: string }> {
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado" };
-  const companyId = resolveCompanyId(userId);
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
   if (!companyId) return { success: false, error: "Empresa não identificada" };
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
 
   const cleanClientName = String(record.clientName || "").trim();
   if (!cleanClientName) {
@@ -3746,13 +3762,12 @@ export async function dbSaveOrcamento(
 
 export async function dbDeleteOrcamento(
   orcamentoId: string,
-  userId?: string
+  userOrId?: User | string | null
 ): Promise<{ success: boolean; error?: string }> {
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado" };
-  const companyId = resolveCompanyId(userId);
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
   if (!companyId) return { success: false, error: "Empresa não identificada" };
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
 
   try {
     let { error } = await client
@@ -3784,12 +3799,11 @@ export async function dbDeleteOrcamento(
 }
 
 export async function dbGetOrcamentoMateriais(
-  userId?: string
+  userOrId?: User | string | null
 ): Promise<{ data: DbOrcamentoMaterial[]; error?: string }> {
   const client = getSuperdb();
   if (!client) return { data: [], error: "SuperDB não conectado" };
-  const companyId = resolveCompanyId(userId);
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
   if (!companyId) return { data: [], error: "Empresa não identificada" };
 
   try {
@@ -3807,6 +3821,15 @@ export async function dbGetOrcamentoMateriais(
         .order("created_at", { ascending: true });
       data = retry.data;
       error = retry.error;
+    } else if (!error && Array.isArray(data) && data.length === 0 && ownerUserId && ownerUserId !== companyId) {
+      const retryOwner = await client
+        .from("orcamento_materiais")
+        .select("*")
+        .eq("user_id", ownerUserId)
+        .order("created_at", { ascending: true });
+      if (!retryOwner.error && Array.isArray(retryOwner.data) && retryOwner.data.length > 0) {
+        data = retryOwner.data;
+      }
     }
 
     if (error) {
@@ -3833,13 +3856,12 @@ export async function dbGetOrcamentoMateriais(
 
 export async function dbSaveOrcamentoMaterial(
   material: DbOrcamentoMaterial,
-  userId?: string
+  userOrId?: User | string | null
 ): Promise<{ success: boolean; error?: string }> {
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado" };
-  const companyId = resolveCompanyId(userId);
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
   if (!companyId) return { success: false, error: "Empresa não identificada" };
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
 
   const cleanName = String(material.name || "").trim();
   const safePrice = Number(material.pricePerM2);
@@ -3874,13 +3896,12 @@ export async function dbSaveOrcamentoMaterial(
 
 export async function dbDeleteOrcamentoMaterial(
   materialId: string,
-  userId?: string
+  userOrId?: User | string | null
 ): Promise<{ success: boolean; error?: string }> {
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado" };
-  const companyId = resolveCompanyId(userId);
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
   if (!companyId) return { success: false, error: "Empresa não identificada" };
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
 
   try {
     let { error } = await client
@@ -3913,13 +3934,12 @@ export async function dbDeleteOrcamentoMaterial(
 
 export async function dbReplaceOrcamentoMateriais(
   materials: DbOrcamentoMaterial[],
-  userId?: string
+  userOrId?: User | string | null
 ): Promise<{ success: boolean; data?: DbOrcamentoMaterial[]; error?: string }> {
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado" };
-  const companyId = resolveCompanyId(userId);
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
   if (!companyId) return { success: false, error: "Empresa não identificada" };
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
 
   try {
     let { error: delErr } = await client
@@ -3947,7 +3967,7 @@ export async function dbReplaceOrcamentoMateriais(
       const tenantScopedId = mat.id.startsWith(`${companyId}_`) ? mat.id : `${companyId}_${mat.id}`;
       const res = await dbSaveOrcamentoMaterial(
         { id: tenantScopedId, name: mat.name, pricePerM2: mat.pricePerM2 },
-        userId
+        userOrId
       );
       if (!res.success) {
         return { success: false, error: res.error };
@@ -3958,6 +3978,169 @@ export async function dbReplaceOrcamentoMateriais(
     return { success: true, data: savedList };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erro ao restaurar materiais" };
+  }
+}
+
+const activeOrcamentoMigrations = new Set<string>();
+
+/**
+ * Sobe automaticamente para o SuperDB (orcamentos e orcamento_materiais)
+ * quaisquer orçamentos ou materiais antigos salvos no localStorage/IndexedDB
+ * deste navegador que ainda não existam na nuvem para esta empresa.
+ */
+export async function dbMigrateLegacyOrcamentosFromBrowser(
+  userOrId?: User | string | null
+): Promise<{ migratedOrcamentos: number; migratedMateriais: number }> {
+  if (typeof window === "undefined") {
+    return { migratedOrcamentos: 0, migratedMateriais: 0 };
+  }
+  const client = getSuperdb();
+  if (!client) return { migratedOrcamentos: 0, migratedMateriais: 0 };
+
+  const { companyId } = resolveOrcamentoTenantIds(userOrId);
+  if (!companyId) return { migratedOrcamentos: 0, migratedMateriais: 0 };
+
+  const migratedFlagKey = `NUCLEO_ORCAMENTO_SQL_MIGRATED_V1_${companyId}`;
+  try {
+    if (localStorage.getItem(migratedFlagKey) === "1") {
+      return { migratedOrcamentos: 0, migratedMateriais: 0 };
+    }
+  } catch {}
+
+  if (activeOrcamentoMigrations.has(companyId)) {
+    return { migratedOrcamentos: 0, migratedMateriais: 0 };
+  }
+  activeOrcamentoMigrations.add(companyId);
+
+  let migratedOrcamentos = 0;
+  let migratedMateriais = 0;
+  let hadAnyError = false;
+
+  try {
+    // 1. Coletar orçamentos antigos do localStorage e IndexedDB
+    const legacyOrcMap = new Map<string, DbSavedOrcamento>();
+    const addLegacyOrc = (rawList: any) => {
+      if (!Array.isArray(rawList)) return;
+      for (const item of rawList) {
+        if (!item || typeof item !== "object") continue;
+        const id = String(item.id || "").trim();
+        const clientName = String(item.clientName || item.client_name || "").trim();
+        if (!id || !clientName) continue;
+        if (!legacyOrcMap.has(id)) {
+          legacyOrcMap.set(id, {
+            id,
+            clientName,
+            clientPhone: item.clientPhone || item.client_phone || undefined,
+            notes: item.notes || undefined,
+            createdAt: item.createdAt || item.created_at || new Date().toISOString(),
+            items: Array.isArray(item.items) ? item.items : [],
+            totalAmount: Number(item.totalAmount ?? item.total_amount ?? 0) || 0,
+            cardTotal:
+              item.cardTotal !== undefined
+                ? Number(item.cardTotal)
+                : item.card_total !== undefined
+                  ? Number(item.card_total)
+                  : undefined,
+            installments:
+              item.installments !== undefined
+                ? Math.max(1, Math.min(12, parseInt(String(item.installments), 10) || 1))
+                : undefined,
+          });
+        }
+      }
+    };
+
+    try {
+      const rawLsOrc = localStorage.getItem("NUCLEO_SAVED_ORCAMENTOS_V1");
+      if (rawLsOrc) addLegacyOrc(JSON.parse(rawLsOrc));
+    } catch {}
+
+    try {
+      const { getIndexedDbItem } = await import("./utils/indexedDb");
+      const idbOrc = await getIndexedDbItem<any[]>("NUCLEO_SAVED_ORCAMENTOS_V1");
+      if (idbOrc) addLegacyOrc(idbOrc);
+    } catch {}
+
+    // 2. Coletar materiais antigos do localStorage
+    const legacyMatList: DbOrcamentoMaterial[] = [];
+    const seenMatNames = new Set<string>();
+    const addLegacyMats = (rawList: any) => {
+      if (!Array.isArray(rawList)) return;
+      for (const m of rawList) {
+        if (!m || typeof m !== "object") continue;
+        const name = String(m.name || m.nome || "").trim();
+        const price = Number(m.pricePerM2 ?? m.price_per_m2 ?? 0);
+        if (!name || !Number.isFinite(price) || price <= 0) continue;
+        const normName = name.toLowerCase();
+        if (seenMatNames.has(normName)) continue;
+        seenMatNames.add(normName);
+        const rawId = String(m.id || `mat-${normName.replace(/[^a-z0-9]/g, "")}`).trim();
+        legacyMatList.push({ id: rawId, name, pricePerM2: price });
+      }
+    };
+
+    try {
+      const rawV2 = localStorage.getItem("NUCLEO_ORCAMENTO_ALL_MATERIALS_V2");
+      if (rawV2) addLegacyMats(JSON.parse(rawV2));
+      const rawCustom = localStorage.getItem("NUCLEO_CUSTOM_MATERIALS");
+      if (rawCustom) addLegacyMats(JSON.parse(rawCustom));
+    } catch {}
+
+    // 3. Migrar orçamentos que ainda não estão no SuperDB
+    if (legacyOrcMap.size > 0) {
+      const remoteOrc = await dbGetOrcamentos(userOrId);
+      if (remoteOrc.error) {
+        hadAnyError = true;
+      } else {
+        const existingIds = new Set(remoteOrc.data.map((r) => r.id));
+        for (const orc of legacyOrcMap.values()) {
+          if (existingIds.has(orc.id)) continue;
+          const res = await dbSaveOrcamento(orc, userOrId);
+          if (res.success) {
+            migratedOrcamentos++;
+          } else {
+            hadAnyError = true;
+          }
+        }
+      }
+    }
+
+    // 4. Migrar materiais que ainda não estão no SuperDB
+    if (legacyMatList.length > 0) {
+      const remoteMat = await dbGetOrcamentoMateriais(userOrId);
+      if (remoteMat.error) {
+        hadAnyError = true;
+      } else {
+        const existingMatIds = new Set(remoteMat.data.map((m) => m.id));
+        const existingMatNames = new Set(remoteMat.data.map((m) => m.name.trim().toLowerCase()));
+        for (const mat of legacyMatList) {
+          const scopedId = mat.id.startsWith(`${companyId}_`) ? mat.id : `${companyId}_${mat.id}`;
+          if (existingMatIds.has(mat.id) || existingMatIds.has(scopedId) || existingMatNames.has(mat.name.toLowerCase())) {
+            continue;
+          }
+          const res = await dbSaveOrcamentoMaterial(
+            { id: scopedId, name: mat.name, pricePerM2: mat.pricePerM2 },
+            userOrId
+          );
+          if (res.success) {
+            migratedMateriais++;
+          } else {
+            hadAnyError = true;
+          }
+        }
+      }
+    }
+
+    // Marca como concluída apenas quando não houve erro de rede/tabela
+    if (!hadAnyError) {
+      try {
+        localStorage.setItem(migratedFlagKey, "1");
+      } catch {}
+    }
+
+    return { migratedOrcamentos, migratedMateriais };
+  } finally {
+    activeOrcamentoMigrations.delete(companyId);
   }
 }
 

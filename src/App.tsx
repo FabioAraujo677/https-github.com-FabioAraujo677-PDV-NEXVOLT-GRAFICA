@@ -112,7 +112,8 @@ import {
   dbUpdateArtQueueItem,
   dbDeleteArtQueueItem,
   getLocalArtQueueCache,
-  sortArtQueueItems
+  sortArtQueueItems,
+  dbMigrateLegacyOrcamentosFromBrowser
 } from "./superdb";
 import { subscribeRealtime, broadcastRealtime, realtimeManager } from "./realtime";
 
@@ -617,6 +618,26 @@ export default function App() {
     };
     window.addEventListener("deletion-audit-updated", handleUpdate);
     return () => window.removeEventListener("deletion-audit-updated", handleUpdate);
+  }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
+
+  // Sobe automaticamente orçamentos e materiais antigos do localStorage/IndexedDB para o SuperDB ao abrir o sistema
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let cancelled = false;
+    dbMigrateLegacyOrcamentosFromBrowser(currentUser)
+      .then(({ migratedOrcamentos, migratedMateriais }) => {
+        if (cancelled) return;
+        if (migratedOrcamentos > 0 || migratedMateriais > 0) {
+          addToast(
+            `Sincronização concluída: ${migratedOrcamentos} orçamento(s) e ${migratedMateriais} material(is) antigos enviados para a nuvem.`,
+            "success"
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
   }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
 
   const handleClearDeletionRecords = () => {
@@ -6657,7 +6678,8 @@ export default function App() {
                   <OrcamentoView 
                     addToast={addToast} 
                     company={company}
-                    userId={currentUser?.id}
+                    currentUser={currentUser}
+                    userId={currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : undefined}
                     onClose={() => setActiveTab("sale")}
                     onSendToSale={(totalAmount, description, structuredData) => {
                       setPreselectedClient({

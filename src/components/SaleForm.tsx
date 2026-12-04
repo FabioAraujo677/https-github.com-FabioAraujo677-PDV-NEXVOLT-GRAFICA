@@ -65,7 +65,23 @@ interface SaleFormProps {
   currentUser: User | null;
   adminUnlocked?: boolean;
   onRequestAdminUnlock?: (callback: () => void, message?: string) => void;
-  preselectedClient?: { name: string; phone?: string; serviceDescription?: string; notes?: string } | null;
+  preselectedClient?: { 
+    name: string; 
+    phone?: string; 
+    serviceDescription?: string; 
+    notes?: string;
+    items?: Array<{
+      description: string;
+      quantity: string;
+      unitValue: string;
+      totalValue: number;
+      unitCost?: string;
+    }>;
+    images?: Array<{
+      id: string;
+      url: string;
+    }>;
+  } | null;
   clearPreselectedClient?: () => void;
   cashRegister?: CashRegisterState;
   isGlobalRegisterOpen?: boolean;
@@ -888,16 +904,30 @@ export function SaleForm({
     }
   }, [activeEditingSale]);
 
-  // Watch for preselected client (for Novo Pedido from Clientes tab or Fila de Artes)
+  // Watch for preselected client (for Novo Pedido from Clientes tab, Fila de Artes or Orçamento)
   useEffect(() => {
     if (preselectedClient) {
-      setClientName(preselectedClient.name);
+      if (preselectedClient.name) {
+        setClientName(preselectedClient.name);
+      }
       if (preselectedClient.phone) {
         handlePhoneChange(preselectedClient.phone);
-      } else {
+      } else if (preselectedClient.name) {
         setClientPhone("");
       }
-      if (preselectedClient.serviceDescription && preselectedClient.serviceDescription.trim()) {
+
+      // If preselectedClient includes structured items from budget
+      if (preselectedClient.items && Array.isArray(preselectedClient.items) && preselectedClient.items.length > 0) {
+        const mappedItems = preselectedClient.items.map((it) => ({
+          id: Math.random().toString(36).substring(2, 9),
+          description: it.description,
+          quantity: it.quantity || "1",
+          unitValue: String(it.unitValue || "0"),
+          totalValue: it.totalValue || (parseFloat(it.unitValue || "0") * (parseFloat(it.quantity) || 1)),
+          unitCost: it.unitCost || "0",
+        }));
+        setItems(mappedItems);
+      } else if (preselectedClient.serviceDescription && preselectedClient.serviceDescription.trim()) {
         const desc = preselectedClient.serviceDescription.trim();
         setItems((prevItems) => {
           const list = Array.isArray(prevItems) ? prevItems : [];
@@ -916,9 +946,31 @@ export function SaleForm({
           return hasEmptyFirstRow ? [newItem] : [...list, newItem];
         });
       }
+
+      // If preselectedClient includes attached sketches / drawings from budget
+      if (preselectedClient.images && Array.isArray(preselectedClient.images) && preselectedClient.images.length > 0) {
+        setImageItems((prev) => {
+          const list = Array.isArray(prev) ? prev : [];
+          const newImages = preselectedClient.images!.filter(
+            (newImg) => !list.some((curr) => curr.url === newImg.url)
+          );
+          return [...list, ...newImages];
+        });
+      }
+
       if (clearPreselectedClient) {
         clearPreselectedClient();
       }
+
+      // Auto scroll smoothly to the top to "DADOS DO CLIENTE" section
+      setTimeout(() => {
+        const target = document.getElementById("dados-do-cliente") || document.getElementById("client-info-section");
+        if (target) {
+          target.scrollIntoView({ behavior: "smooth", block: "start" });
+        } else {
+          window.scrollTo({ top: 0, behavior: "smooth" });
+        }
+      }, 150);
     }
   }, [preselectedClient]);
 
@@ -2517,7 +2569,7 @@ export function SaleForm({
         <div className="lg:col-span-2 space-y-3.5 md:space-y-6 min-w-0">
           
           {/* Section 1: Client Metadata */}
-          <div className="bg-brand-card border border-slate-800 rounded-xl p-3 md:p-4 relative">
+          <div id="dados-do-cliente" className="bg-brand-card border border-slate-800 rounded-xl p-3 md:p-4 relative">
             <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
               <h2 className="text-xs font-black text-slate-100 uppercase tracking-widest flex items-center gap-1.5">
                 <span className="h-4.5 w-1 rounded bg-brand-magenta"></span>

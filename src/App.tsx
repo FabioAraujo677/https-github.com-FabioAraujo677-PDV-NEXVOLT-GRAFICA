@@ -1180,7 +1180,23 @@ export default function App() {
 
   // Track active editing invoice reference
   const [activeEditingSale, setActiveEditingSale] = useState<Sale | null>(null);
-  const [preselectedClient, setPreselectedClient] = useState<{ name: string; phone?: string; serviceDescription?: string; notes?: string } | null>(null);
+  const [preselectedClient, setPreselectedClient] = useState<{ 
+    name: string; 
+    phone?: string; 
+    serviceDescription?: string; 
+    notes?: string;
+    items?: Array<{
+      description: string;
+      quantity: string;
+      unitValue: string;
+      totalValue: number;
+      unitCost?: string;
+    }>;
+    images?: Array<{
+      id: string;
+      url: string;
+    }>;
+  } | null>(null);
 
   interface ToastItem {
     id: string;
@@ -6640,11 +6656,15 @@ export default function App() {
                 <React.Suspense fallback={<LazyLoader />}>
                   <OrcamentoView 
                     addToast={addToast} 
+                    company={company}
                     onClose={() => setActiveTab("sale")}
-                    onSendToSale={(totalAmount, description) => {
+                    onSendToSale={(totalAmount, description, structuredData) => {
                       setPreselectedClient({
-                        name: "",
+                        name: structuredData?.clientName || "",
+                        phone: structuredData?.clientPhone || "",
                         serviceDescription: description,
+                        items: structuredData?.items,
+                        images: structuredData?.images,
                       });
                       setActiveTab("sale");
                       addToast(`Orçamento consolidado de R$ ${totalAmount.toFixed(2)} enviado para a Nova Venda! 🚀`, "success");

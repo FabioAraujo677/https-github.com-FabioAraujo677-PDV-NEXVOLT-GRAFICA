@@ -1,6 +1,8 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Ruler, Plus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil } from "lucide-react";
+import { Ruler, Plus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings } from "lucide-react";
 import { jsPDF } from "jspdf";
+import { getIndexedDbItem, setIndexedDbItem } from "../utils/indexedDb";
+import { CompanyProfile } from "../types";
 
 interface MaterialItem {
   id: string;
@@ -25,6 +27,18 @@ interface BudgetItem {
   dataUrl?: string;
 }
 
+export interface SavedOrcamento {
+  id: string;
+  clientName: string;
+  clientPhone?: string;
+  notes?: string;
+  createdAt: string;
+  items: BudgetItem[];
+  totalAmount: number;
+  cardTotal?: number;
+  installments?: number;
+}
+
 const DEFAULT_MATERIALS: MaterialItem[] = [
   { id: "banner", name: "Banner", pricePerM2: 80.00 },
   { id: "adesivo", name: "Adesivo", pricePerM2: 60.00 },
@@ -33,11 +47,30 @@ const DEFAULT_MATERIALS: MaterialItem[] = [
 
 interface OrcamentoViewProps {
   addToast: (msg: string, type?: "success" | "error" | "info") => void;
-  onSendToSale: (totalAmount: number, description: string) => void;
+  onSendToSale: (
+    totalAmount: number, 
+    description: string,
+    structuredData?: {
+      clientName?: string;
+      clientPhone?: string;
+      items: Array<{
+        description: string;
+        quantity: string;
+        unitValue: string;
+        totalValue: number;
+        unitCost?: string;
+      }>;
+      images: Array<{
+        id: string;
+        url: string;
+      }>;
+    }
+  ) => void;
   onClose?: () => void;
+  company?: CompanyProfile;
 }
 
-export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoViewProps) {
+export function OrcamentoView({ addToast, onSendToSale, onClose, company }: OrcamentoViewProps) {
   // ESC key listener to exit full screen
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -96,6 +129,111 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
 
   // Budget Items List
   const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
+
+  // Saved Budgets storage & state
+  const SAVED_ORCAMENTOS_KEY = "NUCLEO_SAVED_ORCAMENTOS_V1";
+  const [savedOrcamentos, setSavedOrcamentos] = useState<SavedOrcamento[]>(() => {
+    try {
+      const saved = localStorage.getItem(SAVED_ORCAMENTOS_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch (e) {}
+    return [];
+  });
+
+  // Sync with IndexedDB
+  useEffect(() => {
+    getIndexedDbItem<SavedOrcamento[]>(SAVED_ORCAMENTOS_KEY).then((fromIdb) => {
+      if (fromIdb && Array.isArray(fromIdb) && fromIdb.length > 0) {
+        setSavedOrcamentos((curr) => {
+          if (curr.length === 0) {
+            try {
+              localStorage.setItem(SAVED_ORCAMENTOS_KEY, JSON.stringify(fromIdb));
+            } catch (e) {}
+            return fromIdb;
+          }
+          return curr;
+        });
+      }
+    });
+  }, []);
+
+  const persistSavedOrcamentos = (list: SavedOrcamento[]) => {
+    setSavedOrcamentos(list);
+    try {
+      localStorage.setItem(SAVED_ORCAMENTOS_KEY, JSON.stringify(list));
+    } catch (e) {}
+    setIndexedDbItem(SAVED_ORCAMENTOS_KEY, list).catch(() => {});
+  };
+
+  // Currently active/loaded budget client metadata
+  const [activeBudgetClient, setActiveBudgetClient] = useState<{ id?: string; name: string; phone?: string } | null>(null);
+
+  // Modal: Guardar Orçamento
+  const [isSaveModalOpen, setIsSaveModalOpen] = useState(false);
+  const [saveClientName, setSaveClientName] = useState("");
+  const [saveClientPhone, setSaveClientPhone] = useState("");
+  const [saveNotes, setSaveNotes] = useState("");
+
+  // Modal: Orçamentos Guardados
+  const [isSavedListOpen, setIsSavedListOpen] = useState(false);
+  const [savedSearchTerm, setSavedSearchTerm] = useState("");
+  const [viewingSavedOrcamento, setViewingSavedOrcamento] = useState<SavedOrcamento | null>(null);
+
+  // Payment Options & Installment calculation
+  const [customCardTotal, setCustomCardTotal] = useState<string>("");
+  const [installments, setInstallments] = useState<number>(3);
+
+  // PDF Header Configuration (Editable company info for PDF generation)
+  interface PdfHeaderConfig {
+    companyName: string;
+    phone: string;
+    whatsapp: string;
+    address: string;
+    cnpj: string;
+    validity: string;
+  }
+
+  const PDF_CONFIG_KEY = "NUCLEO_ORCAMENTO_PDF_HEADER_CONFIG";
+
+  const [pdfConfig, setPdfConfig] = useState<PdfHeaderConfig>(() => {
+    try {
+      const saved = localStorage.getItem(PDF_CONFIG_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch (e) {}
+
+    const fullAddr = company
+      ? [company.address, company.number, company.neighborhood, company.city && company.state ? `${company.city}/${company.state}` : company.city]
+          .filter(Boolean)
+          .join(", ")
+      : "Av. Principal, 1000 - Centro";
+
+    return {
+      companyName: company?.tradingName || "GRÁFICA TOP PRINT",
+      phone: company?.phone || "(11) 3333-4444",
+      whatsapp: company?.phone || "(11) 99999-8888",
+      address: fullAddr || "São Paulo - SP",
+      cnpj: company?.cnpjCpf || "12.345.678/0001-90",
+      validity: "15 dias",
+    };
+  });
+
+  const [isPdfConfigOpen, setIsPdfConfigOpen] = useState(false);
+  const [editPdfConfig, setEditPdfConfig] = useState<PdfHeaderConfig>(pdfConfig);
+
+  const savePdfConfig = (newConfig: PdfHeaderConfig) => {
+    setPdfConfig(newConfig);
+    try {
+      localStorage.setItem(PDF_CONFIG_KEY, JSON.stringify(newConfig));
+    } catch (e) {}
+    addToast("Configurações do cabeçalho do PDF salvas!", "success");
+    setIsPdfConfigOpen(false);
+  };
 
   // New Material Modal
   const [isNewMaterialOpen, setIsNewMaterialOpen] = useState(false);
@@ -344,15 +482,20 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
 
   // Soma Total
   const grandTotal = budgetItems.reduce((acc, curr) => acc + curr.itemTotal, 0);
+  const parsedCardTotal = parseFloat(customCardTotal) > 0 ? parseFloat(customCardTotal) : grandTotal;
+  const installmentValue = parsedCardTotal / Math.max(1, installments);
 
-  // Enviar para Venda
-  const handleSendToSale = () => {
-    if (budgetItems.length === 0) {
+  // Enviar para Venda com Itens Estruturados e Desenhos Anexados
+  const handleSendToSale = (targetItems?: BudgetItem[], clientInfo?: { name: string; phone?: string }) => {
+    const itemsToSend = targetItems || budgetItems;
+    if (itemsToSend.length === 0) {
       addToast("Adicione pelo menos um item ao orçamento antes de enviar para a venda.", "error");
       return;
     }
 
-    const descriptionLines = budgetItems.map((item, idx) => {
+    const total = itemsToSend.reduce((acc, curr) => acc + curr.itemTotal, 0);
+
+    const descriptionLines = itemsToSend.map((item, idx) => {
       if (item.isCustomText) {
         return `${idx + 1}. ${item.materialName} - Qtd: ${item.quantity} un. x R$ ${item.unitPrice?.toFixed(2)} = R$ ${item.itemTotal.toFixed(2)}`;
       }
@@ -361,101 +504,458 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
 
     const fullDescription = `ORÇAMENTO CONSOLIDADO:\n` + descriptionLines.join("\n");
 
-    onSendToSale(grandTotal, fullDescription);
+    // Mapeia cada item do orçamento em uma linha separada para "Itens e Serviços Adicionados"
+    const saleItems = itemsToSend.map((item) => {
+      let desc = "";
+      let unitVal = "0";
+
+      if (item.isCustomText) {
+        desc = item.materialName;
+        unitVal = String(item.unitPrice || (item.itemTotal / Math.max(1, item.quantity)));
+      } else {
+        const dims = `${item.width?.toFixed(2)}m × ${item.height?.toFixed(2)}m (${item.area?.toFixed(2)}m²)`;
+        const finishes: string[] = [];
+        if (item.ilhoses === "Sim") finishes.push("C/ Ilhós");
+        if (item.estrutura === "Sim") {
+          finishes.push(`C/ Estrutura (+R$ ${item.structureCost?.toFixed(2)})`);
+        }
+        const finishStr = finishes.length > 0 ? ` [${finishes.join(" • ")}]` : "";
+        desc = `${item.materialName} ${dims}${finishStr}`;
+        unitVal = (item.itemTotal / Math.max(1, item.quantity)).toFixed(2);
+      }
+
+      return {
+        description: desc,
+        quantity: String(item.quantity || 1),
+        unitValue: unitVal,
+        totalValue: item.itemTotal,
+        unitCost: "0",
+      };
+    });
+
+    // Anexa todos os croquis/desenhos feitos à mão para o quadro "IMAGENS DO CLIENTE / ORÇAMENTO"
+    const saleImages: Array<{ id: string; url: string }> = [];
+    itemsToSend.forEach((item, idx) => {
+      if (item.dataUrl && item.dataUrl.trim().length > 0) {
+        saleImages.push({
+          id: `sketch-${item.id || idx}-${Date.now()}`,
+          url: item.dataUrl,
+        });
+      }
+    });
+
+    const clientName = clientInfo?.name || activeBudgetClient?.name || "";
+    const clientPhone = clientInfo?.phone || activeBudgetClient?.phone || "";
+
+    onSendToSale(total, fullDescription, {
+      clientName,
+      clientPhone,
+      items: saleItems,
+      images: saleImages,
+    });
+
+    if (onClose) {
+      onClose();
+    }
   };
 
-  // Baixar PDF do Orçamento
-  const handleDownloadPdf = () => {
+  // Abrir modal de Guardar Orçamento
+  const handleOpenSaveModal = () => {
     if (budgetItems.length === 0) {
+      addToast("Adicione pelo menos um item ao orçamento antes de guardar.", "error");
+      return;
+    }
+    if (activeBudgetClient?.name && !saveClientName) {
+      setSaveClientName(activeBudgetClient.name);
+    }
+    if (activeBudgetClient?.phone && !saveClientPhone) {
+      setSaveClientPhone(activeBudgetClient.phone);
+    }
+    setIsSaveModalOpen(true);
+  };
+
+  // Confirmar salvamento do orçamento
+  const handleConfirmSaveOrcamento = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!saveClientName.trim()) {
+      addToast("Por favor, informe o nome do cliente ou identificação.", "error");
+      return;
+    }
+
+    const newRecord: SavedOrcamento = {
+      id: activeBudgetClient?.id || `orc-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+      clientName: saveClientName.trim(),
+      clientPhone: saveClientPhone.trim() || undefined,
+      notes: saveNotes.trim() || undefined,
+      createdAt: new Date().toISOString(),
+      items: [...budgetItems],
+      totalAmount: grandTotal,
+      cardTotal: parsedCardTotal,
+      installments: installments,
+    };
+
+    const existingIndex = savedOrcamentos.findIndex(o => o.id === newRecord.id);
+    let updated: SavedOrcamento[];
+    if (existingIndex >= 0) {
+      updated = [...savedOrcamentos];
+      updated[existingIndex] = newRecord;
+    } else {
+      updated = [newRecord, ...savedOrcamentos];
+    }
+
+    persistSavedOrcamentos(updated);
+    setActiveBudgetClient({ id: newRecord.id, name: newRecord.clientName, phone: newRecord.clientPhone });
+    setIsSaveModalOpen(false);
+    addToast(`Orçamento de "${newRecord.clientName}" guardado com sucesso! 💾`, "success");
+  };
+
+  // Carregar orçamento guardado na tela para visualização e edição
+  const handleLoadSavedOrcamento = (saved: SavedOrcamento) => {
+    setBudgetItems(saved.items || []);
+    setActiveBudgetClient({ id: saved.id, name: saved.clientName, phone: saved.clientPhone });
+    setSaveClientName(saved.clientName);
+    if (saved.clientPhone) setSaveClientPhone(saved.clientPhone);
+    if (saved.cardTotal !== undefined && saved.cardTotal > 0) {
+      setCustomCardTotal(String(saved.cardTotal));
+    } else {
+      setCustomCardTotal("");
+    }
+    if (saved.installments !== undefined) {
+      setInstallments(saved.installments);
+    }
+    setIsSavedListOpen(false);
+    setViewingSavedOrcamento(null);
+    clearCanvas();
+    addToast(`Orçamento de "${saved.clientName}" carregado na tela!`, "success");
+  };
+
+  // Excluir orçamento guardado
+  const handleDeleteSavedOrcamento = (id: string, clientName: string, e?: React.MouseEvent) => {
+    if (e) e.stopPropagation();
+    if (window.confirm(`Deseja realmente excluir o orçamento guardado de "${clientName}"?`)) {
+      const updated = savedOrcamentos.filter(o => o.id !== id);
+      persistSavedOrcamentos(updated);
+      if (viewingSavedOrcamento?.id === id) {
+        setViewingSavedOrcamento(null);
+      }
+      if (activeBudgetClient?.id === id) {
+        setActiveBudgetClient(null);
+      }
+      addToast(`Orçamento de "${clientName}" excluído.`, "info");
+    }
+  };
+
+  // Baixar PDF do Orçamento com Layout Comercial Profissional (Gráfica Top Print)
+  const handleDownloadPdf = (
+    targetItems?: BudgetItem[], 
+    clientNameParam?: string, 
+    cardTotalParam?: number, 
+    installmentsParam?: number
+  ) => {
+    const items = targetItems || budgetItems;
+    if (items.length === 0) {
       addToast("Adicione pelo menos um item ao orçamento para baixar o PDF.", "error");
       return;
     }
 
-    const doc = new jsPDF();
-    const pageWidth = doc.internal.pageSize.getWidth();
-    
-    // Fundo branco
-    doc.setFillColor(255, 255, 255);
-    doc.rect(0, 0, pageWidth, doc.internal.pageSize.getHeight(), "F");
-
-    // Cabeçalho GRAFICA TOP PRINT
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(22);
-    doc.setTextColor(15, 23, 42);
-    doc.text("GRAFICA TOP PRINT", pageWidth / 2, 20, { align: "center" });
-
-    doc.setFontSize(11);
-    doc.setTextColor(100, 116, 139);
-    doc.text("ORÇAMENTO DE COMUNICAÇÃO VISUAL", pageWidth / 2, 27, { align: "center" });
-
-    // Data
-    doc.setFontSize(9);
-    doc.text(`Data: ${new Date().toLocaleDateString("pt-BR")} - ${new Date().toLocaleTimeString("pt-BR")}`, 14, 37);
-
-    // Divisória
-    doc.setDrawColor(203, 213, 225);
-    doc.line(14, 41, pageWidth - 14, 41);
-
-    let y = 48;
-
-    budgetItems.forEach((item, index) => {
-      if (y > 255) {
-        doc.addPage();
-        y = 20;
-      }
-
-      // Caixa do item
-      doc.setFillColor(248, 250, 252);
-      doc.roundedRect(14, y, pageWidth - 28, 25, 2, 2, "F");
-
-      // Número e Nome
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(10.5);
-      doc.setTextColor(15, 23, 42);
-      doc.text(`${index + 1}. ${item.materialName}`, 18, y + 7);
-
-      // Detalhes
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8.5);
-      doc.setTextColor(71, 85, 105);
-      const details = item.isCustomText 
-        ? `Qtd: ${item.quantity} un. | Valor Unit.: R$ ${item.unitPrice?.toFixed(2)}`
-        : `Medidas: ${item.width?.toFixed(2)}m x ${item.height?.toFixed(2)}m (${item.area?.toFixed(2)} m²) | Qtd: ${item.quantity} | Ilhós: ${item.ilhoses} | Estrutura: ${item.estrutura}`;
-      doc.text(details, 18, y + 14);
-
-      // Preço
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
-      doc.setTextColor(16, 185, 129);
-      doc.text(`R$ ${item.itemTotal.toFixed(2)}`, pageWidth - 48, y + 15, { align: "right" });
-
-      // Miniatura do desenho
-      if (item.dataUrl) {
-        try {
-          doc.addImage(item.dataUrl, "PNG", pageWidth - 42, y + 2, 21, 21);
-        } catch (e) {}
-      }
-
-      y += 29;
+    const doc = new jsPDF({
+      orientation: "portrait",
+      unit: "mm",
+      format: "a4",
     });
 
-    // Total Box
-    y += 4;
-    if (y > 260) {
-      doc.addPage();
-      y = 20;
+    const pageWidth = 210;
+    const pageHeight = 297;
+    const totalCash = items.reduce((acc, curr) => acc + curr.itemTotal, 0);
+    const totalCard = cardTotalParam !== undefined ? cardTotalParam : (parseFloat(customCardTotal) || totalCash);
+    const numInstallments = installmentsParam !== undefined ? installmentsParam : (installments || 1);
+    const installmentVal = totalCard / Math.max(1, numInstallments);
+    const clientTitle = clientNameParam || activeBudgetClient?.name || "Cliente Consumidor";
+
+    // Fundo branco base
+    doc.setFillColor(255, 255, 255);
+    doc.rect(0, 0, pageWidth, pageHeight, "F");
+
+    // =========================================================================
+    // 1. CABEÇALHO MODERNO (GRÁFICA TOP PRINT)
+    // =========================================================================
+    // Barra superior sólida azul escuro
+    doc.setFillColor(15, 23, 42);
+    doc.rect(0, 0, pageWidth, 32, "F");
+
+    // Faixa dourada decorativa
+    doc.setFillColor(245, 158, 11);
+    doc.rect(0, 32, pageWidth, 1.8, "F");
+
+    // Logo ou ícone gráfico
+    let brandX = 14;
+    if (company?.logo) {
+      try {
+        doc.addImage(company.logo, "PNG", 14, 5, 22, 22);
+        brandX = 39;
+      } catch (e) {
+        brandX = 14;
+      }
     }
 
-    doc.setFillColor(15, 23, 42);
-    doc.roundedRect(14, y, pageWidth - 28, 15, 2, 2, "F");
+    // Nome da Empresa
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(11);
+    doc.setFontSize(16);
     doc.setTextColor(255, 255, 255);
-    doc.text("VALOR TOTAL DO ORÇAMENTO:", 20, y + 10);
-    doc.text(`R$ ${grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, pageWidth - 20, y + 10, { align: "right" });
+    doc.text(pdfConfig.companyName || "GRÁFICA TOP PRINT", brandX, 13);
 
-    doc.save("orcamento_grafica_top_print.pdf");
-    addToast("PDF do orçamento baixado com sucesso! 📄", "success");
+    // Subtítulo da empresa
+    doc.setFontSize(7.5);
+    doc.setTextColor(245, 158, 11);
+    doc.text("COMUNICAÇÃO VISUAL • IMPRESSÃO DIGITAL • FACHADAS & ADESIVOS", brandX, 18);
+
+    // Informações de contato editáveis (Telefone, WhatsApp, CNPJ, Endereço)
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(203, 213, 225);
+    const contactLine1 = `WhatsApp: ${pdfConfig.whatsapp || pdfConfig.phone}  |  Telefone: ${pdfConfig.phone}  |  CNPJ: ${pdfConfig.cnpj}`;
+    const contactLine2 = `Endereço: ${pdfConfig.address}`;
+    doc.text(contactLine1, brandX, 23);
+    doc.text(contactLine2, brandX, 27.5);
+
+    // Cartão de Metadados do Orçamento (Canto superior direito)
+    doc.setFillColor(30, 41, 59);
+    doc.roundedRect(pageWidth - 62, 5, 48, 22, 1.5, 1.5, "F");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.5);
+    doc.setTextColor(245, 158, 11);
+    doc.text("ORÇAMENTO", pageWidth - 38, 11, { align: "center" });
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7);
+    doc.setTextColor(255, 255, 255);
+    doc.text(`Data: ${new Date().toLocaleDateString("pt-BR")}`, pageWidth - 60, 15.5);
+    doc.text(`Validade: ${pdfConfig.validity || "15 dias"}`, pageWidth - 60, 19.5);
+    doc.text(`Doc: #${Date.now().toString().slice(-6)}`, pageWidth - 60, 23.5);
+
+    // =========================================================================
+    // 2. FAIXA DE IDENTIFICAÇÃO DO CLIENTE
+    // =========================================================================
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(12, 37, pageWidth - 24, 11, 1, 1, "FD");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(9);
+    doc.setTextColor(15, 23, 42);
+    doc.text(`CLIENTE:`, 16, 44);
+
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(2, 132, 199);
+    doc.text(clientTitle.toUpperCase(), 33, 44);
+
+    if (activeBudgetClient?.phone) {
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(100, 116, 139);
+      doc.text(`CONTATO: ${activeBudgetClient.phone}`, pageWidth - 68, 44);
+    }
+
+    // =========================================================================
+    // 3. CABEÇALHO DA TABELA DE ITENS
+    // =========================================================================
+    const renderTableHeader = (currY: number) => {
+      doc.setFillColor(15, 23, 42);
+      doc.rect(12, currY, pageWidth - 24, 7, "F");
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(255, 255, 255);
+      doc.text("#", 15, currY + 4.8);
+      doc.text("ESBOÇO / CROQUI", 24, currY + 4.8);
+      doc.text("DESCRIÇÃO DO PRODUTO / SERVIÇO", 64, currY + 4.8);
+      doc.text("QTD", 142, currY + 4.8, { align: "center" });
+      doc.text("UNITÁRIO", 164, currY + 4.8, { align: "right" });
+      doc.text("TOTAL (R$)", pageWidth - 16, currY + 4.8, { align: "right" });
+    };
+
+    let y = 51;
+    renderTableHeader(y);
+    y += 7;
+
+    // =========================================================================
+    // 4. LINHAS DA TABELA (COM IMAGENS NÍTIDAS AO LADO DOS ITENS)
+    // =========================================================================
+    items.forEach((item, index) => {
+      const hasThumb = Boolean(item.dataUrl);
+      const rowHeight = hasThumb ? 22 : 14;
+
+      // Quebra de página se exceder o limite da folha A4
+      if (y + rowHeight > 235) {
+        doc.addPage();
+        y = 15;
+        renderTableHeader(y);
+        y += 7;
+      }
+
+      // Fundo alternado
+      if (index % 2 === 0) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(12, y, pageWidth - 24, rowHeight, "F");
+      }
+
+      // Linha divisória inferior
+      doc.setDrawColor(226, 232, 240);
+      doc.line(12, y + rowHeight, pageWidth - 12, y + rowHeight);
+
+      // Coluna 1: Número
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8);
+      doc.setTextColor(15, 23, 42);
+      doc.text(`${index + 1}`, 15, y + 6);
+
+      // Coluna 2: Miniatura do Desenho Livre / Esboço
+      if (item.dataUrl) {
+        try {
+          doc.addImage(item.dataUrl, "PNG", 24, y + 1.5, 26, 19);
+          doc.setDrawColor(203, 213, 225);
+          doc.rect(24, y + 1.5, 26, 19, "S");
+        } catch (e) {
+          doc.setFontSize(6.5);
+          doc.setTextColor(148, 163, 184);
+          doc.text("(Croqui)", 26, y + 10);
+        }
+      } else {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(6.5);
+        doc.setTextColor(148, 163, 184);
+        doc.text("(Sem croqui)", 26, y + 8);
+      }
+
+      // Coluna 3: Descrição e Acabamentos
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(9);
+      doc.setTextColor(15, 23, 42);
+      doc.text(item.materialName, 64, y + 5.5);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(7.5);
+      doc.setTextColor(71, 85, 105);
+
+      if (item.isCustomText) {
+        doc.text(`Item Avulso / Serviço Especial`, 64, y + 10);
+      } else {
+        const line1 = `Dimensões: ${item.width?.toFixed(2)}m × ${item.height?.toFixed(2)}m (${item.area?.toFixed(2)} m²)`;
+        const finishes = [];
+        if (item.ilhoses === "Sim") finishes.push("C/ Ilhós");
+        if (item.estrutura === "Sim") finishes.push(`C/ Estrutura (+R$ ${item.structureCost?.toFixed(2)})`);
+        const line2 = finishes.length > 0 ? `Acabamentos: ${finishes.join(" • ")}` : "Sem acabamento adicional";
+        doc.text(line1, 64, y + 10);
+        doc.text(line2, 64, y + 14.5);
+      }
+
+      // Coluna 4: Quantidade
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(15, 23, 42);
+      doc.text(`${item.quantity}`, 142, y + 8, { align: "center" });
+
+      // Coluna 5: Unitário
+      const unitPriceStr = item.isCustomText 
+        ? (item.unitPrice || 0).toFixed(2)
+        : (item.itemTotal / Math.max(1, item.quantity)).toFixed(2);
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(8);
+      doc.setTextColor(71, 85, 105);
+      doc.text(`R$ ${unitPriceStr}`, 164, y + 8, { align: "right" });
+
+      // Coluna 6: Total
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(8.5);
+      doc.setTextColor(16, 185, 129);
+      doc.text(`R$ ${item.itemTotal.toFixed(2)}`, pageWidth - 16, y + 8, { align: "right" });
+
+      y += rowHeight;
+    });
+
+    // =========================================================================
+    // 5. QUADRO DE RESUMO FINANCEIRO (À VISTA & PARCELADO NO CARTÃO)
+    // =========================================================================
+    if (y + 40 > 280) {
+      doc.addPage();
+      y = 18;
+    } else {
+      y += 6;
+    }
+
+    // Box da esquerda: Condições de Pagamento
+    const boxWidth = (pageWidth - 28) / 2;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(226, 232, 240);
+    doc.roundedRect(12, y, boxWidth + 8, 30, 1.5, 1.5, "FD");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8);
+    doc.setTextColor(15, 23, 42);
+    doc.text("FORMAS E CONDIÇÕES DE PAGAMENTO", 16, y + 5);
+
+    // Destaque à vista (PIX / Dinheiro)
+    doc.setFillColor(236, 253, 245);
+    doc.setDrawColor(167, 243, 208);
+    doc.roundedRect(15, y + 7.5, boxWidth + 2, 9, 1, 1, "FD");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7);
+    doc.setTextColor(4, 120, 87);
+    doc.text(`À VISTA (PIX / Dinheiro):`, 18, y + 13);
+    doc.setFontSize(8.5);
+    doc.text(`R$ ${totalCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, 14 + boxWidth, y + 13, { align: "right" });
+
+    // Destaque parcelado no Cartão
+    doc.setFillColor(240, 249, 255);
+    doc.setDrawColor(186, 230, 253);
+    doc.roundedRect(15, y + 18, boxWidth + 2, 9, 1, 1, "FD");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7);
+    doc.setTextColor(3, 105, 161);
+    doc.text(`PARCELADO NO CARTÃO:`, 18, y + 23.5);
+    doc.setFontSize(8);
+    doc.text(`${numInstallments}x de R$ ${installmentVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Total R$ ${totalCard.toFixed(2)})`, 14 + boxWidth, y + 23.5, { align: "right" });
+
+    // Box da direita: Total Geral do Orçamento
+    const rightBoxX = 12 + boxWidth + 12;
+    const rightBoxWidth = pageWidth - rightBoxX - 12;
+
+    doc.setFillColor(15, 23, 42);
+    doc.roundedRect(rightBoxX, y, rightBoxWidth, 30, 1.5, 1.5, "F");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.5);
+    doc.setTextColor(148, 163, 184);
+    doc.text("TOTAL DO ORÇAMENTO (À VISTA)", rightBoxX + rightBoxWidth / 2, y + 7.5, { align: "center" });
+
+    doc.setFontSize(14);
+    doc.setTextColor(245, 158, 11);
+    doc.text(`R$ ${totalCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, rightBoxX + rightBoxWidth / 2, y + 17, { align: "center" });
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(148, 163, 184);
+    doc.text(`Validade da proposta: ${pdfConfig.validity || "15 dias"}`, rightBoxX + rightBoxWidth / 2, y + 24, { align: "center" });
+
+    // =========================================================================
+    // 6. RODAPÉ INSTITUCIONAL
+    // =========================================================================
+    doc.setDrawColor(226, 232, 240);
+    doc.line(12, pageHeight - 12, pageWidth - 12, pageHeight - 12);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`${pdfConfig.companyName || "GRÁFICA TOP PRINT"} • Qualidade, agilidade e garantia em comunicação visual.`, 12, pageHeight - 8);
+    doc.text(`Documento gerado em ${new Date().toLocaleDateString("pt-BR")} às ${new Date().toLocaleTimeString("pt-BR")}`, pageWidth - 12, pageHeight - 8, { align: "right" });
+
+    // Salvar arquivo
+    const fileSlug = clientTitle ? clientTitle.toLowerCase().replace(/[^a-z0-9]/g, "_") : "top_print";
+    doc.save(`orcamento_${fileSlug}.pdf`);
+    addToast("PDF comercial de alta qualidade gerado com sucesso! 📄", "success");
   };
 
   // Helper to persist materials to storage
@@ -652,6 +1152,22 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
 
         {/* Direita: Ações Rápidas e Botão Fechar / Voltar ao Sistema */}
         <div className="flex items-center gap-2 shrink-0">
+          {/* Botão Orçamentos Guardados */}
+          <button
+            type="button"
+            onClick={() => setIsSavedListOpen(true)}
+            className="flex px-2.5 sm:px-3 py-1.5 md:py-2 bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 text-amber-300 hover:text-amber-200 rounded-xl text-xs font-black items-center gap-1.5 border border-amber-500/40 transition active:scale-95 cursor-pointer shadow-sm"
+            title="Listar, visualizar, editar ou enviar para venda orçamentos salvos"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
+            <span className="whitespace-nowrap">Orçamentos Guardados</span>
+            {savedOrcamentos.length > 0 && (
+              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black bg-amber-500 text-slate-950">
+                {savedOrcamentos.length}
+              </span>
+            )}
+          </button>
+
           <button
             type="button"
             onClick={copyQuoteToClipboard}
@@ -687,6 +1203,34 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
           </button>
         </div>
       </header>
+
+      {/* Banner de Orçamento Carregado */}
+      {activeBudgetClient && (
+        <div className="bg-amber-500/15 border-b border-amber-500/30 px-3 md:px-5 py-1.5 flex items-center justify-between text-xs text-amber-300 shrink-0">
+          <div className="flex items-center gap-2 truncate">
+            <User className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            <span className="truncate">
+              Orçamento em edição: <strong>{activeBudgetClient.name}</strong> {activeBudgetClient.phone ? `(${activeBudgetClient.phone})` : ""}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (window.confirm("Deseja iniciar um novo orçamento em branco?")) {
+                setBudgetItems([]);
+                setActiveBudgetClient(null);
+                setSaveClientName("");
+                setSaveClientPhone("");
+                clearCanvas();
+                addToast("Novo orçamento em branco iniciado.", "info");
+              }
+            }}
+            className="text-[11px] font-black text-amber-300 hover:text-white underline cursor-pointer shrink-0 ml-2"
+          >
+            + Novo em Branco
+          </button>
+        </div>
+      )}
 
       {/* ========================================================================= */}
       {/* 2. CONTEÚDO PRINCIPAL: GRADE INTELIGENTE QUE CABE 100% NA TELA            */}
@@ -1191,23 +1735,111 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
               </span>
             </div>
 
-            {/* Botões Lado a Lado: Baixar PDF e Enviar para Venda */}
-            <div className="grid grid-cols-2 gap-2">
+            {/* 1. OPÇÕES DE PAGAMENTO NO ORÇAMENTO */}
+            <div className="bg-slate-950/95 rounded-xl p-2.5 border border-slate-800 space-y-2 shadow-sm">
+              {/* Observação automática Valor à Vista */}
+              <div className="flex items-center justify-between px-2.5 py-1.5 bg-emerald-950/40 border border-emerald-800/40 rounded-lg text-emerald-300 text-xs font-mono font-bold">
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                  <span>À vista no PIX ou Dinheiro:</span>
+                </span>
+                <span className="text-emerald-400 font-black">
+                  R$ {grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+
+              {/* Opções de Cartão / Parcelamento */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
+                <div className="space-y-0.5">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
+                    <CreditCard className="h-3 w-3 text-cyan-400" />
+                    <span>Valor p/ Cartão (R$)</span>
+                  </label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={customCardTotal}
+                    onChange={(e) => setCustomCardTotal(e.target.value)}
+                    placeholder={grandTotal > 0 ? grandTotal.toFixed(2) : "0.00"}
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono font-bold outline-none"
+                    title="Digite um valor com acréscimo para cartão ou deixe em branco para usar a soma total"
+                  />
+                </div>
+
+                <div className="space-y-0.5">
+                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
+                    Parcelamento
+                  </label>
+                  <select
+                    value={installments}
+                    onChange={(e) => setInstallments(parseInt(e.target.value) || 1)}
+                    className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg px-2 py-1.5 text-xs text-white font-bold outline-none cursor-pointer"
+                  >
+                    {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((num) => (
+                      <option key={num} value={num} className="bg-slate-900 text-white">
+                        {num}x {num === 1 ? "(À vista no cartão)" : `de R$ ${(parsedCardTotal / num).toFixed(2)}`}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              {/* Destaque do Cálculo da Parcela */}
+              <div className="flex items-center justify-between px-2.5 py-1.5 bg-cyan-950/30 border border-cyan-800/40 rounded-lg text-xs font-mono">
+                <span className="text-cyan-300 font-bold flex items-center gap-1.5">
+                  <span className="text-[9px] bg-cyan-500/20 text-cyan-300 px-1 py-0.5 rounded font-black">CARTÃO</span>
+                  <span>{installments}x de R$ {installmentValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</span>
+                </span>
+                <span className="text-slate-400 text-[10px]">
+                  Total: R$ {parsedCardTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                </span>
+              </div>
+            </div>
+
+            {/* Botões de Ação: Guardar Orçamento, Baixar PDF (c/ Config) e Enviar para Venda */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={handleDownloadPdf}
+                onClick={handleOpenSaveModal}
                 disabled={budgetItems.length === 0}
-                className="py-2.5 bg-slate-800 hover:bg-slate-750 disabled:opacity-40 disabled:cursor-not-allowed text-cyan-300 font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 border border-slate-700 shadow-md cursor-pointer transition active:scale-95 uppercase tracking-wide"
+                className="py-2.5 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-amber-300 font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 border border-amber-500/40 shadow-md cursor-pointer transition active:scale-95 uppercase tracking-wide"
+                title="Salvar este orçamento completo para recuperar mais tarde"
               >
-                <Download className="h-3.5 w-3.5" />
-                <span>Baixar PDF</span>
+                <BookmarkPlus className="h-3.5 w-3.5 text-amber-400" />
+                <span>Guardar Orçamento</span>
               </button>
+
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => handleDownloadPdf()}
+                  disabled={budgetItems.length === 0}
+                  className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-750 disabled:opacity-40 disabled:cursor-not-allowed text-cyan-300 font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 border border-slate-700 shadow-md cursor-pointer transition active:scale-95 uppercase tracking-wide"
+                  title="Baixar PDF comercial moderno com croquis e condições de pagamento"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  <span>Baixar PDF</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditPdfConfig(pdfConfig);
+                    setIsPdfConfigOpen(true);
+                  }}
+                  className="px-2.5 py-2.5 bg-slate-800 hover:bg-slate-750 text-slate-400 hover:text-amber-300 rounded-xl border border-slate-700 shadow-md cursor-pointer transition active:scale-95 shrink-0"
+                  title="Configurar dados da empresa e validade no cabeçalho do PDF"
+                >
+                  <Settings className="h-3.5 w-3.5" />
+                </button>
+              </div>
 
               <button
                 type="button"
-                onClick={handleSendToSale}
+                onClick={() => handleSendToSale()}
                 disabled={budgetItems.length === 0}
                 className="py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-950/50 cursor-pointer transition active:scale-95 uppercase tracking-wide"
+                title="Transferir todos os itens e croquis para a tela de Nova Venda"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>Enviar para Venda</span>
@@ -1351,6 +1983,425 @@ export function OrcamentoView({ addToast, onSendToSale, onClose }: OrcamentoView
                     className="px-3.5 py-1.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-lg shadow-amber-900/30"
                   >
                     Salvar
+                  </button>
+                </div>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Guardar Orçamento */}
+      {isSaveModalOpen && (
+        <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-full max-w-md shadow-2xl space-y-4 animate-scaleUp">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-white flex items-center gap-2">
+                <BookmarkPlus className="h-4 w-4 text-amber-400" />
+                <span>Guardar Orçamento Atual</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsSaveModalOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 flex items-center justify-between">
+              <span className="text-xs text-slate-400 font-mono">Itens: <strong className="text-white">{budgetItems.length}</strong></span>
+              <span className="text-xs text-amber-300 font-mono font-bold">Total: R$ {grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</span>
+            </div>
+
+            <form onSubmit={handleConfirmSaveOrcamento} className="space-y-3">
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 flex items-center gap-1">
+                  <User className="h-3 w-3 text-amber-400" />
+                  <span>Nome do Cliente / Identificação *</span>
+                </label>
+                <input
+                  type="text"
+                  value={saveClientName}
+                  onChange={(e) => setSaveClientName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none"
+                  placeholder="Ex: Padaria Central, João Silva, Evento Julho..."
+                  autoFocus
+                  required
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 flex items-center gap-1">
+                  <Phone className="h-3 w-3 text-cyan-400" />
+                  <span>Telefone / WhatsApp (Opcional)</span>
+                </label>
+                <input
+                  type="text"
+                  value={saveClientPhone}
+                  onChange={(e) => setSaveClientPhone(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none"
+                  placeholder="Ex: (11) 98765-4321"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold text-slate-300 block">Observações / Detalhes (Opcional)</label>
+                <textarea
+                  value={saveNotes}
+                  onChange={(e) => setSaveNotes(e.target.value)}
+                  rows={2}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none resize-none"
+                  placeholder="Ex: Cliente vai confirmar na sexta-feira..."
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsSaveModalOpen(false)}
+                  className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded-xl font-bold text-xs transition cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-lg shadow-amber-900/30 flex items-center gap-1.5"
+                >
+                  <Save className="h-3.5 w-3.5" />
+                  <span>Salvar Orçamento</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Orçamentos Guardados */}
+      {isSavedListOpen && (
+        <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl w-full max-w-3xl max-h-[90vh] flex flex-col shadow-2xl overflow-hidden animate-scaleUp">
+            {/* Cabeçalho do Modal */}
+            <div className="p-4 border-b border-slate-800 bg-slate-950/90 flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-300">
+                  <FolderOpen className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3 className="text-sm font-black text-white flex items-center gap-2">
+                    <span>Orçamentos Guardados</span>
+                    <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+                      {savedOrcamentos.length} {savedOrcamentos.length === 1 ? "salvo" : "salvos"}
+                    </span>
+                  </h3>
+                  <p className="text-[10px] text-slate-400">Recupere, edite, baixe PDF ou envie qualquer orçamento direto para a venda</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsSavedListOpen(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Barra de Busca */}
+            <div className="p-3 border-b border-slate-800/80 bg-slate-950/50 shrink-0">
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-500" />
+                <input
+                  type="text"
+                  value={savedSearchTerm}
+                  onChange={(e) => setSavedSearchTerm(e.target.value)}
+                  placeholder="Buscar por nome do cliente, telefone ou material..."
+                  className="w-full bg-slate-900 border border-slate-800 focus:border-amber-500 rounded-xl pl-9 pr-3 py-1.5 text-xs text-white outline-none"
+                />
+              </div>
+            </div>
+
+            {/* Lista com Rolagem */}
+            <div className="flex-1 overflow-y-auto p-3 sm:p-4 space-y-3 custom-scrollbar">
+              {(() => {
+                const term = savedSearchTerm.toLowerCase().trim();
+                const filtered = savedOrcamentos.filter((orc) => {
+                  if (!term) return true;
+                  const matchClient = orc.clientName.toLowerCase().includes(term);
+                  const matchPhone = orc.clientPhone ? orc.clientPhone.toLowerCase().includes(term) : false;
+                  const matchItems = orc.items.some(i => i.materialName.toLowerCase().includes(term));
+                  return matchClient || matchPhone || matchItems;
+                });
+
+                if (savedOrcamentos.length === 0) {
+                  return (
+                    <div className="py-12 flex flex-col items-center justify-center text-center text-slate-500 space-y-2">
+                      <FolderOpen className="h-12 w-12 text-slate-700" />
+                      <p className="text-sm font-bold text-slate-400">Nenhum orçamento guardado ainda</p>
+                      <p className="text-xs text-slate-500 max-w-xs">
+                        Adicione itens no orçamento e clique em <strong>"Guardar Orçamento"</strong> para consultar ou reabrir quando o cliente voltar.
+                      </p>
+                    </div>
+                  );
+                }
+
+                if (filtered.length === 0) {
+                  return (
+                    <div className="py-8 text-center text-slate-500 text-xs font-mono">
+                      Nenhum orçamento encontrado para "{savedSearchTerm}".
+                    </div>
+                  );
+                }
+
+                return filtered.map((saved) => (
+                  <div
+                    key={saved.id}
+                    className="bg-slate-950/90 border border-slate-800 hover:border-amber-500/40 rounded-xl p-3.5 space-y-3 transition-colors shadow-sm"
+                  >
+                    {/* Linha 1: Cliente, Telefone, Data e Total */}
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <div className="w-7 h-7 rounded-lg bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 font-black text-xs">
+                          {saved.clientName.charAt(0).toUpperCase()}
+                        </div>
+                        <div>
+                          <h4 className="text-xs font-black text-white">{saved.clientName}</h4>
+                          <div className="flex items-center gap-2 text-[10px] text-slate-400 font-mono">
+                            {saved.clientPhone && (
+                              <span className="flex items-center gap-1 text-cyan-300">
+                                <Phone className="h-2.5 w-2.5" />
+                                <span>{saved.clientPhone}</span>
+                              </span>
+                            )}
+                            <span className="flex items-center gap-1 text-slate-500">
+                              <Calendar className="h-2.5 w-2.5" />
+                              <span>{new Date(saved.createdAt).toLocaleDateString("pt-BR")} às {new Date(saved.createdAt).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}</span>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-right">
+                        <span className="text-[10px] text-slate-500 block uppercase font-mono">Valor Total</span>
+                        <span className="text-sm font-mono font-black text-emerald-400">
+                          R$ {saved.totalAmount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Linha 2: Resumo dos Itens e Miniaturas dos Croquis */}
+                    <div className="bg-slate-900/80 rounded-lg p-2 border border-slate-800/80 space-y-1.5">
+                      <div className="flex items-center justify-between text-[10px] font-bold text-slate-400">
+                        <span>{saved.items.length} {saved.items.length === 1 ? "item cadastrado" : "itens cadastrados"}:</span>
+                        {saved.notes && (
+                          <span className="text-amber-400/80 italic truncate max-w-[200px]">Obs: {saved.notes}</span>
+                        )}
+                      </div>
+                      <div className="space-y-1">
+                        {saved.items.map((it, i) => (
+                          <div key={it.id || i} className="flex items-center justify-between text-[11px] text-slate-300 font-mono gap-2">
+                            <div className="flex items-center gap-1.5 min-w-0 truncate">
+                              {it.dataUrl && (
+                                <img src={it.dataUrl} alt="Croqui" className="w-5 h-5 rounded border border-slate-800 object-cover shrink-0 bg-slate-950" />
+                              )}
+                              <span className="truncate">
+                                {i + 1}. {it.materialName} ({it.isCustomText ? `${it.quantity} un.` : `${it.width?.toFixed(2)}m × ${it.height?.toFixed(2)}m`})
+                              </span>
+                            </div>
+                            <span className="font-bold text-slate-200 shrink-0">R$ {it.itemTotal.toFixed(2)}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Linha 3: Ações Rápidas */}
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 pt-1 border-t border-slate-900">
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteSavedOrcamento(saved.id, saved.clientName)}
+                        className="px-2.5 py-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 rounded-lg text-[11px] font-bold border border-rose-500/25 transition flex items-center gap-1 cursor-pointer mr-auto"
+                        title="Excluir este orçamento guardado"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                        <span>Excluir</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadPdf(saved.items, saved.clientName, saved.cardTotal, saved.installments)}
+                        className="px-2.5 py-1 bg-slate-800 hover:bg-slate-750 text-cyan-300 rounded-lg text-[11px] font-bold border border-slate-700 transition flex items-center gap-1 cursor-pointer"
+                        title="Baixar PDF deste cliente"
+                      >
+                        <Download className="h-3 w-3" />
+                        <span>PDF</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleLoadSavedOrcamento(saved)}
+                        className="px-3 py-1 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 rounded-lg text-[11px] font-black border border-amber-500/40 transition flex items-center gap-1 cursor-pointer"
+                        title="Carregar para visualização e edição nesta tela"
+                      >
+                        <Edit3 className="h-3 w-3" />
+                        <span>Carregar / Editar</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsSavedListOpen(false);
+                          handleSendToSale(saved.items, { name: saved.clientName, phone: saved.clientPhone });
+                        }}
+                        className="px-3.5 py-1 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-lg text-[11px] font-black shadow-md shadow-emerald-950/40 transition flex items-center gap-1 cursor-pointer"
+                        title="Enviar este orçamento guardado direto para a tela de Venda"
+                      >
+                        <Send className="h-3 w-3" />
+                        <span>Enviar p/ Venda</span>
+                      </button>
+                    </div>
+                  </div>
+                ));
+              })()}
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Configurar Cabeçalho do PDF */}
+      {isPdfConfigOpen && (
+        <div className="fixed inset-0 z-[130] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-full max-w-md shadow-2xl space-y-4 animate-scaleUp">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black text-white flex items-center gap-2">
+                <Settings className="h-4 w-4 text-amber-400" />
+                <span>Dados da Empresa no Cabeçalho do PDF</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setIsPdfConfigOpen(false)}
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="text-[11px] text-slate-400">
+              Personalize o nome da gráfica, contatos, CNPJ, endereço e validade que serão impressos no cabeçalho do PDF.
+            </p>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                savePdfConfig(editPdfConfig);
+              }}
+              className="space-y-3"
+            >
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-300 block">Nome da Gráfica / Razão</label>
+                <input
+                  type="text"
+                  value={editPdfConfig.companyName}
+                  onChange={(e) => setEditPdfConfig({ ...editPdfConfig, companyName: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none"
+                  placeholder="GRÁFICA TOP PRINT"
+                  required
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">WhatsApp Comercial</label>
+                  <input
+                    type="text"
+                    value={editPdfConfig.whatsapp}
+                    onChange={(e) => setEditPdfConfig({ ...editPdfConfig, whatsapp: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none"
+                    placeholder="(11) 99999-8888"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Telefone Fixo</label>
+                  <input
+                    type="text"
+                    value={editPdfConfig.phone}
+                    onChange={(e) => setEditPdfConfig({ ...editPdfConfig, phone: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none"
+                    placeholder="(11) 3333-4444"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">CNPJ / CPF</label>
+                  <input
+                    type="text"
+                    value={editPdfConfig.cnpj}
+                    onChange={(e) => setEditPdfConfig({ ...editPdfConfig, cnpj: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none"
+                    placeholder="12.345.678/0001-90"
+                  />
+                </div>
+
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-slate-300 block">Validade do Orçamento</label>
+                  <input
+                    type="text"
+                    value={editPdfConfig.validity}
+                    onChange={(e) => setEditPdfConfig({ ...editPdfConfig, validity: e.target.value })}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none"
+                    placeholder="15 dias"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-300 block">Endereço Completo</label>
+                <input
+                  type="text"
+                  value={editPdfConfig.address}
+                  onChange={(e) => setEditPdfConfig({ ...editPdfConfig, address: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3 py-2 text-xs text-white font-medium outline-none"
+                  placeholder="Rua / Av., Número - Bairro - Cidade/UF"
+                />
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const fullAddr = company
+                      ? [company.address, company.number, company.neighborhood, company.city && company.state ? `${company.city}/${company.state}` : company.city]
+                          .filter(Boolean)
+                          .join(", ")
+                      : "Av. Principal, 1000 - Centro";
+                    setEditPdfConfig({
+                      companyName: company?.tradingName || "GRÁFICA TOP PRINT",
+                      phone: company?.phone || "(11) 3333-4444",
+                      whatsapp: company?.phone || "(11) 99999-8888",
+                      address: fullAddr || "São Paulo - SP",
+                      cnpj: company?.cnpjCpf || "12.345.678/0001-90",
+                      validity: "15 dias",
+                    });
+                  }}
+                  className="text-[10px] text-slate-400 hover:text-amber-300 underline cursor-pointer"
+                >
+                  Restaurar Padrão
+                </button>
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setIsPdfConfigOpen(false)}
+                    className="px-3.5 py-1.5 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded-xl font-bold text-xs transition cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-lg shadow-amber-900/30 flex items-center gap-1.5"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>Salvar Dados</span>
                   </button>
                 </div>
               </div>

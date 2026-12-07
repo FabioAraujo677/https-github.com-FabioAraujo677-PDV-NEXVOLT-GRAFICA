@@ -53,6 +53,7 @@ import {
   runDailyAutoBackup,
   downloadLocalDailyBackupSnapshot,
 } from "../utils/dailyBackup";
+import { NotificationCenterSection } from "./NotificationCenterSection";
 
 const WEEKDAYS = [
   { key: "monday", label: "Segunda-feira" },
@@ -2426,141 +2427,21 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         </div>
       </div>
 
-      {/* 🔔 SEÇÃO 5: NOTIFICAÇÕES, ALERTAS & LEMBRETES */}
-      <div className="space-y-4 md:space-y-6 bg-slate-950/40 border border-slate-850 rounded-2xl p-3.5 md:p-8">
-        <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-xl bg-brand-cyan/10 border border-brand-cyan/30 text-brand-cyan shrink-0">
-            <Bell className="h-5 w-5" />
-          </div>
-          <div className="min-w-0">
-            <h3 className="text-sm md:text-base font-bold text-white uppercase tracking-wider">5. Preferências de Notificação & Lembretes</h3>
-            <p className="text-xs text-slate-400">Ative sons de alerta, metas diárias e gerencie seus lembretes personalizados.</p>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
-          {/* Sounds & Goals */}
-          <div className="space-y-3 md:space-y-4">
-            <div className="bg-slate-950 border border-slate-850 rounded-xl p-3.5 md:p-4 flex flex-wrap items-center justify-between gap-3 md:gap-4">
-              <div className="space-y-1">
-                <span className="text-xs font-bold text-white block">Sons de Alerta e Caixa</span>
-                <span className="text-[11px] text-slate-400 block">Toque de sino para novas vendas e metas.</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => onToggleSound?.(!soundEnabled)}
-                className={`py-2 px-4 rounded-xl border font-bold text-xs uppercase transition-all flex items-center gap-2 cursor-pointer ${
-                  soundEnabled ? "bg-emerald-500/10 border-emerald-500/30 text-emerald-400" : "bg-slate-900 border-slate-800 text-slate-400"
-                }`}
-              >
-                {soundEnabled ? <Volume2 className="h-4 w-4" /> : <VolumeX className="h-4 w-4" />}
-                <span>{soundEnabled ? "Ativado" : "Desativado"}</span>
-              </button>
-            </div>
-
-            <div className="bg-slate-950 border border-slate-850 rounded-xl p-4 space-y-4">
-              <div className="flex items-center justify-between gap-4">
-                <div className="space-y-1">
-                  <span className="text-xs font-bold text-white block">Lembrete Diário de Metas</span>
-                  <span className="text-[11px] text-slate-400 block">Exibe um alerta sobre o andamento da meta diária.</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setGoalsReminderEnabled(!goalsReminderEnabled)}
-                  className={`py-2 px-4 rounded-xl border font-bold text-xs uppercase transition-all flex items-center gap-2 cursor-pointer ${
-                    goalsReminderEnabled ? "bg-brand-cyan/20 border-brand-cyan/40 text-brand-cyan" : "bg-slate-900 border-slate-800 text-slate-400"
-                  }`}
-                >
-                  <Bell className="h-4 w-4" />
-                  <span>{goalsReminderEnabled ? "Ativado" : "Desativado"}</span>
-                </button>
-              </div>
-
-              {goalsReminderEnabled && (
-                <div className="pt-3 border-t border-slate-900 flex items-center gap-3">
-                  <span className="text-xs font-bold text-slate-300">Horário preferencial:</span>
-                  <input
-                    type="time"
-                    value={goalsReminderTime}
-                    onChange={(e) => setGoalsReminderTime(e.target.value)}
-                    className="bg-slate-900 border border-slate-800 rounded-lg py-1 px-2.5 text-xs text-brand-cyan font-mono font-bold focus:outline-none"
-                  />
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Custom Reminders */}
-          <div className="bg-slate-950 border border-slate-850 rounded-xl p-4 flex flex-col space-y-4">
-            <div className="border-b border-slate-900 pb-2 flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-200 uppercase tracking-wider">📅 Lembretes Personalizados</span>
-              <span className="text-[10px] font-mono font-semibold bg-brand-magenta/15 text-brand-magenta px-2 py-0.5 rounded border border-brand-magenta/20">
-                {(Array.isArray(reminders) ? reminders : []).filter(r => !r.completed).length} Ativos
-              </span>
-            </div>
-
-            <div className="space-y-3 bg-slate-900/60 p-3 rounded-xl border border-slate-850">
-              <input
-                type="text"
-                placeholder="Assunto do lembrete (Ex: Manutenção preventiva)"
-                value={newReminderTitle}
-                onChange={(e) => setNewReminderTitle(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-lg py-2 px-3 text-xs text-slate-200 placeholder-slate-600 focus:outline-none"
-              />
-              <div className="flex items-center justify-between">
-                <input
-                  type="date"
-                  value={newReminderDate}
-                  onChange={(e) => setNewReminderDate(e.target.value)}
-                  className="bg-slate-950 border border-slate-800 rounded-lg py-1.5 px-2.5 text-xs text-slate-300 font-mono"
-                />
-                <button
-                  type="button"
-                  onClick={handleAddReminder}
-                  className="py-2 px-4 bg-brand-magenta hover:bg-brand-magenta/90 text-white text-xs font-bold uppercase rounded-lg shadow cursor-pointer transition-colors flex items-center gap-1"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>Adicionar</span>
-                </button>
-              </div>
-            </div>
-
-            <div className="max-h-[160px] overflow-y-auto space-y-2 pr-1">
-              {(!Array.isArray(reminders) || reminders.length === 0) ? (
-                <div className="py-6 text-center text-slate-500 text-xs font-mono border border-dashed border-slate-900 rounded-lg">
-                  Nenhum lembrete cadastrado.
-                </div>
-              ) : (
-                (Array.isArray(reminders) ? reminders : []).map((rem) => (
-                  <div key={rem.id} className="p-2.5 bg-slate-950 border border-slate-850 rounded-xl flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleReminderCompleted(rem.id)}
-                        className={`w-4 h-4 rounded flex items-center justify-center border cursor-pointer ${
-                          rem.completed ? "bg-brand-cyan border-brand-cyan text-slate-950" : "border-slate-700 bg-slate-900"
-                        }`}
-                      >
-                        {rem.completed && <Check className="w-3 h-3 stroke-[3]" />}
-                      </button>
-                      <span className={`text-xs font-semibold text-slate-200 ${rem.completed ? "line-through text-slate-500" : ""}`}>
-                        {rem.title}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteReminder(rem.id)}
-                      className="text-slate-500 hover:text-red-400 p-1 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      </div>
+      {/* 🔔 SEÇÃO 5: CENTRAL DE NOTIFICAÇÕES E LEMBRETES */}
+      <NotificationCenterSection
+        currentUser={currentUser}
+        company={company}
+        soundEnabled={soundEnabled}
+        onToggleSound={onToggleSound}
+        goalsReminderEnabled={goalsReminderEnabled}
+        onToggleGoalsReminder={() => setGoalsReminderEnabled(!goalsReminderEnabled)}
+        goalsReminderTime={goalsReminderTime}
+        onChangeGoalsReminderTime={setGoalsReminderTime}
+        cashClosingReminderEnabled={cashClosingReminderEnabled}
+        cashClosingReminderTime={cashClosingReminderTime}
+        onTestCashClosingReminder={handleTestCashClosingReminder}
+        addToast={addToast}
+      />
 
       {/* 🛡️ SEÇÃO 6: CONTROLE DE BACKUP DO SISTEMA (CENTRAL DE SEGURANÇA) */}
       <div className="space-y-4 md:space-y-6 bg-slate-950/70 border border-slate-850 rounded-2xl p-3.5 md:p-8 shadow-2xl">

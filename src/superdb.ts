@@ -4598,6 +4598,258 @@ export async function dbMigrateLegacyOrcamentosFromBrowser(
   }
 }
 
+// ============================================================
+// CENTRAL DE NOTIFICAÇÕES E LEMBRETES (TABELA: lembretes)
+// ============================================================
+
+export interface SuperDbLembrete {
+  id: string;
+  company_id?: string;
+  user_id?: string;
+  owner_id?: string;
+  titulo: string;
+  data: string; // YYYY-MM-DD
+  horario: string; // HH:MM
+  repeticao: "unico" | "diario";
+  ativo: boolean;
+  ultimo_disparo?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}
+
+function mapLembreteRow(row: any): SuperDbLembrete {
+  const repRaw = String(row.repeticao || row.repeat || "unico").toLowerCase();
+  return {
+    id: String(row.id),
+    company_id: row.company_id ? String(row.company_id) : undefined,
+    user_id: row.user_id ? String(row.user_id) : undefined,
+    owner_id: row.owner_id ? String(row.owner_id) : undefined,
+    titulo: String(row.titulo || row.title || row.mensagem || "").trim(),
+    data: String(row.data || row.date || "").slice(0, 10),
+    horario: String(row.horario || row.time || "09:00").slice(0, 5),
+    repeticao: repRaw === "diario" || repRaw === "daily" ? "diario" : "unico",
+    ativo: row.ativo !== undefined ? Boolean(row.ativo) : true,
+    ultimo_disparo: row.ultimo_disparo ? String(row.ultimo_disparo) : null,
+    created_at: row.created_at ? String(row.created_at) : undefined,
+    updated_at: row.updated_at ? String(row.updated_at) : undefined,
+  };
+}
+
+export async function dbGetLembretes(
+  userOrId?: User | string | null
+): Promise<{ data: SuperDbLembrete[]; error?: string; tableMissing?: boolean }> {
+  const client = getSuperdb();
+  if (!client) return { data: [], error: "SuperDB não conectado" };
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
+  if (!companyId) return { data: [], error: "Empresa não identificada" };
+
+  try {
+    let { data, error } = await client
+      .from("lembretes")
+      .select("*")
+      .eq("company_id", companyId)
+      .order("data", { ascending: true })
+      .order("horario", { ascending: true });
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await client
+        .from("lembretes")
+        .select("*")
+        .eq("user_id", ownerUserId)
+        .order("created_at", { ascending: false });
+      data = retry.data;
+      error = retry.error;
+    } else if (!error && Array.isArray(data) && data.length === 0 && ownerUserId && ownerUserId !== companyId) {
+      const retryOwner = await client
+        .from("lembretes")
+        .select("*")
+        .eq("user_id", ownerUserId)
+        .order("data", { ascending: true })
+        .order("horario", { ascending: true });
+      if (!retryOwner.error && Array.isArray(retryOwner.data) && retryOwner.data.length > 0) {
+        data = retryOwner.data;
+      }
+    }
+
+    if (error) {
+      const rawMsg = `${error.message || ""} ${error.details || ""}`.toLowerCase();
+      const missing =
+        error.code === "42P01" ||
+        error.status === 404 ||
+        rawMsg.includes("does not exist") ||
+        rawMsg.includes("could not find the table") ||
+        rawMsg.includes("relation") && rawMsg.includes("lembretes");
+      return {
+        data: [],
+        tableMissing: missing,
+        error: missing
+          ? "A tabela 'lembretes' ainda não foi criada no SuperDB. Execute o script SQL no painel do banco."
+          : sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao buscar lembretes"),
+      };
+    }
+
+    return {
+      data: Array.isArray(data) ? data.map(mapLembreteRow) : [],
+    };
+  } catch (err: any) {
+    return { data: [], error: err?.message || "Erro ao carregar lembretes" };
+  }
+}
+
+export async function dbSaveLembrete(
+  lembrete: Omit<SuperDbLembrete, "id"> & { id?: string },
+  userOrId?: User | string | null
+): Promise<{ success: boolean; data?: SuperDbLembrete; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { success: false, error: "SuperDB não conectado" };
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
+  if (!companyId) return { success: false, error: "Empresa não identificada" };
+
+  const cleanTitulo = String(lembrete.titulo || "").trim();
+  if (!cleanTitulo) {
+    return { success: false, error: "Informe o título ou mensagem do lembrete." };
+  }
+
+  const id =
+    lembrete.id ||
+    `lemb-${companyId.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const nowIso = new Date().toISOString();
+
+  const payload: Record<string, any> = {
+    id,
+    company_id: companyId,
+    user_id: ownerUserId,
+    owner_id: ownerUserId,
+    titulo: cleanTitulo,
+    data: String(lembrete.data || nowIso.slice(0, 10)).slice(0, 10),
+    horario: String(lembrete.horario || "09:00").slice(0, 5),
+    repeticao: lembrete.repeticao === "diario" ? "diario" : "unico",
+    ativo: lembrete.ativo !== undefined ? Boolean(lembrete.ativo) : true,
+    ultimo_disparo: lembrete.ultimo_disparo ?? null,
+    updated_at: nowIso,
+  };
+
+  try {
+    const { error } = await upsertWithSchemaFallback(client, "lembretes", payload);
+    if (error) {
+      const rawMsg = `${error.message || ""} ${error.details || ""}`.toLowerCase();
+      const missing =
+        error.code === "42P01" ||
+        error.status === 404 ||
+        rawMsg.includes("does not exist") ||
+        rawMsg.includes("could not find the table");
+      return {
+        success: false,
+        error: missing
+          ? "A tabela 'lembretes' ainda não foi criada no SuperDB. Execute o script SQL no painel."
+          : sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao salvar lembrete no SuperDB"),
+      };
+    }
+
+    broadcastRealtime(companyId, "lembretes_updated", { id, action: "save" });
+    return { success: true, data: mapLembreteRow(payload) };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao salvar lembrete" };
+  }
+}
+
+export async function dbToggleLembreteAtivo(
+  lembreteId: string,
+  ativo: boolean,
+  userOrId?: User | string | null
+): Promise<{ success: boolean; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { success: false, error: "SuperDB não conectado" };
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
+  if (!companyId) return { success: false, error: "Empresa não identificada" };
+
+  try {
+    let { error } = await client
+      .from("lembretes")
+      .update({ ativo: Boolean(ativo), updated_at: new Date().toISOString() })
+      .eq("id", lembreteId)
+      .eq("company_id", companyId);
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await client
+        .from("lembretes")
+        .update({ ativo: Boolean(ativo), updated_at: new Date().toISOString() })
+        .eq("id", lembreteId)
+        .eq("user_id", ownerUserId);
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        success: false,
+        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao atualizar lembrete"),
+      };
+    }
+
+    broadcastRealtime(companyId, "lembretes_updated", { id: lembreteId, ativo, action: "toggle" });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao atualizar lembrete" };
+  }
+}
+
+export async function dbDeleteLembrete(
+  lembreteId: string,
+  userOrId?: User | string | null
+): Promise<{ success: boolean; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { success: false, error: "SuperDB não conectado" };
+  const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
+  if (!companyId) return { success: false, error: "Empresa não identificada" };
+
+  try {
+    let { error } = await client
+      .from("lembretes")
+      .delete()
+      .eq("id", lembreteId)
+      .eq("company_id", companyId);
+
+    if (error && isMissingColumnError(error, "company_id")) {
+      const retry = await client
+        .from("lembretes")
+        .delete()
+        .eq("id", lembreteId)
+        .eq("user_id", ownerUserId);
+      error = retry.error;
+    }
+
+    if (error) {
+      return {
+        success: false,
+        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao excluir lembrete"),
+      };
+    }
+
+    broadcastRealtime(companyId, "lembretes_updated", { id: lembreteId, action: "delete" });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao excluir lembrete" };
+  }
+}
+
+export async function dbMarkLembreteDisparado(
+  lembreteId: string,
+  dateStr: string,
+  userOrId?: User | string | null
+): Promise<void> {
+  const client = getSuperdb();
+  if (!client) return;
+  const { companyId } = resolveOrcamentoTenantIds(userOrId);
+  if (!companyId) return;
+  try {
+    await client
+      .from("lembretes")
+      .update({ ultimo_disparo: dateStr, updated_at: new Date().toISOString() })
+      .eq("id", lembreteId)
+      .eq("company_id", companyId);
+  } catch {
+    // non-fatal
+  }
+}
+
 export default superdb;
-
-

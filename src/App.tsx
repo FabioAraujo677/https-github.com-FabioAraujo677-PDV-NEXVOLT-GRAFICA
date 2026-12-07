@@ -114,9 +114,21 @@ import {
   dbDeleteArtQueueItem,
   getLocalArtQueueCache,
   sortArtQueueItems,
-  dbMigrateLegacyOrcamentosFromBrowser
+  dbMigrateLegacyOrcamentosFromBrowser,
+  dbGetLembretes,
+  dbMarkLembreteDisparado,
+  type SuperDbLembrete,
 } from "./superdb";
 import { subscribeRealtime, broadcastRealtime, realtimeManager } from "./realtime";
+import {
+  AnimatedNotificationBanner,
+  type AnimatedBannerItem,
+} from "./components/AnimatedNotificationBanner";
+import {
+  sendPwaNotification,
+  playReminderNotificationSound,
+  playGoalCelebrationMelody,
+} from "./utils/pwaNotifications";
 
 const hasMatchingTenantLocalCache = (): boolean => {
   if (typeof window === "undefined") return false;
@@ -1884,6 +1896,14 @@ export default function App() {
       setIsTestingAutoClose(true);
       setClosingAlarmMuted(false);
       setShowAutoClosePrompt(true);
+      void sendPwaNotification({
+        title: `🌅 ${company?.tradingName || "Gráfica"} — Fechamento de Caixa`,
+        body:
+          detail?.message ||
+          company?.cashClosingReminderMessage ||
+          "Hora de conferir e fechar o caixa do dia!",
+        tag: `nucleo-cash-close-test-${Date.now()}`,
+      });
     };
     const handleTestDailyBackup = () => {
       setDailyBackupPromptMode(
@@ -1900,7 +1920,230 @@ export default function App() {
       window.removeEventListener("TEST_CASH_CLOSING_REMINDER", handleTestReminder);
       window.removeEventListener("TEST_DAILY_AUTO_BACKUP", handleTestDailyBackup);
     };
-  }, [soundEnabled, company?.dailyAutoBackupMode]);
+  }, [soundEnabled, company?.dailyAutoBackupMode, company?.tradingName, company?.cashClosingReminderMessage]);
+
+  // Global animated notification banners (lembretes SuperDB, meta diária batida e testes)
+  const [animatedBanners, setAnimatedBanners] = useState<AnimatedBannerItem[]>([]);
+  const cloudLembretesRef = useRef<SuperDbLembrete[]>([]);
+
+  const pushAnimatedBanner = React.useCallback((item: AnimatedBannerItem) => {
+    setAnimatedBanners((prev) => {
+      if (prev.some((b) => b.id === item.id)) return prev;
+      return [item, ...prev].slice(0, 4);
+    });
+  }, []);
+
+  const dismissAnimatedBanner = React.useCallback((id: string) => {
+    setAnimatedBanners((prev) => prev.filter((b) => b.id !== id));
+  }, []);
+
+  const snoozeAnimatedBanner = React.useCallback(
+    (banner: AnimatedBannerItem, minutes: number) => {
+      dismissAnimatedBanner(banner.id);
+      if (!currentUser) return;
+      const compScope = resolveCompanyId(currentUser) || "default";
+      const key = `NUCLEO_SNOOZED_LEMBRETES_${compScope}`;
+      try {
+        const raw = localStorage.getItem(key);
+        const map: Record<string, { until: number; title: string; time?: string }> = raw
+          ? JSON.parse(raw)
+          : {};
+        const targetId = banner.lembreteId || banner.id;
+        map[targetId] = {
+          until: Date.now() + minutes * 60 * 1000,
+          title: banner.title,
+          time: banner.time,
+        };
+        localStorage.setItem(key, JSON.stringify(map));
+        addToast(`⏰ Lembrete adiado por ${minutes} minutos.`, "info");
+      } catch {
+        // ignore
+      }
+    },
+    [currentUser, dismissAnimatedBanner]
+  );
+
+  // Listener para exibição de banner animado disparado pela Central de Notificações (ex: botão de teste)
+  useEffect(() => {
+    const handleShowBanner = (ev: Event) => {
+      const detail = (ev as CustomEvent<AnimatedBannerItem>)?.detail;
+      if (!detail || !detail.title) return;
+      pushAnimatedBanner({
+        id: detail.id || `banner-${Date.now()}`,
+        lembreteId: detail.lembreteId,
+        kind: detail.kind || "reminder",
+        title: detail.title,
+        message: detail.message || "",
+        time: detail.time,
+      });
+    };
+    window.addEventListener("SHOW_ANIMATED_REMINDER_BANNER", handleShowBanner);
+    return () => {
+      window.removeEventListener("SHOW_ANIMATED_REMINDER_BANNER", handleShowBanner);
+    };
+  }, [pushAnimatedBanner]);
+
+  // Monitor global de lembretes sincronizados no SuperDB (dispara em TODOS os aparelhos conectados)
+  useEffect(() => {
+    if (!currentUser?.id) {
+      cloudLembretesRef.current = [];
+      return;
+    }
+
+    const compScope = resolveCompanyId(currentUser) || "default";
+    const firedKey = `NUCLEO_FIRED_LEMBRETES_${compScope}`;
+    const snoozeKey = `NUCLEO_SNOOZED_LEMBRETES_${compScope}`;
+
+    const fetchCloudLembretes = async () => {
+      const res = await dbGetLembretes(currentUser);
+      if (!res.error) {
+        cloudLembretesRef.current = res.data;
+      }
+    };
+
+    const checkCloudLembretes = () => {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, "0");
+      const d = String(now.getDate()).padStart(2, "0");
+      const todayStr = `${y}-${m}-${d}`;
+      const hh = String(now.getHours()).padStart(2, "0");
+      const mm = String(now.getMinutes()).padStart(2, "0");
+      const currentHHMM = `${hh}:${mm}`;
+
+      // 1. Verificar lembretes adiados (soneca)
+      try {
+        const rawSnooze = localStorage.getItem(snoozeKey);
+        if (rawSnooze) {
+          const snoozeMap: Record<string, { until: number; title: string; time?: string }> =
+            JSON.parse(rawSnooze);
+          let snoozeDirty = false;
+          Object.entries(snoozeMap).forEach(([remId, entry]) => {
+            if (entry && Date.now() >= entry.until) {
+              delete snoozeMap[remId];
+              snoozeDirty = true;
+              if (soundEnabled) playReminderNotificationSound();
+              pushAnimatedBanner({
+                id: `snooze-${remId}-${Date.now()}`,
+                lembreteId: remId,
+                kind: "reminder",
+                title: entry.title,
+                message: "Lembrete adiado disparado agora.",
+                time: currentHHMM,
+              });
+              void sendPwaNotification({
+                title: `⏰ Lembrete — ${company?.tradingName || "Gráfica"}`,
+                body: entry.title,
+                tag: `nucleo-lemb-snooze-${remId}`,
+                requireInteraction: true,
+              });
+            }
+          });
+          if (snoozeDirty) {
+            localStorage.setItem(snoozeKey, JSON.stringify(snoozeMap));
+          }
+        }
+      } catch {
+        // ignore
+      }
+
+      // 2. Verificar lembretes ativos vindos do SuperDB
+      const list = cloudLembretesRef.current;
+      if (!Array.isArray(list) || list.length === 0) return;
+
+      let firedMap: Record<string, string> = {};
+      try {
+        const rawFired = localStorage.getItem(firedKey);
+        if (rawFired) firedMap = JSON.parse(rawFired) || {};
+      } catch {
+        firedMap = {};
+      }
+
+      let firedDirty = false;
+      for (const rem of list) {
+        if (!rem.ativo || !rem.titulo || !rem.horario) continue;
+        const token = `${todayStr}_${rem.horario}`;
+        if (firedMap[rem.id] === token) continue;
+
+        const isDue =
+          rem.repeticao === "diario"
+            ? (!rem.data || todayStr >= rem.data) && currentHHMM >= rem.horario
+            : rem.data === todayStr && currentHHMM >= rem.horario;
+
+        if (!isDue) continue;
+
+        firedMap[rem.id] = token;
+        firedDirty = true;
+
+        if (soundEnabled) {
+          playReminderNotificationSound();
+        }
+
+        pushAnimatedBanner({
+          id: `lemb-${rem.id}-${token}`,
+          lembreteId: rem.id,
+          kind: "reminder",
+          title: rem.titulo,
+          message:
+            rem.repeticao === "diario"
+              ? `Lembrete diário programado para ${rem.horario}.`
+              : `Lembrete programado para hoje às ${rem.horario}.`,
+          time: rem.horario,
+        });
+
+        addToast(`⏰ LEMBRETE: ${rem.titulo}`, "reminder");
+
+        void sendPwaNotification({
+          title: `⏰ Lembrete — ${company?.tradingName || "Gráfica"}`,
+          body: rem.titulo,
+          tag: `nucleo-lemb-${rem.id}-${todayStr}`,
+          vibrate: [220, 100, 220, 100, 260],
+          requireInteraction: true,
+        });
+
+        if (rem.ultimo_disparo !== todayStr) {
+          rem.ultimo_disparo = todayStr;
+          void dbMarkLembreteDisparado(rem.id, todayStr, currentUser).then(() => {
+            window.dispatchEvent(new CustomEvent("lembretes_cloud_updated"));
+          });
+        }
+      }
+
+      if (firedDirty) {
+        try {
+          // Mantém apenas entradas recentes para não crescer indefinidamente
+          const entries = Object.entries(firedMap).slice(-200);
+          localStorage.setItem(firedKey, JSON.stringify(Object.fromEntries(entries)));
+        } catch {
+          // ignore
+        }
+      }
+    };
+
+    void fetchCloudLembretes().then(checkCloudLembretes);
+
+    const checkInterval = setInterval(checkCloudLembretes, 10000);
+    const syncInterval = setInterval(() => {
+      void fetchCloudLembretes().then(checkCloudLembretes);
+    }, 45000);
+
+    const handleCloudRefresh = () => {
+      void fetchCloudLembretes().then(checkCloudLembretes);
+    };
+    const handleFocus = () => {
+      void fetchCloudLembretes().then(checkCloudLembretes);
+    };
+
+    window.addEventListener("lembretes_cloud_updated", handleCloudRefresh);
+    window.addEventListener("focus", handleFocus);
+
+    return () => {
+      clearInterval(checkInterval);
+      clearInterval(syncInterval);
+      window.removeEventListener("lembretes_cloud_updated", handleCloudRefresh);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [currentUser?.id, soundEnabled, company?.tradingName, pushAnimatedBanner]);
 
   const handleToggleSound = (enabled: boolean) => {
     setSoundEnabled(enabled);
@@ -3559,6 +3802,41 @@ export default function App() {
             setCustomWeekdayGoals(data.customWeekdayGoals);
             try { localStorage.setItem("NUCLEO_WEEKDAY_GOALS", JSON.stringify(data.customWeekdayGoals)); } catch (e) {}
           }
+        } else if (evType === "lembretes_updated") {
+          window.dispatchEvent(new CustomEvent("lembretes_cloud_updated", { detail: data }));
+        } else if (evType === "goal_reached_alert") {
+          const remoteDate = String(data?.date || "");
+          const remoteGoal = Number(data?.effectiveGoal || 0);
+          const remoteAchieved = Number(data?.achieved || 0);
+          const localNotifDate = localStorage.getItem("NUCLEO_NOTIFIED_GOAL_DATE");
+          const localNotifVal = Number(localStorage.getItem("NUCLEO_NOTIFIED_GOAL_VALUE") || "0");
+          if (remoteDate && (localNotifDate !== remoteDate || localNotifVal !== remoteGoal)) {
+            localStorage.setItem("NUCLEO_NOTIFIED_GOAL_DATE", remoteDate);
+            if (remoteGoal > 0) localStorage.setItem("NUCLEO_NOTIFIED_GOAL_VALUE", String(remoteGoal));
+            playGoalCelebrationMelody();
+            try {
+              confetti({
+                particleCount: 55,
+                spread: 75,
+                origin: { y: 0.55 },
+                zIndex: 10050,
+                disableForReducedMotion: true,
+              });
+            } catch {}
+            const goalMsg = `Lucro líquido atingiu R$ ${remoteAchieved.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Meta: R$ ${remoteGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })})!`;
+            pushAnimatedBanner({
+              id: `goal-remote-${remoteDate}-${remoteGoal}`,
+              kind: "goal",
+              title: "🏆 Meta Diária Batida!",
+              message: goalMsg,
+            });
+            void sendPwaNotification({
+              title: "🏆 Meta Diária Batida!",
+              body: goalMsg,
+              tag: `nucleo-goal-${remoteDate}`,
+              vibrate: [200, 80, 200, 80, 300],
+            });
+          }
         } else if (evType === "cloud_backups_updated" || evType === "backup_sync" || evType === "backup_restored") {
           window.dispatchEvent(new CustomEvent("cloud_backups_updated", { detail: data }));
           window.dispatchEvent(new CustomEvent("backup_restored_sync", { detail: data }));
@@ -4615,6 +4893,15 @@ export default function App() {
             setTestAutoClosePreview(null);
             setClosingAlarmMuted(false);
             setShowAutoClosePrompt(true);
+            void sendPwaNotification({
+              title: `🌅 ${company?.tradingName || "Gráfica"} — Fechamento de Caixa`,
+              body:
+                company?.cashClosingReminderMessage ||
+                `Expediente encerrando (${effectiveTime}). Hora de conferir e fechar o caixa!`,
+              tag: `nucleo-cash-close-${todayDateStr}`,
+              vibrate: [220, 100, 220],
+              requireInteraction: true,
+            });
           }
         }
 
@@ -4883,11 +5170,52 @@ export default function App() {
       const alreadyNotifiedDay = goalType === "daily" ? (notifiedGoalDate === currentDateStr) : true;
 
       if (!alreadyNotifiedVal || !alreadyNotifiedDay) {
-        // Trigger sound beep!
+        // Trigger sound beep + cheerful celebration melody!
         playGoalBeep();
+        if (soundEnabled) {
+          playGoalCelebrationMelody();
+        }
+        try {
+          confetti({
+            particleCount: 60,
+            spread: 75,
+            origin: { y: 0.55 },
+            zIndex: 10050,
+            disableForReducedMotion: true,
+          });
+        } catch {}
+
+        const goalSummary = `Você atingiu a meta de R$ ${effectiveGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} com um lucro de R$ ${achieved.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}!`;
         
-        // Premium visualization toast alert
-        addToast(`🎉 META ALCANÇADA! Você atingiu a meta de R$ ${effectiveGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} com um lucro de R$ ${achieved.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}! 🏆`, "goal");
+        // Premium visualization toast alert + animated global banner
+        addToast(`🎉 META ALCANÇADA! ${goalSummary} 🏆`, "goal");
+        pushAnimatedBanner({
+          id: `goal-${currentDateStr}-${effectiveGoal}`,
+          kind: "goal",
+          title: "🏆 Parabéns! Meta Diária Batida!",
+          message: goalSummary,
+        });
+
+        // Native PWA notification via Service Worker
+        void sendPwaNotification({
+          title: `🏆 Meta Diária Batida! — ${company?.tradingName || "Gráfica"}`,
+          body: goalSummary,
+          tag: `nucleo-goal-${currentDateStr}`,
+          vibrate: [200, 80, 200, 80, 320],
+          requireInteraction: true,
+        });
+
+        // Broadcast para todos os outros aparelhos conectados da empresa
+        if (currentUser) {
+          const compId = resolveCompanyId(currentUser);
+          if (compId) {
+            broadcastRealtime(compId, "goal_reached_alert", {
+              date: currentDateStr,
+              effectiveGoal,
+              achieved,
+            });
+          }
+        }
 
         // Show congrats full screen animated celebratory screen
         setShowCongratsOverlay(true);
@@ -8606,6 +8934,12 @@ export default function App() {
           </div>
         </div>
       )}
+      {/* Banner animado global de lembretes, metas e testes */}
+      <AnimatedNotificationBanner
+        banners={animatedBanners}
+        onDismiss={dismissAnimatedBanner}
+        onSnooze={snoozeAnimatedBanner}
+      />
     </div>
   );
 }

@@ -396,6 +396,19 @@ export interface ArtQueueItem {
   updated_at?: string;
 }
 
+export type LembreteRepeticao = "unico" | "diario";
 
-
-
+export interface DbLembrete {
+  id: string;
+  company_id?: string;
+  user_id?: string;
+  owner_id?: string;
+  titulo: string;
+  data: string; // YYYY-MM-DD
+  horario: string; // HH:MM
+  repeticao: LembreteRepeticao;
+  ativo: boolean;
+  ultimo_disparo?: string | null;
+  created_at?: string;
+  updated_at?: string;
+}

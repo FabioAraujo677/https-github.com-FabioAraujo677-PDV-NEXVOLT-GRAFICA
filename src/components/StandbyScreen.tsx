@@ -81,15 +81,18 @@ const CUSTOM_BG_PREFIX = "NUCLEO_STANDBY_CUSTOM_BG_";
 
 function mapWmoCodeToLabel(code: number): string {
   if (code === 0) return "Céu limpo";
-  if (code === 1) return "Predom. limpo";
-  if (code === 2) return "Parc. nublado";
+  if (code === 1) return "Predominantemente limpo";
+  if (code === 2) return "Parcialmente nublado";
   if (code === 3) return "Nublado";
   if (code === 45 || code === 48) return "Neblina";
-  if (code >= 51 && code <= 57) return "Garoa";
-  if (code >= 61 && code <= 67) return "Chuva";
+  if (code >= 51 && code <= 55) return "Garoa leve";
+  if (code === 56 || code === 57) return "Garoa congelante";
+  if (code === 61 || code === 80) return "Chuva leve";
+  if (code === 63 || code === 81) return "Chuva moderada";
+  if (code === 65 || code === 82) return "Chuva forte";
+  if (code === 66 || code === 67) return "Chuva congelante";
   if (code >= 71 && code <= 77) return "Neve";
-  if (code >= 80 && code <= 82) return "Pancadas";
-  if (code >= 85 && code <= 86) return "Neve forte";
+  if (code === 85 || code === 86) return "Neve forte";
   if (code >= 95) return "Tempestade";
   return "Tempo estável";
 }
@@ -271,47 +274,94 @@ export function StandbyScreen({
       let lat = -23.5505;
       let lon = -46.6333;
       let label = displayCityFallback;
+      let resolvedCoords = false;
 
-      const queryCity = rawCity || "São Paulo";
-      const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
-        queryCity
-      )}&count=5&language=pt&format=json`;
-      const geoRes = await fetch(geoUrl);
-      if (geoRes.ok) {
-        const geoJson = await geoRes.json();
-        const results: any[] = Array.isArray(geoJson?.results) ? geoJson.results : [];
-        const matchBR =
-          results.find(
-            (r) =>
-              r.country_code === "BR" &&
-              rawState &&
-              String(r.admin1 || "")
-                .toLowerCase()
-                .includes(rawState.toLowerCase())
-          ) ||
-          results.find((r) => r.country_code === "BR") ||
-          results[0];
+      // 1. Prefer coordinates from the company's configured city/state
+      if (rawCity) {
+        const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+          rawCity
+        )}&count=5&language=pt&format=json`;
+        const geoRes = await fetch(geoUrl, { cache: "no-store" });
+        if (geoRes.ok) {
+          const geoJson = await geoRes.json();
+          const results: any[] = Array.isArray(geoJson?.results) ? geoJson.results : [];
+          const matchBR =
+            results.find(
+              (r) =>
+                r.country_code === "BR" &&
+                rawState &&
+                String(r.admin1 || "")
+                  .toLowerCase()
+                  .includes(rawState.toLowerCase())
+            ) ||
+            results.find((r) => r.country_code === "BR") ||
+            results[0];
 
-        if (matchBR && typeof matchBR.latitude === "number" && typeof matchBR.longitude === "number") {
-          lat = matchBR.latitude;
-          lon = matchBR.longitude;
-          if (!rawCity && matchBR.name) {
-            label = matchBR.admin1 ? `${matchBR.name} - ${rawState || "SP"}` : matchBR.name;
+          if (
+            matchBR &&
+            typeof matchBR.latitude === "number" &&
+            typeof matchBR.longitude === "number"
+          ) {
+            lat = matchBR.latitude;
+            lon = matchBR.longitude;
+            resolvedCoords = true;
           }
         }
       }
 
+      // 2. If no city is configured (or geocoding failed), try browser geolocation
+      if (!resolvedCoords && typeof navigator !== "undefined" && "geolocation" in navigator) {
+        const coords = await new Promise<{ latitude: number; longitude: number } | null>(
+          (resolve) => {
+            navigator.geolocation.getCurrentPosition(
+              (pos) =>
+                resolve({
+                  latitude: pos.coords.latitude,
+                  longitude: pos.coords.longitude,
+                }),
+              () => resolve(null),
+              { enableHighAccuracy: false, timeout: 4500, maximumAge: 10 * 60 * 1000 }
+            );
+          }
+        );
+
+        if (coords) {
+          lat = coords.latitude;
+          lon = coords.longitude;
+          resolvedCoords = true;
+          try {
+            const revRes = await fetch(
+              `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lon}&localityLanguage=pt`,
+              { cache: "no-store" }
+            );
+            if (revRes.ok) {
+              const revJson = await revRes.json();
+              const city = revJson?.city || revJson?.locality || "";
+              const subCode = String(revJson?.principalSubdivisionCode || "");
+              const uf = subCode.includes("-") ? subCode.split("-")[1] : "";
+              if (city) {
+                label = uf ? `${city} - ${uf}` : city;
+              }
+            }
+          } catch {
+            // Keep default label if reverse geocoding is unreachable
+          }
+        }
+      }
+
+      // 3. Fallback remains São Paulo - SP (-23.5505, -46.6333)
       const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,is_day&timezone=auto`;
-      const forecastRes = await fetch(forecastUrl);
+      const forecastRes = await fetch(forecastUrl, { cache: "no-store" });
       if (!forecastRes.ok) throw new Error("Weather request failed");
       const forecastJson = await forecastRes.json();
       const current = forecastJson?.current;
       if (current && typeof current.temperature_2m === "number") {
+        const weatherCode = Number(current.weather_code ?? 0);
         const nextWeather: WeatherData = {
           temperature: Math.round(current.temperature_2m),
           cityLabel: label,
-          condition: mapWmoCodeToLabel(Number(current.weather_code ?? 0)),
-          code: Number(current.weather_code ?? 0),
+          condition: mapWmoCodeToLabel(weatherCode),
+          code: weatherCode,
           isDay: current.is_day !== 0,
           updatedAt: Date.now(),
         };
@@ -844,7 +894,7 @@ export function StandbyScreen({
         </section>
 
         {/* ROW 2: FLOATING COMPANY LOGO OVER THE LUMINOUS PEDESTAL (NO DARK BOX) */}
-        <section className="relative flex-1 min-h-[150px] flex flex-col items-center justify-center py-2">
+        <section className="relative flex-1 min-h-[200px] flex flex-col items-center justify-center py-0.5">
           <motion.div
             initial={{ opacity: 0, scale: 0.92, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -854,7 +904,7 @@ export function StandbyScreen({
             {/* Subtle luminous halo behind logo to guarantee pop without a dark box */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[260px] sm:w-[380px] h-[160px] sm:h-[220px] rounded-full bg-cyan-400/18 blur-[55px]"
+              className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] sm:w-[440px] h-[190px] sm:h-[260px] rounded-full bg-cyan-400/20 blur-[60px]"
             />
 
             {logoUrl ? (
@@ -864,7 +914,7 @@ export function StandbyScreen({
                 referrerPolicy="no-referrer"
                 animate={{ y: [0, -6, 0] }}
                 transition={{ duration: 4.6, repeat: Infinity, ease: "easeInOut" }}
-                className="relative z-10 h-32 sm:h-44 md:h-48 lg:h-52 xl:h-60 w-auto max-w-[82vw] sm:max-w-[460px] lg:max-w-[560px] object-contain drop-shadow-[0_14px_34px_rgba(0,0,0,0.8)]"
+                className="relative z-10 h-52 md:h-64 xl:h-72 max-h-[42vh] w-auto max-w-[90vw] sm:max-w-[460px] md:max-w-[540px] object-contain drop-shadow-[0_16px_38px_rgba(0,0,0,0.85)]"
               />
             ) : (
               <motion.div
@@ -872,10 +922,10 @@ export function StandbyScreen({
                 transition={{ duration: 4.6, repeat: Infinity, ease: "easeInOut" }}
                 className="relative z-10 flex flex-col items-center gap-3"
               >
-                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-gradient-to-br from-cyan-500/25 via-slate-900/50 to-fuchsia-500/25 border border-cyan-300/45 backdrop-blur-md flex items-center justify-center shadow-[0_0_40px_rgba(34,211,238,0.4)]">
-                  <Building2 className="h-12 w-12 sm:h-14 sm:w-14 text-cyan-200" />
+                <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl bg-gradient-to-br from-cyan-500/25 via-slate-900/50 to-fuchsia-500/25 border border-cyan-300/45 backdrop-blur-md flex items-center justify-center shadow-[0_0_40px_rgba(34,211,238,0.4)]">
+                  <Building2 className="h-14 w-14 sm:h-16 sm:w-16 text-cyan-200" />
                 </div>
-                <h1 className="text-3xl sm:text-5xl font-black uppercase tracking-tight drop-shadow-[0_6px_24px_rgba(0,0,0,0.85)]">
+                <h1 className="text-3xl sm:text-5xl md:text-6xl font-black uppercase tracking-tight drop-shadow-[0_6px_24px_rgba(0,0,0,0.85)]">
                   <span className="text-white">{firstWord}</span>
                   {restWords ? (
                     <span className="text-cyan-300 drop-shadow-[0_0_20px_rgba(34,211,238,0.65)]">
@@ -890,7 +940,7 @@ export function StandbyScreen({
             {/* Luminous horizontal reflection ring anchoring logo above the pedestal */}
             <div
               aria-hidden="true"
-              className="pointer-events-none mt-1 w-56 sm:w-80 md:w-96 h-3 rounded-full bg-gradient-to-r from-transparent via-cyan-300/75 to-transparent blur-[6px]"
+              className="pointer-events-none -mt-1 w-64 sm:w-88 md:w-[420px] h-3 rounded-full bg-gradient-to-r from-transparent via-cyan-300/80 to-transparent blur-[6px]"
             />
           </motion.div>
         </section>

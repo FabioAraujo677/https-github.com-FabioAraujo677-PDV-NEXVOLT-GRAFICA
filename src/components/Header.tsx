@@ -2,7 +2,7 @@ import { ClipboardList, LayoutDashboard, Building2, TrendingDown, TrendingUp, Do
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { User } from "../types";
-import { isSuperDbConfigured, dbGetSupportFeedbacks } from "../superdb";
+import { isSuperDbConfigured } from "../superdb";
 import { NexvoltLogo } from "./NexvoltLogo";
 import { RemindersCalendarModal } from "./RemindersCalendarModal";
 import { CalculatorModal } from "./CalculatorModal";
@@ -41,6 +41,7 @@ interface HeaderProps {
     showTrialBadge: boolean;
     daysRemaining: number | null;
   };
+  pendingSupportCount?: number;
 }
 
 function FuturisticHeaderClock() {
@@ -148,6 +149,7 @@ export function Header({
   artQueueCount = 0,
   onArtQueueClick,
   subscriptionAccess,
+  pendingSupportCount = 0,
 }: HeaderProps) {
   const isGeneralAdmin = currentUser?.email === "sistemadevendaadm@gmail.com" || currentUser?.email === "sistemavendaadm@gmail.com" || currentUser?.email === "vendas.impactodigital2@gmail.com";
 
@@ -175,26 +177,7 @@ export function Header({
     }
   };
 
-  const [unansweredSupportCount, setUnansweredSupportCount] = React.useState(0);
-
-  React.useEffect(() => {
-    if (isGeneralAdmin) {
-      const checkFeedbacks = async () => {
-        try {
-          const fbs = await dbGetSupportFeedbacks();
-          const unanswered = fbs.filter(f => !f.resposta_admin);
-          setUnansweredSupportCount(unanswered.length);
-        } catch (err) {
-          console.error("Error fetching admin support feedbacks:", err);
-        }
-      };
-
-      checkFeedbacks();
-      // Check every 30 seconds for real-time responsiveness
-      const interval = setInterval(checkFeedbacks, 30000);
-      return () => clearInterval(interval);
-    }
-  }, [isGeneralAdmin]);
+  // Contador de chamados pendentes vem centralizado do monitor em tempo real do App (exclusivo Master)
 
   const [isCalculatorOpen, setIsCalculatorOpen] = React.useState(false);
   const [theme, setTheme] = React.useState<"dark" | "light">(() => {
@@ -649,9 +632,12 @@ export function Header({
                 >
                   <Headphones className="h-4 w-4 text-violet-300 shrink-0" />
                   <span>Suporte</span>
-                  {isGeneralAdmin && unansweredSupportCount > 0 && (
-                    <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 text-[9px] font-black text-white animate-bounce shadow-md shadow-red-500/20 shrink-0">
-                      {unansweredSupportCount}
+                  {isMasterUser && pendingSupportCount > 0 && (
+                    <span
+                      className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 text-[9px] font-black text-white animate-bounce shadow-md shadow-red-500/30 shrink-0"
+                      title={`${pendingSupportCount} chamado(s) de suporte aguardando resposta`}
+                    >
+                      {pendingSupportCount}
                     </span>
                   )}
                 </button>

@@ -99,6 +99,22 @@ export function evaluateCompanySubscriptionAccess(
     };
   }
 
+  // Plano vitalício explícito
+  if (statusRaw === "lifetime" || statusRaw === "vitalicio") {
+    return {
+      state: "active",
+      isAllowed: true,
+      isLocked: false,
+      showTrialBadge: false,
+      daysRemaining: null,
+      statusRaw,
+      trialEndsAt,
+      paidUntil,
+      lastPaymentId,
+      expiredReason: null,
+    };
+  }
+
   // Regra 1: subscription_status === 'active' e paid_until > agora -> 100% liberado sem avisos
   if (
     (statusRaw === "active" || statusRaw === "ativo") &&
@@ -110,7 +126,7 @@ export function evaluateCompanySubscriptionAccess(
       isAllowed: true,
       isLocked: false,
       showTrialBadge: false,
-      daysRemaining: Math.max(1, Math.ceil((paidUntilMs - now) / DAY_MS)),
+      daysRemaining: Math.max(1, Math.round((paidUntilMs - now) / DAY_MS)),
       statusRaw,
       trialEndsAt,
       paidUntil,
@@ -125,7 +141,7 @@ export function evaluateCompanySubscriptionAccess(
     trialEndsAtMs !== null &&
     trialEndsAtMs > now
   ) {
-    const remaining = Math.max(1, Math.ceil((trialEndsAtMs - now) / DAY_MS));
+    const remaining = Math.max(1, Math.round((trialEndsAtMs - now) / DAY_MS));
     return {
       state: "trial",
       isAllowed: true,
@@ -158,23 +174,7 @@ export function evaluateCompanySubscriptionAccess(
     };
   }
 
-  // Caso active sem data paid_until informada (liberação manual simples)
-  if ((statusRaw === "active" || statusRaw === "ativo") && paidUntilMs === null) {
-    return {
-      state: "active",
-      isAllowed: true,
-      isLocked: false,
-      showTrialBadge: false,
-      daysRemaining: null,
-      statusRaw,
-      trialEndsAt,
-      paidUntil,
-      lastPaymentId,
-      expiredReason: null,
-    };
-  }
-
-  // Regra 3: Tanto trial_ends_at quanto paid_until vencidos (ou status vencido/expired) -> bloquear
+  // Regra 3: Verifica se há alguma data ainda válida (paid_until > agora ou trial_ends_at > agora)
   const isTrialValid = trialEndsAtMs !== null && trialEndsAtMs > now;
   const isPaidValid = paidUntilMs !== null && paidUntilMs > now;
 
@@ -184,7 +184,7 @@ export function evaluateCompanySubscriptionAccess(
       isAllowed: true,
       isLocked: false,
       showTrialBadge: false,
-      daysRemaining: Math.max(1, Math.ceil((paidUntilMs! - now) / DAY_MS)),
+      daysRemaining: Math.max(1, Math.round((paidUntilMs! - now) / DAY_MS)),
       statusRaw,
       trialEndsAt,
       paidUntil,
@@ -199,7 +199,7 @@ export function evaluateCompanySubscriptionAccess(
       isAllowed: true,
       isLocked: false,
       showTrialBadge: true,
-      daysRemaining: Math.max(1, Math.ceil((trialEndsAtMs! - now) / DAY_MS)),
+      daysRemaining: Math.max(1, Math.round((trialEndsAtMs! - now) / DAY_MS)),
       statusRaw,
       trialEndsAt,
       paidUntil,
@@ -208,6 +208,7 @@ export function evaluateCompanySubscriptionAccess(
     };
   }
 
+  // Sem paid_until ativo e sem trial_ends_at válido -> bloqueia e exige R$ 24,99 (renova +30 dias)
   const wasPaidBefore = paidUntilMs !== null || statusRaw === "active" || statusRaw === "ativo" || statusRaw === "past_due";
   return {
     state: wasPaidBefore ? "subscription_expired" : "trial_expired",

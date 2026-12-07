@@ -33,11 +33,15 @@ import { motion, AnimatePresence } from "motion/react";
 import {
   dbGetSupportConfig,
   dbSaveSupportConfig,
-  dbGetSupportFeedbacks,
-  dbSubmitAdminResponse,
   dbSignUp,
 } from "../superdb";
-import { SupportConfig, SupportFeedback } from "../types";
+import { SupportConfig } from "../types";
+import {
+  SupportMessageRecord,
+  fetchAllSupportMessagesForMaster,
+  replySupportMessage,
+  isSafeSupportMediaUrl,
+} from "../utils/supportMessagesDb";
 import {
   MASTER_ADMIN_EMAIL,
   MasterAccountStatusKind,
@@ -93,9 +97,13 @@ function isSafeHttpUrl(url?: string | null): boolean {
 export function AdminPanel({
   isMasterUser,
   currentUserEmail,
+  initialTab,
+  onPendingSupportChange,
 }: {
   isMasterUser: boolean;
   currentUserEmail?: string;
+  initialTab?: "usuarios" | "suporte_mensagens" | "suporte_config";
+  onPendingSupportChange?: (count: number) => void;
 }) {
   // Bloqueio rígido: apenas vendas.impactodigital2@gmail.com
   const isAuthorized = Boolean(isMasterUser && isStrictMasterEmail(currentUserEmail));
@@ -103,7 +111,13 @@ export function AdminPanel({
   // Abas principais
   const [activeTab, setActiveTab] = useState<
     "usuarios" | "suporte_mensagens" | "suporte_config"
-  >("usuarios");
+  >(initialTab || "usuarios");
+
+  useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+    }
+  }, [initialTab]);
 
   // Dados hierárquicos
   const [accounts, setAccounts] = useState<MasterCompanyAccount[]>([]);
@@ -171,10 +185,9 @@ export function AdminPanel({
   const [newPassword, setNewPassword] = useState("");
   const [creatingCompany, setCreatingCompany] = useState(false);
 
-  // Estados de Suporte (preservados)
-  const [supportFeedbacks, setSupportFeedbacks] = useState<SupportFeedback[]>(
-    []
-  );
+  // Estados de Suporte (conectado diretamente à tabela support_messages)
+  const [supportMessages, setSupportMessages] = useState<SupportMessageRecord[]>([]);
+  const [supportLoadError, setSupportLoadError] = useState<string | null>(null);
   const [loadingFeedbacks, setLoadingFeedbacks] = useState(false);
   const [supportConfig, setSupportConfig] = useState<SupportConfig | null>(
     null
@@ -186,6 +199,9 @@ export function AdminPanel({
   >({});
   const [feedbackFilter, setFeedbackFilter] = useState<"all" | "unanswered">(
     "unanswered"
+  );
+  const [supportLightboxUrl, setSupportLightboxUrl] = useState<string | null>(
+    null
   );
 
   const showBanner = useCallback(
@@ -208,31 +224,44 @@ export function AdminPanel({
     setLoading(false);
   }, [isAuthorized]);
 
-  const loadSupportData = useCallback(async () => {
-    if (!isAuthorized) return;
-    setLoadingFeedbacks(true);
-    try {
-      const [fbs, cfg] = await Promise.all([
-        dbGetSupportFeedbacks(),
-        dbGetSupportConfig(),
-      ]);
-      setSupportFeedbacks(Array.isArray(fbs) ? fbs : []);
-      setSupportConfig(cfg);
-    } catch (e: any) {
-      showBanner(
-        "error",
-        e?.message || "Erro ao carregar dados de suporte do SuperDB."
-      );
-    } finally {
-      setLoadingFeedbacks(false);
-    }
-  }, [isAuthorized, showBanner]);
+  const loadSupportData = useCallback(
+    async (silent = false) => {
+      if (!isAuthorized) return;
+      if (!silent) setLoadingFeedbacks(true);
+      try {
+        const [msgRes, cfg] = await Promise.all([
+          fetchAllSupportMessagesForMaster(),
+          supportConfig ? Promise.resolve(supportConfig) : dbGetSupportConfig(),
+        ]);
+        setSupportMessages(msgRes.messages);
+        setSupportLoadError(msgRes.error || null);
+        onPendingSupportChange?.(msgRes.pendingCount);
+        if (cfg && !supportConfig) setSupportConfig(cfg);
+      } catch (e: any) {
+        setSupportLoadError(
+          e?.message || "Erro ao carregar chamados de support_messages."
+        );
+      } finally {
+        if (!silent) setLoadingFeedbacks(false);
+      }
+    },
+    [isAuthorized, onPendingSupportChange, supportConfig]
+  );
 
   useEffect(() => {
     if (!isAuthorized) return;
     loadHierarchy();
-    loadSupportData();
-  }, [isAuthorized, loadHierarchy, loadSupportData]);
+    void loadSupportData(false);
+  }, [isAuthorized, loadHierarchy]);
+
+  // Atualização automática a cada 10s enquanto estiver na aba SUPORTE
+  useEffect(() => {
+    if (!isAuthorized || activeTab !== "suporte_mensagens") return;
+    const interval = setInterval(() => {
+      void loadSupportData(true);
+    }, 10000);
+    return () => clearInterval(interval);
+  }, [isAuthorized, activeTab, loadSupportData]);
 
   // Auto-esconder apenas banner de sucesso após 6s; erros ficam visíveis até o usuário fechar
   useEffect(() => {
@@ -299,11 +328,8 @@ export function AdminPanel({
   }, [accounts, search, statusFilter]);
 
   const unansweredCount = useMemo(
-    () =>
-      supportFeedbacks.filter(
-        (f) => !(f.resposta_admin || (f as any).admin_response)
-      ).length,
-    [supportFeedbacks]
+    () => supportMessages.filter((m) => m.status === "pending").length,
+    [supportMessages]
   );
 
   // Ações de expansão
@@ -582,25 +608,29 @@ export function AdminPanel({
     }
   };
 
-  // Suporte: responder ticket
-  const handleSubmitSupportReply = async (feedbackId: string) => {
-    const text = (replyTexts[feedbackId] || "").trim();
+  // Suporte: responder ticket diretamente em support_messages
+  const handleSubmitSupportReply = async (messageId: string) => {
+    const text = (replyTexts[messageId] || "").trim();
     if (!text) return;
-    setSubmittingReply((prev) => ({ ...prev, [feedbackId]: true }));
+    setSubmittingReply((prev) => ({ ...prev, [messageId]: true }));
+    setBanner(null);
     try {
-      const ok = await dbSubmitAdminResponse(feedbackId, text);
-      if (!ok) {
+      const res = await replySupportMessage(messageId, text);
+      if (!res.success) {
         showBanner(
           "error",
-          "Não foi possível salvar a resposta do suporte no SuperDB."
+          res.error || "Não foi possível salvar a resposta em support_messages."
         );
         return;
       }
-      setReplyTexts((prev) => ({ ...prev, [feedbackId]: "" }));
-      showBanner("success", "Resposta enviada com sucesso.");
-      await loadSupportData();
+      setReplyTexts((prev) => ({ ...prev, [messageId]: "" }));
+      showBanner(
+        "success",
+        "Resposta gravada em support_messages e chamado concluído!"
+      );
+      await loadSupportData(true);
     } finally {
-      setSubmittingReply((prev) => ({ ...prev, [feedbackId]: false }));
+      setSubmittingReply((prev) => ({ ...prev, [messageId]: false }));
     }
   };
 
@@ -1373,17 +1403,17 @@ export function AdminPanel({
         </div>
       )}
 
-      {/* ABA 2: MENSAGENS DE SUPORTE (PRESERVADA) */}
+      {/* ABA 2: CAIXA DE ENTRADA DE SUPORTE (support_messages) */}
       {activeTab === "suporte_mensagens" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 bg-slate-900/60 border border-slate-800 rounded-2xl p-3.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={() => setFeedbackFilter("unanswered")}
                 className={`px-3.5 py-1.5 rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer border transition-all ${
                   feedbackFilter === "unanswered"
-                    ? "bg-amber-500 text-slate-950 border-amber-400"
+                    ? "bg-amber-500 text-slate-950 border-amber-400 shadow-[0_0_15px_rgba(245,158,11,0.3)]"
                     : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
                 }`}
               >
@@ -1398,14 +1428,14 @@ export function AdminPanel({
                     : "bg-slate-950 text-slate-400 border-slate-800 hover:text-white"
                 }`}
               >
-                Todos ({supportFeedbacks.length})
+                Todos ({supportMessages.length})
               </button>
             </div>
             <button
               type="button"
-              onClick={loadSupportData}
+              onClick={() => void loadSupportData(false)}
               disabled={loadingFeedbacks}
-              className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-bold text-slate-300 hover:text-cyan-300 flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-xs font-bold text-slate-300 hover:text-cyan-300 flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${
@@ -1416,123 +1446,188 @@ export function AdminPanel({
             </button>
           </div>
 
+          {supportLoadError && (
+            <div className="rounded-2xl bg-rose-950/70 border border-rose-500/40 p-4 text-rose-200 text-xs sm:text-sm flex items-center gap-2.5">
+              <AlertTriangle className="h-5 w-5 text-rose-400 shrink-0" />
+              <span>{supportLoadError}</span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {loadingFeedbacks ? (
               <div className="col-span-full py-16 text-center text-slate-400 text-sm">
                 <RefreshCw className="h-6 w-6 animate-spin mx-auto mb-2 text-cyan-400" />
-                Carregando tickets...
+                Carregando chamados de support_messages...
               </div>
-            ) : supportFeedbacks.filter((f) =>
-                feedbackFilter === "unanswered"
-                  ? !(f.resposta_admin || (f as any).admin_response)
-                  : true
+            ) : supportMessages.filter((m) =>
+                feedbackFilter === "unanswered" ? m.status === "pending" : true
               ).length === 0 ? (
               <div className="col-span-full py-16 text-center text-slate-500 text-sm bg-slate-900/40 rounded-3xl border border-slate-800">
-                Nenhuma mensagem nesta categoria.
+                {feedbackFilter === "unanswered"
+                  ? "Nenhum chamado pendente aguardando resposta."
+                  : "Nenhuma mensagem de suporte recebida ainda."}
               </div>
             ) : (
-              supportFeedbacks
-                .filter((f) =>
+              supportMessages
+                .filter((m) =>
                   feedbackFilter === "unanswered"
-                    ? !(f.resposta_admin || (f as any).admin_response)
+                    ? m.status === "pending"
                     : true
                 )
-                .map((f) => {
-                  const reply = f.resposta_admin || (f as any).admin_response;
+                .map((m) => {
+                  const isAnswered = m.status === "answered";
                   return (
                     <div
-                      key={f.id}
-                      className={`bg-slate-900/50 backdrop-blur-md rounded-2xl border p-4 md:p-5 space-y-4 shadow-xl ${
-                        reply
-                          ? "border-slate-800/60 opacity-80"
-                          : "border-amber-500/30"
+                      key={m.id}
+                      className={`bg-slate-900/60 backdrop-blur-md rounded-2xl border p-4 md:p-5 space-y-4 shadow-xl ${
+                        isAnswered
+                          ? "border-emerald-500/25 opacity-90"
+                          : "border-amber-500/40 shadow-[0_0_24px_rgba(245,158,11,0.08)]"
                       }`}
                     >
-                      <div className="flex items-center justify-between gap-2 border-b border-slate-800/60 pb-3">
+                      <div className="flex items-start justify-between gap-3 border-b border-slate-800/70 pb-3">
                         <div className="flex items-center gap-3 min-w-0">
                           <div className="w-10 h-10 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-center font-black text-cyan-300 shrink-0">
-                            {(f.user_name || "U").charAt(0).toUpperCase()}
+                            {(m.company_name || m.user_name || "G")
+                              .charAt(0)
+                              .toUpperCase()}
                           </div>
                           <div className="min-w-0">
                             <div className="text-white font-bold text-sm truncate">
-                              {f.user_name || "Usuário"}
+                              {m.company_name}
                             </div>
-                            <div className="text-[10px] text-slate-500 font-mono flex items-center gap-1.5">
-                              <Clock className="h-3 w-3" />
-                              {new Date(f.created_at).toLocaleString("pt-BR")}
+                            {m.user_email && (
+                              <div className="text-[11px] text-cyan-300 font-mono truncate">
+                                {m.user_email}
+                              </div>
+                            )}
+                            <div className="text-[10px] text-slate-500 font-mono flex flex-wrap items-center gap-1.5 mt-0.5">
+                              <Clock className="h-3 w-3 shrink-0" />
+                              <span>
+                                {new Date(m.created_at).toLocaleString("pt-BR")}
+                              </span>
+                              <span>·</span>
+                              <span className="uppercase text-slate-400">
+                                {m.format === "audio"
+                                  ? "Áudio"
+                                  : m.format === "image"
+                                  ? "Imagem"
+                                  : "Texto"}
+                              </span>
                             </div>
                           </div>
                         </div>
-                        {!reply && (
-                          <span className="px-2.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black uppercase">
+
+                        {isAnswered ? (
+                          <span className="px-2.5 py-1 rounded-lg bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-black uppercase shrink-0 inline-flex items-center gap-1">
+                            <CheckCircle2 className="h-3 w-3" />
+                            Respondido
+                          </span>
+                        ) : (
+                          <span className="px-2.5 py-1 rounded-lg bg-amber-500 text-slate-950 text-[10px] font-black uppercase shrink-0 animate-pulse">
                             Pendente
                           </span>
                         )}
                       </div>
 
-                      <div className="bg-slate-950/80 p-3.5 rounded-xl border border-slate-800 relative">
-                        <p className="text-slate-200 text-sm leading-relaxed">
-                          {f.message ? (
-                            `"${f.message}"`
+                      <div className="space-y-2.5">
+                        <div className="text-xs font-black uppercase tracking-wider text-slate-300">
+                          Assunto:{" "}
+                          <span className="text-white normal-case font-bold">
+                            {m.subject}
+                          </span>
+                        </div>
+
+                        <div className="bg-slate-950/85 p-3.5 rounded-xl border border-slate-800 space-y-3">
+                          {m.message ? (
+                            <p className="text-slate-200 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
+                              {m.message}
+                            </p>
                           ) : (
                             <span className="text-slate-500 font-mono text-xs flex items-center gap-1.5">
-                              <Volume2 className="h-3.5 w-3.5" /> Mensagem de
-                              áudio
+                              <Volume2 className="h-3.5 w-3.5" /> Anexo de mídia
                             </span>
                           )}
-                        </p>
-                        {f.audio_url && isSafeHttpUrl(f.audio_url) && (
-                          <div className="mt-3 pt-3 border-t border-slate-800">
-                            <audio
-                              src={f.audio_url}
-                              controls
-                              className="w-full h-8"
-                            />
-                          </div>
-                        )}
+
+                          {m.audio_url && isSafeSupportMediaUrl(m.audio_url) && (
+                            <div className="pt-2 border-t border-slate-800/80">
+                              <audio
+                                src={m.audio_url}
+                                controls
+                                className="w-full h-9"
+                              />
+                            </div>
+                          )}
+
+                          {m.image_url && isSafeSupportMediaUrl(m.image_url) && (
+                            <div className="pt-2 border-t border-slate-800/80">
+                              <button
+                                type="button"
+                                onClick={() => setSupportLightboxUrl(m.image_url)}
+                                className="block rounded-xl overflow-hidden border border-slate-700 hover:border-cyan-400 transition-colors cursor-pointer"
+                                title="Clique para ampliar imagem"
+                              >
+                                <img
+                                  src={m.image_url}
+                                  alt={`Anexo de ${m.company_name}`}
+                                  referrerPolicy="no-referrer"
+                                  className="max-h-52 object-contain bg-slate-900"
+                                />
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
 
-                      {reply ? (
-                        <div className="space-y-1.5">
-                          <div className="flex items-center gap-1.5 text-[10px] font-black text-emerald-400 uppercase tracking-wider">
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Respondido
+                      {isAnswered && m.admin_reply ? (
+                        <div className="rounded-xl bg-emerald-950/40 border border-emerald-500/30 p-3 space-y-1">
+                          <div className="flex items-center justify-between gap-2 text-[10px] font-black text-emerald-400 uppercase tracking-wider">
+                            <span className="inline-flex items-center gap-1.5">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Resposta enviada
+                            </span>
+                            {m.replied_at && (
+                              <span className="font-mono text-emerald-400/70">
+                                {new Date(m.replied_at).toLocaleString("pt-BR")}
+                              </span>
+                            )}
                           </div>
-                          <p className="text-slate-300 text-xs leading-relaxed pl-3 border-l-2 border-emerald-500/60 italic">
-                            {reply}
+                          <p className="text-emerald-100 text-xs sm:text-sm leading-relaxed whitespace-pre-wrap">
+                            {m.admin_reply}
                           </p>
                         </div>
                       ) : (
                         <div className="space-y-2.5">
                           <div className="flex items-center gap-1.5 text-[10px] font-black text-amber-400 uppercase tracking-wider">
-                            <Sparkles className="h-3.5 w-3.5" /> Responder
-                            ticket
+                            <Sparkles className="h-3.5 w-3.5" /> Responder e
+                            concluir atendimento
                           </div>
                           <textarea
-                            placeholder="Digite sua resposta..."
-                            value={replyTexts[f.id] || ""}
+                            placeholder="Digite a resposta para esta gráfica..."
+                            value={replyTexts[m.id] || ""}
                             onChange={(e) =>
                               setReplyTexts((prev) => ({
                                 ...prev,
-                                [f.id]: e.target.value,
+                                [m.id]: e.target.value,
                               }))
                             }
                             className="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs sm:text-sm text-white placeholder-slate-600 focus:outline-none focus:border-cyan-500 min-h-[84px]"
                           />
                           <button
                             type="button"
-                            onClick={() => handleSubmitSupportReply(f.id)}
+                            onClick={() => void handleSubmitSupportReply(m.id)}
                             disabled={
-                              submittingReply[f.id] ||
-                              !(replyTexts[f.id] || "").trim()
+                              submittingReply[m.id] ||
+                              !(replyTexts[m.id] || "").trim()
                             }
                             className="w-full py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-slate-950 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
                           >
-                            {submittingReply[f.id] ? (
+                            {submittingReply[m.id] ? (
                               <RefreshCw className="h-3.5 w-3.5 animate-spin" />
                             ) : (
                               <Send className="h-3.5 w-3.5" />
                             )}
-                            Enviar Resposta
+                            Responder e Concluir
                           </button>
                         </div>
                       )}
@@ -1541,6 +1636,39 @@ export function AdminPanel({
                 })
             )}
           </div>
+
+          {/* LIGHTBOX DE IMAGEM DO SUPORTE */}
+          <AnimatePresence>
+            {supportLightboxUrl && (
+              <div
+                onClick={() => setSupportLightboxUrl(null)}
+                className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 cursor-pointer"
+              >
+                <motion.div
+                  initial={{ opacity: 0, scale: 0.94 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  exit={{ opacity: 0, scale: 0.94 }}
+                  onClick={(e) => e.stopPropagation()}
+                  className="relative max-w-4xl max-h-[90vh] cursor-default"
+                >
+                  <button
+                    type="button"
+                    onClick={() => setSupportLightboxUrl(null)}
+                    className="absolute -top-3 -right-3 p-2 rounded-full bg-slate-900 border border-slate-700 text-white hover:bg-slate-800 shadow-xl cursor-pointer"
+                    aria-label="Fechar imagem"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                  <img
+                    src={supportLightboxUrl}
+                    alt="Anexo ampliado"
+                    referrerPolicy="no-referrer"
+                    className="max-h-[85vh] max-w-full rounded-2xl border border-slate-700 shadow-2xl object-contain"
+                  />
+                </motion.div>
+              </div>
+            )}
+          </AnimatePresence>
         </div>
       )}
 

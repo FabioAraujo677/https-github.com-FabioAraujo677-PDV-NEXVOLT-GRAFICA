@@ -132,6 +132,7 @@ import {
   playReminderNotificationSound,
   playGoalCelebrationMelody,
 } from "./utils/pwaNotifications";
+import { fetchAllSupportMessagesForMaster } from "./utils/supportMessagesDb";
 
 const hasMatchingTenantLocalCache = (): boolean => {
   if (typeof window === "undefined") return false;
@@ -615,6 +616,80 @@ export default function App() {
       } catch (e) {}
     }
   }, [currentUser?.email, activeTab, isMasterUser]);
+
+  // Monitor em tempo real (a cada 10s) de novos chamados pendentes em support_messages (EXCLUSIVO MASTER)
+  const [pendingSupportCount, setPendingSupportCount] = useState(0);
+  const [masterAdminInitialTab, setMasterAdminInitialTab] = useState<
+    "usuarios" | "suporte_mensagens" | "suporte_config"
+  >("usuarios");
+  const seenPendingSupportIdsRef = useRef<Set<string>>(new Set());
+  const supportMonitorInitRef = useRef(false);
+
+  useEffect(() => {
+    if (!isMasterUser || !currentUser?.email) {
+      setPendingSupportCount(0);
+      seenPendingSupportIdsRef.current.clear();
+      supportMonitorInitRef.current = false;
+      return;
+    }
+
+    let cancelled = false;
+    const pollSupportInbox = async () => {
+      try {
+        const res = await fetchAllSupportMessagesForMaster();
+        if (cancelled || res.error) return;
+
+        const pendingList = res.messages.filter((m) => m.status === "pending");
+        setPendingSupportCount(pendingList.length);
+
+        const currentIds = new Set(pendingList.map((m) => m.id));
+        if (!supportMonitorInitRef.current) {
+          seenPendingSupportIdsRef.current = currentIds;
+          supportMonitorInitRef.current = true;
+          return;
+        }
+
+        const newlyArrived = pendingList.filter(
+          (m) => !seenPendingSupportIdsRef.current.has(m.id)
+        );
+        seenPendingSupportIdsRef.current = currentIds;
+
+        if (newlyArrived.length > 0) {
+          const latest = newlyArrived[0];
+          playReminderNotificationSound();
+          void sendPwaNotification({
+            title:
+              newlyArrived.length === 1
+                ? "Novo chamado de suporte!"
+                : `${newlyArrived.length} novos chamados de suporte!`,
+            body: `${latest.company_name}: ${latest.subject}`,
+            tag: `support-msg-${latest.id}`,
+            vibrate: [250, 100, 250, 100, 250],
+            requireInteraction: true,
+          });
+          setToasts((prev) => [
+            ...prev,
+            {
+              id: `sup_alert_${Date.now()}`,
+              message: `Novo chamado de suporte de ${latest.company_name}: "${latest.subject}" (${pendingList.length} pendente${pendingList.length === 1 ? "" : "s"})`,
+              type: "info",
+            },
+          ]);
+        }
+      } catch {
+        // segue no próximo ciclo de 10s
+      }
+    };
+
+    void pollSupportInbox();
+    const interval = setInterval(() => {
+      void pollSupportInbox();
+    }, 10000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [isMasterUser, currentUser?.email]);
 
   // Deletion Audit Records state
   const [deletionAuditRecords, setDeletionAuditRecords] = useState<DeletionAuditRecord[]>([]);
@@ -6592,7 +6667,12 @@ export default function App() {
     if (isMasterUser) {
       return (
         <main className="min-h-[100dvh] md:min-h-screen max-w-[100vw] overflow-x-hidden bg-slate-950 text-slate-100 p-2.5 md:p-6">
-          <AdminPanel isMasterUser={isMasterUser} currentUserEmail={currentUser?.email || ""} />
+          <AdminPanel
+            isMasterUser={isMasterUser}
+            currentUserEmail={currentUser?.email || ""}
+            initialTab={masterAdminInitialTab}
+            onPendingSupportChange={setPendingSupportCount}
+          />
         </main>
       );
     } else if (!isAdmin) {
@@ -6836,10 +6916,31 @@ export default function App() {
               Painel Master Autorizado (vendas.impactodigital2@gmail.com)
             </span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {pendingSupportCount > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setMasterAdminInitialTab("suporte_mensagens");
+                  setActiveTab("adminMaster");
+                }}
+                className="px-3 py-1 rounded-lg text-xs font-black bg-red-600 hover:bg-red-500 text-white border border-red-400/60 shadow-md shadow-red-600/30 animate-pulse cursor-pointer flex items-center gap-1.5"
+                title="Abrir chamados de suporte pendentes na Central Master"
+              >
+                <span>
+                  {pendingSupportCount}{" "}
+                  {pendingSupportCount === 1
+                    ? "chamado aguardando resposta"
+                    : "chamados aguardando resposta"}
+                </span>
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => setActiveTab("adminMaster")}
+              onClick={() => {
+                setMasterAdminInitialTab("usuarios");
+                setActiveTab("adminMaster");
+              }}
               className={`px-3 py-1 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 shadow-sm ${
                 activeTab === "adminMaster"
                   ? "bg-amber-400 text-slate-950 border border-amber-300 shadow-amber-400/20"
@@ -6902,6 +7003,7 @@ export default function App() {
         artQueueCount={artQueuePendingCount}
         onArtQueueClick={() => setShowArtQueueModal(true)}
         subscriptionAccess={companySubscriptionAccess}
+        pendingSupportCount={isMasterUser ? pendingSupportCount : 0}
       />
 
       {readOnlyMode && (
@@ -6923,7 +7025,12 @@ export default function App() {
         ) : activeTab === "adminMaster" && isMasterUser ? (
           /* PAINEL MASTER DISPONÍVEL EXCLUSIVAMENTE A vendas.impactodigital2@gmail.com */
           <React.Suspense fallback={<LazyLoader />}>
-            <AdminPanel isMasterUser={isMasterUser} currentUserEmail={currentUser?.email || ""} />
+            <AdminPanel
+              isMasterUser={isMasterUser}
+              currentUserEmail={currentUser?.email || ""}
+              initialTab={masterAdminInitialTab}
+              onPendingSupportChange={setPendingSupportCount}
+            />
           </React.Suspense>
         ) : (!isRegisterOpenForToday && !isMasterUser) ? (
           /* HARD BLOCK SCREEN WHEN CASH REGISTER IS CLOSED (Master Admin has unrestricted access) */
@@ -7009,6 +7116,11 @@ export default function App() {
                 >
                   <ShieldCheck className="h-3.5 w-3.5 text-amber-200" />
                   <span>{activeTab === "adminMaster" ? "Voltar ao PDV" : "👑 Painel Master"}</span>
+                  {pendingSupportCount > 0 && activeTab !== "adminMaster" && (
+                    <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-black leading-none animate-bounce">
+                      {pendingSupportCount}
+                    </span>
+                  )}
                 </button>
               )}
 
@@ -7322,7 +7434,12 @@ export default function App() {
               ) : activeTab === "adminMaster" && currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" ? (
                 /* Master Admin Profiles Management */
                 <React.Suspense fallback={<LazyLoader />}>
-                          <AdminPanel isMasterUser={isMasterUser} />
+                  <AdminPanel
+                    isMasterUser={isMasterUser}
+                    currentUserEmail={currentUser?.email || ""}
+                    initialTab={masterAdminInitialTab}
+                    onPendingSupportChange={setPendingSupportCount}
+                  />
                 </React.Suspense>
               ) : activeTab === "orcamento" ? (
                 /* Orcamento calculator and sketching canvas tab */
@@ -7347,10 +7464,11 @@ export default function App() {
                   />
                 </React.Suspense>
               ) : activeTab === "suporte" ? (
-                /* Secure multi-tenant Support Voice Feedback recording center */
+                /* Suporte Técnico conectado diretamente à tabela support_messages */
                 <React.Suspense fallback={<LazyLoader />}>
                   <SupportPanel
                     currentUser={currentUser}
+                    company={company}
                     addToast={addToast}
                   />
                 </React.Suspense>

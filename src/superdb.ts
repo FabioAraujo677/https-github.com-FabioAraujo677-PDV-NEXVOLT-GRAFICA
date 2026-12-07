@@ -260,7 +260,7 @@ function normalizePermissionsField(raw: any): string[] {
 async function safeSyncUserRecordDirect(client: any, user: User): Promise<{ ok: boolean; error?: string }> {
   if (!client || !user?.id) return { ok: false, error: "Dados do usuário inválidos." };
   const nowIso = new Date().toISOString();
-  const defaultTrialEnd = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  const defaultTrialEnd = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
   const isAttendant =
     user.role === "atendente" ||
     user.role === "seller" ||
@@ -385,6 +385,8 @@ async function ensureInitialCompanyProfileDirect(
         nome_fantasia: displayName,
         subscription_status: "trial",
         trial_ends_at: trialEndsAtIso,
+        paid_until: null,
+        last_payment_id: null,
         created_at: nowIso,
         updated_at: nowIso
       });
@@ -622,7 +624,7 @@ export async function dbVerifyRegistrationOtpAndSetup(params: {
     }
 
     const nowIso = new Date().toISOString();
-    const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const trialEndIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
     const registeredUser: User = {
       id: authUser.id,
       name: cleanName,
@@ -2367,6 +2369,22 @@ export async function dbActivateCompanySubscription(
       };
     }
 
+    if (ownerUserId) {
+      await client
+        .from("users")
+        .update({
+          status: "ativo",
+          status_assinatura: "ativo",
+          status_sistema: "ativo",
+          trial_end: params.paidUntil,
+          data_expiracao: params.paidUntil,
+          updated_at: nowIso,
+        })
+        .eq("id", ownerUserId)
+        .then(() => {})
+        .catch(() => {});
+    }
+
     broadcastRealtime(companyId, "company_profile_updated", {
       profile: {
         subscriptionStatus: "active",
@@ -2474,12 +2492,12 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
                 : {}),
           }
         : {
-            subscription_status: profile.subscriptionStatus || "trial",
+            subscription_status: "trial",
             trial_ends_at:
               profile.trialEndsAt ||
               new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString(),
-            ...(profile.paidUntil !== undefined ? { paid_until: profile.paidUntil } : {}),
-            ...(profile.lastPaymentId !== undefined ? { last_payment_id: profile.lastPaymentId } : {}),
+            paid_until: null,
+            last_payment_id: null,
           }),
       updated_at: nowISO
     };
@@ -2934,19 +2952,24 @@ export async function dbGetSupportFeedbacks(userId?: string): Promise<SupportFee
   const client = getSuperdb();
   if (!client) return [];
   try {
-    const { data, error } = await client
-      .from("support_feedbacks")
+    let query = client
+      .from("support_messages")
       .select("*")
       .order("created_at", { ascending: false });
+    if (userId) {
+      query = query.eq("user_id", userId);
+    }
+    const { data, error } = await query;
     if (!error && Array.isArray(data)) {
       return data.map((row: any) => ({
-        id: row.id || `fb_${Date.now()}`,
+        id: row.id || `sup_${Date.now()}`,
         user_id: row.user_id || userId,
-        user_name: row.user_name || "Usuário",
+        user_name: row.company_name || row.user_name || "Usuário",
         subject: row.subject || "Suporte",
         message: row.message || "",
-        status: row.status || "pendente",
-        admin_response: row.admin_response || undefined,
+        status: row.status === "answered" ? "respondido" : (row.status || "pending"),
+        admin_response: row.admin_reply || row.admin_response || row.resposta_admin || undefined,
+        resposta_admin: row.admin_reply || row.admin_response || row.resposta_admin || undefined,
         audio_url: row.audio_url || undefined,
         image_url: row.image_url || undefined,
         created_at: row.created_at || new Date().toISOString()
@@ -2962,18 +2985,22 @@ export async function dbSaveSupportFeedback(feedback: SupportFeedback): Promise<
   try {
     const fAny = feedback as any;
     const payload = {
-      id: fAny.id || `fb_${Date.now()}`,
-      user_id: fAny.user_id || fAny.userId,
-      user_name: fAny.user_name || fAny.userName,
-      subject: fAny.subject,
-      message: fAny.message,
-      status: fAny.status || "pendente",
-      admin_response: fAny.admin_response || fAny.adminResponse || null,
+      id: fAny.id || `sup_${Date.now()}`,
+      company_id: fAny.company_id || fAny.user_id || fAny.userId || null,
+      user_id: fAny.user_id || fAny.userId || null,
+      company_name: fAny.company_name || fAny.user_name || fAny.userName || "Gráfica",
+      user_name: fAny.user_name || fAny.userName || "Cliente",
+      user_email: fAny.user_email || fAny.email || "",
+      subject: fAny.subject || "Solicitação de Suporte",
+      message: fAny.message || "",
+      format: fAny.format || (fAny.audio_url ? "audio" : fAny.image_url ? "image" : "text"),
+      status: fAny.status === "respondido" ? "answered" : "pending",
+      admin_reply: fAny.admin_reply || fAny.admin_response || fAny.adminResponse || null,
       audio_url: fAny.audio_url || fAny.audioUrl || null,
       image_url: fAny.image_url || fAny.imageUrl || null,
       created_at: fAny.created_at || fAny.createdAt || new Date().toISOString()
     };
-    const { error } = await client.from("support_feedbacks").upsert(payload, { onConflict: "id" });
+    const { error } = await client.from("support_messages").upsert(payload, { onConflict: "id" });
     return !error;
   } catch {
     return false;
@@ -2982,11 +3009,17 @@ export async function dbSaveSupportFeedback(feedback: SupportFeedback): Promise<
 
 export async function dbUpdateFeedbackResponse(feedbackId: string, response: string): Promise<boolean> {
   const client = getSuperdb();
-  if (!client) return true;
+  if (!client) return false;
   try {
+    const nowIso = new Date().toISOString();
     const { error } = await client
-      .from("support_feedbacks")
-      .update({ admin_response: response, status: "respondido" })
+      .from("support_messages")
+      .update({
+        admin_reply: response,
+        status: "answered",
+        replied_at: nowIso,
+        updated_at: nowIso,
+      })
       .eq("id", feedbackId);
     return !error;
   } catch {

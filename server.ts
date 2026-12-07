@@ -1398,6 +1398,7 @@ function registerApiRoutes(app: express.Express) {
         updated_at: nowIso,
       };
 
+      let activated = false;
       const { data: updatedByComp, error: errComp } = await db
         .from("company_profile")
         .update(updatePayload)
@@ -1405,21 +1406,35 @@ function registerApiRoutes(app: express.Express) {
         .select("id, company_id, subscription_status");
 
       if (!errComp && Array.isArray(updatedByComp) && updatedByComp.length > 0) {
-        return true;
-      }
-
-      if (userId && SAFE_COMPANY_ID_RE.test(userId)) {
+        activated = true;
+      } else if (userId && SAFE_COMPANY_ID_RE.test(userId)) {
         const { data: updatedByUser, error: errUser } = await db
           .from("company_profile")
           .update(updatePayload)
           .eq("user_id", userId)
           .select("id, user_id, subscription_status");
         if (!errUser && Array.isArray(updatedByUser) && updatedByUser.length > 0) {
-          return true;
+          activated = true;
         }
       }
 
-      return false;
+      if (activated && userId && SAFE_COMPANY_ID_RE.test(userId)) {
+        try {
+          await db
+            .from("users")
+            .update({
+              status: "ativo",
+              status_assinatura: "ativo",
+              status_sistema: "ativo",
+              trial_end: paidUntilIso,
+              data_expiracao: paidUntilIso,
+              updated_at: nowIso,
+            })
+            .eq("id", userId);
+        } catch {}
+      }
+
+      return activated;
     } catch {
       return false;
     }
@@ -1580,19 +1595,24 @@ function registerApiRoutes(app: express.Express) {
       }
 
       const isApproved = status === "approved" && amount >= MP_PLAN_AMOUNT - 0.01;
-      if (!isApproved) {
+      const approvedAtMs = new Date(
+        mpData.date_approved || mpData.date_created || Date.now()
+      ).getTime();
+      const windowMs = MP_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
+      const isPaymentExpired =
+        Number.isFinite(approvedAtMs) && approvedAtMs + windowMs <= Date.now();
+
+      if (!isApproved || isPaymentExpired) {
         return res.json({
           paymentId: String(mpData.id),
-          status,
+          status: isPaymentExpired ? "expired" : status,
           statusDetail: mpData.status_detail || null,
           approved: false,
         });
       }
 
       const targetCompanyId = extRef || queryCompanyId;
-      const paidUntilIso = new Date(
-        Date.now() + MP_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000
-      ).toISOString();
+      const paidUntilIso = new Date(Date.now() + windowMs).toISOString();
 
       const bearerToken = extractBearerFromReq(req);
       const dbUpdatedOnServer = targetCompanyId
@@ -3482,6 +3502,15 @@ ${JSON.stringify(sales, null, 2)}
         }
       }
 
+      if (!existingRow?.id) {
+        payload.subscription_status = "trial";
+        payload.trial_ends_at = new Date(
+          Date.now() + 15 * 24 * 60 * 60 * 1000
+        ).toISOString();
+        payload.paid_until = null;
+        payload.last_payment_id = null;
+      }
+
       let { error } = existingRow?.id
         ? await superdb.from("company_profile").update(payload).eq("id", existingRow.id)
         : await safeUpsertWithCompanyId(superdb, "company_profile", payload, { onConflict: "id" });
@@ -3838,6 +3867,7 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const existing = await dbClient.from("company_profile").select("id, company_id").eq("company_id", opts.companyId).limit(1);
       if (!Array.isArray(existing?.data) || existing.data.length === 0) {
+        const trialEndsAtIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
         await tryUpsert("company_profile", {
           id: opts.companyId,
           company_id: opts.companyId,
@@ -3846,6 +3876,10 @@ ${JSON.stringify(sales, null, 2)}
           nome: displayName,
           trading_name: displayName,
           nome_fantasia: displayName,
+          subscription_status: "trial",
+          trial_ends_at: trialEndsAtIso,
+          paid_until: null,
+          last_payment_id: null,
           created_at: nowIso,
           updated_at: nowIso
         }, "id");
@@ -3883,7 +3917,7 @@ ${JSON.stringify(sales, null, 2)}
     const finalStatus = user.status_assinatura || user.status || "trial";
     const nowIso = new Date().toISOString();
     const finalCreatedAt = user.created_at || nowIso;
-    const defaultTrialEnd = user.trial_end || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const defaultTrialEnd = user.trial_end || new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
     const finalCargo = user.cargo || finalRole;
     const finalName = user.name || (finalIsAdmin ? "Administrador" : "Atendente");
     const finalUsername = user.username || null;
@@ -4656,7 +4690,7 @@ ${JSON.stringify(sales, null, 2)}
             }
           : null;
 
-        const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+        const trialEndIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
         const nowIso = new Date().toISOString();
         const registeredUser = {
           id: createdAuthUser.id,
@@ -5099,7 +5133,7 @@ ${JSON.stringify(sales, null, 2)}
           }
         : null;
 
-      const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+      const trialEndIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
       const nowIso = new Date().toISOString();
       const resolvedCompanyId =
         createdAuthUser?.user_metadata?.company_id ||
@@ -5661,7 +5695,7 @@ ${JSON.stringify(sales, null, 2)}
             }
           : null;
 
-        const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+        const trialEndIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
         const nowIso = new Date().toISOString();
         const registeredUser = {
           id: createdAuthUser.id,

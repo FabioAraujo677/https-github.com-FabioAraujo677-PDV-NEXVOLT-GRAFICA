@@ -54,9 +54,9 @@ function FuturisticHeaderClock() {
     return () => clearInterval(timer);
   }, []);
 
-  const hours = now.toLocaleTimeString("pt-BR", { hour: "2-digit" });
-  const minutes = now.toLocaleTimeString("pt-BR", { minute: "2-digit" });
-  const seconds = now.toLocaleTimeString("pt-BR", { second: "2-digit" });
+  const hours = now.getHours().toString().padStart(2, "0");
+  const minutes = now.getMinutes().toString().padStart(2, "0");
+  const seconds = now.getSeconds().toString().padStart(2, "0");
   const formattedWeekday = now.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "").toUpperCase();
   const formattedDay = now.toLocaleDateString("pt-BR", { day: "2-digit" });
   const formattedMonth = now.toLocaleDateString("pt-BR", { month: "long" });

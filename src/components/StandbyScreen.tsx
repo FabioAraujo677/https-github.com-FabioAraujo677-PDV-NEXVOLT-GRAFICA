@@ -511,9 +511,9 @@ export function StandbyScreen({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleExitStandby, isCashRegisterOpen, onOpenCashRegister]);
 
-  const hours = time.toLocaleTimeString("pt-BR", { hour: "2-digit", hour12: false });
-  const minutes = time.toLocaleTimeString("pt-BR", { minute: "2-digit" });
-  const seconds = time.toLocaleTimeString("pt-BR", { second: "2-digit" });
+  const hours = time.getHours().toString().padStart(2, "0");
+  const minutes = time.getMinutes().toString().padStart(2, "0");
+  const seconds = time.getSeconds().toString().padStart(2, "0");
   const formattedDate = formatDatePortuguese(time);
 
   const companyName = (companyProfile?.tradingName || "Sua Gráfica").trim();

@@ -772,6 +772,7 @@ export default function App() {
     }
   }, [isAttendant, adminUnlocked, activeTab, currentUser?.permissions]);
 
+  const [openOrcamentosSavedOnMount, setOpenOrcamentosSavedOnMount] = useState<boolean>(false);
   const [isStandbyActive, setIsStandbyActive] = useState<boolean>(() => {
     try {
       const savedSession = sessionStorage.getItem("NUCLEO_STANDBY_ACTIVE");
@@ -6766,7 +6767,13 @@ export default function App() {
               return;
             }
             setIsStandbyActive(false);
+            setOpenOrcamentosSavedOnMount(false);
             setActiveTab("sale");
+          }}
+          onOpenOrcamentos={() => {
+            setIsStandbyActive(false);
+            setOpenOrcamentosSavedOnMount(true);
+            setActiveTab("orcamento");
           }}
           onLogout={handleLogout}
           isCashRegisterOpen={isRegisterOpenForToday}
@@ -7450,7 +7457,11 @@ export default function App() {
                     company={company}
                     currentUser={currentUser}
                     userId={currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : undefined}
-                    onClose={() => setActiveTab("sale")}
+                    initialOpenSavedList={openOrcamentosSavedOnMount}
+                    onClose={() => {
+                      setOpenOrcamentosSavedOnMount(false);
+                      setActiveTab("sale");
+                    }}
                     onSendToSale={(totalAmount, description, structuredData) => {
                       const depositVal = Number(structuredData?.downPayment) || 0;
                       setPreselectedClient({

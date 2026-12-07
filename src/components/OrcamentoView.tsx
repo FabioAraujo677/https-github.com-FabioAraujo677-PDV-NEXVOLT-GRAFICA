@@ -97,9 +97,10 @@ interface OrcamentoViewProps {
   company?: CompanyProfile;
   currentUser?: AppUser | null;
   userId?: string;
+  initialOpenSavedList?: boolean;
 }
 
-export function OrcamentoView({ addToast, onSendToSale, onClose, company, currentUser, userId }: OrcamentoViewProps) {
+export function OrcamentoView({ addToast, onSendToSale, onClose, company, currentUser, userId, initialOpenSavedList = false }: OrcamentoViewProps) {
   const tenantRef = currentUser || userId;
   const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}|${userId || ""}`;
   // ESC key listener to exit full screen
@@ -219,9 +220,16 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
   const [saveNotes, setSaveNotes] = useState("");
 
   // Modal: Orçamentos Guardados
-  const [isSavedListOpen, setIsSavedListOpen] = useState(false);
+  const [isSavedListOpen, setIsSavedListOpen] = useState(Boolean(initialOpenSavedList));
   const [savedSearchTerm, setSavedSearchTerm] = useState("");
   const [viewingSavedOrcamento, setViewingSavedOrcamento] = useState<SavedOrcamento | null>(null);
+
+  useEffect(() => {
+    if (initialOpenSavedList) {
+      setIsSavedListOpen(true);
+      loadOrcamentosFromDb(true);
+    }
+  }, [initialOpenSavedList]);
 
   // Payment Options & Installment calculation
   const [customCardTotal, setCustomCardTotal] = useState<string>("");

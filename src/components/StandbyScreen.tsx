@@ -14,14 +14,17 @@ import {
   Maximize,
   Minimize,
   Lock,
-  ShieldAlert
+  ShieldAlert,
+  ClipboardList
 } from "lucide-react";
 import { CompanyProfile, User } from "../types";
+import { dbGetOrcamentos, getSuperdb } from "../superdb";
 
 interface StandbyScreenProps {
   companyProfile: CompanyProfile;
   currentUser: User | null;
   onStartNewSale: () => void;
+  onOpenOrcamentos?: () => void;
   onLogout?: () => void;
   isCashRegisterOpen?: boolean;
   onOpenCashRegister?: () => void;
@@ -33,6 +36,7 @@ export function StandbyScreen({
   companyProfile,
   currentUser,
   onStartNewSale,
+  onOpenOrcamentos,
   onLogout,
   isCashRegisterOpen = true,
   onOpenCashRegister,
@@ -42,6 +46,74 @@ export function StandbyScreen({
   const [time, setTime] = useState(new Date());
   const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement);
   const [isExiting, setIsExiting] = useState(false);
+  const [orcamentosCount, setOrcamentosCount] = useState<number>(0);
+
+  const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}`;
+
+  useEffect(() => {
+    if (!currentUser) {
+      setOrcamentosCount(0);
+      return;
+    }
+
+    let isMounted = true;
+
+    const fetchOrcamentosCount = async () => {
+      try {
+        const { data, error } = await dbGetOrcamentos(currentUser);
+        if (!error && isMounted) {
+          setOrcamentosCount(Array.isArray(data) ? data.length : 0);
+        }
+      } catch {
+        // Ignore transient network errors on standby polling
+      }
+    };
+
+    fetchOrcamentosCount();
+
+    const intervalId = window.setInterval(fetchOrcamentosCount, 15000);
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        fetchOrcamentosCount();
+      }
+    };
+    window.addEventListener("focus", fetchOrcamentosCount);
+    document.addEventListener("visibilitychange", handleVisibility);
+
+    let realtimeChannel: any = null;
+    try {
+      const client = getSuperdb();
+      if (client && typeof client.channel === "function") {
+        realtimeChannel = client
+          .channel(`standby-orcamentos-${currentUser.id || "tenant"}`)
+          .on(
+            "postgres_changes",
+            { event: "*", schema: "public", table: "orcamentos" },
+            () => {
+              fetchOrcamentosCount();
+            }
+          )
+          .subscribe();
+      }
+    } catch {
+      // Fallback gracefully to polling if realtime is unavailable
+    }
+
+    return () => {
+      isMounted = false;
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", fetchOrcamentosCount);
+      document.removeEventListener("visibilitychange", handleVisibility);
+      try {
+        const client = getSuperdb();
+        if (realtimeChannel && client && typeof client.removeChannel === "function") {
+          client.removeChannel(realtimeChannel);
+        } else if (realtimeChannel && typeof realtimeChannel.unsubscribe === "function") {
+          realtimeChannel.unsubscribe();
+        }
+      } catch {}
+    };
+  }, [tenantKey]);
 
   const handleExitStandby = (e?: React.MouseEvent) => {
     if (e) {
@@ -206,7 +278,7 @@ export function StandbyScreen({
       </header>
 
       {/* CENTER HERO AREA */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-3 md:px-4 py-2 text-center w-full max-w-md mx-auto my-auto space-y-2.5 md:space-y-3.5 animate-fade-in">
+      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-3 md:px-4 py-2 text-center w-full max-w-lg md:max-w-xl mx-auto my-auto space-y-2.5 md:space-y-3 animate-fade-in">
         
         {/* COMPACT NEON DIGITAL CLOCK */}
         <motion.div
@@ -271,25 +343,25 @@ export function StandbyScreen({
           transition={{ duration: 0.4, delay: 0.1, ease: "easeOut" }}
           className="relative group w-full"
         >
-          <div className="relative bg-slate-900/80 border border-slate-800 rounded-2xl p-3 md:p-5 flex flex-col items-center justify-center space-y-2 md:space-y-3 shadow-lg backdrop-blur-xl">
+          <div className="relative bg-slate-900/80 border border-slate-800 rounded-2xl p-4 md:p-5 flex flex-col items-center justify-center space-y-2.5 md:space-y-3 shadow-lg backdrop-blur-xl">
             {logoUrl ? (
-              <div className="flex items-center justify-center py-0.5 md:py-1">
+              <div className="flex items-center justify-center w-full py-1">
                 <img
                   src={logoUrl}
                   alt={companyName}
-                  className="h-20 md:h-36 max-w-[190px] md:max-w-[280px] object-contain filter drop-shadow-[0_4px_16px_rgba(0,0,0,0.6)] transition-transform duration-300 group-hover:scale-105"
+                  className="h-36 w-auto sm:h-44 md:h-48 max-h-[28vh] max-w-[320px] sm:max-w-[380px] md:max-w-[440px] object-contain filter drop-shadow-[0_6px_22px_rgba(0,0,0,0.65)] transition-transform duration-300 group-hover:scale-105"
                   referrerPolicy="no-referrer"
                 />
               </div>
             ) : (
-              <div className="w-16 h-16 md:w-24 md:h-24 rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 border border-slate-800/80 flex flex-col items-center justify-center p-2.5 md:p-3 shadow-inner">
-                <Building2 className="h-8 w-8 md:h-10 md:w-10 text-brand-cyan" />
+              <div className="w-28 h-28 md:w-36 md:h-36 rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 border border-slate-800/80 flex flex-col items-center justify-center p-3 shadow-inner">
+                <Building2 className="h-14 w-14 md:h-16 md:w-16 text-brand-cyan" />
               </div>
             )}
 
             {/* Company Title */}
-            <div className="space-y-0.5 text-center">
-              <h1 className="text-base md:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-slate-300 uppercase tracking-tight font-sans">
+            <div className="space-y-0.5 text-center w-full">
+              <h1 className="text-lg md:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-slate-300 uppercase tracking-tight font-sans">
                 {companyName}
               </h1>
             </div>
@@ -344,7 +416,7 @@ export function StandbyScreen({
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.5, delay: 0.2 }}
-          className="grid grid-cols-3 gap-1.5 md:gap-2 w-full pt-1"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 md:gap-2 w-full pt-1"
         >
           {/* Caixa Status - clickable to open cash register if closed */}
           <div 
@@ -356,7 +428,7 @@ export function StandbyScreen({
             }`}
             title={isCashRegisterOpen ? "Caixa Aberto" : "Caixa Fechado - Clique para Abrir"}
           >
-            <div className={`p-1.5 rounded-lg border ${isCashRegisterOpen ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border-rose-500/40 animate-pulse'}`}>
+            <div className={`p-1.5 rounded-lg border shrink-0 ${isCashRegisterOpen ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border-rose-500/40 animate-pulse'}`}>
               <Wallet className="h-3.5 w-3.5" />
             </div>
             <div className="text-left min-w-0">
@@ -369,7 +441,7 @@ export function StandbyScreen({
 
           {/* Pedidos Pendentes */}
           <div className="p-2 bg-slate-900/60 border border-slate-850/80 rounded-xl flex items-center gap-2 backdrop-blur-md">
-            <div className="p-1.5 bg-brand-cyan/15 text-brand-cyan border border-brand-cyan/30 rounded-lg">
+            <div className="p-1.5 bg-brand-cyan/15 text-brand-cyan border border-brand-cyan/30 rounded-lg shrink-0">
               <Package className="h-3.5 w-3.5" />
             </div>
             <div className="text-left min-w-0">
@@ -382,7 +454,7 @@ export function StandbyScreen({
 
           {/* Entregas Hoje */}
           <div className="p-2 bg-slate-900/60 border border-slate-850/80 rounded-xl flex items-center gap-2 backdrop-blur-md">
-            <div className="p-1.5 bg-brand-magenta/15 text-brand-magenta border border-brand-magenta/30 rounded-lg">
+            <div className="p-1.5 bg-brand-magenta/15 text-brand-magenta border border-brand-magenta/30 rounded-lg shrink-0">
               <CheckCircle className="h-3.5 w-3.5" />
             </div>
             <div className="text-left min-w-0">
@@ -392,6 +464,28 @@ export function StandbyScreen({
               </span>
             </div>
           </div>
+
+          {/* Orçamentos Pendentes / Guardados - clickable to open Orçamentos */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              onOpenOrcamentos?.();
+            }}
+            className="p-2 bg-slate-900/60 border border-slate-850/80 rounded-xl flex items-center gap-2 backdrop-blur-md transition-all cursor-pointer hover:bg-slate-800/80 hover:border-amber-500/50 active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+            title="Clique para abrir Orçamentos Guardados"
+          >
+            <div className="p-1.5 bg-amber-500/15 text-amber-400 border border-amber-500/30 rounded-lg shrink-0">
+              <ClipboardList className="h-3.5 w-3.5" />
+            </div>
+            <div className="text-left min-w-0">
+              <span className="text-[8px] font-mono text-slate-500 uppercase block font-bold leading-none truncate">Orçamentos</span>
+              <span className="text-[10px] font-black text-amber-300 uppercase tracking-tight block truncate mt-0.5">
+                {orcamentosCount}
+              </span>
+            </div>
+          </button>
         </motion.div>
       </main>
 

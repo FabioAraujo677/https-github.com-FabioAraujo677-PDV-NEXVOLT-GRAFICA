@@ -6775,6 +6775,58 @@ export default function App() {
             setOpenOrcamentosSavedOnMount(true);
             setActiveTab("orcamento");
           }}
+          onOpenPendingSales={() => {
+            setIsStandbyActive(false);
+            setOpenOrcamentosSavedOnMount(false);
+            setActiveTab("sale");
+            setShowPendingModal(true);
+          }}
+          onOpenDeliveries={() => {
+            setIsStandbyActive(false);
+            setOpenOrcamentosSavedOnMount(false);
+            setActiveTab("sale");
+            playAlertSound("info");
+            setShowLogisticsAiModal(true);
+            fetchLogisticsAi();
+          }}
+          onOpenGoalsModal={() => {
+            setIsStandbyActive(false);
+            setShowWeeklyGoalModal(true);
+          }}
+          onNavigateDock={(target) => {
+            if (target === "inicio") return;
+            if (target === "sale") {
+              if (!isRegisterOpenForToday && !isMasterUser) {
+                setShowCashRegisterModal(true);
+                return;
+              }
+              setIsStandbyActive(false);
+              setOpenOrcamentosSavedOnMount(false);
+              setActiveTab("sale");
+              return;
+            }
+            if (target === "orcamento") {
+              setIsStandbyActive(false);
+              setOpenOrcamentosSavedOnMount(false);
+              setActiveTab("orcamento");
+              return;
+            }
+            if (target === "artQueue") {
+              setIsStandbyActive(false);
+              setShowArtQueueModal(true);
+              return;
+            }
+            if (target === "entregas") {
+              setIsStandbyActive(false);
+              playAlertSound("info");
+              setShowLogisticsAiModal(true);
+              fetchLogisticsAi();
+              return;
+            }
+            setIsStandbyActive(false);
+            setOpenOrcamentosSavedOnMount(false);
+            handleSwitchTab(target as any);
+          }}
           onLogout={handleLogout}
           isCashRegisterOpen={isRegisterOpenForToday}
           onOpenCashRegister={() => {
@@ -6782,6 +6834,10 @@ export default function App() {
           }}
           pendingSalesCount={sales.filter(isPendingRetiradaOrBaixa).length}
           todaysDeliveriesCount={todaysDeliveries.length}
+          artQueueCount={artQueuePendingCount}
+          dailyGoalValue={goalType === "daily" && goalValue > 0 ? goalValue : todayEffectiveGoal}
+          todaySalesTotal={todayFinancialSummary.revenue}
+          hideMetaValues={hideMetaValues}
         />
 
         {/* Synchronized Cash Register Session Opener/Closer Dialog Modal on Standby */}

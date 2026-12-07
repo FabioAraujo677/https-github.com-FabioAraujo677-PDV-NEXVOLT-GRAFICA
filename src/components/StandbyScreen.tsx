@@ -1,35 +1,150 @@
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import { motion } from "motion/react";
-import { 
-  Building2, 
-  ShoppingCart, 
-  LogOut, 
-  Clock, 
-  Sparkles, 
-  ShieldCheck, 
-  UserCheck, 
-  Wallet, 
-  Package, 
-  CheckCircle,
+import {
+  Building2,
+  ShoppingCart,
+  Power,
+  Calendar,
+  UserCheck,
+  Wallet,
+  Clock,
+  Truck,
+  ClipboardList,
   Maximize,
   Minimize,
-  Lock,
-  ShieldAlert,
-  ClipboardList
+  RefreshCw,
+  Sun,
+  Moon,
+  Cloud,
+  CloudSun,
+  CloudRain,
+  CloudLightning,
+  CloudFog,
+  Snowflake,
+  Target,
+  CheckCircle2,
+  ChevronsRight,
+  Home,
+  Users,
+  Palette,
+  BarChart3,
+  Settings,
+  ImagePlus,
+  RotateCcw,
+  Layers,
 } from "lucide-react";
 import { CompanyProfile, User } from "../types";
 import { dbGetOrcamentos, getSuperdb } from "../superdb";
+import standbyPrintshopBg from "../assets/images/standby_printshop_bg_1796673076636.jpg";
+
+export type StandbyDockTarget =
+  | "inicio"
+  | "sale"
+  | "orcamento"
+  | "clientes"
+  | "artQueue"
+  | "entregas"
+  | "relatorios"
+  | "company";
 
 interface StandbyScreenProps {
   companyProfile: CompanyProfile;
   currentUser: User | null;
   onStartNewSale: () => void;
   onOpenOrcamentos?: () => void;
+  onOpenPendingSales?: () => void;
+  onOpenDeliveries?: () => void;
+  onOpenGoalsModal?: () => void;
+  onNavigateDock?: (target: StandbyDockTarget) => void;
   onLogout?: () => void;
   isCashRegisterOpen?: boolean;
   onOpenCashRegister?: () => void;
   pendingSalesCount?: number;
   todaysDeliveriesCount?: number;
+  artQueueCount?: number;
+  dailyGoalValue?: number;
+  todaySalesTotal?: number;
+  hideMetaValues?: boolean;
+}
+
+interface WeatherData {
+  temperature: number;
+  cityLabel: string;
+  condition: string;
+  code: number;
+  isDay: boolean;
+  updatedAt: number;
+}
+
+const WEATHER_CACHE_PREFIX = "NUCLEO_STANDBY_WEATHER_";
+const CUSTOM_BG_PREFIX = "NUCLEO_STANDBY_CUSTOM_BG_";
+
+function mapWmoCodeToLabel(code: number): string {
+  if (code === 0) return "Céu limpo";
+  if (code === 1) return "Predom. limpo";
+  if (code === 2) return "Parc. nublado";
+  if (code === 3) return "Nublado";
+  if (code === 45 || code === 48) return "Neblina";
+  if (code >= 51 && code <= 57) return "Garoa";
+  if (code >= 61 && code <= 67) return "Chuva";
+  if (code >= 71 && code <= 77) return "Neve";
+  if (code >= 80 && code <= 82) return "Pancadas";
+  if (code >= 85 && code <= 86) return "Neve forte";
+  if (code >= 95) return "Tempestade";
+  return "Tempo estável";
+}
+
+function renderWeatherIcon(code: number, isDay: boolean) {
+  const baseClass = "h-10 w-10 md:h-11 md:w-11 shrink-0 drop-shadow-[0_4px_14px_rgba(56,189,248,0.45)]";
+  if (code === 0 || code === 1) {
+    return isDay ? (
+      <Sun className={`${baseClass} text-amber-300`} />
+    ) : (
+      <Moon className={`${baseClass} text-cyan-200`} />
+    );
+  }
+  if (code === 2) {
+    return <CloudSun className={`${baseClass} text-sky-200`} />;
+  }
+  if (code === 3) {
+    return <Cloud className={`${baseClass} text-slate-200`} />;
+  }
+  if (code === 45 || code === 48) {
+    return <CloudFog className={`${baseClass} text-slate-300`} />;
+  }
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) {
+    return <CloudRain className={`${baseClass} text-cyan-300`} />;
+  }
+  if ((code >= 71 && code <= 77) || (code >= 85 && code <= 86)) {
+    return <Snowflake className={`${baseClass} text-sky-200`} />;
+  }
+  if (code >= 95) {
+    return <CloudLightning className={`${baseClass} text-amber-300`} />;
+  }
+  return <Cloud className={`${baseClass} text-slate-200`} />;
+}
+
+function formatBRL(value: number): string {
+  return value.toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
+function formatDatePortuguese(date: Date): string {
+  const weekday = date.toLocaleDateString("pt-BR", { weekday: "long" });
+  const day = date.toLocaleDateString("pt-BR", { day: "2-digit" });
+  const month = date.toLocaleDateString("pt-BR", { month: "long" });
+  const year = date.getFullYear();
+
+  const capWeekday = weekday
+    .split("-")
+    .map((part) => (part ? part[0].toUpperCase() + part.slice(1) : part))
+    .join("-");
+  const capMonth = month ? month[0].toUpperCase() + month.slice(1) : month;
+  return `${capWeekday}, ${day} de ${capMonth} de ${year}`;
 }
 
 export function StandbyScreen({
@@ -37,19 +152,188 @@ export function StandbyScreen({
   currentUser,
   onStartNewSale,
   onOpenOrcamentos,
+  onOpenPendingSales,
+  onOpenDeliveries,
+  onOpenGoalsModal,
+  onNavigateDock,
   onLogout,
   isCashRegisterOpen = true,
   onOpenCashRegister,
   pendingSalesCount = 0,
-  todaysDeliveriesCount = 0
+  todaysDeliveriesCount = 0,
+  artQueueCount = 0,
+  dailyGoalValue = 0,
+  todaySalesTotal = 0,
+  hideMetaValues = false,
 }: StandbyScreenProps) {
-  const [time, setTime] = useState(new Date());
-  const [isFullscreen, setIsFullscreen] = useState(!!document.fullscreenElement);
+  const [time, setTime] = useState(() => new Date());
+  const [isFullscreen, setIsFullscreen] = useState(
+    () => typeof document !== "undefined" && !!document.fullscreenElement
+  );
   const [isExiting, setIsExiting] = useState(false);
   const [orcamentosCount, setOrcamentosCount] = useState<number>(0);
+  const [bgError, setBgError] = useState(false);
 
+  const bgInputRef = useRef<HTMLInputElement | null>(null);
+  const tenantId =
+    companyProfile?.company_id ||
+    currentUser?.company_id ||
+    currentUser?.owner_id ||
+    currentUser?.id ||
+    "default";
   const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}`;
 
+  // Custom configurable background image (per company in localStorage)
+  const [customBgUrl, setCustomBgUrl] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem(`${CUSTOM_BG_PREFIX}${tenantId}`);
+    } catch {
+      return null;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      setCustomBgUrl(localStorage.getItem(`${CUSTOM_BG_PREFIX}${tenantId}`));
+      setBgError(false);
+    } catch {
+      setCustomBgUrl(null);
+    }
+  }, [tenantId]);
+
+  const handleSelectCustomBg = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith("image/")) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const maxW = 1600;
+          const scale = img.width > maxW ? maxW / img.width : 1;
+          const canvas = document.createElement("canvas");
+          canvas.width = Math.round(img.width * scale);
+          canvas.height = Math.round(img.height * scale);
+          const ctx = canvas.getContext("2d");
+          if (!ctx) return;
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          const compressed = canvas.toDataURL("image/jpeg", 0.82);
+          localStorage.setItem(`${CUSTOM_BG_PREFIX}${tenantId}`, compressed);
+          setCustomBgUrl(compressed);
+          setBgError(false);
+        } catch {
+          // Ignore storage quota errors
+        }
+      };
+      if (typeof reader.result === "string") {
+        img.src = reader.result;
+      }
+    };
+    reader.readAsDataURL(file);
+    e.target.value = "";
+  };
+
+  const handleResetCustomBg = () => {
+    try {
+      localStorage.removeItem(`${CUSTOM_BG_PREFIX}${tenantId}`);
+    } catch {}
+    setCustomBgUrl(null);
+    setBgError(false);
+  };
+
+  // Real-time Weather Widget state (Open-Meteo keyless API)
+  const rawCity = (companyProfile?.city || "").trim();
+  const rawState = (companyProfile?.state || "").trim().toUpperCase();
+  const displayCityFallback = rawCity
+    ? rawState
+      ? `${rawCity} - ${rawState}`
+      : rawCity
+    : "São Paulo - SP";
+  const weatherCacheKey = `${WEATHER_CACHE_PREFIX}${displayCityFallback.toLowerCase()}`;
+
+  const [weather, setWeather] = useState<WeatherData | null>(() => {
+    try {
+      const cached = localStorage.getItem(weatherCacheKey);
+      if (cached) {
+        const parsed = JSON.parse(cached) as WeatherData;
+        if (typeof parsed?.temperature === "number") return parsed;
+      }
+    } catch {}
+    return null;
+  });
+  const [isWeatherLoading, setIsWeatherLoading] = useState(false);
+
+  const fetchWeather = useCallback(async () => {
+    setIsWeatherLoading(true);
+    try {
+      let lat = -23.5505;
+      let lon = -46.6333;
+      let label = displayCityFallback;
+
+      const queryCity = rawCity || "São Paulo";
+      const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(
+        queryCity
+      )}&count=5&language=pt&format=json`;
+      const geoRes = await fetch(geoUrl);
+      if (geoRes.ok) {
+        const geoJson = await geoRes.json();
+        const results: any[] = Array.isArray(geoJson?.results) ? geoJson.results : [];
+        const matchBR =
+          results.find(
+            (r) =>
+              r.country_code === "BR" &&
+              rawState &&
+              String(r.admin1 || "")
+                .toLowerCase()
+                .includes(rawState.toLowerCase())
+          ) ||
+          results.find((r) => r.country_code === "BR") ||
+          results[0];
+
+        if (matchBR && typeof matchBR.latitude === "number" && typeof matchBR.longitude === "number") {
+          lat = matchBR.latitude;
+          lon = matchBR.longitude;
+          if (!rawCity && matchBR.name) {
+            label = matchBR.admin1 ? `${matchBR.name} - ${rawState || "SP"}` : matchBR.name;
+          }
+        }
+      }
+
+      const forecastUrl = `https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,weather_code,is_day&timezone=auto`;
+      const forecastRes = await fetch(forecastUrl);
+      if (!forecastRes.ok) throw new Error("Weather request failed");
+      const forecastJson = await forecastRes.json();
+      const current = forecastJson?.current;
+      if (current && typeof current.temperature_2m === "number") {
+        const nextWeather: WeatherData = {
+          temperature: Math.round(current.temperature_2m),
+          cityLabel: label,
+          condition: mapWmoCodeToLabel(Number(current.weather_code ?? 0)),
+          code: Number(current.weather_code ?? 0),
+          isDay: current.is_day !== 0,
+          updatedAt: Date.now(),
+        };
+        setWeather(nextWeather);
+        try {
+          localStorage.setItem(weatherCacheKey, JSON.stringify(nextWeather));
+        } catch {}
+      }
+    } catch {
+      // Keep cached value if offline
+    } finally {
+      setIsWeatherLoading(false);
+    }
+  }, [rawCity, rawState, displayCityFallback, weatherCacheKey]);
+
+  useEffect(() => {
+    fetchWeather();
+    const weatherTimer = window.setInterval(fetchWeather, 15 * 60 * 1000);
+    return () => window.clearInterval(weatherTimer);
+  }, [fetchWeather]);
+
+  // Real-time Orçamentos count from SuperDB
   useEffect(() => {
     if (!currentUser) {
       setOrcamentosCount(0);
@@ -96,7 +380,7 @@ export function StandbyScreen({
           .subscribe();
       }
     } catch {
-      // Fallback gracefully to polling if realtime is unavailable
+      // Fallback gracefully to polling
     }
 
     return () => {
@@ -115,26 +399,28 @@ export function StandbyScreen({
     };
   }, [tenantKey]);
 
-  const handleExitStandby = (e?: React.MouseEvent) => {
-    if (e) {
-      e.preventDefault();
-      e.stopPropagation();
-    }
-    if (isExiting) return;
-    setIsExiting(true);
-    onStartNewSale();
+  const handleExitStandby = useCallback(
+    (e?: React.MouseEvent) => {
+      if (e) {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      if (isExiting) return;
+      setIsExiting(true);
+      onStartNewSale();
 
-    // Cooldown prevents multiple rapid clicks from spamming requests
-    setTimeout(() => {
-      setIsExiting(false);
-    }, 600);
-  };
+      setTimeout(() => {
+        setIsExiting(false);
+      }, 600);
+    },
+    [isExiting, onStartNewSale]
+  );
 
   useEffect(() => {
-    const timer = setInterval(() => {
+    const timer = window.setInterval(() => {
       setTime(new Date());
     }, 1000);
-    return () => clearInterval(timer);
+    return () => window.clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -147,19 +433,13 @@ export function StandbyScreen({
 
   const toggleFullscreen = () => {
     if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen().catch((err) => {
-        console.error("Error attempting to enable fullscreen:", err);
-      });
-    } else {
-      if (document.exitFullscreen) {
-        document.exitFullscreen().catch((err) => {
-          console.error("Error attempting to exit fullscreen:", err);
-        });
-      }
+      document.documentElement.requestFullscreen().catch(() => {});
+    } else if (document.exitFullscreen) {
+      document.exitFullscreen().catch(() => {});
     }
   };
 
-  // Keyboard shortcut listener: Enter or Space to start new sale or open register
+  // Keyboard shortcut: Enter or Space to start new sale or open register
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
@@ -184,58 +464,161 @@ export function StandbyScreen({
   const hours = time.toLocaleTimeString("pt-BR", { hour: "2-digit", hour12: false });
   const minutes = time.toLocaleTimeString("pt-BR", { minute: "2-digit" });
   const seconds = time.toLocaleTimeString("pt-BR", { second: "2-digit" });
+  const formattedDate = formatDatePortuguese(time);
 
-  const formattedDate = time.toLocaleDateString("pt-BR", {
-    weekday: "long",
-    day: "2-digit",
-    month: "long",
-    year: "numeric"
-  });
+  const companyName = (companyProfile?.tradingName || "Sua Gráfica").trim();
+  const nameParts = companyName.split(/\s+/);
+  const firstWord = nameParts[0] || companyName;
+  const restWords = nameParts.slice(1).join(" ");
+  const logoUrl = companyProfile?.logo || (companyProfile as any)?.logo_url || null;
 
-  const companyName = companyProfile?.tradingName || "Sua Empresa";
-  const logoUrl = companyProfile?.logo;
+  // Daily Goal progress math (real SuperDB metrics)
+  const safeGoal = Math.max(0, Number(dailyGoalValue) || 0);
+  const safeSold = Math.max(0, Number(todaySalesTotal) || 0);
+  const rawPercent = safeGoal > 0 ? Math.round((safeSold / safeGoal) * 100) : 0;
+  const ringPercent = Math.min(100, Math.max(0, rawPercent));
+  const ringRadius = 29;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringOffset = ringCircumference * (1 - ringPercent / 100);
+
+  const activeBgSrc = customBgUrl || standbyPrintshopBg;
+
+  const dockItems: Array<{
+    id: StandbyDockTarget;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+    badge?: number;
+  }> = [
+    { id: "inicio", label: "Início", icon: Home },
+    { id: "sale", label: "Vendas", icon: ShoppingCart },
+    { id: "orcamento", label: "Orçamentos", icon: ClipboardList, badge: orcamentosCount > 0 ? orcamentosCount : undefined },
+    { id: "clientes", label: "Clientes", icon: Users },
+    { id: "artQueue", label: "Fila de Artes", icon: Palette, badge: artQueueCount > 0 ? artQueueCount : undefined },
+    { id: "entregas", label: "Entregas", icon: Truck, badge: todaysDeliveriesCount > 0 ? todaysDeliveriesCount : undefined },
+    { id: "relatorios", label: "Relatórios", icon: BarChart3 },
+    { id: "company", label: "Empresa", icon: Settings },
+  ];
+
+  const handleDockClick = (target: StandbyDockTarget) => {
+    if (target === "inicio") return;
+    if (onNavigateDock) {
+      onNavigateDock(target);
+      return;
+    }
+    if (target === "sale") handleExitStandby();
+    if (target === "orcamento") onOpenOrcamentos?.();
+    if (target === "entregas") onOpenDeliveries?.();
+  };
 
   return (
-    <div className="relative min-h-[100dvh] md:h-screen max-w-[100vw] w-full bg-slate-950 text-slate-100 flex flex-col justify-between font-sans overflow-y-auto overflow-x-hidden md:overflow-hidden select-none">
-      {/* Ambient neon background glows */}
-      <div className="absolute top-1/4 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[500px] h-[500px] bg-brand-cyan/15 rounded-full blur-[130px] pointer-events-none animate-pulse duration-[4000ms]" />
-      <div className="absolute bottom-1/4 left-1/4 w-[450px] h-[450px] bg-brand-magenta/15 rounded-full blur-[130px] pointer-events-none animate-pulse duration-[6000ms]" />
-
-      {/* Subtle grid pattern background */}
-      <div 
-        className="absolute inset-0 bg-[linear-gradient(to_right,#1e293b20_1px,transparent_1px),linear-gradient(to_bottom,#1e293b20_1px,transparent_1px)] bg-[size:3rem_3rem] [mask-image:radial-gradient(ellipse_70%_60%_at_50%_50%,#000_80%,transparent_100%)] pointer-events-none" 
+    <div className="relative min-h-[100dvh] lg:h-[100dvh] w-full max-w-[100vw] bg-[#040814] text-slate-100 flex flex-col justify-between font-sans overflow-y-auto overflow-x-hidden lg:overflow-hidden select-none">
+      {/* Hidden input for configurable custom background */}
+      <input
+        ref={bgInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleSelectCustomBg}
+        className="hidden"
+        aria-label="Selecionar imagem de fundo personalizada"
       />
 
-      {/* TOP HEADER STRIP */}
-      <header className="relative z-10 w-full px-2.5 md:px-4 py-2 md:py-2.5 flex flex-wrap items-center justify-between gap-2 border-b border-slate-900 bg-slate-950/80 backdrop-blur-md">
-        <div className="flex items-center gap-2.5">
-          <div className="p-1.5 bg-slate-900 border border-slate-800 rounded-lg text-brand-cyan shadow-inner">
-            <Building2 className="h-4 w-4 text-brand-cyan" />
+      {/* IMMERSIVE NEON PRINT-SHOP BACKGROUND */}
+      <div className="fixed lg:absolute inset-0 pointer-events-none z-0">
+        {!bgError ? (
+          <img
+            src={activeBgSrc}
+            alt="Ambiente de gráfica moderno com iluminação neon"
+            onError={() => setBgError(true)}
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-center scale-[1.01]"
+          />
+        ) : (
+          <div className="w-full h-full bg-[radial-gradient(ellipse_at_center,#0f1f42_0%,#050914_68%,#02040a_100%)]" />
+        )}
+        {/* Balanced atmospheric scrim for legibility while keeping side equipment & glowing pedestal vibrant */}
+        <div className="absolute inset-0 bg-gradient-to-b from-[#030712]/80 via-[#040917]/28 to-[#020611]/88" />
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_50%_48%,rgba(6,182,212,0.12)_0%,transparent_70%)]" />
+      </div>
+
+      {/* TOP HEADER BAR */}
+      <header className="relative z-20 w-full px-3 sm:px-5 lg:px-7 py-2.5 flex items-center justify-between gap-3 border-b border-cyan-400/30 bg-[#050b18]/75 backdrop-blur-xl shadow-[0_4px_24px_rgba(6,182,212,0.12)] shrink-0">
+        {/* Top glowing hairline accent */}
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-cyan-400/60 via-fuchsia-500/45 to-cyan-400/60" />
+
+        {/* Brand Identity */}
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-9 h-9 md:w-10 md:h-10 rounded-xl bg-gradient-to-br from-cyan-500/20 via-slate-900/90 to-fuchsia-500/20 border border-cyan-400/35 flex items-center justify-center overflow-hidden shadow-[0_0_14px_rgba(34,211,238,0.28)] shrink-0">
+            {logoUrl ? (
+              <img
+                src={logoUrl}
+                alt={companyName}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-contain p-1"
+              />
+            ) : (
+              <Layers className="h-5 w-5 text-cyan-300" />
+            )}
           </div>
-          <div>
-            <span className="text-xs font-black uppercase text-white tracking-wider block">
-              {companyName}
-            </span>
-            <span className="text-[9px] font-mono text-slate-400 uppercase tracking-widest block">
+          <div className="min-w-0">
+            <div className="text-sm sm:text-base md:text-lg font-black uppercase tracking-wide leading-tight truncate">
+              <span className="text-white">{firstWord}</span>
+              {restWords ? (
+                <span className="text-cyan-300 drop-shadow-[0_0_10px_rgba(34,211,238,0.55)]">
+                  {" "}
+                  {restWords}
+                </span>
+              ) : null}
+            </div>
+            <span className="text-[10px] sm:text-[11px] text-slate-300/90 tracking-wide block leading-tight truncate">
               Painel do Atendimento • Standby
             </span>
           </div>
         </div>
 
-        {/* Operator Badge, Fullscreen & Logout */}
-        <div className="flex items-center gap-2">
+        {/* Right Controls: Operator, Custom BG, Fullscreen, Logout */}
+        <div className="flex items-center gap-2 shrink-0">
           {currentUser && (
-            <div className="pointer-events-none select-none flex items-center gap-2 px-2.5 py-1 bg-slate-900 border border-slate-850 rounded-lg">
-              <div className="p-1 bg-brand-cyan/15 rounded-md text-brand-cyan">
-                <UserCheck className="h-3 w-3" />
+            <div className="hidden sm:flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#071326]/80 border border-cyan-400/40 shadow-[0_0_16px_rgba(6,182,212,0.18)] backdrop-blur-md">
+              <div className="relative p-1.5 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">
+                <UserCheck className="h-3.5 w-3.5" />
+                <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#071326]" />
               </div>
-              <div className="text-left">
-                <span className="text-[8px] text-slate-500 font-mono uppercase block font-bold">Atendente</span>
-                <span className="text-[11px] font-black text-white uppercase tracking-tight block">
+              <div className="text-left leading-tight max-w-[170px]">
+                <span className="text-[9px] text-slate-400 block font-medium">
+                  Atendente
+                </span>
+                <span className="text-xs font-extrabold text-white uppercase tracking-tight block truncate">
                   {currentUser.name || currentUser.username}
                 </span>
               </div>
             </div>
+          )}
+
+          {/* Configurable Background Image Button */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              bgInputRef.current?.click();
+            }}
+            className="p-2 md:p-2.5 rounded-xl bg-[#071326]/80 hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-200 border border-cyan-400/30 hover:border-cyan-300/60 transition-all cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+            title="Personalizar imagem de fundo do Standby"
+          >
+            <ImagePlus className="h-4 w-4" />
+          </button>
+
+          {customBgUrl && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleResetCustomBg();
+              }}
+              className="p-2 md:p-2.5 rounded-xl bg-[#071326]/80 hover:bg-fuchsia-500/20 text-fuchsia-300 border border-fuchsia-400/40 transition-all cursor-pointer shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+              title="Restaurar fundo padrão de gráfica"
+            >
+              <RotateCcw className="h-4 w-4" />
+            </button>
           )}
 
           <button
@@ -245,17 +628,17 @@ export function StandbyScreen({
               e.stopPropagation();
               toggleFullscreen();
             }}
-            className={`p-2 rounded-lg transition-all cursor-pointer border shadow-sm ${
+            className={`p-2 md:p-2.5 rounded-xl transition-all cursor-pointer border shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
               isFullscreen
-                ? "bg-brand-cyan/20 text-brand-cyan border-brand-cyan/40"
-                : "bg-slate-900 hover:bg-slate-800 text-slate-400 hover:text-brand-cyan border-slate-800"
+                ? "bg-cyan-500/25 text-cyan-200 border-cyan-300/60 shadow-[0_0_14px_rgba(34,211,238,0.35)]"
+                : "bg-[#071326]/80 hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-200 border-cyan-400/30 hover:border-cyan-300/60"
             }`}
-            title={isFullscreen ? "Sair do Modo Tela Cheia (Esc)" : "Ativar Modo Tela Cheia (Full Screen)"}
+            title={isFullscreen ? "Sair da Tela Cheia (Esc)" : "Ativar Tela Cheia"}
           >
             {isFullscreen ? (
-              <Minimize className="h-3.5 w-3.5" />
+              <Minimize className="h-4 w-4" />
             ) : (
-              <Maximize className="h-3.5 w-3.5" />
+              <Maximize className="h-4 w-4" />
             )}
           </button>
 
@@ -268,237 +651,450 @@ export function StandbyScreen({
                 e.stopPropagation();
                 onLogout();
               }}
-              className="p-2 bg-slate-900 hover:bg-red-500/25 text-slate-400 hover:text-red-400 border border-slate-800 hover:border-red-500/40 rounded-lg transition-all cursor-pointer shadow-sm active:scale-95"
-              title="Fechar Programa / Sair da Conta"
+              className="p-2 md:p-2.5 rounded-xl bg-[#071326]/80 hover:bg-rose-500/25 text-cyan-300 hover:text-rose-300 border border-cyan-400/40 hover:border-rose-400/60 transition-all cursor-pointer shadow-[0_0_14px_rgba(6,182,212,0.2)] active:scale-95 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-400"
+              title="Sair da Conta / Trocar Usuário"
             >
-              <LogOut className="h-4 w-4" />
+              <Power className="h-4 w-4" />
             </button>
           )}
         </div>
       </header>
 
-      {/* CENTER HERO AREA */}
-      <main className="relative z-10 flex-1 flex flex-col items-center justify-center px-3 md:px-4 py-2 text-center w-full max-w-lg md:max-w-xl mx-auto my-auto space-y-2.5 md:space-y-3 animate-fade-in">
-        
-        {/* COMPACT NEON DIGITAL CLOCK */}
-        <motion.div
-          initial={{ scale: 0.9, opacity: 0, y: -10 }}
-          animate={{ scale: 1, opacity: 1, y: 0 }}
-          transition={{ duration: 0.4, ease: "easeOut" }}
-          className="relative group w-full"
+      {/* MAIN STAGE: TOP WIDGETS + FLOATING LOGO + CTA + 4 STATUS CARDS */}
+      <main className="relative z-10 flex-1 w-full max-w-[1440px] mx-auto px-3 sm:px-6 lg:px-8 pt-3 md:pt-4 pb-2.5 md:pb-3 flex flex-col justify-between gap-2.5 min-h-0">
+        {/* ROW 1: 3 TOP GLASSMORPHIC WIDGETS */}
+        <section
+          aria-label="Indicadores em tempo real"
+          className="grid grid-cols-1 md:grid-cols-12 items-stretch md:items-center gap-2.5 lg:gap-4 w-full shrink-0"
         >
-          {/* Ambient Glow Box */}
-          <div className="absolute -inset-1 bg-gradient-to-r from-brand-cyan via-emerald-400 to-brand-magenta rounded-2xl blur-md opacity-40 group-hover:opacity-70 transition duration-1000 animate-pulse" />
-          
-          <div className="relative bg-slate-950/90 border border-slate-800/90 rounded-2xl p-2 md:p-3 backdrop-blur-xl shadow-lg flex flex-col items-center justify-center">
-            
-            {/* NEON TIME DIGITS */}
-            <div className="flex items-center justify-center gap-1 md:gap-2 font-mono font-black text-white select-none">
-              {/* Hours */}
-              <div className="relative bg-slate-900/90 border border-slate-800/90 rounded-lg px-2 md:px-2.5 py-0.5 md:py-1 shadow-inner">
-                <span className="text-xl md:text-3xl text-cyan-300 drop-shadow-[0_0_12px_rgba(6,182,212,0.85)] tracking-tighter">
-                  {hours}
-                </span>
+          {/* LEFT WIDGET: REAL-TIME WEATHER */}
+          <motion.div
+            initial={{ opacity: 0, x: -12 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.35 }}
+            className="md:col-span-4 lg:col-span-3 order-2 md:order-1 relative rounded-2xl p-[1.5px] bg-gradient-to-r from-fuchsia-500/70 via-cyan-400/80 to-sky-400/75 shadow-[0_0_24px_rgba(56,189,248,0.22)]"
+          >
+            <div className="relative h-full rounded-[15px] bg-[#060f22]/78 backdrop-blur-xl px-4 py-2.5 md:py-3 flex items-center gap-3.5">
+              {renderWeatherIcon(weather?.code ?? 3, weather?.isDay ?? true)}
+
+              <div className="min-w-0 flex-1 text-left">
+                <div className="text-2xl md:text-3xl font-black text-white leading-none tabular-nums tracking-tight">
+                  {weather ? `${weather.temperature}°C` : "--°C"}
+                </div>
+                <div className="text-[11px] md:text-xs font-semibold text-slate-200 truncate mt-1">
+                  {weather?.cityLabel || displayCityFallback}
+                </div>
+                <div className="text-[10px] md:text-[11px] text-cyan-200/85 truncate">
+                  {weather?.condition || (isWeatherLoading ? "Atualizando..." : "Sem conexão")}
+                </div>
               </div>
 
-              {/* Colon 1 */}
-              <span className="text-lg md:text-2xl text-brand-magenta animate-pulse drop-shadow-[0_0_10px_rgba(236,72,153,0.9)] pb-0.5">
-                :
-              </span>
-
-              {/* Minutes */}
-              <div className="relative bg-slate-900/90 border border-slate-800/90 rounded-lg px-2 md:px-2.5 py-0.5 md:py-1 shadow-inner">
-                <span className="text-xl md:text-3xl text-cyan-300 drop-shadow-[0_0_12px_rgba(6,182,212,0.85)] tracking-tighter">
-                  {minutes}
-                </span>
-              </div>
-
-              {/* Colon 2 */}
-              <span className="text-lg md:text-2xl text-brand-magenta animate-pulse drop-shadow-[0_0_10px_rgba(236,72,153,0.9)] pb-0.5">
-                :
-              </span>
-
-              {/* Seconds */}
-              <div className="relative bg-slate-900/90 border border-slate-800/90 rounded-lg px-2 py-0.5 md:py-1 shadow-inner">
-                <span className="text-lg md:text-2xl text-emerald-400 drop-shadow-[0_0_12px_rgba(52,211,153,0.85)] tracking-tighter">
-                  {seconds}
-                </span>
-              </div>
-            </div>
-
-            {/* NEON DATE BADGE */}
-            <div className="mt-1.5 md:mt-2 pt-1.5 border-t border-slate-800/80 w-full flex items-center justify-center gap-1.5">
-              <Clock className="h-3 w-3 text-brand-cyan animate-pulse" />
-              <span className="text-[10px] md:text-[11px] font-bold capitalize tracking-wider text-slate-300 font-sans">
-                {formattedDate}
-              </span>
-            </div>
-          </div>
-        </motion.div>
-
-        {/* COMPANY LOGO & TITLE CARD */}
-        <motion.div
-          initial={{ scale: 0.9, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ duration: 0.4, delay: 0.1, ease: "easeOut" }}
-          className="relative group w-full"
-        >
-          <div className="relative bg-slate-900/80 border border-slate-800 rounded-2xl p-4 md:p-5 flex flex-col items-center justify-center space-y-2.5 md:space-y-3 shadow-lg backdrop-blur-xl">
-            {logoUrl ? (
-              <div className="flex items-center justify-center w-full py-1">
-                <img
-                  src={logoUrl}
-                  alt={companyName}
-                  className="h-36 w-auto sm:h-44 md:h-48 max-h-[28vh] max-w-[320px] sm:max-w-[380px] md:max-w-[440px] object-contain filter drop-shadow-[0_6px_22px_rgba(0,0,0,0.65)] transition-transform duration-300 group-hover:scale-105"
-                  referrerPolicy="no-referrer"
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  fetchWeather();
+                }}
+                disabled={isWeatherLoading}
+                className="self-start p-1.5 rounded-lg text-slate-300 hover:text-cyan-300 hover:bg-cyan-500/15 transition-colors cursor-pointer disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+                title="Atualizar clima agora"
+                aria-label="Atualizar clima"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${isWeatherLoading ? "animate-spin text-cyan-300" : ""}`}
                 />
+              </button>
+            </div>
+          </motion.div>
+
+          {/* CENTER WIDGET: DIGITAL NEON CLOCK (HEX-INSPIRED) */}
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.35, delay: 0.05 }}
+            className="md:col-span-4 lg:col-span-6 order-1 md:order-2 flex justify-center"
+          >
+            <div className="relative w-full max-w-[440px]">
+              {/* Outer ambient neon aura */}
+              <div className="pointer-events-none absolute -inset-1 rounded-2xl bg-gradient-to-r from-cyan-400/50 via-blue-500/40 to-cyan-400/50 blur-md opacity-75" />
+              <div className="relative rounded-2xl p-[1.5px] bg-gradient-to-r from-cyan-300 via-sky-400 to-cyan-300 shadow-[0_0_28px_rgba(34,211,238,0.38)]">
+                <div className="relative rounded-[15px] bg-[#040c1d]/86 backdrop-blur-xl px-5 sm:px-7 py-2.5 md:py-3 flex flex-col items-center justify-center text-center">
+                  {/* Side chamfer accent brackets */}
+                  <span
+                    aria-hidden="true"
+                    className="hidden sm:block pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 w-1.5 h-8 rounded-full bg-cyan-400/70 shadow-[0_0_10px_rgba(34,211,238,0.9)]"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="hidden sm:block pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 w-1.5 h-8 rounded-full bg-cyan-400/70 shadow-[0_0_10px_rgba(34,211,238,0.9)]"
+                  />
+
+                  <div className="flex items-baseline justify-center gap-1.5 sm:gap-2.5 font-mono font-black tabular-nums leading-none tracking-tight">
+                    <span className="text-3xl sm:text-4xl lg:text-[42px] text-white drop-shadow-[0_0_14px_rgba(255,255,255,0.45)]">
+                      {hours}
+                    </span>
+                    <span className="text-2xl sm:text-3xl lg:text-4xl text-cyan-300/90">
+                      :
+                    </span>
+                    <span className="text-3xl sm:text-4xl lg:text-[42px] text-white drop-shadow-[0_0_14px_rgba(255,255,255,0.45)]">
+                      {minutes}
+                    </span>
+                    <span className="text-2xl sm:text-3xl lg:text-4xl text-cyan-300/90">
+                      :
+                    </span>
+                    <span className="text-3xl sm:text-4xl lg:text-[42px] text-cyan-300 drop-shadow-[0_0_16px_rgba(34,211,238,0.85)]">
+                      {seconds}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 pt-1.5 border-t border-cyan-400/20 w-full flex items-center justify-center gap-1.5 text-[11px] sm:text-xs font-semibold text-slate-200">
+                    <Calendar className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+                    <span className="truncate">{formattedDate}</span>
+                  </div>
+                </div>
               </div>
+            </div>
+          </motion.div>
+
+          {/* RIGHT WIDGET: META DO DIA (REAL SUPERDB DATA) */}
+          <motion.div
+            initial={{ opacity: 0, x: 12 }}
+            animate={{ opacity: 1, x: 0 }}
+            transition={{ duration: 0.35, delay: 0.08 }}
+            className="md:col-span-4 lg:col-span-3 order-3 relative rounded-2xl p-[1.5px] bg-gradient-to-r from-fuchsia-500/75 via-purple-400/75 to-cyan-400/75 shadow-[0_0_24px_rgba(192,38,211,0.24)]"
+          >
+            <button
+              type="button"
+              onClick={() => onOpenGoalsModal?.()}
+              className={`relative w-full h-full rounded-[15px] bg-[#060f22]/78 backdrop-blur-xl px-3.5 py-2.5 md:py-3 flex items-center justify-between gap-2.5 text-left transition-colors ${
+                onOpenGoalsModal
+                  ? "cursor-pointer hover:bg-[#0a1834]/85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+                  : ""
+              }`}
+              title="Ver acompanhamento de metas"
+            >
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <Target className="h-4 w-4 text-fuchsia-400 shrink-0 drop-shadow-[0_0_8px_rgba(232,121,249,0.75)]" />
+                  <span className="text-[11px] font-bold text-slate-200 truncate">
+                    Meta do Dia
+                  </span>
+                </div>
+                <div className="text-lg lg:text-xl font-black text-white tabular-nums tracking-tight leading-tight mt-0.5 truncate">
+                  {hideMetaValues
+                    ? "R$ •••••"
+                    : safeGoal > 0
+                    ? formatBRL(safeGoal)
+                    : "Não definida"}
+                </div>
+                <div className="flex items-center gap-1 mt-1 text-[10px] lg:text-[11px] font-bold text-emerald-400 truncate">
+                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span className="tabular-nums truncate">
+                    {hideMetaValues
+                      ? "•••• em vendas"
+                      : `${formatBRL(safeSold)} em vendas`}
+                  </span>
+                </div>
+              </div>
+
+              {/* Circular Progress Ring */}
+              <div className="relative w-16 h-16 shrink-0 flex items-center justify-center">
+                <svg className="w-16 h-16 -rotate-90" viewBox="0 0 72 72" aria-hidden="true">
+                  <circle
+                    cx="36"
+                    cy="36"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="rgba(15, 23, 42, 0.9)"
+                    strokeWidth="6.5"
+                  />
+                  <circle
+                    cx="36"
+                    cy="36"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="rgba(16, 185, 129, 0.22)"
+                    strokeWidth="6.5"
+                  />
+                  <circle
+                    cx="36"
+                    cy="36"
+                    r={ringRadius}
+                    fill="none"
+                    stroke="url(#standbyGoalGradient)"
+                    strokeWidth="6.5"
+                    strokeLinecap="round"
+                    strokeDasharray={ringCircumference}
+                    strokeDashoffset={hideMetaValues ? ringCircumference : ringOffset}
+                    className="transition-all duration-700 ease-out"
+                  />
+                  <defs>
+                    <linearGradient id="standbyGoalGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#34d399" />
+                      <stop offset="100%" stopColor="#22d3ee" />
+                    </linearGradient>
+                  </defs>
+                </svg>
+                <span className="absolute inset-0 flex items-center justify-center text-xs font-black text-white tabular-nums drop-shadow-[0_0_8px_rgba(52,211,153,0.5)]">
+                  {hideMetaValues ? "••%" : `${rawPercent}%`}
+                </span>
+              </div>
+            </button>
+          </motion.div>
+        </section>
+
+        {/* ROW 2: FLOATING COMPANY LOGO OVER THE LUMINOUS PEDESTAL (NO DARK BOX) */}
+        <section className="relative flex-1 min-h-[150px] flex flex-col items-center justify-center py-2">
+          <motion.div
+            initial={{ opacity: 0, scale: 0.92, y: 8 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.1 }}
+            className="relative flex flex-col items-center justify-center text-center"
+          >
+            {/* Subtle luminous halo behind logo to guarantee pop without a dark box */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[260px] sm:w-[380px] h-[160px] sm:h-[220px] rounded-full bg-cyan-400/18 blur-[55px]"
+            />
+
+            {logoUrl ? (
+              <motion.img
+                src={logoUrl}
+                alt={companyName}
+                referrerPolicy="no-referrer"
+                animate={{ y: [0, -6, 0] }}
+                transition={{ duration: 4.6, repeat: Infinity, ease: "easeInOut" }}
+                className="relative z-10 h-32 sm:h-44 md:h-48 lg:h-52 xl:h-60 w-auto max-w-[82vw] sm:max-w-[460px] lg:max-w-[560px] object-contain drop-shadow-[0_14px_34px_rgba(0,0,0,0.8)]"
+              />
             ) : (
-              <div className="w-28 h-28 md:w-36 md:h-36 rounded-2xl bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 border border-slate-800/80 flex flex-col items-center justify-center p-3 shadow-inner">
-                <Building2 className="h-14 w-14 md:h-16 md:w-16 text-brand-cyan" />
-              </div>
+              <motion.div
+                animate={{ y: [0, -6, 0] }}
+                transition={{ duration: 4.6, repeat: Infinity, ease: "easeInOut" }}
+                className="relative z-10 flex flex-col items-center gap-3"
+              >
+                <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-gradient-to-br from-cyan-500/25 via-slate-900/50 to-fuchsia-500/25 border border-cyan-300/45 backdrop-blur-md flex items-center justify-center shadow-[0_0_40px_rgba(34,211,238,0.4)]">
+                  <Building2 className="h-12 w-12 sm:h-14 sm:w-14 text-cyan-200" />
+                </div>
+                <h1 className="text-3xl sm:text-5xl font-black uppercase tracking-tight drop-shadow-[0_6px_24px_rgba(0,0,0,0.85)]">
+                  <span className="text-white">{firstWord}</span>
+                  {restWords ? (
+                    <span className="text-cyan-300 drop-shadow-[0_0_20px_rgba(34,211,238,0.65)]">
+                      {" "}
+                      {restWords}
+                    </span>
+                  ) : null}
+                </h1>
+              </motion.div>
             )}
 
-            {/* Company Title */}
-            <div className="space-y-0.5 text-center w-full">
-              <h1 className="text-lg md:text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-white via-slate-100 to-slate-300 uppercase tracking-tight font-sans">
-                {companyName}
-              </h1>
-            </div>
-          </div>
-        </motion.div>
+            {/* Luminous horizontal reflection ring anchoring logo above the pedestal */}
+            <div
+              aria-hidden="true"
+              className="pointer-events-none mt-1 w-56 sm:w-80 md:w-96 h-3 rounded-full bg-gradient-to-r from-transparent via-cyan-300/75 to-transparent blur-[6px]"
+            />
+          </motion.div>
+        </section>
 
-        {/* MAIN BUTTON: "INICIAR NOVA VENDA" */}
-        <motion.div
-          initial={{ scale: 0.9, opacity: 0, y: 15 }}
-          animate={{ scale: 1, opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.15 }}
-          className="w-full space-y-2"
-        >
-          <button
-            type="button"
-            id="exit-standby-button"
-            data-testid="exit-standby-button"
-            disabled={isExiting}
-            onClick={handleExitStandby}
-            aria-label="Sair do Standby e Iniciar Venda"
-            className="exit-standby-button group relative w-full overflow-hidden rounded-xl p-[2px] focus:outline-none focus:ring-2 focus:ring-brand-cyan/50 cursor-pointer transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-75 disabled:cursor-wait"
+        {/* ROW 3: PRIMARY NEON GREEN CTA + 4 STATUS CARDS */}
+        <section className="relative z-10 w-full flex flex-col items-center gap-3 shrink-0 pb-1">
+          {/* Primary CTA Button */}
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.4, delay: 0.14 }}
+            className="w-full max-w-[540px]"
           >
-            {/* Animated Gradient Border Ring */}
-            <span className="absolute inset-0 bg-gradient-to-r from-brand-cyan via-emerald-400 to-brand-magenta animate-spin duration-[3000ms] rounded-xl" />
-            
-            {/* Inner Button Content */}
-            <div className="relative w-full bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 hover:from-emerald-400 hover:to-teal-400 text-slate-950 py-3.5 px-5 rounded-[10px] flex items-center justify-center gap-3 shadow-xl shadow-emerald-500/25 transition-all font-sans">
-              <div className="p-2 bg-slate-950/20 rounded-lg text-slate-950 group-hover:scale-110 transition-transform">
-                <ShoppingCart className="h-5 w-5 text-slate-950 font-black fill-slate-950/20" />
+            <button
+              type="button"
+              id="exit-standby-button"
+              data-testid="exit-standby-button"
+              disabled={isExiting}
+              onClick={handleExitStandby}
+              aria-label="Sair do Standby e Iniciar Nova Venda"
+              className="group relative w-full rounded-full p-[2px] bg-gradient-to-r from-emerald-300 via-lime-200 to-emerald-400 shadow-[0_0_32px_rgba(16,185,129,0.7),0_8px_24px_rgba(0,0,0,0.55)] hover:shadow-[0_0_44px_rgba(52,211,153,0.92),0_10px_28px_rgba(0,0,0,0.6)] hover:scale-[1.018] active:scale-[0.985] transition-all cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+            >
+              <div className="w-full rounded-full bg-gradient-to-b from-emerald-400 via-emerald-500 to-green-600 group-hover:from-emerald-300 group-hover:via-emerald-400 group-hover:to-green-500 px-6 sm:px-8 py-3 sm:py-3.5 flex items-center justify-between gap-4 transition-all">
+                <ShoppingCart className="h-6 w-6 sm:h-7 sm:w-7 text-white shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] group-hover:scale-110 transition-transform" />
+                <div className="text-center flex-1 min-w-0">
+                  <span className="text-base sm:text-xl font-black uppercase tracking-wider text-white block leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] truncate">
+                    INICIAR NOVA VENDA
+                  </span>
+                  <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-widest text-emerald-50/95 block mt-1 truncate">
+                    CLIQUE AQUI OU PRESSIONE ENTER
+                  </span>
+                </div>
+                <ChevronsRight className="h-6 w-6 text-white/95 shrink-0 group-hover:translate-x-1 transition-transform" />
               </div>
-              
-              <div className="text-left">
-                <span className="text-sm sm:text-base font-black uppercase tracking-wider block leading-none">
-                  INICIAR NOVA VENDA
-                </span>
-                <span className="text-[10px] font-bold text-slate-950/80 tracking-wide uppercase block mt-0.5">
-                  Clique aqui ou pressione ENTER
-                </span>
+            </button>
+          </motion.div>
+
+          {/* 4 Neon Status Cards */}
+          <motion.div
+            initial={{ opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.45, delay: 0.18 }}
+            className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 w-full max-w-[920px]"
+          >
+            {/* 1. CAIXA */}
+            <button
+              type="button"
+              onClick={() => {
+                if (!isCashRegisterOpen) {
+                  onOpenCashRegister?.();
+                } else {
+                  onOpenCashRegister?.();
+                }
+              }}
+              className={`group rounded-2xl p-[1.5px] transition-all cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 ${
+                isCashRegisterOpen
+                  ? "bg-gradient-to-r from-cyan-400/80 via-sky-400/70 to-emerald-400/80 shadow-[0_0_20px_rgba(34,211,238,0.24)] hover:shadow-[0_0_26px_rgba(52,211,153,0.4)] focus-visible:ring-emerald-400"
+                  : "bg-gradient-to-r from-rose-500/90 via-pink-500/80 to-rose-400/90 shadow-[0_0_22px_rgba(244,63,94,0.35)] focus-visible:ring-rose-400"
+              }`}
+              title={isCashRegisterOpen ? "Caixa Aberto — Clique para gerenciar" : "Caixa Fechado — Clique para abrir"}
+            >
+              <div className="h-full rounded-[15px] bg-[#060f23]/84 group-hover:bg-[#0a1834]/90 backdrop-blur-xl px-3.5 sm:px-4 py-2.5 flex items-center gap-3 transition-colors">
+                <div
+                  className={`p-2 rounded-xl border shrink-0 ${
+                    isCashRegisterOpen
+                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/35"
+                      : "bg-rose-500/20 text-rose-300 border-rose-400/45"
+                  }`}
+                >
+                  <Wallet className="h-5 w-5" />
+                </div>
+                <div className="text-left min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block leading-none">
+                    CAIXA
+                  </span>
+                  <span
+                    className={`text-sm sm:text-base font-black uppercase tracking-tight block truncate mt-1 ${
+                      isCashRegisterOpen ? "text-emerald-400" : "text-rose-400"
+                    }`}
+                  >
+                    {isCashRegisterOpen ? "ABERTO" : "FECHADO"}
+                  </span>
+                </div>
               </div>
+            </button>
 
-              <Sparkles className="h-4 w-4 text-slate-950/70 ml-auto animate-pulse" />
-            </div>
-          </button>
+            {/* 2. PENDENTES */}
+            <button
+              type="button"
+              onClick={() => onOpenPendingSales?.()}
+              className="group rounded-2xl p-[1.5px] bg-gradient-to-r from-sky-400/80 via-cyan-400/80 to-blue-500/80 shadow-[0_0_20px_rgba(56,189,248,0.24)] hover:shadow-[0_0_26px_rgba(56,189,248,0.45)] transition-all cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400"
+              title="Ver pedidos pendentes de retirada / baixa"
+            >
+              <div className="h-full rounded-[15px] bg-[#060f23]/84 group-hover:bg-[#0a1834]/90 backdrop-blur-xl px-3.5 sm:px-4 py-2.5 flex items-center gap-3 transition-colors">
+                <div className="p-2 rounded-xl bg-cyan-500/15 text-cyan-300 border border-cyan-400/35 shrink-0">
+                  <Clock className="h-5 w-5" />
+                </div>
+                <div className="text-left min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block leading-none">
+                    PENDENTES
+                  </span>
+                  <span className="text-base sm:text-lg font-black text-white tabular-nums block leading-tight mt-0.5">
+                    {pendingSalesCount}
+                  </span>
+                </div>
+              </div>
+            </button>
 
-          <p className="text-[10px] text-slate-400 font-sans">
-            Pressione <kbd className="px-1.5 py-0.5 bg-slate-900 border border-slate-800 rounded font-mono text-[9px] text-white font-bold">ENTER</kbd> ou <kbd className="px-1.5 py-0.5 bg-slate-900 border border-slate-800 rounded font-mono text-[9px] text-white font-bold">ESPAÇO</kbd>
-          </p>
-        </motion.div>
+            {/* 3. ENTREGAS */}
+            <button
+              type="button"
+              onClick={() => onOpenDeliveries?.()}
+              className="group rounded-2xl p-[1.5px] bg-gradient-to-r from-fuchsia-500/80 via-purple-400/80 to-cyan-400/80 shadow-[0_0_20px_rgba(217,70,239,0.24)] hover:shadow-[0_0_26px_rgba(217,70,239,0.45)] transition-all cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-fuchsia-400"
+              title="Ver entregas agendadas para hoje"
+            >
+              <div className="h-full rounded-[15px] bg-[#060f23]/84 group-hover:bg-[#0a1834]/90 backdrop-blur-xl px-3.5 sm:px-4 py-2.5 flex items-center gap-3 transition-colors">
+                <div className="p-2 rounded-xl bg-fuchsia-500/15 text-fuchsia-300 border border-fuchsia-400/35 shrink-0">
+                  <Truck className="h-5 w-5" />
+                </div>
+                <div className="text-left min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block leading-none">
+                    ENTREGAS
+                  </span>
+                  <span className="text-base sm:text-lg font-black text-white tabular-nums block leading-tight mt-0.5">
+                    {todaysDeliveriesCount}
+                  </span>
+                </div>
+              </div>
+            </button>
 
-        {/* STATUS STRIP / QUICK STATS */}
-        <motion.div
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5, delay: 0.2 }}
-          className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 md:gap-2 w-full pt-1"
-        >
-          {/* Caixa Status - clickable to open cash register if closed */}
-          <div 
-            onClick={!isCashRegisterOpen ? onOpenCashRegister : undefined}
-            className={`p-2 bg-slate-900/60 border rounded-xl flex items-center gap-2 backdrop-blur-md transition-all ${
-              !isCashRegisterOpen 
-                ? "cursor-pointer hover:bg-slate-800/80 hover:border-rose-500/60 border-rose-500/40 bg-rose-950/20" 
-                : "border-slate-850/80"
-            }`}
-            title={isCashRegisterOpen ? "Caixa Aberto" : "Caixa Fechado - Clique para Abrir"}
-          >
-            <div className={`p-1.5 rounded-lg border shrink-0 ${isCashRegisterOpen ? 'bg-emerald-500/15 text-emerald-400 border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border-rose-500/40 animate-pulse'}`}>
-              <Wallet className="h-3.5 w-3.5" />
-            </div>
-            <div className="text-left min-w-0">
-              <span className="text-[8px] font-mono text-slate-500 uppercase block font-bold leading-none">Caixa</span>
-              <span className={`text-[10px] font-black uppercase tracking-tight block truncate mt-0.5 ${isCashRegisterOpen ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {isCashRegisterOpen ? "Aberto" : "Fechado"}
-              </span>
-            </div>
-          </div>
-
-          {/* Pedidos Pendentes */}
-          <div className="p-2 bg-slate-900/60 border border-slate-850/80 rounded-xl flex items-center gap-2 backdrop-blur-md">
-            <div className="p-1.5 bg-brand-cyan/15 text-brand-cyan border border-brand-cyan/30 rounded-lg shrink-0">
-              <Package className="h-3.5 w-3.5" />
-            </div>
-            <div className="text-left min-w-0">
-              <span className="text-[8px] font-mono text-slate-500 uppercase block font-bold leading-none">Pendentes</span>
-              <span className="text-[10px] font-black text-white uppercase tracking-tight block truncate mt-0.5">
-                {pendingSalesCount}
-              </span>
-            </div>
-          </div>
-
-          {/* Entregas Hoje */}
-          <div className="p-2 bg-slate-900/60 border border-slate-850/80 rounded-xl flex items-center gap-2 backdrop-blur-md">
-            <div className="p-1.5 bg-brand-magenta/15 text-brand-magenta border border-brand-magenta/30 rounded-lg shrink-0">
-              <CheckCircle className="h-3.5 w-3.5" />
-            </div>
-            <div className="text-left min-w-0">
-              <span className="text-[8px] font-mono text-slate-500 uppercase block font-bold leading-none">Entregas</span>
-              <span className="text-[10px] font-black text-white uppercase tracking-tight block truncate mt-0.5">
-                {todaysDeliveriesCount}
-              </span>
-            </div>
-          </div>
-
-          {/* Orçamentos Pendentes / Guardados - clickable to open Orçamentos */}
-          <button
-            type="button"
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              onOpenOrcamentos?.();
-            }}
-            className="p-2 bg-slate-900/60 border border-slate-850/80 rounded-xl flex items-center gap-2 backdrop-blur-md transition-all cursor-pointer hover:bg-slate-800/80 hover:border-amber-500/50 active:scale-[0.98] focus:outline-none focus:ring-2 focus:ring-amber-500/40"
-            title="Clique para abrir Orçamentos Guardados"
-          >
-            <div className="p-1.5 bg-amber-500/15 text-amber-400 border border-amber-500/30 rounded-lg shrink-0">
-              <ClipboardList className="h-3.5 w-3.5" />
-            </div>
-            <div className="text-left min-w-0">
-              <span className="text-[8px] font-mono text-slate-500 uppercase block font-bold leading-none truncate">Orçamentos</span>
-              <span className="text-[10px] font-black text-amber-300 uppercase tracking-tight block truncate mt-0.5">
-                {orcamentosCount}
-              </span>
-            </div>
-          </button>
-        </motion.div>
+            {/* 4. ORÇAMENTOS */}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                onOpenOrcamentos?.();
+              }}
+              className="group rounded-2xl p-[1.5px] bg-gradient-to-r from-amber-400/85 via-orange-400/75 to-cyan-400/80 shadow-[0_0_20px_rgba(251,191,36,0.26)] hover:shadow-[0_0_26px_rgba(251,191,36,0.48)] transition-all cursor-pointer active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
+              title="Abrir Orçamentos Guardados"
+            >
+              <div className="h-full rounded-[15px] bg-[#060f23]/84 group-hover:bg-[#0a1834]/90 backdrop-blur-xl px-3.5 sm:px-4 py-2.5 flex items-center gap-3 transition-colors">
+                <div className="p-2 rounded-xl bg-amber-500/15 text-amber-300 border border-amber-400/40 shrink-0">
+                  <ClipboardList className="h-5 w-5" />
+                </div>
+                <div className="text-left min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate-300 block leading-none truncate">
+                    ORÇAMENTOS
+                  </span>
+                  <span className="text-base sm:text-lg font-black text-amber-300 tabular-nums block leading-tight mt-0.5">
+                    {orcamentosCount}
+                  </span>
+                </div>
+              </div>
+            </button>
+          </motion.div>
+        </section>
       </main>
 
-      {/* FOOTER BAR */}
-      <footer className="relative z-10 w-full px-4 py-2 border-t border-slate-900 bg-slate-950/80 text-center text-[10px] text-slate-500 font-mono backdrop-blur-md flex items-center justify-between gap-2">
-        <div className="flex items-center gap-1.5">
-          <ShieldCheck className="h-3.5 w-3.5 text-emerald-400" />
-          <span>STANDBY ATIVO</span>
+      {/* BOTTOM NAVIGATION DOCK */}
+      <nav
+        aria-label="Atalhos rápidos do sistema"
+        className="relative z-20 w-full px-2 sm:px-4 lg:px-6 pb-2 pt-1 shrink-0"
+      >
+        <div className="relative max-w-[1440px] mx-auto rounded-2xl border border-cyan-400/40 bg-[#040a18]/82 backdrop-blur-xl shadow-[0_-6px_30px_rgba(6,182,212,0.18)] px-2 py-1.5">
+          {/* Top edge glow */}
+          <div className="pointer-events-none absolute inset-x-10 top-0 h-px bg-gradient-to-r from-transparent via-cyan-300/80 to-transparent" />
+
+          <div className="grid grid-cols-4 md:grid-cols-8 gap-1 sm:gap-1.5">
+            {dockItems.map((item) => {
+              const Icon = item.icon;
+              const isActive = item.id === "inicio";
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => handleDockClick(item.id)}
+                  className={`relative flex flex-col items-center justify-center gap-1 py-2 px-1.5 rounded-xl text-center transition-all cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400 ${
+                    isActive
+                      ? "bg-gradient-to-b from-cyan-400/25 via-sky-500/20 to-cyan-500/35 text-white border border-cyan-300/80 shadow-[0_0_20px_rgba(34,211,238,0.45),inset_0_0_12px_rgba(34,211,238,0.22)]"
+                      : "text-slate-300 hover:text-white border border-transparent hover:border-cyan-400/35 hover:bg-cyan-500/12 active:scale-95"
+                  }`}
+                >
+                  <div className="relative">
+                    <Icon
+                      className={`h-5 w-5 transition-transform ${
+                        isActive ? "text-cyan-100 drop-shadow-[0_0_8px_rgba(34,211,238,0.85)]" : "text-slate-200"
+                      }`}
+                    />
+                    {typeof item.badge === "number" && item.badge > 0 && (
+                      <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-cyan-400 text-[#03101f] text-[9px] font-black tabular-nums flex items-center justify-center shadow-[0_0_8px_rgba(34,211,238,0.8)]">
+                        {item.badge > 99 ? "99+" : item.badge}
+                      </span>
+                    )}
+                  </div>
+                  <span className="text-[10px] sm:text-[11px] font-bold leading-none whitespace-nowrap truncate max-w-full">
+                    {item.label}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
         </div>
-        <div className="truncate">
-          <span>{companyName}</span>
-        </div>
-      </footer>
+      </nav>
     </div>
   );
 }

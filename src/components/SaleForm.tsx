@@ -3112,7 +3112,7 @@ export function SaleForm({
                     Nenhum botão de venda rápida configurado. Clique em &quot;Personalizar Botões&quot; para adicionar.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
                     {quickSales.map((qs) => (
                       <button
                         key={qs.id}
@@ -3122,16 +3122,14 @@ export function SaleForm({
                           setActiveQuickSaleItem(qs);
                           setQuickSaleQty("1");
                         }}
-                        className={`w-full h-full min-h-[104px] flex flex-col justify-between overflow-hidden rounded-xl bg-gradient-to-br ${qs.gradient || "from-purple-600 via-fuchsia-600 to-pink-500"} shadow-md shadow-black/25 hover:shadow-lg hover:scale-[1.02] active:scale-95 cursor-pointer transition-all duration-200 border border-white/15 text-center`}
+                        className={`w-full h-full min-h-[46px] py-1.5 px-2 flex flex-col items-center justify-center rounded-lg bg-gradient-to-br ${qs.gradient || "from-purple-600 via-fuchsia-600 to-pink-500"} shadow-sm shadow-black/25 hover:shadow-md hover:brightness-110 active:scale-95 cursor-pointer transition-all duration-150 border border-white/10 text-center`}
                       >
-                        <div className="flex-1 w-full flex items-center justify-center px-3 pt-3 pb-2">
-                          <span className="text-sm sm:text-base font-bold text-white leading-tight line-clamp-2 break-words drop-shadow-sm">
-                            {qs.description}
-                          </span>
-                        </div>
-                        <div className="w-full py-1.5 px-2 bg-black/20 border-t border-white/10 text-xs font-medium font-mono text-white/80 tabular-nums whitespace-nowrap">
+                        <span className="text-[11px] font-bold text-white leading-tight uppercase line-clamp-2 break-words drop-shadow-sm">
+                          {qs.description}
+                        </span>
+                        <span className="text-[10px] font-normal font-mono text-white/75 mt-0.5 leading-none tabular-nums whitespace-nowrap">
                           R$ {Number(qs.price || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                        </div>
+                        </span>
                       </button>
                     ))}
                   </div>

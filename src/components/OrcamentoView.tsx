@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Ruler, Plus, Minus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings, Type, Move } from "lucide-react";
+import { Ruler, Plus, Minus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings, Type, Move, Maximize2, Minimize2, LayoutGrid, Palette } from "lucide-react";
 import { jsPDF } from "jspdf";
 import {
   dbGetOrcamentos,
@@ -103,16 +103,33 @@ interface OrcamentoViewProps {
 export function OrcamentoView({ addToast, onSendToSale, onClose, company, currentUser, userId, initialOpenSavedList = false }: OrcamentoViewProps) {
   const tenantRef = currentUser || userId;
   const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}|${userId || ""}`;
-  // ESC key listener to exit full screen
+  // Individual panel expand / focus mode (ideal for tablet & mobile)
+  const [expandedPanel, setExpandedPanel] = useState<null | "drawing" | "measures" | "items">(null);
+
+  const handleSetExpandedPanel = (next: null | "drawing" | "measures" | "items") => {
+    const canvas = canvasRef.current;
+    if (hasDrawing && canvas && canvas.width > 0 && canvas.height > 0) {
+      try {
+        drawingHistory.current = canvas.toDataURL("image/png");
+      } catch {}
+    }
+    setExpandedPanel(next);
+  };
+
+  // ESC key listener: first exits single-panel focus mode, then closes full screen
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && onClose) {
-        onClose();
+      if (e.key === "Escape") {
+        if (expandedPanel !== null) {
+          handleSetExpandedPanel(null);
+        } else if (onClose) {
+          onClose();
+        }
       }
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose]);
+  }, [onClose, expandedPanel]);
 
   // All materials loaded from SuperDB (fallback inicial: Banner, Adesivo, Lona)
   const [materials, setMaterials] = useState<MaterialItem[]>(DEFAULT_MATERIALS);
@@ -515,10 +532,10 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
-    // Draw dark blueprint grid
-    ctx.fillStyle = "#070a12";
+    // Draw dark neon blueprint grid
+    ctx.fillStyle = "#060d1f";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.strokeStyle = "#172033";
+    ctx.strokeStyle = "#122344";
     ctx.lineWidth = 1;
     const gridSize = 22;
     for (let x = 0; x < canvas.width; x += gridSize) {
@@ -553,7 +570,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     redrawCanvas();
   };
 
-  // Responsive Canvas resizing observer
+  // Responsive Canvas resizing observer (preserves sketch when expanding/restoring panels)
   useEffect(() => {
     const updateSize = () => {
       const container = canvasContainerRef.current;
@@ -561,10 +578,10 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       if (!container || !canvas) return;
 
       const newWidth = container.clientWidth;
-      const newHeight = container.clientHeight || 240;
+      const newHeight = container.clientHeight;
 
       if (newWidth > 0 && newHeight > 0 && (canvas.width !== newWidth || canvas.height !== newHeight)) {
-        if (hasDrawing && canvas.width > 0) {
+        if (hasDrawing && canvas.width > 0 && canvas.height > 0) {
           try {
             drawingHistory.current = canvas.toDataURL("image/png");
           } catch (e) {}
@@ -576,6 +593,8 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     };
 
     updateSize();
+    const rafId = window.requestAnimationFrame(updateSize);
+    const settleTimer = window.setTimeout(updateSize, 90);
 
     let observer: ResizeObserver | null = null;
     if (typeof ResizeObserver !== "undefined" && canvasContainerRef.current) {
@@ -587,10 +606,12 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
     window.addEventListener("resize", updateSize);
     return () => {
+      window.cancelAnimationFrame(rafId);
+      window.clearTimeout(settleTimer);
       window.removeEventListener("resize", updateSize);
       if (observer) observer.disconnect();
     };
-  }, [hasDrawing]);
+  }, [hasDrawing, expandedPanel]);
 
   // Scaled coordinates for 100% precision with finger or mouse
   const getCoordinates = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
@@ -1551,118 +1572,189 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
   };
 
   return (
-    <div className="fixed inset-0 z-[100] w-screen h-screen bg-[#070a12] text-slate-100 flex flex-col overflow-y-auto lg:overflow-hidden select-none animate-fadeIn">
+    <div className="fixed inset-0 z-[100] w-screen h-[100dvh] bg-[#040814] text-slate-100 flex flex-col overflow-hidden select-none animate-fadeIn">
+      {/* Ambient neon aurora background accents */}
+      <div className="pointer-events-none fixed inset-0 z-0 overflow-hidden">
+        <div className="absolute -top-24 left-1/3 w-[520px] h-[220px] rounded-full bg-cyan-500/14 blur-[110px]" />
+        <div className="absolute -top-20 right-1/4 w-[460px] h-[210px] rounded-full bg-fuchsia-600/16 blur-[110px]" />
+        <div className="absolute bottom-0 left-1/4 w-[440px] h-[220px] rounded-full bg-purple-700/14 blur-[120px]" />
+        <div className="absolute bottom-0 right-1/4 w-[440px] h-[220px] rounded-full bg-cyan-500/12 blur-[120px]" />
+      </div>
+
       {/* ========================================================================= */}
-      {/* 1. BARRA SUPERIOR FIXA: TÍTULO, MODOS, AÇÕES RÁPIDAS E BOTÃO FECHAR       */}
+      {/* 1. BARRA SUPERIOR FIXA: TÍTULO, MODOS, ATALHOS DE TELA E BOTÃO FECHAR     */}
       {/* ========================================================================= */}
-      <header className="h-14 md:h-16 shrink-0 border-b border-slate-800/80 px-3 md:px-5 bg-slate-950/95 flex items-center justify-between gap-3 backdrop-blur-md z-20">
-        {/* Esquerda: Identificação e Alternador de Modo */}
-        <div className="flex items-center gap-2.5 md:gap-4 min-w-0">
-          <div className="flex items-center gap-2 min-w-0">
-            <div className="h-8 w-8 md:h-9 md:w-9 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400 shrink-0 shadow-[0_0_12px_rgba(245,158,11,0.2)]">
-              <Ruler className="h-4 w-4 md:h-5 md:w-5" />
+      <header className="relative shrink-0 border-b border-cyan-400/35 px-2.5 md:px-4 py-2 bg-[#050b1a]/92 backdrop-blur-xl z-20 shadow-[0_4px_24px_rgba(6,182,212,0.16)] flex flex-col gap-1.5">
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-cyan-400/70 via-fuchsia-500/65 to-cyan-400/70" />
+
+        <div className="flex items-center justify-between gap-2 min-w-0">
+          {/* Esquerda: Identificação + Alternador de Modo + Pílulas de Foco (Desktop/Tablet) */}
+          <div className="flex items-center gap-2 md:gap-3 min-w-0 overflow-x-auto no-scrollbar">
+            <div className="flex items-center gap-2 min-w-0 shrink-0">
+              <div className="h-8 w-8 md:h-9 md:w-9 rounded-xl bg-gradient-to-br from-fuchsia-500/35 via-purple-600/30 to-cyan-500/30 border border-fuchsia-400/70 flex items-center justify-center text-white shrink-0 shadow-[0_0_16px_rgba(192,38,211,0.45)]">
+                <Ruler className="h-4 w-4 md:h-5 md:w-5 text-cyan-200" />
+              </div>
+              <div className="min-w-0">
+                <h1 className="text-xs md:text-sm font-black text-white tracking-tight flex items-center gap-1.5 whitespace-nowrap">
+                  <span>ORÇAMENTOS E MEDIDAS</span>
+                  <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded text-[8px] font-mono font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-400/55 shadow-[0_0_10px_rgba(245,158,11,0.28)]">
+                    TELA CHEIA
+                  </span>
+                </h1>
+                <p className="text-[10px] text-slate-300/80 font-medium truncate hidden lg:block">
+                  Cálculo em m², itens avulsos e croqui com desenho livre
+                </p>
+              </div>
             </div>
-            <div className="min-w-0">
-              <h1 className="text-xs md:text-sm font-black text-white tracking-tight flex items-center gap-1.5 truncate">
-                <span>ORÇAMENTOS E MEDIDAS</span>
-                <span className="hidden sm:inline-flex px-1.5 py-0.5 rounded text-[8px] font-mono font-black uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40">
-                  TELA CHEIA
-                </span>
-              </h1>
-              <p className="text-[10px] text-slate-400 font-medium truncate hidden md:block">
-                Cálculo em m², itens avulsos e croqui com desenho livre
-              </p>
+
+            <div className="h-6 w-px bg-cyan-400/25 hidden sm:block shrink-0" />
+
+            {/* Seletor de Modo (m² vs Avulso) */}
+            <div className="flex items-center gap-1 bg-[#081329]/90 p-0.5 rounded-full border border-cyan-400/40 shrink-0 shadow-[0_0_14px_rgba(34,211,238,0.16)]">
+              <button
+                type="button"
+                onClick={() => setCalcMode("m2")}
+                className={`px-2.5 md:px-3 py-1 rounded-full text-[11px] font-extrabold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                  calcMode === "m2"
+                    ? "bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 shadow-[0_0_14px_rgba(245,158,11,0.55)]"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                <Layers className="h-3.5 w-3.5" />
+                <span>Por m²</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCalcMode("avulso");
+                  setTimeout(() => avulsoDescInputRef.current?.focus(), 50);
+                }}
+                className={`px-2.5 md:px-3 py-1 rounded-full text-[11px] font-extrabold transition cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                  calcMode === "avulso"
+                    ? "bg-gradient-to-r from-amber-400 to-orange-500 text-slate-950 shadow-[0_0_14px_rgba(245,158,11,0.55)]"
+                    : "text-slate-300 hover:text-white"
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>Item Avulso</span>
+              </button>
+            </div>
+
+            {/* 4 Pílulas Rápidas de Foco (Desktop/Tablet grande) */}
+            <div className="hidden xl:flex items-center gap-1 bg-[#071126]/85 p-0.5 rounded-full border border-fuchsia-400/35 shrink-0">
+              {[
+                { id: null as null | "drawing" | "measures" | "items", label: "3 Telas", icon: LayoutGrid },
+                { id: "drawing" as const, label: "Desenho", icon: Palette },
+                { id: "measures" as const, label: "Medidas", icon: Ruler },
+                { id: "items" as const, label: "Itens", icon: ShoppingCart },
+              ].map((pill) => {
+                const Icon = pill.icon;
+                const active = expandedPanel === pill.id;
+                return (
+                  <button
+                    key={pill.label}
+                    type="button"
+                    onClick={() => handleSetExpandedPanel(pill.id)}
+                    className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                      active
+                        ? "bg-gradient-to-r from-cyan-400/90 to-fuchsia-500/90 text-white shadow-[0_0_12px_rgba(34,211,238,0.45)]"
+                        : "text-slate-300 hover:text-white hover:bg-white/5"
+                    }`}
+                    title={pill.id === null ? "Mostrar as 3 colunas lado a lado" : `Expandir ${pill.label} em tela cheia`}
+                  >
+                    <Icon className="h-3 w-3" />
+                    <span>{pill.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
-          <div className="h-6 w-px bg-slate-800 hidden sm:block" />
-
-          {/* Seletor de Modo (m² vs Avulso) */}
-          <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 shrink-0">
-            <button
-              type="button"
-              onClick={() => setCalcMode("m2")}
-              className={`px-2.5 md:px-3 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer flex items-center gap-1.5 ${
-                calcMode === "m2"
-                  ? "bg-amber-500 text-slate-950 shadow-sm shadow-amber-900/40"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
-            >
-              <Ruler className="h-3.5 w-3.5" />
-              <span>Por m²</span>
-            </button>
+          {/* Direita: Ações Rápidas e Botão Fechar / Voltar ao Sistema */}
+          <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+            {/* Botão Orçamentos Guardados */}
             <button
               type="button"
               onClick={() => {
-                setCalcMode("avulso");
-                setTimeout(() => avulsoDescInputRef.current?.focus(), 50);
+                setIsSavedListOpen(true);
+                loadOrcamentosFromDb(false);
               }}
-              className={`px-2.5 md:px-3 py-1 rounded-lg text-[11px] font-extrabold transition cursor-pointer flex items-center gap-1.5 ${
-                calcMode === "avulso"
-                  ? "bg-amber-500 text-slate-950 shadow-sm shadow-amber-900/40"
-                  : "text-slate-400 hover:text-slate-200"
-              }`}
+              className="flex px-2.5 sm:px-3 py-1.5 bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 text-amber-200 rounded-xl text-[11px] md:text-xs font-black items-center gap-1.5 border border-amber-400/60 shadow-[0_0_14px_rgba(245,158,11,0.22)] transition active:scale-95 cursor-pointer"
+              title="Listar, visualizar, editar ou enviar para venda orçamentos salvos"
             >
-              <FileText className="h-3.5 w-3.5" />
-              <span>Item Avulso</span>
+              <FolderOpen className="h-3.5 w-3.5 text-amber-300 shrink-0" />
+              <span className="whitespace-nowrap hidden sm:inline">Orçamentos Guardados</span>
+              <span className="whitespace-nowrap sm:hidden">Salvos</span>
+              {savedOrcamentos.length > 0 && (
+                <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black bg-amber-400 text-slate-950">
+                  {savedOrcamentos.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={copyQuoteToClipboard}
+              className="hidden sm:flex px-2.5 py-1.5 bg-[#08152b]/90 hover:bg-cyan-500/20 text-cyan-200 hover:text-white rounded-xl text-xs font-bold items-center gap-1.5 border border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.18)] transition active:scale-95 cursor-pointer"
+              title="Copiar texto do orçamento"
+            >
+              <Copy className="h-3.5 w-3.5 text-cyan-300" />
+              <span className="hidden 2xl:inline">Copiar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="hidden sm:flex px-2.5 py-1.5 bg-[#08152b]/90 hover:bg-sky-500/20 text-sky-200 hover:text-white rounded-xl text-xs font-bold items-center gap-1.5 border border-sky-400/50 shadow-[0_0_12px_rgba(56,189,248,0.18)] transition active:scale-95 cursor-pointer"
+              title="Imprimir tela"
+            >
+              <Printer className="h-3.5 w-3.5 text-sky-300" />
+              <span className="hidden 2xl:inline">Imprimir</span>
+            </button>
+
+            {/* Botão Claro de Fechar / Voltar ao Sistema */}
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-2.5 md:px-3.5 py-1.5 bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-400/65 hover:border-rose-300 rounded-xl text-[11px] md:text-xs font-black flex items-center gap-1.5 transition active:scale-95 shadow-[0_0_14px_rgba(244,63,94,0.25)] cursor-pointer"
+              title="Fechar calculadora e voltar ao sistema (ESC)"
+            >
+              <X className="h-4 w-4 text-rose-300 stroke-[2.5]" />
+              <span className="whitespace-nowrap hidden sm:inline">Fechar / Voltar</span>
+              <span className="whitespace-nowrap sm:hidden">Sair</span>
+              <span className="hidden 2xl:inline text-[9px] font-mono bg-rose-950/80 px-1 py-0.5 rounded border border-rose-400/40 text-rose-200">
+                ESC
+              </span>
             </button>
           </div>
         </div>
 
-        {/* Direita: Ações Rápidas e Botão Fechar / Voltar ao Sistema */}
-        <div className="flex items-center gap-2 shrink-0">
-          {/* Botão Orçamentos Guardados */}
-          <button
-            type="button"
-            onClick={() => {
-              setIsSavedListOpen(true);
-              loadOrcamentosFromDb(false);
-            }}
-            className="flex px-2.5 sm:px-3 py-1.5 md:py-2 bg-gradient-to-r from-amber-500/20 to-orange-500/20 hover:from-amber-500/30 hover:to-orange-500/30 text-amber-300 hover:text-amber-200 rounded-xl text-xs font-black items-center gap-1.5 border border-amber-500/40 transition active:scale-95 cursor-pointer shadow-sm"
-            title="Listar, visualizar, editar ou enviar para venda orçamentos salvos"
-          >
-            <FolderOpen className="h-3.5 w-3.5 text-amber-400" />
-            <span className="whitespace-nowrap">Orçamentos Guardados</span>
-            {savedOrcamentos.length > 0 && (
-              <span className="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-black bg-amber-500 text-slate-950">
-                {savedOrcamentos.length}
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={copyQuoteToClipboard}
-            className="hidden sm:flex px-2.5 py-1.5 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-white rounded-xl text-xs font-bold items-center gap-1.5 border border-slate-800 transition active:scale-95 cursor-pointer"
-            title="Copiar texto do orçamento"
-          >
-            <Copy className="h-3.5 w-3.5 text-cyan-400" />
-            <span className="hidden xl:inline">Copiar</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="hidden sm:flex px-2.5 py-1.5 bg-slate-900 hover:bg-slate-850 text-slate-300 hover:text-white rounded-xl text-xs font-bold items-center gap-1.5 border border-slate-800 transition active:scale-95 cursor-pointer"
-            title="Imprimir tela"
-          >
-            <Printer className="h-3.5 w-3.5 text-amber-400" />
-            <span className="hidden xl:inline">Imprimir</span>
-          </button>
-
-          {/* Botão Claro de Fechar / Voltar ao Sistema */}
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-3 md:px-4 py-1.5 md:py-2 bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/40 hover:border-rose-400 rounded-xl text-xs font-black flex items-center gap-1.5 transition active:scale-95 shadow-sm shadow-rose-950/40 cursor-pointer"
-            title="Fechar calculadora e voltar ao sistema (ESC)"
-          >
-            <X className="h-4 w-4 text-rose-400 stroke-[2.5]" />
-            <span className="whitespace-nowrap">Fechar / Voltar</span>
-            <span className="hidden xl:inline text-[9px] font-mono bg-rose-950/70 px-1 py-0.5 rounded border border-rose-800/50 text-rose-300">
-              ESC
-            </span>
-          </button>
+        {/* Barra Rápida de 4 Pílulas para Mobile / Tablet (< xl) */}
+        <div className="flex xl:hidden items-center gap-1.5 overflow-x-auto pb-0.5 no-scrollbar">
+          {[
+            { id: null as null | "drawing" | "measures" | "items", label: "3 Telas", icon: LayoutGrid },
+            { id: "drawing" as const, label: "Desenho", icon: Palette },
+            { id: "measures" as const, label: "Medidas", icon: Ruler },
+            { id: "items" as const, label: `Itens (${budgetItems.length})`, icon: ShoppingCart },
+          ].map((pill) => {
+            const Icon = pill.icon;
+            const active = expandedPanel === pill.id;
+            return (
+              <button
+                key={pill.label}
+                type="button"
+                onClick={() => handleSetExpandedPanel(pill.id)}
+                className={`flex-1 min-w-fit px-3 py-1 rounded-full text-[11px] font-extrabold transition cursor-pointer flex items-center justify-center gap-1.5 border whitespace-nowrap ${
+                  active
+                    ? "bg-gradient-to-r from-cyan-500/90 to-fuchsia-500/90 text-white border-cyan-200/70 shadow-[0_0_14px_rgba(34,211,238,0.45)]"
+                    : "bg-[#081329]/80 text-slate-300 hover:text-white border-cyan-400/25 hover:border-cyan-400/50"
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span>{pill.label}</span>
+              </button>
+            );
+          })}
         </div>
       </header>
 
@@ -1697,19 +1789,35 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       {/* ========================================================================= */}
       {/* 2. CONTEÚDO PRINCIPAL: GRADE INTELIGENTE QUE CABE 100% NA TELA            */}
       {/* ========================================================================= */}
-      <main className="flex-1 min-h-0 w-full p-2.5 md:p-3 overflow-y-auto lg:overflow-hidden flex flex-col lg:flex-row gap-2.5 md:gap-3">
+      <main
+        className={`relative z-10 flex-1 min-h-0 w-full p-2 md:p-3 flex flex-col lg:flex-row gap-2.5 md:gap-3 ${
+          expandedPanel !== null ? "overflow-hidden" : "overflow-y-auto lg:overflow-hidden"
+        }`}
+      >
         {/* ----------------------------------------------------------------------- */}
         {/* COLUNA 1 (ESQUERDA): MATERIAIS & ÁREA DE DESENHO LIVRE (CANVAS)         */}
         {/* ----------------------------------------------------------------------- */}
-        <section className="w-full lg:w-[41%] xl:w-[40%] flex flex-col gap-2.5 h-auto lg:h-full overflow-visible lg:overflow-hidden shrink-0">
-          {/* Seleção de Materiais em Linha Compacta (Sempre acessível) */}
-          <div className="bg-slate-900/90 p-2.5 rounded-2xl border border-slate-800 shadow-md shrink-0">
+        <section
+          className={`${
+            expandedPanel === "measures" || expandedPanel === "items"
+              ? "hidden"
+              : expandedPanel === "drawing"
+              ? "w-full flex-1 h-full min-h-0 flex flex-col gap-2 overflow-hidden"
+              : "w-full lg:w-[41%] xl:w-[40%] flex flex-col gap-2.5 h-auto lg:h-full overflow-visible lg:overflow-hidden shrink-0"
+          }`}
+        >
+          {/* Seleção de Materiais em Linha Compacta (oculta em modo foco do desenho para liberar 100% do canvas) */}
+          <div
+            className={`${
+              expandedPanel === "drawing" ? "hidden" : "block"
+            } bg-[#060f22]/90 backdrop-blur-xl p-2.5 rounded-2xl border border-cyan-400/45 shadow-[0_0_24px_rgba(34,211,238,0.14)] shrink-0`}
+          >
             <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-[10px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Layers className="h-3.5 w-3.5" />
+              <span className="text-[10px] font-black text-white uppercase tracking-wider flex items-center gap-1.5">
+                <Layers className="h-3.5 w-3.5 text-amber-400" />
                 <span>1. Escolha o Material</span>
                 {calcMode === "avulso" && (
-                  <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-bold border border-amber-500/30">
+                  <span className="text-[9px] bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded font-bold border border-amber-400/40">
                     Modo Avulso
                   </span>
                 )}
@@ -1718,16 +1826,16 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                 <button
                   type="button"
                   onClick={handleRestoreDefaultMaterials}
-                  className="px-2 py-1 bg-slate-800/80 hover:bg-slate-750 text-slate-400 hover:text-slate-200 rounded-lg font-bold text-[10px] border border-slate-700/60 flex items-center gap-1 transition cursor-pointer"
+                  className="px-2.5 py-1 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 rounded-full font-bold text-[10px] border border-cyan-400/55 shadow-[0_0_10px_rgba(34,211,238,0.2)] flex items-center gap-1 transition cursor-pointer"
                   title="Restaurar materiais originais (Banner, Adesivo, Lona)"
                 >
-                  <RotateCcw className="h-2.5 w-2.5" />
+                  <RotateCcw className="h-2.5 w-2.5 text-cyan-300" />
                   <span className="hidden sm:inline">Padrões</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setIsNewMaterialOpen(true)}
-                  className="px-2.5 py-1 bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 rounded-lg font-bold text-[10px] border border-amber-500/40 flex items-center gap-1 cursor-pointer transition active:scale-95 shadow-sm"
+                  className="px-2.5 py-1 bg-gradient-to-r from-fuchsia-600 to-purple-600 hover:from-fuchsia-500 hover:to-purple-500 text-white rounded-full font-bold text-[10px] border border-fuchsia-300/65 flex items-center gap-1 cursor-pointer transition active:scale-95 shadow-[0_0_14px_rgba(192,38,211,0.45)]"
                 >
                   <Plus className="h-3 w-3" />
                   <span>Novo Material</span>
@@ -1798,27 +1906,56 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
           </div>
 
           {/* Área do Canvas de Desenho Livre com Altura Responsiva */}
-          <div className="flex-1 min-h-[220px] lg:min-h-0 flex flex-col bg-slate-900/90 rounded-2xl border border-slate-800 p-2.5 shadow-md overflow-hidden justify-between">
-            <div className="flex items-center justify-between mb-1.5 shrink-0">
-              <span className="text-[10px] font-black text-slate-300 uppercase tracking-wider flex items-center gap-1.5">
-                <Sparkles className="h-3.5 w-3.5 text-cyan-400" />
-                <span>Área de Desenho Livre (Esboço)</span>
+          <div
+            className={`flex-1 flex flex-col bg-[#060f22]/92 backdrop-blur-xl rounded-2xl border border-cyan-400/50 p-2.5 shadow-[0_0_28px_rgba(34,211,238,0.16),0_0_20px_rgba(168,85,247,0.12)] overflow-hidden justify-between ${
+              expandedPanel === "drawing" ? "h-full min-h-0" : "min-h-[260px] lg:min-h-0"
+            }`}
+          >
+            <div className="flex items-center justify-between gap-2 mb-1.5 shrink-0">
+              <span className="text-[10px] sm:text-[11px] font-black text-white uppercase tracking-wider flex items-center gap-1.5 truncate">
+                <Pencil className="h-3.5 w-3.5 text-cyan-300 shrink-0 drop-shadow-[0_0_8px_rgba(34,211,238,0.8)]" />
+                <span className="truncate">Área de Desenho Livre (Esboço)</span>
               </span>
-              <button
-                type="button"
-                onClick={clearCanvas}
-                className="px-2 py-0.5 bg-slate-800 hover:bg-slate-750 text-slate-300 rounded-lg text-[10px] font-bold flex items-center gap-1 border border-slate-700 cursor-pointer transition active:scale-95"
-                title="Limpar quadro de desenho"
-              >
-                <RotateCcw className="h-3 w-3 text-cyan-400" />
-                <span>Limpar</span>
-              </button>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={clearCanvas}
+                  className="px-2.5 py-1 bg-gradient-to-r from-fuchsia-600/80 to-purple-600/80 hover:from-fuchsia-500 hover:to-purple-500 text-white rounded-full text-[10px] font-bold flex items-center gap-1 border border-fuchsia-300/60 shadow-[0_0_12px_rgba(192,38,211,0.4)] cursor-pointer transition active:scale-95"
+                  title="Limpar quadro de desenho"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Limpar</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleSetExpandedPanel(expandedPanel === "drawing" ? null : "drawing")}
+                  className={`px-2.5 py-1 rounded-full text-[10px] font-extrabold flex items-center gap-1 border backdrop-blur-md cursor-pointer transition active:scale-95 whitespace-nowrap ${
+                    expandedPanel === "drawing"
+                      ? "bg-gradient-to-r from-cyan-500/90 to-sky-500/90 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.65)]"
+                      : "bg-cyan-500/12 hover:bg-cyan-500/25 text-cyan-200 border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.2)]"
+                  }`}
+                  title={expandedPanel === "drawing" ? "Voltar às 3 Colunas (ESC)" : "Expandir Área de Desenho em Tela Cheia"}
+                >
+                  {expandedPanel === "drawing" ? (
+                    <>
+                      <Minimize2 className="h-3 w-3 shrink-0" />
+                      <span>Voltar às 3 Colunas</span>
+                    </>
+                  ) : (
+                    <>
+                      <Maximize2 className="h-3 w-3 shrink-0" />
+                      <span className="hidden sm:inline">Tela Cheia</span>
+                    </>
+                  )}
+                </button>
+              </div>
             </div>
 
             {/* Container Responsivo do Canvas com barra flutuante e textos livres */}
             <div
               ref={canvasContainerRef}
-              className={`flex-1 min-h-[160px] lg:min-h-0 relative rounded-xl overflow-hidden bg-[#070a12] border border-slate-800 shadow-inner touch-none ${
+              className={`flex-1 min-h-[180px] lg:min-h-0 relative rounded-xl overflow-hidden bg-[#060d1f] border-2 border-purple-400/60 shadow-[0_0_24px_rgba(168,85,247,0.24),inset_0_0_22px_rgba(34,211,238,0.12)] touch-none ${
                 sketchTool === "text" ? "cursor-text" : "cursor-crosshair"
               }`}
             >
@@ -2075,8 +2212,22 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
               })}
 
               {!hasSketchContent && textItems.length === 0 && (
-                <div className="absolute inset-0 flex items-center justify-center pointer-events-none text-slate-600 text-xs font-mono font-bold select-none p-4 text-center">
-                  [ Rabisque medidas ou clique em &quot;T&quot; para inserir texto ]
+                <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none select-none p-4 text-center gap-2">
+                  <div className="p-2.5 rounded-2xl bg-gradient-to-br from-cyan-500/15 to-fuchsia-500/20 border border-cyan-300/35 shadow-[0_0_24px_rgba(34,211,238,0.28)]">
+                    <Pencil className="h-7 w-7 text-cyan-300 drop-shadow-[0_0_12px_rgba(232,121,249,0.75)]" />
+                  </div>
+                  <div className="relative px-5 py-2">
+                    <span aria-hidden="true" className="absolute top-0 left-0 w-3 h-3 border-t-2 border-l-2 border-slate-300/60" />
+                    <span aria-hidden="true" className="absolute top-0 right-0 w-3 h-3 border-t-2 border-r-2 border-slate-300/60" />
+                    <span aria-hidden="true" className="absolute bottom-0 left-0 w-3 h-3 border-b-2 border-l-2 border-slate-300/60" />
+                    <span aria-hidden="true" className="absolute bottom-0 right-0 w-3 h-3 border-b-2 border-r-2 border-slate-300/60" />
+                    <p className="text-sm sm:text-base font-extrabold italic text-white/95 drop-shadow-[0_2px_10px_rgba(34,211,238,0.35)]">
+                      Desenhe aqui o seu projeto
+                    </p>
+                    <p className="text-[10px] sm:text-xs text-slate-300/80 mt-0.5">
+                      Rabisque medidas ou clique em &quot;T&quot; para inserir texto.
+                    </p>
+                  </div>
                 </div>
               )}
             </div>
@@ -2093,18 +2244,47 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
         {/* ----------------------------------------------------------------------- */}
         {/* COLUNA 2 (CENTRO): MEDIDAS, ACABAMENTOS & DISPLAY DIGITAL               */}
         {/* ----------------------------------------------------------------------- */}
-        <section className="w-full lg:w-[29%] xl:w-[29%] flex flex-col justify-between gap-2.5 h-auto lg:h-full bg-slate-900/90 rounded-2xl border border-slate-800 p-3 shadow-md shrink-0 overflow-visible lg:overflow-hidden">
+        <section
+          className={`${
+            expandedPanel === "drawing" || expandedPanel === "items"
+              ? "hidden"
+              : expandedPanel === "measures"
+              ? "w-full flex-1 h-full min-h-0 flex flex-col justify-between gap-2.5 overflow-y-auto"
+              : "w-full lg:w-[29%] xl:w-[29%] flex flex-col justify-between gap-2.5 h-auto lg:h-full shrink-0 overflow-visible lg:overflow-hidden"
+          } bg-[#060f22]/92 backdrop-blur-xl rounded-2xl border border-cyan-400/50 p-3 shadow-[0_0_26px_rgba(34,211,238,0.16)]`}
+        >
           {calcMode === "m2" ? (
             /* Formulário do Modo por m² */
-            <div className="space-y-3 overflow-y-auto pr-0.5 custom-scrollbar">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                <span className="text-[11px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <Calculator className="h-3.5 w-3.5 text-emerald-400" />
-                  <span>2. Medidas & Acabamentos</span>
+            <div className={`space-y-3 overflow-y-auto pr-0.5 custom-scrollbar ${expandedPanel === "measures" ? "max-w-3xl w-full mx-auto" : ""}`}>
+              <div className="flex items-center justify-between gap-2 border-b border-cyan-400/25 pb-2">
+                <span className="text-[11px] font-black text-white uppercase tracking-wider flex items-center gap-1.5 truncate">
+                  <Ruler className="h-3.5 w-3.5 text-cyan-300 shrink-0 drop-shadow-[0_0_8px_rgba(34,211,238,0.75)]" />
+                  <span className="truncate">2. Medidas & Acabamentos</span>
                 </span>
-                <span className="text-xs font-mono font-black text-white px-2 py-0.5 rounded bg-slate-950 border border-slate-800 truncate max-w-[120px]">
-                  {selectedMaterial.name}
-                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <span className="text-[11px] font-mono font-black text-cyan-200 px-2 py-0.5 rounded-full bg-cyan-950/70 border border-cyan-400/45 truncate max-w-[105px]">
+                    {selectedMaterial.name}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleSetExpandedPanel(expandedPanel === "measures" ? null : "measures")}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold flex items-center gap-1 border backdrop-blur-md cursor-pointer transition active:scale-95 whitespace-nowrap ${
+                      expandedPanel === "measures"
+                        ? "bg-gradient-to-r from-cyan-500/90 to-sky-500/90 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.65)]"
+                        : "bg-cyan-500/12 hover:bg-cyan-500/25 text-cyan-200 border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.2)]"
+                    }`}
+                    title={expandedPanel === "measures" ? "Voltar às 3 Colunas (ESC)" : "Expandir Medidas em Tela Cheia"}
+                  >
+                    {expandedPanel === "measures" ? (
+                      <>
+                        <Minimize2 className="h-3 w-3 shrink-0" />
+                        <span>Voltar às 3 Colunas</span>
+                      </>
+                    ) : (
+                      <Maximize2 className="h-3 w-3 shrink-0" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               {/* Grade de 4 inputs compactos */}
@@ -2252,38 +2432,59 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
               )}
 
               {/* Botão Item Avulso posicionado abaixo de Estrutura */}
-              <div className="pt-2.5 border-t border-slate-800 space-y-1.5">
+              <div className="pt-2.5 border-t border-cyan-400/20 space-y-1.5">
                 <button
                   type="button"
                   onClick={() => {
                     setCalcMode("avulso");
                     setTimeout(() => avulsoDescInputRef.current?.focus(), 60);
                   }}
-                  className="w-full py-2.5 px-3 bg-gradient-to-r from-slate-950 via-slate-900 to-slate-950 hover:from-amber-500/20 hover:to-orange-500/20 text-amber-300 hover:text-amber-200 font-extrabold rounded-xl text-xs flex items-center justify-center gap-2 border border-amber-500/40 hover:border-amber-400 shadow-sm cursor-pointer transition active:scale-95 group"
+                  className="w-full py-2.5 px-3 bg-gradient-to-r from-purple-900/80 via-fuchsia-800/70 to-purple-900/80 hover:from-purple-700 hover:via-fuchsia-600 hover:to-purple-700 text-white font-extrabold rounded-full text-xs flex items-center justify-center gap-2 border border-fuchsia-400/70 shadow-[0_0_18px_rgba(192,38,211,0.32)] cursor-pointer transition active:scale-95 group"
                   title="Cadastrar produto ou serviço sem medidas por m² (digitar descrição, valor e quantidade)"
                 >
-                  <FileText className="h-4 w-4 text-amber-400 group-hover:scale-110 transition shrink-0" />
+                  <FileText className="h-4 w-4 text-fuchsia-200 group-hover:scale-110 transition shrink-0" />
                   <span className="font-extrabold tracking-wide">Item Avulso (Descrição, Valor e Qtd)</span>
                 </button>
               </div>
             </div>
           ) : (
             /* Formulário do Modo Avulso */
-            <form onSubmit={handleAddAvulsoItem} className="space-y-3 overflow-y-auto pr-0.5 custom-scrollbar">
-              <div className="flex items-center justify-between border-b border-slate-800 pb-2">
-                <span className="text-[11px] font-black text-amber-400 uppercase tracking-wider flex items-center gap-1.5">
-                  <FileText className="h-3.5 w-3.5 text-amber-400" />
-                  <span>2. Item Avulso (Sem m²)</span>
+            <form onSubmit={handleAddAvulsoItem} className={`space-y-3 overflow-y-auto pr-0.5 custom-scrollbar ${expandedPanel === "measures" ? "max-w-3xl w-full mx-auto" : ""}`}>
+              <div className="flex items-center justify-between gap-2 border-b border-cyan-400/25 pb-2">
+                <span className="text-[11px] font-black text-white uppercase tracking-wider flex items-center gap-1.5 truncate">
+                  <FileText className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                  <span className="truncate">2. Item Avulso (Sem m²)</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setCalcMode("m2")}
-                  className="px-2.5 py-1 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-lg text-[10px] font-bold border border-slate-700 flex items-center gap-1 cursor-pointer transition active:scale-95"
-                  title="Voltar para cálculo por medidas m²"
-                >
-                  <Ruler className="h-3 w-3 text-cyan-400" />
-                  <span>Voltar p/ Medidas (m²)</span>
-                </button>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setCalcMode("m2")}
+                    className="px-2 py-0.5 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 hover:text-white rounded-full text-[10px] font-bold border border-cyan-400/45 flex items-center gap-1 cursor-pointer transition active:scale-95"
+                    title="Voltar para cálculo por medidas m²"
+                  >
+                    <Ruler className="h-3 w-3 text-cyan-300" />
+                    <span className="hidden sm:inline">Medidas (m²)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSetExpandedPanel(expandedPanel === "measures" ? null : "measures")}
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-extrabold flex items-center gap-1 border backdrop-blur-md cursor-pointer transition active:scale-95 whitespace-nowrap ${
+                      expandedPanel === "measures"
+                        ? "bg-gradient-to-r from-cyan-500/90 to-sky-500/90 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.65)]"
+                        : "bg-cyan-500/12 hover:bg-cyan-500/25 text-cyan-200 border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.2)]"
+                    }`}
+                    title={expandedPanel === "measures" ? "Voltar às 3 Colunas (ESC)" : "Expandir em Tela Cheia"}
+                  >
+                    {expandedPanel === "measures" ? (
+                      <>
+                        <Minimize2 className="h-3 w-3 shrink-0" />
+                        <span>Voltar às 3 Colunas</span>
+                      </>
+                    ) : (
+                      <Maximize2 className="h-3 w-3 shrink-0" />
+                    )}
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-1">
@@ -2347,34 +2548,38 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
           )}
 
           {/* Display Digital do Item Atual & Botão Adicionar ao Orçamento */}
-          <div className="p-3 bg-gradient-to-br from-slate-950 via-slate-900 to-slate-950 rounded-2xl border-2 border-amber-500/40 shadow-inner space-y-2.5 shrink-0">
+          <div
+            className={`p-3 bg-gradient-to-br from-[#071328] via-[#130c2e] to-[#081226] rounded-2xl border border-fuchsia-400/55 shadow-[0_0_24px_rgba(192,38,211,0.22)] space-y-2.5 shrink-0 ${
+              expandedPanel === "measures" ? "max-w-3xl w-full mx-auto" : ""
+            }`}
+          >
             {calcMode === "m2" ? (
-              <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
+              <div className="flex items-center justify-between text-[11px] text-slate-300 font-mono">
                 <span>Área: {wNum.toFixed(2)}m × {hNum.toFixed(2)}m</span>
-                <span className="font-bold text-cyan-300 bg-cyan-950/60 px-2 py-0.5 rounded border border-cyan-500/30">
+                <span className="font-bold text-cyan-200 bg-cyan-950/75 px-2.5 py-0.5 rounded-full border border-cyan-400/55 shadow-[0_0_10px_rgba(34,211,238,0.25)]">
                   {(area * qtyNum).toFixed(2)} m²
                 </span>
               </div>
             ) : (
-              <div className="flex items-center justify-between text-[11px] text-slate-400 font-mono">
+              <div className="flex items-center justify-between text-[11px] text-slate-300 font-mono">
                 <span>Item Avulso: {avulsoQty || 1} un.</span>
                 <span className="font-bold text-cyan-300">R$ {parseFloat(avulsoUnitPrice || "0").toFixed(2)}/un</span>
               </div>
             )}
 
-            <div className="text-center py-2 bg-slate-950 rounded-xl border border-amber-500/30">
-              <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-amber-400/80 block">
+            <div className="text-center py-2.5 bg-gradient-to-r from-[#1a0b38]/90 via-[#2a0c4a]/80 to-[#140e34]/90 rounded-xl border border-fuchsia-400/60 shadow-[inset_0_0_24px_rgba(217,70,239,0.25)]">
+              <span className="text-[9px] font-mono font-bold uppercase tracking-widest text-slate-200/90 block">
                 PREVISÃO DE VALOR DO ITEM
               </span>
-              <span className="font-mono font-black text-2xl md:text-3xl text-amber-300 tracking-tight drop-shadow-[0_0_12px_rgba(245,158,11,0.8)]">
-                R$ {(calcMode === "m2" ? totalItemPrice : (parseFloat(avulsoUnitPrice || "0") * parseInt(avulsoQty || "1"))).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+              <span className="font-mono font-black text-2xl md:text-3xl text-amber-300 tracking-tight drop-shadow-[0_0_16px_rgba(251,191,36,0.85)] tabular-nums">
+                R$ {(calcMode === "m2" ? totalItemPrice : (parseFloat(avulsoUnitPrice || "0") * parseInt(avulsoQty || "1"))).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
             </div>
 
             <button
               type="button"
               onClick={calcMode === "m2" ? handleAddBudgetItem : handleAddAvulsoItem}
-              className="w-full py-2.5 bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-amber-900/40 cursor-pointer transition active:scale-95 uppercase tracking-wider"
+              className="w-full py-2.5 bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 hover:brightness-110 text-slate-950 font-black rounded-full text-xs flex items-center justify-center gap-1.5 border border-amber-200/80 shadow-[0_0_24px_rgba(245,158,11,0.55)] cursor-pointer transition active:scale-95 uppercase tracking-wider"
             >
               <Plus className="h-4 w-4 stroke-[3]" />
               <span>Adicionar ao Orçamento</span>
@@ -2385,34 +2590,69 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
         {/* ----------------------------------------------------------------------- */}
         {/* COLUNA 3 (DIREITA): LISTA DETALHADA, SOMA TOTAL & BOTÕES PRINCIPAIS     */}
         {/* ----------------------------------------------------------------------- */}
-        <section className="w-full lg:flex-1 lg:min-w-0 flex flex-col justify-between h-auto lg:h-full bg-slate-900/90 rounded-2xl border border-slate-800 p-3 shadow-md overflow-hidden">
+        <section
+          className={`${
+            expandedPanel === "drawing" || expandedPanel === "measures"
+              ? "hidden"
+              : expandedPanel === "items"
+              ? "w-full flex-1 h-full min-h-0 flex flex-col justify-between"
+              : "w-full lg:flex-1 lg:min-w-0 flex flex-col justify-between h-auto lg:h-full"
+          } bg-[#060f22]/92 backdrop-blur-xl rounded-2xl border border-cyan-400/50 p-3 shadow-[0_0_28px_rgba(168,85,247,0.16),0_0_20px_rgba(34,211,238,0.12)] overflow-hidden`}
+        >
           {/* Cabeçalho da Lista */}
-          <div className="flex items-center justify-between pb-2 border-b border-slate-800 shrink-0">
-            <div className="flex items-center gap-2">
-              <ShoppingCart className="h-4 w-4 text-amber-400" />
-              <h3 className="text-xs font-black text-white uppercase tracking-wider">Itens no Orçamento</h3>
-              <span className="px-2 py-0.2 rounded-full bg-amber-500/20 text-amber-300 font-mono text-[11px] font-black">
+          <div className="flex items-center justify-between gap-2 pb-2 border-b border-cyan-400/25 shrink-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <ShoppingCart className="h-4 w-4 text-amber-400 shrink-0" />
+              <h3 className="text-xs font-black text-white uppercase tracking-wider truncate">Itens no Orçamento</h3>
+              <span className="px-2 py-0.2 rounded-full bg-amber-400/90 text-slate-950 font-mono text-[11px] font-black shadow-[0_0_10px_rgba(245,158,11,0.5)]">
                 {budgetItems.length}
               </span>
             </div>
-            {budgetItems.length > 0 && (
+            <div className="flex items-center gap-2 shrink-0">
+              {budgetItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setBudgetItems([])}
+                  className="text-[10px] font-bold text-rose-400 hover:underline cursor-pointer"
+                >
+                  Limpar Todos
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setBudgetItems([])}
-                className="text-[10px] text-rose-400 hover:underline cursor-pointer"
+                onClick={() => handleSetExpandedPanel(expandedPanel === "items" ? null : "items")}
+                className={`px-2.5 py-0.5 rounded-full text-[10px] font-extrabold flex items-center gap-1 border backdrop-blur-md cursor-pointer transition active:scale-95 whitespace-nowrap ${
+                  expandedPanel === "items"
+                    ? "bg-gradient-to-r from-cyan-500/90 to-sky-500/90 text-slate-950 border-cyan-200 shadow-[0_0_16px_rgba(34,211,238,0.65)]"
+                    : "bg-cyan-500/12 hover:bg-cyan-500/25 text-cyan-200 border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.2)]"
+                }`}
+                title={expandedPanel === "items" ? "Voltar às 3 Colunas (ESC)" : "Expandir Itens do Orçamento em Tela Cheia"}
               >
-                Limpar Todos
+                {expandedPanel === "items" ? (
+                  <>
+                    <Minimize2 className="h-3 w-3 shrink-0" />
+                    <span>Voltar às 3 Colunas</span>
+                  </>
+                ) : (
+                  <>
+                    <Maximize2 className="h-3 w-3 shrink-0" />
+                    <span className="hidden sm:inline">Tela Cheia</span>
+                  </>
+                )}
               </button>
-            )}
+            </div>
           </div>
 
           {/* Lista de Itens com Rolagem Interna Limpa */}
-          <div className="flex-1 min-h-[160px] lg:min-h-0 overflow-y-auto space-y-2 py-2 pr-1 custom-scrollbar">
+          <div className="flex-1 min-h-[140px] lg:min-h-0 overflow-y-auto space-y-2 py-2 pr-1 custom-scrollbar">
             {budgetItems.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center text-slate-500 text-xs font-mono p-4 text-center">
-                <span>Nenhum item adicionado ainda.</span>
-                <span className="text-[10px] text-slate-600 mt-1">
-                  Calcule produtos ou digite itens avulsos ao lado.
+              <div className="h-full flex flex-col items-center justify-center text-slate-300 text-xs p-4 text-center gap-1.5">
+                <div className="p-3 rounded-2xl bg-gradient-to-br from-cyan-500/15 to-fuchsia-500/20 border border-fuchsia-400/35 shadow-[0_0_24px_rgba(192,38,211,0.28)] mb-1">
+                  <ShoppingCart className="h-7 w-7 text-cyan-300 drop-shadow-[0_0_12px_rgba(232,121,249,0.75)]" />
+                </div>
+                <span className="font-bold text-white/95">Nenhum item adicionado ainda.</span>
+                <span className="text-[11px] text-slate-400">
+                  Adicione produtos ou digite itens avulsos ao lado.
                 </span>
               </div>
             ) : (
@@ -2472,12 +2712,12 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
           </div>
 
           {/* Seção Inferior Fixa: Soma Total e Botões de Ação */}
-          <div className="pt-2.5 border-t border-slate-800 space-y-2 shrink-0">
-            {/* Display de Soma Total */}
-            <div className="flex items-center justify-between px-3 py-2 bg-slate-950 rounded-xl border border-amber-500/40 shadow-inner">
-              <span className="text-xs font-mono font-bold text-slate-400 uppercase">Soma Total do Orçamento</span>
-              <span className="text-lg md:text-xl font-mono font-black text-amber-300 drop-shadow-[0_0_8px_rgba(245,158,11,0.6)]">
-                R$ {grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+          <div className="pt-2.5 border-t border-cyan-400/25 space-y-2 shrink-0">
+            {/* Display de Soma Total (Visual Neon Roxo/Magenta) */}
+            <div className="flex items-center justify-between px-3.5 py-2.5 bg-gradient-to-r from-[#160b34]/95 via-[#300b4d]/85 to-[#1b0b3c]/95 rounded-xl border border-fuchsia-400/75 shadow-[0_0_22px_rgba(192,38,211,0.34)]">
+              <span className="text-xs font-extrabold text-white uppercase tracking-wider">Soma Total do Orçamento</span>
+              <span className="text-lg md:text-xl font-mono font-black text-amber-300 drop-shadow-[0_0_12px_rgba(251,191,36,0.75)] tabular-nums">
+                R$ {grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
             </div>
 
@@ -2605,10 +2845,10 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                 type="button"
                 onClick={handleOpenSaveModal}
                 disabled={budgetItems.length === 0}
-                className="py-2.5 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 disabled:cursor-not-allowed text-amber-300 font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 border border-amber-500/40 shadow-md cursor-pointer transition active:scale-95 uppercase tracking-wide"
+                className="py-2.5 bg-gradient-to-r from-amber-500/30 to-yellow-600/30 hover:from-amber-500/45 hover:to-yellow-500/45 disabled:opacity-40 disabled:cursor-not-allowed text-amber-200 font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 border border-amber-400/70 shadow-[0_0_16px_rgba(245,158,11,0.28)] cursor-pointer transition active:scale-95 uppercase tracking-wide"
                 title="Salvar este orçamento completo para recuperar mais tarde"
               >
-                <BookmarkPlus className="h-3.5 w-3.5 text-amber-400" />
+                <BookmarkPlus className="h-3.5 w-3.5 text-amber-300" />
                 <span>Guardar Orçamento</span>
               </button>
 
@@ -2617,7 +2857,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                   type="button"
                   onClick={() => handleDownloadPdf()}
                   disabled={budgetItems.length === 0}
-                  className="flex-1 py-2.5 bg-slate-800 hover:bg-slate-750 disabled:opacity-40 disabled:cursor-not-allowed text-cyan-300 font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 border border-slate-700 shadow-md cursor-pointer transition active:scale-95 uppercase tracking-wide"
+                  className="flex-1 py-2.5 bg-gradient-to-r from-purple-700/80 via-fuchsia-600/75 to-indigo-600/80 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 border border-fuchsia-300/65 shadow-[0_0_16px_rgba(192,38,211,0.34)] cursor-pointer transition active:scale-95 uppercase tracking-wide"
                   title="Baixar PDF comercial moderno com croquis e condições de pagamento"
                 >
                   <Download className="h-3.5 w-3.5" />
@@ -2629,7 +2869,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                     setEditPdfConfig(pdfConfig);
                     setIsPdfConfigOpen(true);
                   }}
-                  className="px-2.5 py-2.5 bg-slate-800 hover:bg-slate-750 text-slate-400 hover:text-amber-300 rounded-xl border border-slate-700 shadow-md cursor-pointer transition active:scale-95 shrink-0"
+                  className="px-2.5 py-2.5 bg-[#08152b]/90 hover:bg-cyan-500/20 text-slate-300 hover:text-cyan-200 rounded-xl border border-cyan-400/40 shadow-md cursor-pointer transition active:scale-95 shrink-0"
                   title="Configurar dados da empresa e validade no cabeçalho do PDF"
                 >
                   <Settings className="h-3.5 w-3.5" />
@@ -2640,7 +2880,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                 type="button"
                 onClick={() => handleSendToSale()}
                 disabled={budgetItems.length === 0}
-                className="py-2.5 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-950/50 cursor-pointer transition active:scale-95 uppercase tracking-wide"
+                className="py-2.5 bg-gradient-to-r from-emerald-500 via-green-500 to-teal-500 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 border border-emerald-200/70 shadow-[0_0_20px_rgba(16,185,129,0.5)] cursor-pointer transition active:scale-95 uppercase tracking-wide"
                 title="Transferir todos os itens e croquis para a tela de Nova Venda"
               >
                 <Send className="h-3.5 w-3.5" />

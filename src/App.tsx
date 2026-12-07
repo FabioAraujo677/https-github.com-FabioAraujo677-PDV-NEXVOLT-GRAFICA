@@ -12,6 +12,7 @@ import { DashboardCharts } from "./components/DashboardCharts";
 import { PendingSalesModal } from "./components/PendingSalesModal";
 import { ClientSearchModal } from "./components/ClientSearchModal";
 import { ArtQueueModal, playArtReminderChime } from "./components/ArtQueueModal";
+import { GoalCelebrationModal } from "./components/GoalCelebrationModal";
 import { MonthlyBill } from "./components/MonthlyExpensesMeta";
 
 const CompanySettings = React.lazy(() => import("./components/CompanySettings").then(m => ({ default: m.CompanySettings })));
@@ -5273,22 +5274,8 @@ export default function App() {
       const alreadyNotifiedDay = goalType === "daily" ? (notifiedGoalDate === currentDateStr) : true;
 
       if (!alreadyNotifiedVal || !alreadyNotifiedDay) {
-        // Trigger sound beep + cheerful celebration melody!
-        playGoalBeep();
-        if (soundEnabled) {
-          playGoalCelebrationMelody();
-        }
-        try {
-          confetti({
-            particleCount: 60,
-            spread: 75,
-            origin: { y: 0.55 },
-            zIndex: 10050,
-            disableForReducedMotion: true,
-          });
-        } catch {}
-
-        const goalSummary = `Você atingiu a meta de R$ ${effectiveGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} com um lucro de R$ ${achieved.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}!`;
+        // Format goal summary strictly with 2 decimal places (prevents 3-decimal JS locale output)
+        const goalSummary = `Você atingiu a meta de R$ ${effectiveGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} com um lucro de R$ ${achieved.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}!`;
         
         // Premium visualization toast alert + animated global banner
         addToast(`🎉 META ALCANÇADA! ${goalSummary} 🏆`, "goal");
@@ -8038,145 +8025,19 @@ export default function App() {
       {/* Magnificent Fully Animated Congratulations Full-Screen Overlay */}
       <AnimatePresence>
         {showCongratsOverlay && (
-          <div className="fixed inset-0 bg-slate-950/98 backdrop-blur-xl z-[999999] flex items-center justify-center p-4 overflow-hidden select-none">
-            
-            {/* Custom Interactive Floating Confetti Particles Shower */}
-            {Array.from({ length: 45 }).map((_, idx) => {
-              const hue = (idx * 33) % 360;
-              const delay = idx * 0.08;
-              const duration = 4 + (idx % 3) * 1.5;
-              const size = 10 + (idx % 4) * 5;
-              const leftPos = (idx * 2.2) + "%";
-              
-              return (
-                <motion.div
-                  key={idx}
-                  initial={{ y: "-10vh", opacity: 1, rotate: 0 }}
-                  animate={{ 
-                    y: "110vh", 
-                    opacity: [1, 1, 1, 0],
-                    rotate: [0, 180, 360, 720] 
-                  }}
-                  transition={{
-                    duration: duration,
-                    delay: delay,
-                    repeat: Infinity,
-                    ease: "linear"
-                  }}
-                  className="absolute pointer-events-none rounded-full"
-                  style={{
-                    left: leftPos,
-                    width: size,
-                    height: size * (idx % 2 === 0 ? 0.4 : 1),
-                    backgroundColor: `hsla(${hue}, 85%, 60%, 0.9)`,
-                    boxShadow: `0 0 10px hsla(${hue}, 85%, 60%, 0.4)`,
-                    borderRadius: idx % 3 === 0 ? '50%' : idx % 3 === 1 ? '0%' : '30% 70% 70% 30% / 30% 30% 70% 70%'
-                  }}
-                />
+          <GoalCelebrationModal
+            goalValue={goalType === "daily" ? todayEffectiveGoal : goalValue}
+            achievedValue={goalType === "daily" ? todayNetProfitLive : totalNetProfitLive}
+            soundEnabled={soundEnabled}
+            onClose={() => {
+              playAlertSound("success");
+              setShowCongratsOverlay(false);
+              addToast(
+                "Excelente! Continue assim para bater marcas históricas de vendas!",
+                "success"
               );
-            })}
-
-            {/* Glowing background spotlights */}
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[600px] h-[600px] rounded-full bg-gradient-to-r from-emerald-500/10 to-brand-cyan/10 blur-[130px] animate-pulse" />
-            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] h-[300px] rounded-full bg-yellow-400/5 blur-[90px] animate-pulse" />
-
-            <motion.div
-              initial={{ scale: 0.8, opacity: 0, rotateY: 90 }}
-              animate={{ scale: 1, opacity: 1, rotateY: 0 }}
-              exit={{ scale: 0.8, opacity: 0 }}
-              transition={{ type: "spring", damping: 15 }}
-              className="bg-slate-900/90 border-2 border-emerald-500/30 rounded-[40px] max-w-xl w-full p-10 space-y-8 text-center relative shadow-3xl shadow-emerald-500/10"
-            >
-              <div className="absolute top-0 inset-x-0 h-2 bg-gradient-to-r from-yellow-400 via-emerald-400 to-brand-cyan" />
-
-              {/* Grand Pulsing Winner Crown & Cup Trophy */}
-              <div className="flex justify-center relative">
-                <motion.div
-                  animate={{ 
-                    scale: [1, 1.1, 1],
-                    rotate: [0, -5, 5, -5, 5, 0]
-                  }}
-                  transition={{ 
-                    repeat: Infinity, 
-                    duration: 2.5,
-                    repeatType: "reverse"
-                  }}
-                  className="relative p-6 bg-gradient-to-br from-yellow-400/20 to-emerald-400/10 border border-yellow-400/35 rounded-full"
-                >
-                  <Trophy className="h-20 w-20 text-yellow-400 drop-shadow-[0_0_20px_rgba(234,179,8,0.6)]" />
-                  <Sparkles className="h-8 w-8 text-white absolute top-2 right-2 animate-bounce" />
-                </motion.div>
-              </div>
-
-              <div className="space-y-3">
-                <span className="text-xs uppercase font-mono tracking-widest px-4 py-1.5 bg-yellow-400/10 text-yellow-400 rounded-full font-black border border-yellow-400/20 shadow-lg">
-                  🏆 Conquista Incrível Desbloqueada 🏆
-                </span>
-                
-                <h2 className="text-3xl font-black text-white tracking-tight uppercase leading-none pt-2">
-                  Meta de Lucro Líquido Alcançada!
-                </h2>
-                
-                <p className="text-slate-400 text-xs max-w-md mx-auto leading-relaxed">
-                  Negócio próspero! Suas vendas atingiram o planejado e superaram as barreiras. O seu bolso agradece o lucro real conquistado! 🙌🚀
-                </p>
-              </div>
-
-               {/* Sync-proof details box linking directly with liquid value */}
-              {(() => {
-                const congratsGoalValue = goalType === "daily" ? dailyMetaGoal : goalValue;
-                const congratsAchievedValue = goalType === "daily" ? todayNetProfitLive : totalNetProfitLive;
-                const congratsProgressPercent = congratsGoalValue > 0 ? Math.min(150, Math.round((congratsAchievedValue / congratsGoalValue) * 100)) : 100;
-
-                return (
-                  <div className="p-6 bg-slate-950 rounded-3xl border border-slate-850/80 space-y-4 font-mono">
-                    <div className="grid grid-cols-2 gap-4 divide-x divide-slate-850 text-left">
-                      <div className="pl-2">
-                        <span className="text-[10px] text-slate-500 block uppercase font-mono tracking-widest">Alvo Escolhido</span>
-                        <strong className="text-sm text-slate-350 block mt-1">R$ {congratsGoalValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</strong>
-                      </div>
-                      <div className="pl-4">
-                        <span className="text-[10px] text-emerald-450 block uppercase font-mono tracking-widest">Lucro Líquido Real</span>
-                        <strong className="text-base text-emerald-400 block mt-1 font-black">
-                          R$ {congratsAchievedValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                        </strong>
-                      </div>
-                    </div>
-
-                    {/* Progress Visualizer Full bar container */}
-                    <div className="space-y-1.5 pt-2">
-                      <div className="flex justify-between text-[11px] font-bold text-slate-400">
-                        <span>Performance de Lucro Líquido:</span>
-                        <span className="text-emerald-400">{congratsProgressPercent}%</span>
-                      </div>
-                      <div className="h-4 w-full bg-slate-900 rounded-full p-0.5 border border-slate-800 overflow-hidden">
-                        <motion.div 
-                          initial={{ width: "0%" }}
-                          animate={{ width: `${Math.min(100, congratsProgressPercent)}%` }}
-                          transition={{ duration: 1.5, ease: "easeOut" }}
-                          className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-teal-400 to-yellow-400 shadow-[0_0_15px_rgba(16,185,129,0.5)]"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                );
-              })()}
-
-              <div className="pt-3">
-                <button
-                  type="button"
-                  onClick={() => {
-                    playAlertSound("success");
-                    setShowCongratsOverlay(false);
-                    addToast("Excelente! Continue assim para bater marcas históricas de vendas! 📈🔥", "success");
-                  }}
-                  className="w-full bg-gradient-to-r from-emerald-500 to-brand-cyan hover:from-emerald-400 hover:to-brand-cyan text-slate-950 font-black text-sm uppercase py-4.5 px-6 rounded-2xl shadow-xl shadow-emerald-500/10 hover:shadow-emerald-500/25 transition-all text-center cursor-pointer active:scale-95"
-                >
-                  Sensacional! Continuar Vendendo
-                </button>
-              </div>
-            </motion.div>
-          </div>
+            }}
+          />
         )}
       </AnimatePresence>
 

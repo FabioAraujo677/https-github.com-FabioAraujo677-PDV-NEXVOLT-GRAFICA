@@ -735,27 +735,27 @@ export function WeeklyGoalModal({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-2 md:p-4 bg-slate-950/85 backdrop-blur-sm animate-fade-in font-sans">
+    <div className="fixed inset-0 z-[100] w-screen h-[100dvh] bg-slate-950 animate-fade-in font-sans overflow-hidden">
       <div 
         id="weekly-goal-modal-container"
-        className="relative w-full max-w-4xl bg-slate-900 border border-slate-850 rounded-2xl shadow-2xl flex flex-col max-h-[92dvh] md:max-h-[86vh] overflow-hidden"
+        className="relative w-full h-full bg-slate-900 flex flex-col justify-between overflow-hidden"
       >
         {/* Header */}
-        <div className="flex items-center justify-between py-2.5 md:py-3 px-3 md:px-4 border-b border-slate-805 bg-slate-955 shrink-0">
+        <div className="flex items-center justify-between py-2 px-3 lg:px-5 border-b border-slate-805 bg-slate-955 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0">
-            <div className="p-2 rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 text-emerald-400 shadow-inner shrink-0">
-              <Trophy className="h-5 w-5" />
+            <div className="p-1.5 rounded-xl bg-gradient-to-br from-emerald-500/20 to-teal-500/10 text-emerald-400 shadow-inner shrink-0">
+              <Trophy className="h-4 w-4 lg:h-5 lg:w-5" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-xs md:text-sm font-black text-slate-100 uppercase tracking-widest flex items-center gap-2 truncate">
+              <h3 className="text-xs lg:text-sm font-black text-slate-100 uppercase tracking-widest flex items-center gap-2 truncate">
                 ACOMPANHAMENTO DE METAS DE LUCRO
               </h3>
-              <p className="text-[9.5px] text-slate-450 font-mono uppercase tracking-wider font-semibold truncate">Análise de Desempenho e Conciliação Histórica</p>
+              <p className="text-[9px] text-slate-450 font-mono uppercase tracking-wider font-semibold truncate">Análise de Desempenho e Conciliação Histórica</p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-450 hover:text-white hover:bg-slate-850 transition-all cursor-pointer border border-transparent hover:border-slate-800 shrink-0"
+            className="p-1.5 rounded-xl text-slate-450 hover:text-white hover:bg-slate-850 transition-all cursor-pointer border border-transparent hover:border-slate-800 shrink-0"
             title="Fechar"
           >
             <X className="h-5 w-5" />
@@ -763,66 +763,96 @@ export function WeeklyGoalModal({
         </div>
 
         {/* Filters Panel & Filter Tabs */}
-        <div className="p-2.5 md:p-4 border-b border-slate-850 bg-slate-955/90 flex flex-col gap-2.5 md:gap-3 shrink-0">
-          {/* Main Scope selectors */}
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 md:gap-3 border-b border-slate-850 pb-2.5 md:pb-3">
-            <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider font-mono">Filtrar Intervalo de Análise:</span>
-            
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="button"
-                onClick={() => setRangeMode("semana")}
-                className={`px-4 py-1.5 text-[11px] font-bold uppercase rounded-xl transition-all duration-300 cursor-pointer border ${
-                  rangeMode === "semana" 
-                    ? "bg-brand-cyan/15 border-brand-cyan/60 text-brand-cyan shadow-[0_0_12px_rgba(34,211,238,0.15)] font-extrabold" 
-                    : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-105 hover:bg-slate-850 hover:border-slate-700"
-                }`}
-              >
-                Por Semana
-              </button>
-              
-              <button
-                type="button"
-                onClick={() => setRangeMode("mes")}
-                className={`px-4 py-1.5 text-[11px] font-bold uppercase rounded-xl transition-all duration-300 cursor-pointer border ${
-                  rangeMode === "mes" 
-                    ? "bg-brand-cyan/15 border-brand-cyan/60 text-brand-cyan shadow-[0_0_12px_rgba(34,211,238,0.15)] font-extrabold" 
-                    : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-105 hover:bg-slate-850 hover:border-slate-700"
-                }`}
-              >
-                Por Mês
-              </button>
+        <div className="px-3 py-2 lg:px-5 lg:py-2 border-b border-slate-850 bg-slate-955/90 flex flex-col gap-2 shrink-0">
+          {/* Main Scope selectors + View tab toggle combined cleanly on desktop, wrapping smoothly on mobile/tablet */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider font-mono">Filtrar Intervalo de Análise:</span>
+              <div className="flex flex-wrap gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setRangeMode("semana")}
+                  className={`px-3 py-1 text-[10.5px] font-bold uppercase rounded-lg transition-all duration-200 cursor-pointer border ${
+                    rangeMode === "semana" 
+                      ? "bg-brand-cyan/15 border-brand-cyan/60 text-brand-cyan shadow-[0_0_12px_rgba(34,211,238,0.15)] font-extrabold" 
+                      : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-105 hover:bg-slate-850 hover:border-slate-700"
+                  }`}
+                >
+                  Por Semana
+                </button>
+                
+                <button
+                  type="button"
+                  onClick={() => setRangeMode("mes")}
+                  className={`px-3 py-1 text-[10.5px] font-bold uppercase rounded-lg transition-all duration-200 cursor-pointer border ${
+                    rangeMode === "mes" 
+                      ? "bg-brand-cyan/15 border-brand-cyan/60 text-brand-cyan shadow-[0_0_12px_rgba(34,211,238,0.15)] font-extrabold" 
+                      : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-105 hover:bg-slate-850 hover:border-slate-700"
+                  }`}
+                >
+                  Por Mês
+                </button>
 
+                <button
+                  type="button"
+                  onClick={() => setRangeMode("personalizado")}
+                  className={`px-3 py-1 text-[10.5px] font-bold uppercase rounded-lg transition-all duration-200 cursor-pointer border ${
+                    rangeMode === "personalizado" 
+                      ? "bg-brand-cyan/15 border-brand-cyan/60 text-brand-cyan shadow-[0_0_12px_rgba(34,211,238,0.15)] font-extrabold" 
+                      : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-105 hover:bg-slate-850 hover:border-slate-700"
+                  }`}
+                >
+                  Por Intervalo de Datas
+                </button>
+              </div>
+            </div>
+
+            {/* Tab selector for Chart vs List breakdown */}
+            <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
-                onClick={() => setRangeMode("personalizado")}
-                className={`px-4 py-1.5 text-[11px] font-bold uppercase rounded-xl transition-all duration-300 cursor-pointer border ${
-                  rangeMode === "personalizado" 
-                    ? "bg-brand-cyan/15 border-brand-cyan/60 text-brand-cyan shadow-[0_0_12px_rgba(34,211,238,0.15)] font-extrabold" 
-                    : "bg-slate-950 border-slate-800 text-slate-400 hover:text-slate-105 hover:bg-slate-850 hover:border-slate-700"
+                onClick={() => setViewTab("chart")}
+                className={`px-2.5 py-1 text-[10px] font-black uppercase rounded-lg transition-all cursor-pointer flex items-center gap-1.5 border ${
+                  viewTab === "chart"
+                    ? "bg-slate-900 border-slate-700 text-brand-cyan shadow-sm"
+                    : "bg-slate-950 border-slate-850 text-slate-400 hover:text-white"
                 }`}
               >
-                Por Intervalo de Datas
+                <BarChart2 className="h-3.5 w-3.5" />
+                <span>Gráfico Estilizado</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewTab("list")}
+                className={`px-2.5 py-1 text-[10px] font-black uppercase rounded-lg transition-all cursor-pointer flex items-center gap-1.5 border ${
+                  viewTab === "list"
+                    ? "bg-slate-900 border-slate-700 text-brand-cyan shadow-sm"
+                    : "bg-slate-950 border-slate-850 text-slate-400 hover:text-white"
+                }`}
+              >
+                <Calendar className="h-3.5 w-3.5" />
+                <span>Cronograma Individual</span>
               </button>
             </div>
           </div>
 
           {/* Navigation/Input Block depending on rangeMode */}
-          <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 md:gap-3 bg-slate-950 p-2 md:p-2.5 rounded-xl border border-slate-850/80">
+          <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-950 px-2.5 py-1.5 rounded-xl border border-slate-850/80">
             
             {/* Range controls */}
             {rangeMode === "semana" && (
               <div className="flex flex-wrap items-center justify-between w-full gap-2">
                 <button
+                  type="button"
                   onClick={() => setWeekOffset(prev => prev - 1)}
-                  className="flex items-center gap-1 md:gap-1.5 py-1.5 px-2.5 md:px-3.5 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-white rounded-lg transition-all cursor-pointer select-none"
+                  className="flex items-center gap-1 py-1 px-2.5 lg:px-3 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-white rounded-lg transition-all cursor-pointer select-none"
                 >
-                  <ChevronLeft className="h-4 w-4" />
+                  <ChevronLeft className="h-3.5 w-3.5" />
                   <span>Anterior</span>
                 </button>
                 
-                <div className="text-[11px] md:text-xs font-mono font-black text-brand-cyan bg-brand-cyan/5 border border-brand-cyan/15 rounded-xl px-2.5 md:px-4 py-1.5 text-center flex items-center justify-center gap-1.5 md:gap-2">
-                  <Calendar className="h-3.5 w-3.5 md:h-4 md:w-4 text-brand-cyan shrink-0" />
+                <div className="text-[11px] lg:text-xs font-mono font-black text-brand-cyan bg-brand-cyan/5 border border-brand-cyan/15 rounded-lg px-2.5 lg:px-4 py-1 text-center flex items-center justify-center gap-1.5">
+                  <Calendar className="h-3.5 w-3.5 text-brand-cyan shrink-0" />
                   <span>{formattedPeriodRange}</span>
                   {weekOffset === 0 && (
                     <span className="text-[8px] bg-emerald-500/20 text-emerald-400 border border-emerald-990/20 px-1 py-0.2 rounded font-black font-sans uppercase">
@@ -832,11 +862,12 @@ export function WeeklyGoalModal({
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => setWeekOffset(prev => prev + 1)}
-                  className="flex items-center gap-1 md:gap-1.5 py-1.5 px-2.5 md:px-3.5 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-white rounded-lg transition-all cursor-pointer select-none"
+                  className="flex items-center gap-1 py-1 px-2.5 lg:px-3 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-white rounded-lg transition-all cursor-pointer select-none"
                 >
                   <span>Próxima</span>
-                  <ChevronRight className="h-4 w-4" />
+                  <ChevronRight className="h-3.5 w-3.5" />
                 </button>
               </div>
             )}
@@ -844,15 +875,16 @@ export function WeeklyGoalModal({
             {rangeMode === "mes" && (
               <div className="flex flex-wrap items-center justify-between w-full gap-2">
                 <button
+                  type="button"
                   onClick={() => setMonthOffset(prev => prev - 1)}
-                  className="flex items-center gap-1 md:gap-1.5 py-1.5 px-2.5 md:px-3.5 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-white rounded-lg transition-all cursor-pointer select-none"
+                  className="flex items-center gap-1 py-1 px-2.5 lg:px-3 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-white rounded-lg transition-all cursor-pointer select-none"
                 >
-                  <ChevronLeft className="h-4 w-4" />
+                  <ChevronLeft className="h-3.5 w-3.5" />
                   <span>Mês Anterior</span>
                 </button>
                 
-                <div className="text-[11px] md:text-xs font-mono font-black text-brand-cyan bg-brand-cyan/5 border border-brand-cyan/15 rounded-xl px-2.5 md:px-4 py-1.5 text-center flex items-center justify-center gap-1.5 md:gap-2">
-                  <Calendar className="h-3.5 w-3.5 md:h-4 md:w-4 text-brand-cyan shrink-0" />
+                <div className="text-[11px] lg:text-xs font-mono font-black text-brand-cyan bg-brand-cyan/5 border border-brand-cyan/15 rounded-lg px-2.5 lg:px-4 py-1 text-center flex items-center justify-center gap-1.5">
+                  <Calendar className="h-3.5 w-3.5 text-brand-cyan shrink-0" />
                   <span>{formattedPeriodRange}</span>
                   {monthOffset === 0 && (
                     <span className="text-[8px] bg-emerald-500/20 text-emerald-400 border border-emerald-990/20 px-1 py-0.2 rounded font-black font-sans uppercase animate-pulse">
@@ -862,314 +894,493 @@ export function WeeklyGoalModal({
                 </div>
 
                 <button
+                  type="button"
                   onClick={() => setMonthOffset(prev => prev + 1)}
-                  className="flex items-center gap-1 md:gap-1.5 py-1.5 px-2.5 md:px-3.5 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-white rounded-lg transition-all cursor-pointer select-none"
+                  className="flex items-center gap-1 py-1 px-2.5 lg:px-3 bg-slate-900 hover:bg-slate-850 border border-slate-800 text-[11px] font-bold text-slate-300 hover:text-white rounded-lg transition-all cursor-pointer select-none"
                 >
                   <span>Próximo Mês</span>
-                  <ChevronRight className="h-4 w-4" />
+                  <ChevronRight className="h-3.5 w-3.5" />
                 </button>
               </div>
             )}
 
             {rangeMode === "personalizado" && (
-              <div className="flex flex-col md:flex-row items-center gap-2.5 md:gap-3 w-full justify-between">
-                <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5 self-start md:self-auto shrink-0 select-none">
-                  <Calendar className="h-4 w-4 text-brand-cyan" />
+              <div className="flex flex-wrap items-center gap-2 w-full justify-between">
+                <span className="text-[11px] font-bold text-slate-300 flex items-center gap-1.5 shrink-0 select-none">
+                  <Calendar className="h-3.5 w-3.5 text-brand-cyan" />
                   <span>Escolha as datas limite:</span>
                 </span>
                 
-                <div className="flex items-center gap-2 w-full md:w-auto">
-                  <div className="relative flex-1 md:flex-initial min-w-0">
+                <div className="flex items-center gap-2 w-full sm:w-auto">
+                  <div className="relative flex-1 sm:flex-initial min-w-0">
                     <input
                       type="date"
                       value={customStart}
                       onChange={(e) => setCustomStart(e.target.value)}
-                      className="w-full md:w-auto min-w-0 bg-slate-900 border border-slate-800 hover:border-slate-700 focus:border-brand-cyan text-slate-200 text-xs rounded-xl py-1.5 px-2 md:px-3 focus:outline-none transition-all font-mono"
+                      className="w-full sm:w-auto min-w-0 bg-slate-900 border border-slate-800 hover:border-slate-700 focus:border-brand-cyan text-slate-200 text-xs rounded-lg py-1 px-2 focus:outline-none transition-all font-mono"
                     />
                   </div>
                   
-                  <ArrowRight className="h-4 w-4 text-slate-500 shrink-0" />
+                  <ArrowRight className="h-3.5 w-3.5 text-slate-500 shrink-0" />
                   
-                  <div className="relative flex-1 md:flex-initial min-w-0">
+                  <div className="relative flex-1 sm:flex-initial min-w-0">
                     <input
                       type="date"
                       value={customEnd}
                       onChange={(e) => setCustomEnd(e.target.value)}
-                      className="w-full md:w-auto min-w-0 bg-slate-900 border border-slate-800 hover:border-slate-700 focus:border-brand-cyan text-slate-200 text-xs rounded-xl py-1.5 px-2 md:px-3 focus:outline-none transition-all font-mono"
+                      className="w-full sm:w-auto min-w-0 bg-slate-900 border border-slate-800 hover:border-slate-700 focus:border-brand-cyan text-slate-200 text-xs rounded-lg py-1 px-2 focus:outline-none transition-all font-mono"
                     />
                   </div>
                 </div>
               </div>
             )}
           </div>
-
-          {/* Tab selector for Chart vs List breakdown */}
-          <div className="flex justify-end gap-1">
-            <button
-              onClick={() => setViewTab("chart")}
-              className={`px-3 py-1.5 text-[10.5px] font-black uppercase rounded-lg transition-all cursor-pointer flex items-center gap-1.5 border ${
-                viewTab === "chart"
-                  ? "bg-slate-900 border-slate-800 text-brand-cyan shadow-sm"
-                  : "bg-slate-950 border-transparent text-slate-400 hover:text-white"
-              }`}
-            >
-              <BarChart2 className="h-3.5 w-3.5" />
-              <span>Gráfico Estilizado</span>
-            </button>
-            <button
-              onClick={() => setViewTab("list")}
-              className={`px-3 py-1.5 text-[10.5px] font-black uppercase rounded-lg transition-all cursor-pointer flex items-center gap-1.5 border ${
-                viewTab === "list"
-                  ? "bg-slate-900 border-slate-800 text-brand-cyan shadow-sm"
-                  : "bg-slate-950 border-transparent text-slate-400 hover:text-white"
-              }`}
-            >
-              <Calendar className="h-3.5 w-3.5" />
-              <span>Cronograma Individual</span>
-            </button>
-          </div>
         </div>
 
-        {/* Modal Scroll Content Body */}
-        <div className="p-2.5 md:p-4 overflow-y-auto flex flex-col space-y-3 md:space-y-4 flex-grow w-full bg-slate-905 custom-scrollbar">
-          {/* BLOCO DE MÉTRICAS RESUMIDAS (Cards Estilo Dashboard) */}
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 md:gap-4">
-            {/* CARD 1: META BATIDA 🏆 */}
-            <button
-              type="button"
-              onClick={() => setFilterStatus(prev => prev === "met" ? "all" : "met")}
-              className={`p-3 md:p-4 bg-slate-950/45 border rounded-2xl text-left transition-all duration-300 hover:translate-y-[-2px] hover:shadow-lg cursor-pointer block select-none group relative ${
-                filterStatus === "met" 
-                  ? "border-emerald-500/80 bg-emerald-505/10 ring-1 ring-emerald-500/30" 
-                  : "border-slate-850 hover:border-slate-700 hover:bg-slate-900/60"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase font-black tracking-wider text-slate-400 font-mono">Meta Batida</span>
-                <span className="flex h-2 w-2 relative">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
-                </span>
-              </div>
-              <div className="mt-2 md:mt-2.5 flex items-baseline gap-1">
-                <span className="text-2xl md:text-3xl font-black font-mono text-emerald-405">{stats.daysMet}</span>
-                <span className="text-xs text-slate-450 font-bold">dias</span>
-              </div>
-              <div className="mt-1.5 flex items-center justify-between text-[9px] text-slate-500">
-                <span>{filterStatus === "met" ? "Filtro Ativo" : "Clique p/ filtrar"}</span>
-                <span className="opacity-0 group-hover:opacity-100 transition-opacity">Ver dias ➜</span>
-              </div>
-            </button>
-
-            {/* CARD 2: NÃO BATEU META ❌ */}
-            <button
-              type="button"
-              onClick={() => setFilterStatus(prev => prev === "missed" ? "all" : "missed")}
-              className={`p-3 md:p-4 bg-slate-950/45 border rounded-2xl text-left transition-all duration-300 hover:translate-y-[-2px] hover:shadow-lg cursor-pointer block select-none group relative ${
-                filterStatus === "missed" 
-                  ? "border-rose-500/80 bg-rose-505/10 ring-1 ring-rose-500/30" 
-                  : "border-slate-850 hover:border-slate-700 hover:bg-slate-900/60"
-              }`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase font-black tracking-wider text-slate-400 font-mono">Abaixo da Meta</span>
-                <span className="flex h-2 w-2 relative">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
-                </span>
-              </div>
-              <div className="mt-2 md:mt-2.5 flex items-baseline gap-1">
-                <span className="text-2xl md:text-3xl font-black font-mono text-rose-405">{stats.daysMissed}</span>
-                <span className="text-xs text-slate-450 font-bold">dias</span>
-              </div>
-              <div className="mt-1.5 flex items-center justify-between text-[9px] text-slate-500">
-                <span>{filterStatus === "missed" ? "Filtro Ativo" : "Clique p/ filtrar"}</span>
-                <span className="opacity-0 group-hover:opacity-100 transition-opacity">Ver dias ➜</span>
-              </div>
-            </button>
-
-            {/* CARD 3: LUCRO LÍQUIDO ACUMULADO 💰 */}
-            <button
-              type="button"
-              onClick={() => setFilterStatus("all")}
-              className={`p-3 md:p-4 bg-slate-950/45 border rounded-2xl text-left transition-all duration-300 hover:translate-y-[-2px] hover:shadow-lg cursor-pointer block select-none group relative ${
-                filterStatus === "all" ? "border-brand-cyan/60 bg-brand-cyan/5" : "border-slate-850 hover:border-slate-700 hover:bg-slate-900/60"
-              }`}
-              title="Clique para resetar filtros"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase font-black tracking-wider text-slate-400 font-mono">Lucro Líquido</span>
-                <TrendingUp className="h-4 w-4 text-brand-cyan" />
-              </div>
-              <div className="mt-2 md:mt-2.5">
-                <span className={`text-xl md:text-2xl font-black font-mono tracking-tight block truncate ${stats.totalProfit >= 0 ? "text-emerald-400" : "text-rose-500"}`}>
-                  R$ {stats.totalProfit.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                </span>
-              </div>
-              <div className="mt-1.5 flex items-center justify-between text-[9px] text-slate-500">
-                <span>Período Selecionado</span>
-                <span className="opacity-0 group-hover:opacity-100 transition-opacity">Resetar Filtros ➜</span>
-              </div>
-            </button>
-
-            {/* CARD 4: MELHOR DIA 🌟 */}
-            <button
-              type="button"
-              onClick={() => setFilterStatus("all")}
-              className="p-3 md:p-4 bg-slate-950/45 border border-slate-850 rounded-2xl text-left transition-all duration-300 hover:translate-y-[-2px] hover:shadow-lg cursor-pointer block select-none group relative"
-              title="Clique para resetar filtros"
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-[10px] uppercase font-black tracking-wider text-slate-400 font-mono">Melhor Dia</span>
-                <Trophy className="h-4 w-4 text-amber-400" />
-              </div>
-              <div className="mt-2 md:mt-2.5">
-                <span className="text-xs font-black text-slate-100 block truncate leading-tight">
-                  {stats.bestDay}
-                </span>
-                <span className="text-xs font-mono font-black text-emerald-400 block mt-0.5">
-                  {stats.bestDayProfit > 0 ? `+R$ ${stats.bestDayProfit.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}` : "R$ 0"}
-                </span>
-              </div>
-              <div className="mt-1 text-[9px] text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity">
-                Resumo Período ➜
-              </div>
-            </button>
-          </div>
-
-          {/* CALENDÁRIO SEMANAL DE METAS (Segunda a Sábado) */}
-          <div className="bg-slate-950/45 border border-slate-850/60 rounded-2xl p-3 md:p-4 space-y-3">
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-1">
-              <div>
-                <h4 className="text-xs font-black text-slate-100 uppercase tracking-wider flex items-center gap-1.5">
-                  <Calendar className="h-4 w-4 text-brand-cyan" />
-                  <span>Calendário Semanal de Metas</span>
-                </h4>
-                <p className="text-[9px] text-slate-450 mt-0.5 leading-tight">Acompanhamento de metas de Segunda a Sábado no período correspondente</p>
-              </div>
-              <span className="text-[9px] font-mono font-bold text-slate-400 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded w-fit self-start md:self-auto">
-                Segunda a Sábado
-              </span>
-            </div>
-            
-            <div className="grid grid-cols-2 md:grid-cols-6 gap-2.5 md:gap-3">
-              {(Array.isArray(weeklyPerformanceDays) ? weeklyPerformanceDays : []).map((day) => {
-                const isToday = new Date().toISOString().split("T")[0] === day.dateStr;
-                return (
-                  <button
-                    key={day.dateStr}
-                    type="button"
-                    onClick={() => handleDayClick(day.dateStr)}
-                    className={`relative p-3 rounded-xl border flex flex-col justify-between text-left transition-all duration-300 cursor-pointer hover:scale-[1.04] active:scale-[0.96] hover:shadow-[0_0_15px_rgba(34,211,238,0.12)] group ${
-                      day.isMet
-                        ? "bg-emerald-500/5 border-emerald-500/30 hover:border-emerald-500/55 shadow-[0_0_12px_rgba(16,185,129,0.06)]"
-                        : day.hasSalesOrExpenses
-                        ? "bg-rose-500/5 border-rose-500/30 hover:border-rose-500/55 shadow-[0_0_12px_rgba(239,68,68,0.06)]"
-                        : "bg-slate-900/40 border-slate-850 hover:border-slate-750"
-                    } ${isToday ? "ring-2 ring-brand-cyan/50" : ""}`}
-                    title="Clique para ver o relatório completo de vendas e despesas"
-                  >
-                    <div className="flex items-center justify-between gap-1.5 w-full">
-                      <span className="text-[10px] font-mono font-black text-slate-300 uppercase">{day.weekdayShort}</span>
-                      <span className="text-[9px] font-mono font-semibold text-slate-400">{day.dateLabel}</span>
-                    </div>
-
-                    <div className="mt-3 flex items-center justify-between w-full">
-                      {day.isMet ? (
-                        <span className="flex items-center gap-1 text-[9.5px] font-black text-emerald-450 uppercase">
-                          <CheckCircle className="h-3.5 w-3.5 text-emerald-400" />
-                          <span>Batida</span>
-                        </span>
-                      ) : day.hasSalesOrExpenses ? (
-                        <span className="flex items-center gap-1 text-[9.5px] font-black text-rose-455 uppercase">
-                          <X className="h-3.5 w-3.5 text-rose-500" />
-                          <span>Abaixo</span>
-                        </span>
-                      ) : (
-                        <span className="text-[9.5px] font-bold text-slate-500 uppercase">Sem Vendas</span>
-                      )}
-                    </div>
-                    
-                    <div className="mt-2 text-right w-full flex items-center justify-between">
-                      <span className="text-[7.5px] font-mono text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity">Ver Relatório ➜</span>
-                      <p className="text-[11px] font-mono font-black text-slate-100">
-                        R$ {day.netProfit.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          {/* WEEKDAY GOALS SETUP & MINI STATS COMPACT ROW */}
-          <div className="flex flex-col lg:flex-row gap-4 w-full">
-            {/* Left Panel: Weekday Goals Editor */}
-            <div className="flex-1 w-full min-w-0 md:min-w-[300px] bg-slate-950/45 border border-slate-850/60 rounded-2xl p-3 md:p-4 flex flex-col justify-between gap-3">
-              <div className="flex flex-col gap-1.5 border-b border-slate-850/50 pb-2">
-                <div className="flex items-center gap-1.5">
-                  <Target className="h-4 w-4 text-brand-cyan animate-pulse" />
-                  <h4 className="text-xs font-black text-slate-100 uppercase tracking-wider">
-                    Definir Metas Diárias 🎯
-                  </h4>
+        {/* Modal Content Body: scrollable on mobile/tablet, fits 100% inside viewport height on desktop (lg:) */}
+        <div className="flex-1 min-h-0 p-3 lg:p-4 overflow-y-auto lg:overflow-hidden w-full bg-slate-905 custom-scrollbar flex flex-col">
+          <div className="w-full max-w-[1600px] mx-auto flex-1 lg:min-h-0 flex flex-col justify-between gap-2.5">
+            {/* BLOCO DE MÉTRICAS RESUMIDAS (2 colunas no celular/tablet, 4 colunas no PC) */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 shrink-0">
+              {/* CARD 1: META BATIDA */}
+              <button
+                type="button"
+                onClick={() => setFilterStatus(prev => prev === "met" ? "all" : "met")}
+                className={`p-2.5 lg:p-3 bg-slate-950/45 border rounded-xl lg:rounded-2xl text-left transition-all duration-200 hover:shadow-lg cursor-pointer block select-none group relative ${
+                  filterStatus === "met" 
+                    ? "border-emerald-500/80 bg-emerald-505/10 ring-1 ring-emerald-500/30" 
+                    : "border-slate-850 hover:border-slate-700 hover:bg-slate-900/60"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] uppercase font-black tracking-wider text-slate-400 font-mono">Meta Batida</span>
+                  <span className="flex h-2 w-2 relative">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
+                  </span>
                 </div>
-                <span className="text-[8.5px] font-mono font-bold text-slate-400 uppercase bg-slate-900 border border-slate-800/80 px-2 py-0.5 rounded w-fit">
-                  Padrão: R$ {dailyMetaGoal.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                <div className="mt-1 flex items-baseline gap-1">
+                  <span className="text-xl lg:text-2xl font-black font-mono text-emerald-405 leading-none">{stats.daysMet}</span>
+                  <span className="text-[11px] text-slate-450 font-bold">dias</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[9px] text-slate-500">
+                  <span>{filterStatus === "met" ? "Filtro Ativo" : "Clique p/ filtrar"}</span>
+                  <span className="opacity-0 group-hover:opacity-100 transition-opacity hidden sm:inline">Ver dias ➜</span>
+                </div>
+              </button>
+
+              {/* CARD 2: NÃO BATEU META */}
+              <button
+                type="button"
+                onClick={() => setFilterStatus(prev => prev === "missed" ? "all" : "missed")}
+                className={`p-2.5 lg:p-3 bg-slate-950/45 border rounded-xl lg:rounded-2xl text-left transition-all duration-200 hover:shadow-lg cursor-pointer block select-none group relative ${
+                  filterStatus === "missed" 
+                    ? "border-rose-500/80 bg-rose-505/10 ring-1 ring-rose-500/30" 
+                    : "border-slate-850 hover:border-slate-700 hover:bg-slate-900/60"
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] uppercase font-black tracking-wider text-slate-400 font-mono">Abaixo da Meta</span>
+                  <span className="flex h-2 w-2 relative">
+                    <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75"></span>
+                    <span className="relative inline-flex rounded-full h-2 w-2 bg-rose-500"></span>
+                  </span>
+                </div>
+                <div className="mt-1 flex items-baseline gap-1">
+                  <span className="text-xl lg:text-2xl font-black font-mono text-rose-405 leading-none">{stats.daysMissed}</span>
+                  <span className="text-[11px] text-slate-450 font-bold">dias</span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[9px] text-slate-500">
+                  <span>{filterStatus === "missed" ? "Filtro Ativo" : "Clique p/ filtrar"}</span>
+                  <span className="opacity-0 group-hover:opacity-100 transition-opacity hidden sm:inline">Ver dias ➜</span>
+                </div>
+              </button>
+
+              {/* CARD 3: LUCRO LÍQUIDO ACUMULADO */}
+              <button
+                type="button"
+                onClick={() => setFilterStatus("all")}
+                className={`p-2.5 lg:p-3 bg-slate-950/45 border rounded-xl lg:rounded-2xl text-left transition-all duration-200 hover:shadow-lg cursor-pointer block select-none group relative ${
+                  filterStatus === "all" ? "border-brand-cyan/60 bg-brand-cyan/5" : "border-slate-850 hover:border-slate-700 hover:bg-slate-900/60"
+                }`}
+                title="Clique para resetar filtros"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] uppercase font-black tracking-wider text-slate-400 font-mono">Lucro Líquido</span>
+                  <TrendingUp className="h-3.5 w-3.5 text-brand-cyan shrink-0" />
+                </div>
+                <div className="mt-1">
+                  <span className={`text-lg lg:text-2xl font-black font-mono tracking-tight block truncate leading-none ${stats.totalProfit >= 0 ? "text-emerald-400" : "text-rose-500"}`}>
+                    R$ {stats.totalProfit.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                  </span>
+                </div>
+                <div className="mt-1 flex items-center justify-between text-[9px] text-slate-500">
+                  <span>Período Selecionado</span>
+                  <span className="opacity-0 group-hover:opacity-100 transition-opacity hidden sm:inline">Resetar ➜</span>
+                </div>
+              </button>
+
+              {/* CARD 4: MELHOR DIA */}
+              <button
+                type="button"
+                onClick={() => setFilterStatus("all")}
+                className="p-2.5 lg:p-3 bg-slate-950/45 border border-slate-850 rounded-xl lg:rounded-2xl text-left transition-all duration-200 hover:shadow-lg cursor-pointer block select-none group relative"
+                title="Clique para resetar filtros"
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] uppercase font-black tracking-wider text-slate-400 font-mono">Melhor Dia</span>
+                  <Trophy className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+                </div>
+                <div className="mt-1">
+                  <span className="text-xs font-black text-slate-100 block truncate leading-tight">
+                    {stats.bestDay}
+                  </span>
+                  <span className="text-xs font-mono font-black text-emerald-400 block mt-0.5 leading-none">
+                    {stats.bestDayProfit > 0 ? `+R$ ${stats.bestDayProfit.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}` : "R$ 0"}
+                  </span>
+                </div>
+              </button>
+            </div>
+
+            {/* CALENDÁRIO SEMANAL DE METAS (Segunda a Sábado: 2 col celular, 3 col tablet, 6 col PC) */}
+            <div className="bg-slate-950/45 border border-slate-850/60 rounded-xl lg:rounded-2xl p-2.5 lg:p-3 space-y-2 shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="min-w-0">
+                  <h4 className="text-xs font-black text-slate-100 uppercase tracking-wider flex items-center gap-1.5">
+                    <Calendar className="h-3.5 w-3.5 text-brand-cyan shrink-0" />
+                    <span>Calendário Semanal de Metas</span>
+                  </h4>
+                  <p className="text-[9px] text-slate-450 leading-tight">Acompanhamento de metas de Segunda a Sábado no período correspondente</p>
+                </div>
+                <span className="text-[9px] font-mono font-bold text-slate-400 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded w-fit">
+                  Segunda a Sábado
                 </span>
               </div>
-
-              {/* Grid of weekday buttons ordered Seg -> Dom with Dia 1 -> Dia 7 labels */}
-              <div className="grid grid-cols-4 md:grid-cols-7 gap-1.5">
-                {[
-                  { dayNum: 1, label: "Seg", sub: "Dia 1" },
-                  { dayNum: 2, label: "Ter", sub: "Dia 2" },
-                  { dayNum: 3, label: "Qua", sub: "Dia 3" },
-                  { dayNum: 4, label: "Qui", sub: "Dia 4" },
-                  { dayNum: 5, label: "Sex", sub: "Dia 5" },
-                  { dayNum: 6, label: "Sáb", sub: "Dia 6" },
-                  { dayNum: 0, label: "Dom", sub: "Dia 7" }
-                ].map(({ dayNum, label, sub }) => {
-                  const dayGoal = activeWeekdayGoals[dayNum] !== undefined ? activeWeekdayGoals[dayNum] : dailyMetaGoal;
-                  const isSelected = selectedWeekdayConfig === dayNum;
-
+              
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                {(Array.isArray(weeklyPerformanceDays) ? weeklyPerformanceDays : []).map((day) => {
+                  const isToday = new Date().toISOString().split("T")[0] === day.dateStr;
                   return (
                     <button
-                      key={dayNum}
+                      key={day.dateStr}
                       type="button"
-                      onClick={() => setSelectedWeekdayConfig(dayNum)}
-                      className={`py-2 px-1 rounded-xl border transition-all text-center flex flex-col justify-center items-center cursor-pointer select-none ${
-                        isSelected 
-                          ? "bg-brand-cyan/15 border-brand-cyan text-brand-cyan shadow-[0_0_8px_rgba(34,211,238,0.12)]" 
-                          : "bg-slate-900/40 border-slate-850/70 text-slate-300 hover:bg-slate-900 hover:border-slate-800"
-                      }`}
+                      onClick={() => handleDayClick(day.dateStr)}
+                      className={`relative p-2 lg:p-2.5 rounded-xl border flex flex-col justify-between text-left transition-all duration-200 cursor-pointer hover:scale-[1.02] active:scale-[0.97] hover:shadow-[0_0_15px_rgba(34,211,238,0.12)] group ${
+                        day.isMet
+                          ? "bg-emerald-500/5 border-emerald-500/30 hover:border-emerald-500/55 shadow-[0_0_12px_rgba(16,185,129,0.06)]"
+                          : day.hasSalesOrExpenses
+                          ? "bg-rose-500/5 border-rose-500/30 hover:border-rose-500/55 shadow-[0_0_12px_rgba(239,68,68,0.06)]"
+                          : "bg-slate-900/40 border-slate-850 hover:border-slate-750"
+                      } ${isToday ? "ring-2 ring-brand-cyan/50" : ""}`}
+                      title="Clique para ver o relatório completo de vendas e despesas"
                     >
-                      <span className="text-[10px] font-black tracking-tight">{label}</span>
-                      <span className="text-[8px] text-slate-500 font-medium leading-none mt-0.5">{sub}</span>
-                      <span className="text-[8.5px] font-mono font-bold mt-1 block truncate max-w-full opacity-90">
-                        R$ {dayGoal.toFixed(0)}
-                      </span>
+                      <div className="flex items-center justify-between gap-1 w-full">
+                        <span className="text-[10px] font-mono font-black text-slate-300 uppercase">{day.weekdayShort}</span>
+                        <span className="text-[9px] font-mono font-semibold text-slate-400">{day.dateLabel}</span>
+                      </div>
+
+                      <div className="mt-1.5 flex items-center justify-between w-full">
+                        {day.isMet ? (
+                          <span className="flex items-center gap-1 text-[9px] font-black text-emerald-450 uppercase">
+                            <CheckCircle className="h-3 w-3 text-emerald-400 shrink-0" />
+                            <span>Batida</span>
+                          </span>
+                        ) : day.hasSalesOrExpenses ? (
+                          <span className="flex items-center gap-1 text-[9px] font-black text-rose-455 uppercase">
+                            <X className="h-3 w-3 text-rose-500 shrink-0" />
+                            <span>Abaixo</span>
+                          </span>
+                        ) : (
+                          <span className="text-[9px] font-bold text-slate-500 uppercase">Sem Vendas</span>
+                        )}
+                      </div>
+                      
+                      <div className="mt-1.5 w-full flex items-center justify-between gap-1">
+                        <span className="text-[7.5px] font-mono text-slate-500 opacity-0 group-hover:opacity-100 transition-opacity hidden xl:inline">Relatório ➜</span>
+                        <p className="text-[11px] font-mono font-black text-slate-100 ml-auto">
+                          R$ {day.netProfit.toLocaleString("pt-BR", { maximumFractionDigits: 0 })}
+                        </p>
+                      </div>
                     </button>
                   );
                 })}
               </div>
+            </div>
 
-              {/* Active editor row - Configured as a clean vertical layout to prevent overlapping */}
-              {selectedWeekdayConfig !== null && (
-                <div className="p-3 bg-slate-900/40 border border-slate-850/50 rounded-xl flex flex-col gap-3 text-left animate-fade-in w-full">
-                  <div className="space-y-1">
-                    <p className="text-[11px] font-bold text-slate-200">
-                      Meta para toda <span className="text-brand-cyan font-black">{WEEKDAYS_PT[selectedWeekdayConfig]}</span>-feira:
-                    </p>
-                    <p className="text-[9px] text-slate-450 leading-tight">
-                      Este valor personalizado substituirá a meta geral padrão para todas as {WEEKDAYS_PT[selectedWeekdayConfig]}-feiras do período.
-                    </p>
+            {/* DYNAMIC VIEWPORT TAB CONTENT (flex-fills remaining height on desktop without clipping bottom cards) */}
+            {daysInSelectedPeriod.length === 0 ? (
+              <div className="py-6 text-center space-y-1.5 bg-slate-950/40 rounded-2xl border border-slate-850 shrink-0">
+                <AlertTriangle className="h-6 w-6 text-amber-500 mx-auto" />
+                <p className="text-xs font-bold text-slate-300">Nenhum dia encontrado neste período</p>
+                <p className="text-[10px] text-slate-500">Escolha outra semana, mês ou selecione novas datas acima.</p>
+              </div>
+            ) : viewTab === "chart" ? (
+              <div className="p-2.5 lg:p-3 bg-slate-950/80 rounded-xl lg:rounded-2xl border border-slate-850 flex flex-col gap-1.5 flex-1 min-h-[190px] lg:min-h-[110px] relative">
+                <div className="flex flex-wrap justify-between items-center gap-1.5 shrink-0">
+                  <div className="min-w-0">
+                    <h4 className="text-[11px] font-bold text-slate-100 uppercase tracking-wide flex items-center gap-1.5">
+                      <Activity className="h-3.5 w-3.5 text-brand-cyan shrink-0" />
+                      <span>Curva Comparativa de Metas Diárias</span>
+                    </h4>
                   </div>
+                  
+                  <div className="flex flex-wrap items-center gap-3 text-[9px] font-mono">
+                    <span className="flex items-center gap-1.5 text-emerald-450 font-bold">
+                      <span className="w-2 h-2 rounded bg-emerald-400/80 block shrink-0" /> Lucro Líquido
+                    </span>
+                    <span className="flex items-center gap-1.5 text-rose-500 font-bold">
+                      <span className="w-2.5 h-0.5 bg-rose-500 block border-dashed shrink-0" /> Meta Diária (R$ {dailyMetaGoal.toLocaleString("pt-BR")})
+                    </span>
+                    <span className="text-slate-500 hidden sm:inline">• {reportData.length} dias</span>
+                  </div>
+                </div>
 
-                  {/* Input field and action buttons always below the labels */}
-                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-2.5 pt-2 border-t border-slate-850/40 w-full">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[10px] font-mono text-slate-400 font-bold uppercase">Meta:</span>
-                      <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-0.5">
+                {/* Chart layout wrapper */}
+                <div className="flex-1 min-h-[140px] lg:min-h-0 w-full select-none">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <AreaChart
+                      data={reportData}
+                      margin={{ top: 8, right: 10, left: -22, bottom: 0 }}
+                    >
+                      <defs>
+                        <linearGradient id="colorProfitGlow" x1="0" y1="0" x2="0" y2="1">
+                          <stop offset="5%" stopColor="#10b981" stopOpacity={0.4}/>
+                          <stop offset="95%" stopColor="#10b981" stopOpacity={0.0}/>
+                        </linearGradient>
+                      </defs>
+                      
+                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" opacity={0.3} />
+                      
+                      <XAxis 
+                        dataKey="dateLabel" 
+                        stroke="#475569" 
+                        fontSize={9} 
+                        tickLine={false}
+                        axisLine={false}
+                        tickMargin={4}
+                      />
+                      
+                      <YAxis 
+                        stroke="#475569" 
+                        fontSize={9} 
+                        tickLine={false}
+                        axisLine={false}
+                        tickFormatter={(v) => `R$ ${v}`}
+                        tickMargin={4}
+                      />
+                      
+                      <Tooltip content={<CustomTooltip />} />
+                      
+                      <ReferenceLine y={0} stroke="#334155" strokeWidth={1} strokeDasharray="2 2" />
+                      
+                      <Line 
+                        type="monotone" 
+                        dataKey="dailyMetaGoal" 
+                        stroke="#ef4444" 
+                        strokeWidth={1.5} 
+                        strokeDasharray="4 4" 
+                        dot={false}
+                        activeDot={false}
+                        name="Meta Diária"
+                      />
+
+                      <Area 
+                        type="monotone" 
+                        dataKey="netProfit" 
+                        name="Lucro Líquido"
+                        stroke="#10b981" 
+                        strokeWidth={2.5}
+                        fillOpacity={1} 
+                        fill="url(#colorProfitGlow)"
+                        activeDot={{ r: 5, strokeWidth: 0, fill: '#34d399' }}
+                      />
+                    </AreaChart>
+                  </ResponsiveContainer>
+                </div>
+              </div>
+            ) : (
+              /* VIEW 2: CHRONOGRAM LIST BREAKDOWN MATCHING FILTER SCOPE */
+              <div className="flex flex-col gap-1.5 flex-1 min-h-[200px] lg:min-h-[110px] overflow-hidden bg-slate-950/50 rounded-xl lg:rounded-2xl border border-slate-850 p-2.5 lg:p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
+                  <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider font-mono">CRONOGRAMA DETALHADO DO PERÍODO</span>
+                  {filterStatus !== "all" && (
+                    <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 px-2.5 py-0.5 rounded-lg">
+                      <span className="text-[9px] font-bold text-slate-400">
+                        Filtrando: <span className="text-brand-cyan font-extrabold">{filterStatus === "met" ? "METAS BATIDAS 🏆" : "ABAIXO DA META ❌"}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFilterStatus("all")}
+                        className="text-[9px] font-black text-brand-cyan hover:underline cursor-pointer uppercase"
+                      >
+                        Limpar [x]
+                      </button>
+                    </div>
+                  )}
+                </div>
+                
+                <div className="space-y-1.5 overflow-y-auto custom-scrollbar pr-1 flex-1 min-h-0">
+                  {(Array.isArray(filteredReportData) ? filteredReportData : []).map((d) => {
+                    const isToday = new Date().toISOString().split("T")[0] === d.dateStr;
+
+                    return (
+                      <button 
+                        key={d.dateStr}
+                        type="button"
+                        onClick={() => handleDayClick(d.dateStr)}
+                        className={`w-full p-2.5 rounded-xl border flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-left transition-all cursor-pointer hover:bg-slate-950/80 active:scale-[0.99] group ${
+                          isToday 
+                            ? "bg-slate-950 border-brand-cyan/40 shadow-[0_0_12.5px_rgba(34,211,238,0.08)]" 
+                            : "bg-slate-950/40 border-slate-850 hover:bg-slate-950/70"
+                        }`}
+                        title="Clique para ver o relatório completo de vendas e despesas"
+                      >
+                        {/* Left stats */}
+                        <div className="flex items-start gap-2.5">
+                          <div className="w-1.5 h-[30px] rounded-full shrink-0 mt-0.5" style={{
+                            backgroundColor: d.dailyMetaGoal === 0
+                              ? "#475569" 
+                              : d.netProfit >= d.dailyMetaGoal 
+                                ? "#10b981" 
+                                : d.netProfit < 0
+                                  ? "#ef4444"
+                                  : "#f43f5e"
+                          }} />
+                          
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-xs font-extrabold text-slate-100">
+                                {d.weekdayName}
+                              </span>
+                              {isToday && (
+                                <span className="text-[8px] bg-brand-cyan text-slate-950 px-1.5 py-[1px] rounded uppercase font-black font-mono tracking-wider leading-none">
+                                  HOJE
+                                </span>
+                              )}
+                              <span className="text-[9px] font-mono font-bold text-slate-400 bg-slate-950 border border-slate-850 px-1.5 py-0.2 rounded">
+                                {d.dateLabel}
+                              </span>
+                            </div>
+                            
+                            <div className="text-[9.5px] text-slate-450 mt-0.5 flex items-center gap-2 flex-wrap leading-none">
+                              <span>Meta: <strong className="text-slate-350 font-mono">R$ {d.dailyMetaGoal.toLocaleString("pt-BR", { minimumFractionDigits: 1 })}</strong></span>
+                              <span className="text-slate-700 font-mono">•</span>
+                              <span>Faturamento: <strong className="text-slate-350 font-mono">R$ {d.faturamento.toLocaleString("pt-BR", { minimumFractionDigits: 1 })}</strong></span>
+                              <span className="text-slate-700 font-mono">•</span>
+                              <span>Pedidos: <strong className="text-slate-350 font-mono">{d.salesCount}</strong></span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Right dynamic statuses */}
+                        <div className="flex items-center justify-between sm:justify-end gap-3 border-t sm:border-t-0 border-slate-850/60 pt-1.5 sm:pt-0">
+                          <div className="text-left sm:text-right">
+                            <p className="text-[8.5px] font-medium text-slate-500 uppercase tracking-wider font-sans">Lucro Líquido</p>
+                            <strong className={`text-xs font-black font-mono tracking-tight ${d.netProfit >= d.dailyMetaGoal && d.dailyMetaGoal > 0 ? "text-emerald-400" : d.netProfit < 0 ? "text-rose-500" : "text-slate-200"}`}>
+                              R$ {d.netProfit.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                            </strong>
+                          </div>
+
+                          <div className="min-w-0 sm:min-w-[115px] flex justify-end shrink-0">
+                            {d.dailyMetaGoal === 0 ? (
+                              <span className="text-[9px] font-bold text-slate-400 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded-lg flex items-center gap-1 uppercase font-sans">
+                                <Target className="h-3 w-3 text-slate-400" />
+                                <span>Sem Meta</span>
+                              </span>
+                            ) : d.netProfit >= d.dailyMetaGoal ? (
+                              <span className="text-[9px] font-black text-emerald-400 bg-emerald-950/20 border border-emerald-900/40 px-2 py-0.5 rounded-lg flex items-center gap-1 uppercase font-sans">
+                                <CheckCircle className="h-3 w-3 text-emerald-400" />
+                                <span>BATEU META 🏆</span>
+                              </span>
+                            ) : !d.hasSalesOrExpenses ? (
+                              <span className="text-[9px] font-bold text-slate-500 bg-slate-900 border border-slate-850 px-2 py-0.5 rounded-lg flex items-center gap-1 font-sans uppercase">
+                                <span>Sem Vendas</span>
+                              </span>
+                            ) : d.netProfit < 0 ? (
+                              <span className="text-[9px] font-black text-rose-500 bg-rose-955/20 border border-rose-910/30 px-2 py-0.5 rounded-lg flex items-center gap-1 uppercase font-sans">
+                                <AlertTriangle className="h-3 w-3 text-rose-500" />
+                                <span>PREJUÍZO</span>
+                              </span>
+                            ) : (
+                              <span className="text-[9px] font-black text-amber-500 bg-amber-950/15 border border-amber-900/30 px-2 py-0.5 rounded-lg flex items-center gap-1 uppercase font-sans">
+                                <X className="h-3 w-3 text-amber-500" />
+                                <span>-R$ {Math.round(d.dailyMetaGoal - d.netProfit)} de meta</span>
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            {/* WEEKDAY GOALS SETUP & MINI STATS COMPACT ROW (empilhado no celular/tablet, lado a lado no PC) */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-2.5 w-full shrink-0">
+              {/* Left Panel: Weekday Goals Editor */}
+              <div className="w-full min-w-0 bg-slate-950/45 border border-slate-850/60 rounded-xl lg:rounded-2xl p-2.5 lg:p-3 flex flex-col justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-slate-850/50 pb-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <Target className="h-3.5 w-3.5 text-brand-cyan shrink-0" />
+                    <h4 className="text-[11px] font-black text-slate-100 uppercase tracking-wider">
+                      Definir Metas Diárias 🎯
+                    </h4>
+                  </div>
+                  <span className="text-[8.5px] font-mono font-bold text-slate-400 uppercase bg-slate-900 border border-slate-800/80 px-2 py-0.5 rounded w-fit">
+                    Padrão: R$ {dailyMetaGoal.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                  </span>
+                </div>
+
+                {/* Grid of weekday buttons ordered Seg -> Dom */}
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                  {[
+                    { dayNum: 1, label: "Seg", sub: "Dia 1" },
+                    { dayNum: 2, label: "Ter", sub: "Dia 2" },
+                    { dayNum: 3, label: "Qua", sub: "Dia 3" },
+                    { dayNum: 4, label: "Qui", sub: "Dia 4" },
+                    { dayNum: 5, label: "Sex", sub: "Dia 5" },
+                    { dayNum: 6, label: "Sáb", sub: "Dia 6" },
+                    { dayNum: 0, label: "Dom", sub: "Dia 7" }
+                  ].map(({ dayNum, label, sub }) => {
+                    const dayGoal = activeWeekdayGoals[dayNum] !== undefined ? activeWeekdayGoals[dayNum] : dailyMetaGoal;
+                    const isSelected = selectedWeekdayConfig === dayNum;
+
+                    return (
+                      <button
+                        key={dayNum}
+                        type="button"
+                        onClick={() => setSelectedWeekdayConfig(dayNum)}
+                        className={`py-1.5 px-1 rounded-lg border transition-all text-center flex flex-col justify-center items-center cursor-pointer select-none min-h-[44px] ${
+                          isSelected 
+                            ? "bg-brand-cyan/15 border-brand-cyan text-brand-cyan shadow-[0_0_8px_rgba(34,211,238,0.12)]" 
+                            : "bg-slate-900/40 border-slate-850/70 text-slate-300 hover:bg-slate-900 hover:border-slate-800"
+                        }`}
+                      >
+                        <span className="text-[10px] font-black tracking-tight leading-none">{label}</span>
+                        <span className="text-[7.5px] text-slate-500 font-medium leading-none mt-0.5">{sub}</span>
+                        <span className="text-[8.5px] font-mono font-bold mt-1 block truncate max-w-full opacity-90 leading-none">
+                          R$ {dayGoal.toFixed(0)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Active editor row */}
+                {selectedWeekdayConfig !== null && (
+                  <div className="p-2 lg:p-2.5 bg-slate-900/40 border border-slate-850/50 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-left w-full">
+                    <div className="min-w-0">
+                      <p className="text-[10.5px] font-bold text-slate-200 leading-tight">
+                        Meta p/ <span className="text-brand-cyan font-black">{WEEKDAYS_PT[selectedWeekdayConfig]}</span>:
+                      </p>
+                      <p className="text-[8.5px] text-slate-450 leading-tight truncate">
+                        Substitui a meta padrão neste dia da semana.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                      <div className="flex items-center gap-1 bg-slate-950 border border-slate-800 rounded-lg px-2 py-1">
                         <span className="text-[10px] font-mono text-slate-500 font-bold">R$</span>
                         <input
                           type="number"
@@ -1180,37 +1391,32 @@ export function WeeklyGoalModal({
                             const val = parseFloat(e.target.value);
                             updateWeekdayGoal(selectedWeekdayConfig, isNaN(val) ? 0 : Math.max(0, val));
                           }}
-                          className="w-20 bg-transparent text-slate-100 text-[10.5px] font-mono font-black focus:outline-none"
+                          className="w-16 bg-transparent text-slate-100 text-[11px] font-mono font-black focus:outline-none"
                         />
                       </div>
-                    </div>
 
-                    <div className="flex items-center gap-2 flex-wrap md:flex-nowrap">
-                      <div className="flex gap-1">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const currentVal = activeWeekdayGoals[selectedWeekdayConfig] !== undefined ? activeWeekdayGoals[selectedWeekdayConfig] : dailyMetaGoal;
-                            updateWeekdayGoal(selectedWeekdayConfig, Math.max(0, currentVal - 50));
-                          }}
-                          className="px-2 py-1 bg-slate-950 border border-slate-800 text-[9.5px] font-extrabold text-slate-300 rounded hover:bg-slate-800 cursor-pointer"
-                          title="- R$ 50"
-                        >
-                          -50
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const currentVal = activeWeekdayGoals[selectedWeekdayConfig] !== undefined ? activeWeekdayGoals[selectedWeekdayConfig] : dailyMetaGoal;
-                            updateWeekdayGoal(selectedWeekdayConfig, currentVal + 50);
-                          }}
-                          className="px-2 py-1 bg-slate-950 border border-slate-850 text-[9.5px] font-extrabold text-slate-300 rounded hover:bg-slate-850 cursor-pointer"
-                          title="+ R$ 50"
-                        >
-                          +50
-                        </button>
-                      </div>
-
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const currentVal = activeWeekdayGoals[selectedWeekdayConfig] !== undefined ? activeWeekdayGoals[selectedWeekdayConfig] : dailyMetaGoal;
+                          updateWeekdayGoal(selectedWeekdayConfig, Math.max(0, currentVal - 50));
+                        }}
+                        className="px-2 py-1 bg-slate-950 border border-slate-800 text-[9.5px] font-extrabold text-slate-300 rounded-lg hover:bg-slate-800 cursor-pointer"
+                        title="- R$ 50"
+                      >
+                        -50
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const currentVal = activeWeekdayGoals[selectedWeekdayConfig] !== undefined ? activeWeekdayGoals[selectedWeekdayConfig] : dailyMetaGoal;
+                          updateWeekdayGoal(selectedWeekdayConfig, currentVal + 50);
+                        }}
+                        className="px-2 py-1 bg-slate-950 border border-slate-850 text-[9.5px] font-extrabold text-slate-300 rounded-lg hover:bg-slate-850 cursor-pointer"
+                        title="+ R$ 50"
+                      >
+                        +50
+                      </button>
                       <button
                         type="button"
                         onClick={() => {
@@ -1223,321 +1429,96 @@ export function WeeklyGoalModal({
                             localStorage.setItem("NUCLEO_WEEKDAY_GOALS", JSON.stringify(next));
                           }
                         }}
-                        className="px-2.5 py-1.5 bg-slate-800 border border-slate-700 hover:border-slate-650 text-[9px] font-bold text-slate-400 hover:text-slate-200 rounded-lg cursor-pointer transition-all"
+                        className="px-2 py-1 bg-slate-800 border border-slate-700 hover:border-slate-650 text-[9px] font-bold text-slate-300 hover:text-white rounded-lg cursor-pointer transition-all"
                       >
                         Resetar
                       </button>
                     </div>
                   </div>
-                </div>
-              )}
-            </div>
-
-            {/* Right Panel: Compact Goals Accomplishment Stats */}
-            <div className="w-full lg:w-[320px] shrink-0 bg-slate-950/45 border border-slate-850/60 rounded-2xl p-4 flex flex-col justify-between gap-3">
-              <div className="flex items-center justify-between border-b border-slate-850/50 pb-1.5">
-                <span className="text-[10px] font-black uppercase text-slate-400 tracking-wider font-mono flex items-center gap-1">
-                  <Activity className="h-3 w-3 text-emerald-400" />
-                  <span>Aproveitamento de Metas 🎯</span>
-                </span>
-                <span className="text-[8px] text-slate-500 uppercase font-mono font-bold">filtrado</span>
+                )}
               </div>
 
-              {(() => {
-                const totalDaysActive = stats.daysMet + stats.daysMissed;
-                const metPct = totalDaysActive > 0 ? Math.round((stats.daysMet / totalDaysActive) * 100) : 0;
-                const missedPct = totalDaysActive > 0 ? 100 - metPct : 0;
-                
-                return (
-                  <div className="space-y-3 py-1">
-                    {/* Visual Segmented Progress Bar */}
-                    <div className="space-y-1">
-                      <div className="flex justify-between text-[9px] font-bold text-slate-400 font-mono">
-                        <span>Taxa de Sucesso: {metPct}%</span>
-                        <span>{totalDaysActive} dias total</span>
-                      </div>
-                      <div className="h-2.5 w-full bg-slate-900 rounded-full overflow-hidden flex border border-slate-850">
-                        {totalDaysActive > 0 ? (
-                          <>
-                            <div 
-                              className="bg-emerald-500 h-full transition-all duration-500 shadow-[0_0_6px_rgba(16,185,129,0.3)]" 
-                              style={{ width: `${metPct}%` }} 
-                              title={`${stats.daysMet} dias batidos (${metPct}%)`}
-                            />
-                            <div 
-                              className="bg-rose-500 h-full transition-all duration-500 shadow-[0_0_6px_rgba(239,68,68,0.3)]" 
-                              style={{ width: `${missedPct}%` }}
-                              title={`${stats.daysMissed} dias abaixo (${missedPct}%)`}
-                            />
-                          </>
-                        ) : (
-                          <div className="w-full bg-slate-800/50 h-full" />
-                        )}
-                      </div>
-                    </div>
+              {/* Right Panel: Compact Goals Accomplishment Stats */}
+              <div className="w-full min-w-0 bg-slate-950/45 border border-slate-850/60 rounded-xl lg:rounded-2xl p-2.5 lg:p-3 flex flex-col justify-between gap-2">
+                <div className="flex items-center justify-between border-b border-slate-850/50 pb-1.5">
+                  <span className="text-[10.5px] font-black uppercase text-slate-200 tracking-wider font-mono flex items-center gap-1.5">
+                    <Activity className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                    <span>Aproveitamento de Metas 🎯</span>
+                  </span>
+                  <span className="text-[8px] text-slate-500 uppercase font-mono font-bold">filtrado</span>
+                </div>
 
-                    {/* Stats Rows */}
-                    <div className="grid grid-cols-2 gap-2 text-left">
-                      <div className="p-1.5 rounded-lg bg-emerald-500/5 border border-emerald-500/10">
-                        <span className="text-[8px] font-mono font-black text-emerald-450 block uppercase">Batidas 🏆</span>
-                        <div className="text-sm font-mono font-black text-emerald-400">
-                          {stats.daysMet} <span className="text-[9px] font-sans font-bold text-slate-400">dias</span>
+                {(() => {
+                  const totalDaysActive = stats.daysMet + stats.daysMissed;
+                  const metPct = totalDaysActive > 0 ? Math.round((stats.daysMet / totalDaysActive) * 100) : 0;
+                  const missedPct = totalDaysActive > 0 ? 100 - metPct : 0;
+                  
+                  return (
+                    <div className="space-y-2">
+                      {/* Visual Segmented Progress Bar */}
+                      <div className="space-y-1">
+                        <div className="flex justify-between text-[9.5px] font-bold text-slate-300 font-mono">
+                          <span>Taxa de Sucesso: {metPct}%</span>
+                          <span className="text-slate-400">{totalDaysActive} dias total</span>
+                        </div>
+                        <div className="h-2.5 w-full bg-slate-900 rounded-full overflow-hidden flex border border-slate-850">
+                          {totalDaysActive > 0 ? (
+                            <>
+                              <div 
+                                className="bg-emerald-500 h-full transition-all duration-500 shadow-[0_0_6px_rgba(16,185,129,0.3)]" 
+                                style={{ width: `${metPct}%` }} 
+                                title={`${stats.daysMet} dias batidos (${metPct}%)`}
+                              />
+                              <div 
+                                className="bg-rose-500 h-full transition-all duration-500 shadow-[0_0_6px_rgba(239,68,68,0.3)]" 
+                                style={{ width: `${missedPct}%` }}
+                                title={`${stats.daysMissed} dias abaixo (${missedPct}%)`}
+                              />
+                            </>
+                          ) : (
+                            <div className="w-full bg-slate-800/50 h-full" />
+                          )}
                         </div>
                       </div>
 
-                      <div className="p-1.5 rounded-lg bg-rose-500/5 border border-rose-500/10">
-                        <span className="text-[8px] font-mono font-black text-rose-455 block uppercase">Abaixo ❌</span>
-                        <div className="text-sm font-mono font-black text-rose-400">
-                          {stats.daysMissed} <span className="text-[9px] font-sans font-bold text-slate-400">dias</span>
+                      {/* Stats Rows */}
+                      <div className="grid grid-cols-2 gap-2 text-left">
+                        <div className="p-2 rounded-lg bg-emerald-500/5 border border-emerald-500/15 flex items-center justify-between">
+                          <span className="text-[9px] font-mono font-black text-emerald-450 uppercase">Batidas 🏆</span>
+                          <div className="text-sm font-mono font-black text-emerald-400">
+                            {stats.daysMet} <span className="text-[9px] font-sans font-bold text-slate-400">dias</span>
+                          </div>
+                        </div>
+
+                        <div className="p-2 rounded-lg bg-rose-500/5 border border-rose-500/15 flex items-center justify-between">
+                          <span className="text-[9px] font-mono font-black text-rose-455 uppercase">Abaixo ❌</span>
+                          <div className="text-sm font-mono font-black text-rose-400">
+                            {stats.daysMissed} <span className="text-[9px] font-sans font-bold text-slate-400">dias</span>
+                          </div>
                         </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })()}
+                  );
+                })()}
 
-              <p className="text-[8px] text-slate-500 leading-tight italic font-mono pt-1.5 border-t border-slate-850/40">
-                Acompanhamento em tempo real para o intervalo de datas selecionado acima.
-              </p>
+                <p className="text-[8.5px] text-slate-500 leading-tight italic font-mono pt-1 border-t border-slate-850/40">
+                  Acompanhamento em tempo real para o intervalo de datas selecionado acima.
+                </p>
+              </div>
             </div>
           </div>
-
-          {/* DYNAMIC VIEWPORT TAB CONTENT */}
-          {daysInSelectedPeriod.length === 0 ? (
-            <div className="py-14 text-center space-y-2 bg-slate-950/40 rounded-2xl border border-slate-850">
-              <AlertTriangle className="h-8 w-8 text-amber-500 mx-auto animate-bounce" />
-              <p className="text-sm font-bold text-slate-300">Nenhum dia encontrado neste período</p>
-              <p className="text-xs text-slate-500">Escolha outra semana, mês ou selecione novas datas acima.</p>
-            </div>
-          ) : (
-            <>
-              {viewTab === "chart" ? (
-                /* VIEW 1: SUPER BEAUTIFUL AND STYLISH HIGH-DEF GRAPHICS CARD */
-                <div className="space-y-4 animate-fade-in">
-                  <div className="p-3 md:p-4 bg-slate-950/80 rounded-2xl border border-slate-850 space-y-3 md:space-y-4 relative">
-                    
-                    {/* Floating dynamic design indicators */}
-                    <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2">
-                      <div>
-                        <h4 className="text-xs font-bold text-slate-100 uppercase tracking-wide flex items-center gap-1.5">
-                          <Activity className="h-3.5 w-3.5 text-brand-cyan animate-pulse" />
-                          <span>Curva Comparativa de Metas Diárias</span>
-                        </h4>
-                        <p className="text-[9px] text-slate-450 mt-0.5 leading-tight">Linha do tempo diária registrando faturamentos e lucros vs meta diária de R$ {dailyMetaGoal.toLocaleString("pt-BR")}</p>
-                      </div>
-                      
-                      <div className="flex flex-wrap items-center gap-3 text-[9.5px] font-mono">
-                        <span className="flex items-center gap-1.5 text-emerald-450 font-bold">
-                          <span className="w-2.5 h-2.5 rounded bg-emerald-400/80 block shrink-0" /> Lucro Líquido
-                        </span>
-                        <span className="flex items-center gap-1.5 text-rose-500 font-bold">
-                          <span className="w-2.5 h-0.5 bg-rose-500 block border-dashed shrink-0" /> Linha de Meta Diária
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Chart layout wrapper */}
-                    <div className="h-56 md:h-68 w-full select-none">
-                      <ResponsiveContainer width="100%" height="100%">
-                        <AreaChart
-                          data={reportData}
-                          margin={{ top: 12, right: 10, left: -22, bottom: 0 }}
-                        >
-                          <defs>
-                            <linearGradient id="colorProfitGlow" x1="0" y1="0" x2="0" y2="1">
-                              <stop offset="5%" stopColor="#10b981" stopOpacity={0.4}/>
-                              <stop offset="95%" stopColor="#10b981" stopOpacity={0.0}/>
-                            </linearGradient>
-                          </defs>
-                          
-                          <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" opacity={0.3} />
-                          
-                          <XAxis 
-                            dataKey="dateLabel" 
-                            stroke="#475569" 
-                            fontSize={9} 
-                            tickLine={false}
-                            axisLine={false}
-                            tickMargin={6}
-                          />
-                          
-                          <YAxis 
-                            stroke="#475569" 
-                            fontSize={9} 
-                            tickLine={false}
-                            axisLine={false}
-                            tickFormatter={(v) => `R$ ${v}`}
-                            tickMargin={6}
-                          />
-                          
-                          <Tooltip content={<CustomTooltip />} />
-                          
-                          {/* 0 threshold benchmark horizontal line */}
-                          <ReferenceLine y={0} stroke="#334155" strokeWidth={1} strokeDasharray="2 2" />
-                          
-                          {/* Daily target line - Draw a dynamic line because goals can vary per weekday! */}
-                          <Line 
-                            type="monotone" 
-                            dataKey="dailyMetaGoal" 
-                            stroke="#ef4444" 
-                            strokeWidth={1.5} 
-                            strokeDasharray="4 4" 
-                            dot={false}
-                            activeDot={false}
-                            name="Meta Diária"
-                          />
-
-                          <Area 
-                            type="monotone" 
-                            dataKey="netProfit" 
-                            name="Lucro Líquido"
-                            stroke="#10b981" 
-                            strokeWidth={2.5}
-                            fillOpacity={1} 
-                            fill="url(#colorProfitGlow)"
-                            activeDot={{ r: 6, strokeWidth: 0, fill: '#34d399' }}
-                          />
-                        </AreaChart>
-                      </ResponsiveContainer>
-                    </div>
-
-                    {/* Chart bottom helpful context */}
-                    <p className="text-[8.5px] text-slate-500 font-mono text-right italic select-none">
-                      ⚠️ Mostrando {reportData.length} dias de intervalo selecionados.
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                /* VIEW 2: ORIGINAL CHRONOGRAM LIST BREAKDOWN MATCHING FILTER SCOPE */
-                <div className="space-y-3.5 animate-fade-in">
-                  <div className="flex items-center justify-between pl-1">
-                    <span className="text-[10px] font-black uppercase text-slate-500 tracking-wider font-mono">CRONOGRAMA DETALHADO DO PERÍODO</span>
-                    {filterStatus !== "all" && (
-                      <div className="flex items-center gap-2 bg-slate-900 border border-slate-800 px-2.5 py-0.5 rounded-lg">
-                        <span className="text-[9px] font-bold text-slate-400">
-                          Filtrando: <span className="text-brand-cyan font-extrabold">{filterStatus === "met" ? "METAS BATIDAS 🏆" : "ABAIXO DA META ❌"}</span>
-                        </span>
-                        <button
-                          onClick={() => setFilterStatus("all")}
-                          className="text-[9px] font-black text-brand-cyan hover:underline cursor-pointer uppercase"
-                        >
-                          Limpar [x]
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                  
-                  <div className="space-y-2.5">
-                    {(Array.isArray(filteredReportData) ? filteredReportData : []).map((d, index) => {
-                      const isToday = new Date().toISOString().split("T")[0] === d.dateStr;
-
-                      return (
-                        <button 
-                          key={d.dateStr}
-                          type="button"
-                          onClick={() => handleDayClick(d.dateStr)}
-                          className={`w-full p-3 rounded-2xl border flex flex-col md:flex-row md:items-center md:justify-between gap-2.5 md:gap-3.5 text-left transition-all cursor-pointer hover:scale-[1.015] hover:bg-slate-950/80 active:scale-[0.985] group ${
-                            isToday 
-                              ? "bg-slate-950 border-brand-cyan/40 shadow-[0_0_12.5px_rgba(34,211,238,0.08)]" 
-                              : "bg-slate-950/40 border-slate-850 hover:bg-slate-950/70"
-                          }`}
-                          title="Clique para ver o relatório completo de vendas e despesas"
-                        >
-                          {/* Left stats */}
-                          <div className="flex items-start gap-3">
-                            <div className="w-1.5 h-[34px] rounded-full shrink-0 mt-0.5" style={{
-                              backgroundColor: d.dailyMetaGoal === 0
-                                ? "#475569" 
-                                : d.netProfit >= d.dailyMetaGoal 
-                                  ? "#10b981" 
-                                  : d.netProfit < 0
-                                    ? "#ef4444"
-                                    : "#f43f5e"
-                            }} />
-                            
-                            <div>
-                              <div className="flex items-center gap-2 flex-wrap">
-                                <span className="text-xs font-extrabold text-slate-100">
-                                  {d.weekdayName}
-                                </span>
-                                {isToday && (
-                                  <span className="text-[8px] bg-brand-cyan text-slate-950 px-1.5 py-[1px] rounded uppercase font-black font-mono tracking-wider animate-pulse leading-none">
-                                    HOJE
-                                  </span>
-                                )}
-                                <span className="text-[9px] font-mono font-bold text-slate-400 bg-slate-950 border border-slate-850 px-1.5 py-0.2 rounded">
-                                  {d.dateLabel}
-                                </span>
-                              </div>
-                              
-                              <div className="text-[9.5px] text-slate-450 mt-1 flex items-center gap-2 flex-wrap leading-none">
-                                <span>Meta: <strong className="text-slate-350 font-mono">R$ {d.dailyMetaGoal.toLocaleString("pt-BR", { minimumFractionDigits: 1 })}</strong></span>
-                                <span className="text-slate-700 font-mono">•</span>
-                                <span>Faturamento: <strong className="text-slate-350 font-mono">R$ {d.faturamento.toLocaleString("pt-BR", { minimumFractionDigits: 1 })}</strong></span>
-                                <span className="text-slate-700 font-mono">•</span>
-                                <span>Pedidos: <strong className="text-slate-350 font-mono">{d.salesCount}</strong></span>
-                              </div>
-                            </div>
-                          </div>
-
-                          {/* Right dynamic statuses */}
-                          <div className="flex items-center justify-between md:justify-end gap-3 md:gap-4 border-t md:border-t-0 border-slate-850/60 pt-2 md:pt-0">
-                            <div className="text-left md:text-right">
-                              <p className="text-[9px] font-medium text-slate-500 uppercase tracking-wider font-sans">Lucro Líquido</p>
-                              <strong className={`text-xs md:text-sm font-black font-mono tracking-tight ${d.netProfit >= d.dailyMetaGoal && d.dailyMetaGoal > 0 ? "text-emerald-400" : d.netProfit < 0 ? "text-rose-500" : "text-slate-200"}`}>
-                                R$ {d.netProfit.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                              </strong>
-                            </div>
-
-                            <div className="min-w-0 md:min-w-[125px] flex justify-end shrink-0">
-                              {d.dailyMetaGoal === 0 ? (
-                                <span className="text-[9px] font-bold text-slate-400 bg-slate-900 border border-slate-800 px-2.5 py-1 rounded-lg flex items-center gap-1 uppercase font-sans">
-                                  <Target className="h-3 w-3 text-slate-400" />
-                                  <span>Sem Meta</span>
-                                </span>
-                              ) : d.netProfit >= d.dailyMetaGoal ? (
-                                <span className="text-[9px] font-black text-emerald-400 bg-emerald-950/20 border border-emerald-900/40 px-2.5 py-1 rounded-lg flex items-center gap-1.5 uppercase font-sans">
-                                  <CheckCircle className="h-3 w-3 text-emerald-400" />
-                                  <span>BATEU META 🏆</span>
-                                </span>
-                              ) : !d.hasSalesOrExpenses ? (
-                                <span className="text-[9px] font-bold text-slate-500 bg-slate-900 border border-slate-850 px-2.5 py-1 rounded-lg flex items-center gap-1 font-sans uppercase">
-                                  <span>Sem Vendas</span>
-                                </span>
-                              ) : d.netProfit < 0 ? (
-                                <span className="text-[9px] font-black text-rose-500 bg-rose-955/20 border border-rose-910/30 px-2.5 py-1 rounded-lg flex items-center gap-1 uppercase font-sans">
-                                  <AlertTriangle className="h-3 w-3 text-rose-500" />
-                                  <span>PREJUÍZO</span>
-                                </span>
-                              ) : (
-                                <span className="text-[9px] font-black text-amber-500 bg-amber-950/15 border border-amber-900/30 px-2.5 py-1 rounded-lg flex items-center gap-1 uppercase font-sans">
-                                  <X className="h-3 w-3 text-amber-500 hover:scale-110 transition-all" />
-                                  <span>-R$ {Math.round(d.dailyMetaGoal - d.netProfit)} de meta</span>
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-              )}
-            </>
-          )}
-
         </div>
 
         {/* Legend Dynamic Footer */}
-        <div className="p-3 bg-slate-950 border-t border-slate-805 flex flex-col md:flex-row items-center justify-between gap-2.5 md:gap-3 shrink-0 font-sans">
-          <div className="flex items-center gap-1.5 text-left text-[9px] text-slate-450 max-w-xl">
+        <div className="py-2 px-3 lg:px-5 bg-slate-950 border-t border-slate-805 flex flex-col sm:flex-row items-center justify-between gap-2 shrink-0 font-sans">
+          <div className="flex items-center gap-1.5 text-left text-[9px] text-slate-450 max-w-2xl">
             <TrendingUp className="h-3.5 w-3.5 text-brand-cyan shrink-0" />
             <span>Fórmula: Lucros líquidos calculados deduzindo-se custo operacional, fretes de motoboys e gastos excepcionais do dia correspondente.</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="w-full md:w-auto px-5 py-2 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-850 hover:border-slate-750 text-slate-200 text-xs font-bold transition-all cursor-pointer shadow-md select-none hover:text-white"
+            className="w-full sm:w-auto px-5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 hover:bg-slate-850 hover:border-slate-750 text-slate-200 text-xs font-bold transition-all cursor-pointer shadow-md select-none hover:text-white shrink-0"
           >
             Fechar Janela
           </button>

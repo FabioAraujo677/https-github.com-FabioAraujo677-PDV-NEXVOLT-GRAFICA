@@ -1353,6 +1353,423 @@ function registerApiRoutes(app: express.Express) {
     }
   });
 
+  // =========================================================================
+  // MERCADO PAGO — ASSINATURA MENSAL R$ 24,99 (PIX INSTANTÂNEO + CARTÃO)
+  // Token lido exclusivamente no servidor (nunca exposto no bundle do navegador)
+  // =========================================================================
+  const MP_PLAN_AMOUNT = 24.99;
+  const MP_SUBSCRIPTION_DAYS = 30;
+  const SAFE_COMPANY_ID_RE = /^[a-zA-Z0-9_-]{2,128}$/;
+  const SAFE_PAYMENT_ID_RE = /^\d{4,20}$/;
+  const SAFE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+  const getMercadoPagoToken = (): string => {
+    return cleanEnvValue(
+      process.env.VITE_MERCADOPAGO_ACCESS_TOKEN ||
+      process.env.MERCADOPAGO_ACCESS_TOKEN ||
+      ""
+    );
+  };
+
+  const extractBearerFromReq = (req: express.Request): string | null => {
+    const authHeader = String(req.headers.authorization || "").trim();
+    if (authHeader.toLowerCase().startsWith("bearer ")) {
+      const token = authHeader.slice(7).trim();
+      return token.length > 10 ? token : null;
+    }
+    return null;
+  };
+
+  const activateCompanyProfileOnServer = async (
+    companyId: string,
+    paidUntilIso: string,
+    paymentId: string,
+    bearerToken?: string | null,
+    userId?: string | null
+  ): Promise<boolean> => {
+    try {
+      const db = getDbClientWithToken(bearerToken);
+      if (!db || !companyId) return false;
+      const nowIso = new Date().toISOString();
+      const updatePayload = {
+        subscription_status: "active",
+        paid_until: paidUntilIso,
+        last_payment_id: String(paymentId),
+        updated_at: nowIso,
+      };
+
+      const { data: updatedByComp, error: errComp } = await db
+        .from("company_profile")
+        .update(updatePayload)
+        .eq("company_id", companyId)
+        .select("id, company_id, subscription_status");
+
+      if (!errComp && Array.isArray(updatedByComp) && updatedByComp.length > 0) {
+        return true;
+      }
+
+      if (userId && SAFE_COMPANY_ID_RE.test(userId)) {
+        const { data: updatedByUser, error: errUser } = await db
+          .from("company_profile")
+          .update(updatePayload)
+          .eq("user_id", userId)
+          .select("id, user_id, subscription_status");
+        if (!errUser && Array.isArray(updatedByUser) && updatedByUser.length > 0) {
+          return true;
+        }
+      }
+
+      return false;
+    } catch {
+      return false;
+    }
+  };
+
+  // 1. Gerar PIX Instantâneo (R$ 24,99 fixo no servidor)
+  app.post("/api/mercadopago/pix", async (req, res) => {
+    try {
+      const mpToken = getMercadoPagoToken();
+      if (!mpToken) {
+        return res.status(503).json({
+          error:
+            "Chave VITE_MERCADOPAGO_ACCESS_TOKEN não configurada no servidor. Adicione a variável de ambiente e reinicie.",
+        });
+      }
+
+      const rawCompanyId = String(req.body?.companyId || "").trim();
+      if (!SAFE_COMPANY_ID_RE.test(rawCompanyId)) {
+        return res.status(400).json({ error: "Identificador da empresa inválido." });
+      }
+
+      const rawEmail = String(req.body?.email || "").trim().toLowerCase();
+      const safeEmail = SAFE_EMAIL_RE.test(rawEmail)
+        ? rawEmail
+        : `assinatura.${rawCompanyId.slice(0, 12).toLowerCase()}@nucleopdv.com.br`;
+
+      const rawName = String(req.body?.userName || req.body?.companyName || "Cliente Gráfica")
+        .trim()
+        .slice(0, 80);
+      const nameParts = rawName.split(/\s+/).filter(Boolean);
+      const firstName = nameParts[0] || "Cliente";
+      const lastName = nameParts.slice(1).join(" ") || "Gráfica";
+
+      const rawCpf = String(req.body?.cpf || "").replace(/\D/g, "");
+      const hasValidDoc = rawCpf.length === 11 || rawCpf.length === 14;
+
+      const expiresAtIso = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+      const idempotencyKey = `pix-${rawCompanyId.slice(0, 24)}-${crypto.randomUUID()}`;
+
+      const mpPayload: Record<string, any> = {
+        transaction_amount: MP_PLAN_AMOUNT,
+        description: "Assinatura Mensal Sistema PDV Gráfica (30 dias)",
+        payment_method_id: "pix",
+        external_reference: rawCompanyId,
+        date_of_expiration: expiresAtIso,
+        payer: {
+          email: safeEmail,
+          first_name: firstName,
+          last_name: lastName,
+          ...(hasValidDoc
+            ? {
+                identification: {
+                  type: rawCpf.length === 14 ? "CNPJ" : "CPF",
+                  number: rawCpf,
+                },
+              }
+            : {}),
+        },
+      };
+
+      const mpRes = await fetch("https://api.mercadopago.com/v1/payments", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${mpToken}`,
+          "Content-Type": "application/json",
+          "X-Idempotency-Key": idempotencyKey,
+        },
+        body: JSON.stringify(mpPayload),
+      });
+
+      const mpData: any = await mpRes.json().catch(() => ({}));
+      if (!mpRes.ok || !mpData?.id) {
+        const mpMsg =
+          mpData?.cause?.[0]?.description ||
+          mpData?.message ||
+          `Erro HTTP ${mpRes.status} ao gerar PIX no Mercado Pago.`;
+        return res.status(mpRes.status >= 400 && mpRes.status < 600 ? mpRes.status : 502).json({
+          error: String(mpMsg),
+        });
+      }
+
+      const txData = mpData?.point_of_interaction?.transaction_data || {};
+      const qrCode = String(txData.qr_code || "").trim();
+      let qrCodeBase64 = String(txData.qr_code_base64 || "").trim();
+
+      if (!qrCodeBase64 && qrCode) {
+        try {
+          const dataUrl = await QRCode.toDataURL(qrCode, { width: 320, margin: 1 });
+          qrCodeBase64 = dataUrl.replace(/^data:image\/png;base64,/, "");
+        } catch {
+          qrCodeBase64 = "";
+        }
+      }
+
+      const rawTicketUrl = String(txData.ticket_url || "").trim();
+      const ticketUrl = rawTicketUrl.startsWith("https://") ? rawTicketUrl : null;
+
+      return res.json({
+        paymentId: String(mpData.id),
+        status: String(mpData.status || "pending"),
+        amount: MP_PLAN_AMOUNT,
+        qrCode,
+        qrCodeBase64,
+        ticketUrl,
+        expiresAt: mpData.date_of_expiration || expiresAtIso,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        error: err?.message || "Falha interna ao comunicar com o Mercado Pago.",
+      });
+    }
+  });
+
+  // 2. Consultar status de um pagamento PIX específico e ativar assinatura quando approved
+  app.get("/api/mercadopago/payment/:paymentId", async (req, res) => {
+    try {
+      const mpToken = getMercadoPagoToken();
+      if (!mpToken) {
+        return res.status(503).json({
+          error: "Chave VITE_MERCADOPAGO_ACCESS_TOKEN não configurada no servidor.",
+        });
+      }
+
+      const paymentId = String(req.params.paymentId || "").trim();
+      if (!SAFE_PAYMENT_ID_RE.test(paymentId)) {
+        return res.status(400).json({ error: "ID de pagamento inválido." });
+      }
+
+      const queryCompanyId = String(req.query.companyId || "").trim();
+      const queryUserId = String(req.query.userId || "").trim();
+      if (queryCompanyId && !SAFE_COMPANY_ID_RE.test(queryCompanyId)) {
+        return res.status(400).json({ error: "Identificador da empresa inválido." });
+      }
+
+      const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${mpToken}`,
+          "Content-Type": "application/json",
+        },
+      });
+
+      const mpData: any = await mpRes.json().catch(() => ({}));
+      if (!mpRes.ok || !mpData?.id) {
+        return res.status(mpRes.status >= 400 && mpRes.status < 600 ? mpRes.status : 502).json({
+          error: mpData?.message || "Não foi possível consultar o status do pagamento no Mercado Pago.",
+        });
+      }
+
+      const status = String(mpData.status || "").toLowerCase();
+      const amount = Number(mpData.transaction_amount || 0);
+      const extRef = String(mpData.external_reference || "").trim();
+
+      if (queryCompanyId && extRef && extRef !== queryCompanyId) {
+        return res.status(403).json({
+          error: "Este pagamento pertence a outra empresa.",
+        });
+      }
+
+      const isApproved = status === "approved" && amount >= MP_PLAN_AMOUNT - 0.01;
+      if (!isApproved) {
+        return res.json({
+          paymentId: String(mpData.id),
+          status,
+          statusDetail: mpData.status_detail || null,
+          approved: false,
+        });
+      }
+
+      const targetCompanyId = extRef || queryCompanyId;
+      const paidUntilIso = new Date(
+        Date.now() + MP_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000
+      ).toISOString();
+
+      const bearerToken = extractBearerFromReq(req);
+      const dbUpdatedOnServer = targetCompanyId
+        ? await activateCompanyProfileOnServer(
+            targetCompanyId,
+            paidUntilIso,
+            String(mpData.id),
+            bearerToken,
+            queryUserId || null
+          )
+        : false;
+
+      return res.json({
+        paymentId: String(mpData.id),
+        status: "approved",
+        statusDetail: mpData.status_detail || null,
+        approved: true,
+        companyId: targetCompanyId,
+        subscriptionStatus: "active",
+        paidUntil: paidUntilIso,
+        lastPaymentId: String(mpData.id),
+        dbUpdatedOnServer,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        error: err?.message || "Erro ao verificar status do pagamento.",
+      });
+    }
+  });
+
+  // 3. Criar preferência Checkout Pro (Cartão de Crédito - R$ 24,99 fixo no servidor)
+  app.post("/api/mercadopago/card-preference", async (req, res) => {
+    try {
+      const mpToken = getMercadoPagoToken();
+      if (!mpToken) {
+        return res.status(503).json({
+          error:
+            "Chave VITE_MERCADOPAGO_ACCESS_TOKEN não configurada no servidor. Adicione a variável de ambiente e reinicie.",
+        });
+      }
+
+      const rawCompanyId = String(req.body?.companyId || "").trim();
+      if (!SAFE_COMPANY_ID_RE.test(rawCompanyId)) {
+        return res.status(400).json({ error: "Identificador da empresa inválido." });
+      }
+
+      const rawEmail = String(req.body?.email || "").trim().toLowerCase();
+      const safeEmail = SAFE_EMAIL_RE.test(rawEmail)
+        ? rawEmail
+        : `assinatura.${rawCompanyId.slice(0, 12).toLowerCase()}@nucleopdv.com.br`;
+
+      const host = req.get("x-forwarded-host") || req.get("host") || "localhost:3000";
+      const proto = req.get("x-forwarded-proto") || req.protocol || "https";
+      const safeOrigin = `${proto === "http" && host.startsWith("localhost") ? "http" : "https"}://${host}`;
+
+      const prefPayload = {
+        items: [
+          {
+            id: "plano-mensal-pdv-grafica",
+            title: "Assinatura Mensal — Sistema PDV Gráfica (30 dias)",
+            quantity: 1,
+            currency_id: "BRL",
+            unit_price: MP_PLAN_AMOUNT,
+          },
+        ],
+        payer: {
+          email: safeEmail,
+        },
+        external_reference: rawCompanyId,
+        payment_methods: {
+          excluded_payment_types: [{ id: "ticket" }],
+          installments: 1,
+        },
+        back_urls: {
+          success: safeOrigin,
+          pending: safeOrigin,
+          failure: safeOrigin,
+        },
+        ...(safeOrigin.startsWith("https://") ? { auto_return: "approved" } : {}),
+      };
+
+      const mpRes = await fetch("https://api.mercadopago.com/checkout/preferences", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${mpToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(prefPayload),
+      });
+
+      const mpData: any = await mpRes.json().catch(() => ({}));
+      const rawCheckoutUrl = String(mpData?.init_point || mpData?.sandbox_init_point || "").trim();
+      if (!mpRes.ok || !rawCheckoutUrl.startsWith("https://")) {
+        return res.status(mpRes.status >= 400 && mpRes.status < 600 ? mpRes.status : 502).json({
+          error: mpData?.message || "Erro ao criar link de pagamento com cartão no Mercado Pago.",
+        });
+      }
+
+      return res.json({
+        preferenceId: String(mpData.id || ""),
+        checkoutUrl: rawCheckoutUrl,
+        amount: MP_PLAN_AMOUNT,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        error: err?.message || "Falha interna ao criar checkout de cartão.",
+      });
+    }
+  });
+
+  // 4. Buscar último pagamento aprovado da empresa no Mercado Pago (útil para cartão/retorno)
+  app.post("/api/mercadopago/check-latest", async (req, res) => {
+    try {
+      const mpToken = getMercadoPagoToken();
+      if (!mpToken) {
+        return res.json({ approved: false, configured: false });
+      }
+
+      const rawCompanyId = String(req.body?.companyId || "").trim();
+      const rawUserId = String(req.body?.userId || "").trim();
+      if (!SAFE_COMPANY_ID_RE.test(rawCompanyId)) {
+        return res.status(400).json({ error: "Identificador da empresa inválido." });
+      }
+
+      const searchUrl = new URL("https://api.mercadopago.com/v1/payments/search");
+      searchUrl.searchParams.set("external_reference", rawCompanyId);
+      searchUrl.searchParams.set("status", "approved");
+      searchUrl.searchParams.set("sort", "date_approved");
+      searchUrl.searchParams.set("criteria", "desc");
+      searchUrl.searchParams.set("limit", "1");
+
+      const mpRes = await fetch(searchUrl.toString(), {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${mpToken}`,
+          "Content-Type": "application/json",
+        },
+      });
+
+      const mpData: any = await mpRes.json().catch(() => ({}));
+      const latest = Array.isArray(mpData?.results) ? mpData.results[0] : null;
+      if (!mpRes.ok || !latest?.id) {
+        return res.json({ approved: false, configured: true });
+      }
+
+      const amount = Number(latest.transaction_amount || 0);
+      const approvedAtMs = new Date(latest.date_approved || latest.date_created || 0).getTime();
+      const paidUntilMs = approvedAtMs + MP_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
+
+      if (amount < MP_PLAN_AMOUNT - 0.01 || !Number.isFinite(paidUntilMs) || paidUntilMs <= Date.now()) {
+        return res.json({ approved: false, configured: true });
+      }
+
+      const paidUntilIso = new Date(paidUntilMs).toISOString();
+      const bearerToken = extractBearerFromReq(req);
+      const dbUpdatedOnServer = await activateCompanyProfileOnServer(
+        rawCompanyId,
+        paidUntilIso,
+        String(latest.id),
+        bearerToken,
+        rawUserId || null
+      );
+
+      return res.json({
+        approved: true,
+        configured: true,
+        paymentId: String(latest.id),
+        subscriptionStatus: "active",
+        paidUntil: paidUntilIso,
+        lastPaymentId: String(latest.id),
+        dbUpdatedOnServer,
+      });
+    } catch {
+      return res.json({ approved: false, configured: true });
+    }
+  });
+
   // API to analyze expense receipt/invoice
   app.post("/api/analyze-expense", async (req, res) => {
     try {

@@ -61,6 +61,10 @@ export interface CompanyProfile {
   cashClosingReminderEnabled?: boolean;
   cashClosingReminderTime?: string; // HH:MM format
   cashClosingReminderMessage?: string;
+  subscriptionStatus?: "trial" | "active" | "expired" | "blocked" | "past_due" | string | null;
+  trialEndsAt?: string | null;
+  paidUntil?: string | null;
+  lastPaymentId?: string | null;
 }
 
 export interface ProductSaleItem {

@@ -36,6 +36,11 @@ interface HeaderProps {
   onOpenCheckout?: () => void;
   artQueueCount?: number;
   onArtQueueClick?: () => void;
+  subscriptionAccess?: {
+    state: string;
+    showTrialBadge: boolean;
+    daysRemaining: number | null;
+  };
 }
 
 function FuturisticHeaderClock() {
@@ -141,7 +146,8 @@ export function Header({
   onOpenStandby,
   onOpenCheckout,
   artQueueCount = 0,
-  onArtQueueClick
+  onArtQueueClick,
+  subscriptionAccess,
 }: HeaderProps) {
   const isGeneralAdmin = currentUser?.email === "sistemadevendaadm@gmail.com" || currentUser?.email === "sistemavendaadm@gmail.com" || currentUser?.email === "vendas.impactodigital2@gmail.com";
 
@@ -212,7 +218,8 @@ export function Header({
   const isGoalReached = dailyMetaGoal > 0 && todayNetProfitLive >= dailyMetaGoal;
   const isNearGoal = dailyMetaGoal > 0 && !isGoalReached && progressPercent >= 90;
 
-  const isMasterUser = currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" || currentUser?.role === "master";
+  const isMasterUser =
+    currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
 
   const isAttendant = !isMasterUser && currentUser && (
     currentUser.role === "atendente" ||
@@ -784,21 +791,22 @@ export function Header({
                         </span>
                       )}
 
-                      {!isMasterUser && currentUser.status_assinatura !== "ativo" && (
-                        <button 
-                          type="button"
-                          onClick={() => {
-                            if (onOpenCheckout) {
-                              onOpenCheckout();
-                            } else {
-                              alert("Para assinar ou renovar sua licença, acesse a aba Empresa ou fale com o suporte.");
-                            }
-                          }}
-                          className="inline-flex items-center px-1.5 py-0.5 rounded text-[7.5px] font-extrabold uppercase bg-amber-500/20 text-amber-400 border border-amber-500/40 cursor-pointer hover:bg-amber-500/30 transition-colors animate-pulse shrink-0" 
-                          title="Clique aqui para assinar via Asaas."
-                        >
-                          TESTE / ASSINAR
-                        </button>
+                      {!isMasterUser && subscriptionAccess?.showTrialBadge && subscriptionAccess.daysRemaining !== null && (
+                        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-500/35 shrink-0">
+                          <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-amber-300 whitespace-nowrap">
+                            <Clock className="h-2.5 w-2.5 text-amber-400 shrink-0" />
+                            Teste Grátis: {subscriptionAccess.daysRemaining}{" "}
+                            {subscriptionAccess.daysRemaining === 1 ? "dia restante" : "dias restantes"}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => onOpenCheckout?.()}
+                            className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer transition-colors whitespace-nowrap"
+                            title="Assinar plano mensal de R$ 24,99"
+                          >
+                            Assinar R$ 24,99
+                          </button>
+                        </div>
                       )}
                     </div>
                     <p className="text-[8px] text-slate-500 font-mono mt-0.5 truncate">@{currentUser.username}</p>

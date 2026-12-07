@@ -374,6 +374,7 @@ async function ensureInitialCompanyProfileDirect(
       .limit(1);
 
     if (!Array.isArray(existing) || existing.length === 0) {
+      const trialEndsAtIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
       await upsertWithSchemaFallback(client, "company_profile", {
         id: companyId,
         company_id: companyId,
@@ -382,6 +383,8 @@ async function ensureInitialCompanyProfileDirect(
         nome: displayName,
         trading_name: displayName,
         nome_fantasia: displayName,
+        subscription_status: "trial",
+        trial_ends_at: trialEndsAtIso,
         created_at: nowIso,
         updated_at: nowIso
       });
@@ -1040,7 +1043,7 @@ export async function dbSignUp(fullName: string, username: string, emailOptional
     if (error || !data?.user?.id) {
       return { user: null, error: translateSuperdbAuthError(error, "Falha ao registrar empresa no SuperDB.") };
     }
-    const trialEndIso = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    const trialEndIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
     const newUser: User = {
       id: data.user.id,
       name: cleanName,
@@ -2146,7 +2149,11 @@ const normalizeDirectCompanyProfileRow = (data: any, companyId: string): Company
     enableMotoboyDelivery: sys.enableMotoboyDelivery,
     defaultMotoboyFee: sys.defaultMotoboyFee,
     enableAutoPrintOnSave: sys.enableAutoPrintOnSave,
-    businessHours: cleanBusinessHours
+    businessHours: cleanBusinessHours,
+    subscriptionStatus: data.subscription_status ?? data.subscriptionStatus ?? null,
+    trialEndsAt: data.trial_ends_at ?? data.trialEndsAt ?? null,
+    paidUntil: data.paid_until ?? data.paidUntil ?? null,
+    lastPaymentId: data.last_payment_id ?? data.lastPaymentId ?? null,
   } as CompanyProfile;
 };
 
@@ -2195,6 +2202,181 @@ export async function dbGetCompanyProfile(userId?: string): Promise<CompanyProfi
   } catch (err) {
     console.warn("[dbGetCompanyProfile] Direct SuperDB read failed:", err);
     return null;
+  }
+}
+
+export interface CompanySubscriptionSnapshot {
+  subscriptionStatus: string | null;
+  trialEndsAt: string | null;
+  paidUntil: string | null;
+  lastPaymentId: string | null;
+  found: boolean;
+  error?: string;
+}
+
+/**
+ * Consulta diretamente na tabela company_profile do SuperDB as colunas de assinatura
+ * (sempre dados frescos, sem cache local).
+ */
+export async function dbGetCompanySubscription(
+  userOrId?: User | string | null
+): Promise<CompanySubscriptionSnapshot> {
+  const client = getSuperdb();
+  if (!client) {
+    return {
+      subscriptionStatus: null,
+      trialEndsAt: null,
+      paidUntil: null,
+      lastPaymentId: null,
+      found: false,
+      error: "SuperDB não conectado.",
+    };
+  }
+  const userIdStr = typeof userOrId === "string" ? userOrId : userOrId?.id;
+  const companyId = resolveCompanyId(userOrId);
+  const ownerUserId = getAuthenticatedOwnerUserId(userIdStr) || companyId;
+  if (!companyId) {
+    return {
+      subscriptionStatus: null,
+      trialEndsAt: null,
+      paidUntil: null,
+      lastPaymentId: null,
+      found: false,
+      error: "Empresa não identificada.",
+    };
+  }
+
+  try {
+    let { data, error } = await client
+      .from("company_profile")
+      .select("id, company_id, subscription_status, trial_ends_at, paid_until, last_payment_id")
+      .eq("company_id", companyId)
+      .limit(1);
+
+    if (error || !Array.isArray(data) || data.length === 0) {
+      const retryFull = await client
+        .from("company_profile")
+        .select("*")
+        .eq("company_id", companyId)
+        .limit(1);
+      if (!retryFull.error && Array.isArray(retryFull.data) && retryFull.data.length > 0) {
+        data = retryFull.data;
+        error = null;
+      } else if (ownerUserId) {
+        const retryUser = await client
+          .from("company_profile")
+          .select("*")
+          .eq("user_id", ownerUserId)
+          .limit(1);
+        if (!retryUser.error && Array.isArray(retryUser.data) && retryUser.data.length > 0) {
+          data = retryUser.data;
+          error = null;
+        } else if (retryUser.error) {
+          error = retryUser.error;
+        }
+      }
+    }
+
+    if (error) {
+      return {
+        subscriptionStatus: null,
+        trialEndsAt: null,
+        paidUntil: null,
+        lastPaymentId: null,
+        found: false,
+        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao consultar assinatura."),
+      };
+    }
+
+    const row = Array.isArray(data) ? data[0] : null;
+    if (!row) {
+      return {
+        subscriptionStatus: null,
+        trialEndsAt: null,
+        paidUntil: null,
+        lastPaymentId: null,
+        found: false,
+      };
+    }
+
+    return {
+      subscriptionStatus: row.subscription_status ?? row.subscriptionStatus ?? null,
+      trialEndsAt: row.trial_ends_at ?? row.trialEndsAt ?? null,
+      paidUntil: row.paid_until ?? row.paidUntil ?? null,
+      lastPaymentId: row.last_payment_id ?? row.lastPaymentId ?? null,
+      found: true,
+    };
+  } catch (err: any) {
+    return {
+      subscriptionStatus: null,
+      trialEndsAt: null,
+      paidUntil: null,
+      lastPaymentId: null,
+      found: false,
+      error: err?.message || "Erro ao consultar assinatura.",
+    };
+  }
+}
+
+/**
+ * Atualiza subscription_status = 'active', paid_until (+30 dias) e last_payment_id
+ * na tabela company_profile após confirmação oficial (approved) da API do Mercado Pago.
+ */
+export async function dbActivateCompanySubscription(
+  userOrId: User | string | null | undefined,
+  params: { paidUntil: string; lastPaymentId: string }
+): Promise<{ success: boolean; error?: string }> {
+  const client = getSuperdb();
+  if (!client) return { success: false, error: "SuperDB não conectado." };
+  const userIdStr = typeof userOrId === "string" ? userOrId : userOrId?.id;
+  const companyId = resolveCompanyId(userOrId);
+  const ownerUserId = getAuthenticatedOwnerUserId(userIdStr) || companyId;
+  if (!companyId) return { success: false, error: "Empresa não identificada." };
+
+  const nowIso = new Date().toISOString();
+  const payload = {
+    subscription_status: "active",
+    paid_until: params.paidUntil,
+    last_payment_id: String(params.lastPaymentId),
+    updated_at: nowIso,
+  };
+
+  try {
+    let { data, error } = await client
+      .from("company_profile")
+      .update(payload)
+      .eq("company_id", companyId)
+      .select("id, company_id");
+
+    if (error || !Array.isArray(data) || data.length === 0) {
+      if (ownerUserId) {
+        const retry = await client
+          .from("company_profile")
+          .update(payload)
+          .eq("user_id", ownerUserId)
+          .select("id, user_id");
+        data = retry.data;
+        error = retry.error;
+      }
+    }
+
+    if (error) {
+      return {
+        success: false,
+        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao ativar assinatura no SuperDB."),
+      };
+    }
+
+    broadcastRealtime(companyId, "company_profile_updated", {
+      profile: {
+        subscriptionStatus: "active",
+        paidUntil: params.paidUntil,
+        lastPaymentId: String(params.lastPaymentId),
+      },
+    });
+    return { success: true };
+  } catch (err: any) {
+    return { success: false, error: err?.message || "Erro ao ativar assinatura no SuperDB." };
   }
 }
 
@@ -2267,6 +2449,38 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
       cash_closing_reminder_enabled: Boolean(profile.cashClosingReminderEnabled),
       cash_closing_reminder_time: profile.cashClosingReminderTime ? String(profile.cashClosingReminderTime).trim() : null,
       cash_closing_reminder_message: profile.cashClosingReminderMessage ? String(profile.cashClosingReminderMessage).trim() : null,
+      // Preserva status de assinatura já existente; em empresa nova sem registro, inicia trial de 15 dias
+      ...(existingRow
+        ? {
+            ...(profile.subscriptionStatus !== undefined
+              ? { subscription_status: profile.subscriptionStatus }
+              : existingRow.subscription_status !== undefined
+                ? { subscription_status: existingRow.subscription_status }
+                : {}),
+            ...(profile.trialEndsAt !== undefined
+              ? { trial_ends_at: profile.trialEndsAt }
+              : existingRow.trial_ends_at !== undefined
+                ? { trial_ends_at: existingRow.trial_ends_at }
+                : {}),
+            ...(profile.paidUntil !== undefined
+              ? { paid_until: profile.paidUntil }
+              : existingRow.paid_until !== undefined
+                ? { paid_until: existingRow.paid_until }
+                : {}),
+            ...(profile.lastPaymentId !== undefined
+              ? { last_payment_id: profile.lastPaymentId }
+              : existingRow.last_payment_id !== undefined
+                ? { last_payment_id: existingRow.last_payment_id }
+                : {}),
+          }
+        : {
+            subscription_status: profile.subscriptionStatus || "trial",
+            trial_ends_at:
+              profile.trialEndsAt ||
+              new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString(),
+            ...(profile.paidUntil !== undefined ? { paid_until: profile.paidUntil } : {}),
+            ...(profile.lastPaymentId !== undefined ? { last_payment_id: profile.lastPaymentId } : {}),
+          }),
       updated_at: nowISO
     };
 

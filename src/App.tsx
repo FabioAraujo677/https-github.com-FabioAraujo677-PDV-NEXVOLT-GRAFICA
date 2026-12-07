@@ -118,12 +118,15 @@ import {
   dbGetLembretes,
   dbMarkLembreteDisparado,
   type SuperDbLembrete,
+  type CompanySubscriptionSnapshot,
 } from "./superdb";
 import { subscribeRealtime, broadcastRealtime, realtimeManager } from "./realtime";
 import {
   AnimatedNotificationBanner,
   type AnimatedBannerItem,
 } from "./components/AnimatedNotificationBanner";
+import { SubscriptionScreen } from "./components/SubscriptionScreen";
+import { evaluateCompanySubscriptionAccess } from "./utils/subscriptionAccess";
 import {
   sendPwaNotification,
   playReminderNotificationSound,
@@ -305,7 +308,8 @@ export default function App() {
     }
   });
 
-  const isMasterUser = currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" || currentUser?.role === "master";
+  const isMasterUser =
+    currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
 
   // Subscription & 15-day Trial logic
   const [isSubscribing, setIsSubscribing] = useState(false);
@@ -601,6 +605,16 @@ export default function App() {
       }
     } catch (e) {}
   }, [activeTab]);
+
+  useEffect(() => {
+    if (currentUser && activeTab === "adminMaster" && !isMasterUser) {
+      setActiveTab("sale");
+      try {
+        sessionStorage.setItem("NUCLEO_ACTIVE_TAB", "sale");
+        localStorage.setItem("NUCLEO_ACTIVE_TAB", "sale");
+      } catch (e) {}
+    }
+  }, [currentUser?.email, activeTab, isMasterUser]);
 
   // Deletion Audit Records state
   const [deletionAuditRecords, setDeletionAuditRecords] = useState<DeletionAuditRecord[]>([]);
@@ -3792,6 +3806,18 @@ export default function App() {
               ...(profile.cashClosingReminderEnabled !== undefined ? { cashClosingReminderEnabled: profile.cashClosingReminderEnabled } : {}),
               ...(profile.cashClosingReminderTime !== undefined ? { cashClosingReminderTime: profile.cashClosingReminderTime } : {}),
               ...(profile.cashClosingReminderMessage !== undefined ? { cashClosingReminderMessage: profile.cashClosingReminderMessage } : {}),
+              ...((profile.subscriptionStatus ?? profile.subscription_status) !== undefined
+                ? { subscriptionStatus: profile.subscriptionStatus ?? profile.subscription_status }
+                : {}),
+              ...((profile.trialEndsAt ?? profile.trial_ends_at) !== undefined
+                ? { trialEndsAt: profile.trialEndsAt ?? profile.trial_ends_at }
+                : {}),
+              ...((profile.paidUntil ?? profile.paid_until) !== undefined
+                ? { paidUntil: profile.paidUntil ?? profile.paid_until }
+                : {}),
+              ...((profile.lastPaymentId ?? profile.last_payment_id) !== undefined
+                ? { lastPaymentId: profile.lastPaymentId ?? profile.last_payment_id }
+                : {}),
               businessHours: cleanBusinessHours
             };
             setCompany(mappedProfile);
@@ -6194,6 +6220,10 @@ export default function App() {
 
   const handleSwitchTab = (tab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster") => {
     if (tab === "adminMaster") {
+      if (!isMasterUser) {
+        addToast("Acesso negado: área exclusiva do Administrador Master.", "error");
+        return;
+      }
       setActiveTab("adminMaster");
       return;
     }
@@ -6395,27 +6425,90 @@ export default function App() {
     } catch (e) {}
   }
 
-  // Se o usuário expirar, vencer o prazo de dias ou for bloqueado: gera diretamente o QR Code Pix Asaas (TelaDeBloqueio)
-  const isLocked = !isMasterUser && (
+  // Regra principal conectada às colunas subscription_status, trial_ends_at, paid_until e last_payment_id de company_profile
+  const companySubscriptionAccess = evaluateCompanySubscriptionAccess(company, {
+    isMasterUser,
+  });
+
+  const handleSubscriptionVerified = (snapshot: CompanySubscriptionSnapshot) => {
+    setCompany((prev) => {
+      const nextCompany: CompanyProfile = {
+        ...prev,
+        subscriptionStatus: snapshot.subscriptionStatus,
+        trialEndsAt: snapshot.trialEndsAt,
+        paidUntil: snapshot.paidUntil,
+        lastPaymentId: snapshot.lastPaymentId,
+      };
+      try {
+        localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(nextCompany));
+      } catch {}
+      return nextCompany;
+    });
+
+    if (currentUser && (snapshot.subscriptionStatus === "active" || snapshot.subscriptionStatus === "ativo")) {
+      const updatedUser: User = {
+        ...currentUser,
+        status: "ativo",
+        status_assinatura: "ativo",
+        ...(snapshot.paidUntil ? { data_expiracao: snapshot.paidUntil } : {}),
+      };
+      setCurrentUser(updatedUser);
+      try {
+        localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updatedUser));
+      } catch {}
+      addToast("✅ Assinatura ativa confirmada! Acesso 100% liberado.", "success");
+    } else {
+      addToast("✅ Status de acesso atualizado com sucesso!", "success");
+    }
+  };
+
+  // Se company_profile tiver status explícito (active ou trial válido), prioriza a regra da empresa;
+  // se ambos trial_ends_at e paid_until estiverem vencidos, bloqueia o sistema.
+  const hasExplicitCompanyUnlock =
+    companySubscriptionAccess.state === "active" ||
+    companySubscriptionAccess.state === "trial";
+
+  const isLegacyBlocked =
     directStatusStr === "bloqueado" ||
     directStatusStr === "blocked" ||
     directSysStatusStr === "bloqueado" ||
     directSysStatusStr === "blocked" ||
     directUserStatusStr === "bloqueado" ||
-    directUserStatusStr === "blocked" ||
-    directStatusStr === "vencido" ||
-    directStatusStr === "expired" ||
-    (!isLifetimePlan && isDirectTrialExpired) ||
-    isSubscriptionLocked
-  );
-  
-  const handleUpdateCurrentUser = (updatedUser: User) => {
-    setCurrentUser(updatedUser);
-    localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updatedUser));
-  };
+    directUserStatusStr === "blocked";
+
+  const isLegacyExpired =
+    !hasExplicitCompanyUnlock &&
+    (directStatusStr === "vencido" ||
+      directStatusStr === "expired" ||
+      (!isLifetimePlan && isDirectTrialExpired) ||
+      isSubscriptionLocked);
+
+  const isLocked =
+    !isMasterUser &&
+    !isInitialLoading &&
+    (isLegacyBlocked || companySubscriptionAccess.isLocked || isLegacyExpired);
 
   if (isLocked) {
-    return <TelaDeBloqueio currentUser={currentUser} handleLogout={handleLogout} onUnlock={handleUpdateCurrentUser} />;
+    return (
+      <SubscriptionScreen
+        mode="lock"
+        currentUser={currentUser}
+        company={company}
+        accessInfo={
+          companySubscriptionAccess.isLocked
+            ? companySubscriptionAccess
+            : {
+                ...companySubscriptionAccess,
+                state: isLegacyBlocked ? "blocked" : "trial_expired",
+                isAllowed: false,
+                isLocked: true,
+                expiredReason: isLegacyBlocked ? "blocked" : "trial",
+              }
+        }
+        onSubscriptionVerified={handleSubscriptionVerified}
+        onLogout={handleLogout}
+      />
+    );
   }
 
   const handleSaveGoalPrompt = () => {
@@ -6499,7 +6592,7 @@ export default function App() {
     if (isMasterUser) {
       return (
         <main className="min-h-[100dvh] md:min-h-screen max-w-[100vw] overflow-x-hidden bg-slate-950 text-slate-100 p-2.5 md:p-6">
-                  <AdminPanel isMasterUser={isMasterUser} />
+          <AdminPanel isMasterUser={isMasterUser} currentUserEmail={currentUser?.email || ""} />
         </main>
       );
     } else if (!isAdmin) {
@@ -6808,6 +6901,7 @@ export default function App() {
         onOpenCheckout={() => setShowAsaasCheckoutModal(true)}
         artQueueCount={artQueuePendingCount}
         onArtQueueClick={() => setShowArtQueueModal(true)}
+        subscriptionAccess={companySubscriptionAccess}
       />
 
       {readOnlyMode && (
@@ -6827,9 +6921,9 @@ export default function App() {
             </p>
           </div>
         ) : activeTab === "adminMaster" && isMasterUser ? (
-          /* PAINEL MASTER DISPONÍVEL DIRETAMENTE AO MASTER ADMIN */
+          /* PAINEL MASTER DISPONÍVEL EXCLUSIVAMENTE A vendas.impactodigital2@gmail.com */
           <React.Suspense fallback={<LazyLoader />}>
-                    <AdminPanel isMasterUser={isMasterUser} />
+            <AdminPanel isMasterUser={isMasterUser} currentUserEmail={currentUser?.email || ""} />
           </React.Suspense>
         ) : (!isRegisterOpenForToday && !isMasterUser) ? (
           /* HARD BLOCK SCREEN WHEN CASH REGISTER IS CLOSED (Master Admin has unrestricted access) */
@@ -7023,9 +7117,32 @@ export default function App() {
                         }
                       }
 
-                      setCompany(updatedCompany);
+                      setCompany((prev) => {
+                        const merged: CompanyProfile = {
+                          ...updatedCompany,
+                          subscriptionStatus:
+                            updatedCompany.subscriptionStatus !== undefined
+                              ? updatedCompany.subscriptionStatus
+                              : prev.subscriptionStatus,
+                          trialEndsAt:
+                            updatedCompany.trialEndsAt !== undefined
+                              ? updatedCompany.trialEndsAt
+                              : prev.trialEndsAt,
+                          paidUntil:
+                            updatedCompany.paidUntil !== undefined
+                              ? updatedCompany.paidUntil
+                              : prev.paidUntil,
+                          lastPaymentId:
+                            updatedCompany.lastPaymentId !== undefined
+                              ? updatedCompany.lastPaymentId
+                              : prev.lastPaymentId,
+                        };
+                        try {
+                          localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
+                        } catch (e) {}
+                        return merged;
+                      });
                       try {
-                        localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(updatedCompany));
                         if (updatedCompany.tradingName) {
                           localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", updatedCompany.tradingName);
                         }
@@ -8911,28 +9028,17 @@ export default function App() {
       {/* Modal de boas-vindas para primeiro acesso */}
       <WelcomeModal currentUser={currentUser} />
 
-      {/* Asaas Payment Checkout Modal triggered by Header button */}
+      {/* Modal de Assinatura Mensal R$ 24,99 (PIX / Cartão Mercado Pago) */}
       {showAsaasCheckoutModal && (
-        <div className="fixed inset-0 z-[999999] flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-md animate-fade-in">
-          <div className="relative w-full max-w-xl bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden">
-            <button
-              type="button"
-              onClick={() => setShowAsaasCheckoutModal(false)}
-              className="absolute top-4 right-4 z-10 p-2 text-slate-400 hover:text-white rounded-xl bg-slate-800/80 hover:bg-slate-800 cursor-pointer transition-colors"
-            >
-              <X className="h-5 w-5" />
-            </button>
-            <TelaDeBloqueio 
-              currentUser={currentUser} 
-              handleLogout={handleLogout} 
-              onUnlock={(updated) => {
-                setCurrentUser(updated);
-                setShowAsaasCheckoutModal(false);
-                addToast("Assinatura ativada com sucesso! Bem-vindo.", "success");
-              }} 
-            />
-          </div>
-        </div>
+        <SubscriptionScreen
+          mode="modal"
+          currentUser={currentUser}
+          company={company}
+          accessInfo={companySubscriptionAccess}
+          onSubscriptionVerified={handleSubscriptionVerified}
+          onClose={() => setShowAsaasCheckoutModal(false)}
+          onLogout={handleLogout}
+        />
       )}
       {/* Banner animado global de lembretes, metas e testes */}
       <AnimatedNotificationBanner

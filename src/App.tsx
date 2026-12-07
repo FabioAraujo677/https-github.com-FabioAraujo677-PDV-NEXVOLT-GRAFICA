@@ -1319,6 +1319,7 @@ export default function App() {
       id: string;
       url: string;
     }>;
+    downPayment?: number;
   } | null>(null);
 
   interface ToastItem {
@@ -7451,15 +7452,22 @@ export default function App() {
                     userId={currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : undefined}
                     onClose={() => setActiveTab("sale")}
                     onSendToSale={(totalAmount, description, structuredData) => {
+                      const depositVal = Number(structuredData?.downPayment) || 0;
                       setPreselectedClient({
                         name: structuredData?.clientName || "",
                         phone: structuredData?.clientPhone || "",
                         serviceDescription: description,
                         items: structuredData?.items,
                         images: structuredData?.images,
+                        downPayment: depositVal > 0 ? depositVal : undefined,
                       });
                       setActiveTab("sale");
-                      addToast(`Orçamento consolidado de R$ ${totalAmount.toFixed(2)} enviado para a Nova Venda! 🚀`, "success");
+                      addToast(
+                        depositVal > 0
+                          ? `Orçamento consolidado de R$ ${totalAmount.toFixed(2)} (Sinal: R$ ${depositVal.toFixed(2)}) enviado para a Nova Venda!`
+                          : `Orçamento consolidado de R$ ${totalAmount.toFixed(2)} enviado para a Nova Venda!`,
+                        "success"
+                      );
                     }}
                   />
                 </React.Suspense>

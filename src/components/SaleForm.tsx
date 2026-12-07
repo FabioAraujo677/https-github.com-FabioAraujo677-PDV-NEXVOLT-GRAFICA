@@ -81,6 +81,7 @@ interface SaleFormProps {
       id: string;
       url: string;
     }>;
+    downPayment?: number;
   } | null;
   clearPreselectedClient?: () => void;
   cashRegister?: CashRegisterState;
@@ -956,6 +957,15 @@ export function SaleForm({
           );
           return [...list, ...newImages];
         });
+      }
+
+      // If preselectedClient includes Sinal / Entrada from Orçamento
+      if (
+        preselectedClient.downPayment !== undefined &&
+        Number.isFinite(Number(preselectedClient.downPayment)) &&
+        Number(preselectedClient.downPayment) > 0
+      ) {
+        setDownPaymentInput(Number(preselectedClient.downPayment).toFixed(2));
       }
 
       if (clearPreselectedClient) {

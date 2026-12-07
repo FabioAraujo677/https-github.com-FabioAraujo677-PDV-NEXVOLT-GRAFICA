@@ -4306,6 +4306,33 @@ export interface DbSavedOrcamento {
   totalAmount: number;
   cardTotal?: number;
   installments?: number;
+  downPayment?: number;
+}
+
+const ORC_DOWN_PAYMENT_CACHE_KEY = "NUCLEO_ORCAMENTO_DOWN_PAYMENTS";
+
+function readCachedOrcamentoDownPayments(): Record<string, number> {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(ORC_DOWN_PAYMENT_CACHE_KEY);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeCachedOrcamentoDownPayment(id: string, amount: number): void {
+  if (typeof window === "undefined" || !id) return;
+  try {
+    const map = readCachedOrcamentoDownPayments();
+    if (amount > 0) {
+      map[id] = amount;
+    } else {
+      delete map[id];
+    }
+    localStorage.setItem(ORC_DOWN_PAYMENT_CACHE_KEY, JSON.stringify(map));
+  } catch {}
 }
 
 function sanitizeOrcamentoItems(items: any[]): any[] {
@@ -4373,6 +4400,7 @@ export async function dbGetOrcamentos(
     }
 
     if (Array.isArray(data)) {
+      const cachedDeposits = readCachedOrcamentoDownPayments();
       const mapped: DbSavedOrcamento[] = data.map((row: any) => {
         let parsedItems: any[] = [];
         if (Array.isArray(row.items)) {
@@ -4383,8 +4411,20 @@ export async function dbGetOrcamentos(
             if (Array.isArray(p)) parsedItems = p;
           } catch {}
         }
+        const rowId = String(row.id);
+        const dbDepositRaw = row.down_payment ?? row.downPayment ?? row.sinal ?? row.entrada;
+        const dbDeposit =
+          dbDepositRaw !== null && dbDepositRaw !== undefined && Number.isFinite(Number(dbDepositRaw))
+            ? Math.max(0, Number(dbDepositRaw))
+            : undefined;
+        const cachedDeposit =
+          dbDeposit === undefined && Number.isFinite(Number(cachedDeposits[rowId]))
+            ? Math.max(0, Number(cachedDeposits[rowId]))
+            : undefined;
+        const resolvedDeposit = dbDeposit !== undefined ? dbDeposit : cachedDeposit;
+
         return {
-          id: String(row.id),
+          id: rowId,
           clientName: String(row.client_name || row.clientName || "Sem identificação"),
           clientPhone: row.client_phone || row.clientPhone || undefined,
           notes: row.notes || undefined,
@@ -4399,6 +4439,7 @@ export async function dbGetOrcamentos(
             row.installments !== null && row.installments !== undefined
               ? Math.max(1, Math.min(12, parseInt(String(row.installments), 10) || 1))
               : undefined,
+          downPayment: resolvedDeposit && resolvedDeposit > 0 ? resolvedDeposit : undefined,
         };
       });
       return { data: mapped };
@@ -4429,10 +4470,15 @@ export async function dbSaveOrcamento(
       ? Math.max(0, Number(record.cardTotal))
       : safeTotal;
   const safeInstallments = Math.max(1, Math.min(12, parseInt(String(record.installments ?? 1), 10) || 1));
+  const safeDownPayment =
+    record.downPayment !== undefined && Number.isFinite(Number(record.downPayment))
+      ? Math.max(0, Number(record.downPayment))
+      : 0;
 
   try {
+    const recordId = record.id || `orc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     const payload: Record<string, any> = {
-      id: record.id || `orc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      id: recordId,
       user_id: ownerUserId,
       company_id: companyId,
       owner_id: ownerUserId,
@@ -4443,6 +4489,7 @@ export async function dbSaveOrcamento(
       total_amount: safeTotal,
       card_total: safeCardTotal,
       installments: safeInstallments,
+      down_payment: safeDownPayment,
       created_at: record.createdAt || new Date().toISOString(),
       updated_at: new Date().toISOString(),
     };
@@ -4454,6 +4501,7 @@ export async function dbSaveOrcamento(
         error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao salvar orçamento no SuperDB"),
       };
     }
+    writeCachedOrcamentoDownPayment(recordId, safeDownPayment);
     broadcastRealtime(companyId, "orcamentos_updated", { id: payload.id });
     return { success: true };
   } catch (err: any) {

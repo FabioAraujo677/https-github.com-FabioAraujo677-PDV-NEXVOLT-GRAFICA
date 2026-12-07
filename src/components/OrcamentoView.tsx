@@ -61,6 +61,7 @@ export interface SavedOrcamento {
   totalAmount: number;
   cardTotal?: number;
   installments?: number;
+  downPayment?: number;
 }
 
 const DEFAULT_MATERIALS: MaterialItem[] = [
@@ -88,6 +89,8 @@ interface OrcamentoViewProps {
         id: string;
         url: string;
       }>;
+      downPayment?: number;
+      remainingAmount?: number;
     }
   ) => void;
   onClose?: () => void;
@@ -223,6 +226,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
   // Payment Options & Installment calculation
   const [customCardTotal, setCustomCardTotal] = useState<string>("");
   const [installments, setInstallments] = useState<number>(3);
+  const [downPaymentInput, setDownPaymentInput] = useState<string>("");
 
   // PDF Header Configuration (Editable company info for PDF generation)
   interface PdfHeaderConfig {
@@ -737,11 +741,23 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
   // Soma Total
   const grandTotal = budgetItems.reduce((acc, curr) => acc + curr.itemTotal, 0);
+  const parsedDownPaymentRaw = parseFloat(String(downPaymentInput || "").replace(",", "."));
+  const downPaymentValue =
+    Number.isFinite(parsedDownPaymentRaw) && parsedDownPaymentRaw > 0
+      ? parsedDownPaymentRaw
+      : 0;
+  const remainingCash = Math.max(0, grandTotal - downPaymentValue);
   const parsedCardTotal = parseFloat(customCardTotal) > 0 ? parseFloat(customCardTotal) : grandTotal;
-  const installmentValue = parsedCardTotal / Math.max(1, installments);
+  const remainingCardTotal = Math.max(0, parsedCardTotal - downPaymentValue);
+  const effectiveCardBase = downPaymentValue > 0 ? remainingCardTotal : parsedCardTotal;
+  const installmentValue = effectiveCardBase / Math.max(1, installments);
 
   // Enviar para Venda com Itens Estruturados e Desenhos Anexados
-  const handleSendToSale = (targetItems?: BudgetItem[], clientInfo?: { name: string; phone?: string }) => {
+  const handleSendToSale = (
+    targetItems?: BudgetItem[],
+    clientInfo?: { name: string; phone?: string },
+    downPaymentParam?: number
+  ) => {
     const itemsToSend = targetItems || budgetItems;
     if (itemsToSend.length === 0) {
       addToast("Adicione pelo menos um item ao orçamento antes de enviar para a venda.", "error");
@@ -749,6 +765,11 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     }
 
     const total = itemsToSend.reduce((acc, curr) => acc + curr.itemTotal, 0);
+    const deposit =
+      downPaymentParam !== undefined
+        ? Math.max(0, Number(downPaymentParam) || 0)
+        : downPaymentValue;
+    const remaining = Math.max(0, total - deposit);
 
     const descriptionLines = itemsToSend.map((item, idx) => {
       if (item.isCustomText) {
@@ -757,7 +778,11 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       return `${idx + 1}. ${item.materialName} - ${item.width?.toFixed(2)}m x ${item.height?.toFixed(2)}m (${item.area?.toFixed(2)} m²) | Qtd: ${item.quantity} | Ilhós: ${item.ilhoses} | Estrutura: ${item.estrutura} ${item.estrutura === "Sim" ? `(R$ ${item.structureCost?.toFixed(2)})` : ""} - R$ ${item.itemTotal.toFixed(2)}`;
     });
 
-    const fullDescription = `ORÇAMENTO CONSOLIDADO:\n` + descriptionLines.join("\n");
+    const depositNote =
+      deposit > 0
+        ? `\n\nSinal / Entrada: R$ ${deposit.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} | Restante a Pagar: R$ ${remaining.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+        : "";
+    const fullDescription = `ORÇAMENTO CONSOLIDADO:\n` + descriptionLines.join("\n") + depositNote;
 
     // Mapeia cada item do orçamento em uma linha separada para "Itens e Serviços Adicionados"
     const saleItems = itemsToSend.map((item) => {
@@ -807,6 +832,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       clientPhone,
       items: saleItems,
       images: saleImages,
+      ...(deposit > 0 ? { downPayment: deposit, remainingAmount: remaining } : {}),
     });
 
     if (onClose) {
@@ -848,6 +874,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       totalAmount: grandTotal,
       cardTotal: parsedCardTotal,
       installments: installments,
+      downPayment: downPaymentValue > 0 ? downPaymentValue : undefined,
     };
 
     setIsSavingOrcamento(true);
@@ -891,6 +918,11 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     if (saved.installments !== undefined) {
       setInstallments(saved.installments);
     }
+    if (saved.downPayment !== undefined && saved.downPayment > 0) {
+      setDownPaymentInput(Number(saved.downPayment).toFixed(2));
+    } else {
+      setDownPaymentInput("");
+    }
     setIsSavedListOpen(false);
     setViewingSavedOrcamento(null);
     clearCanvas();
@@ -922,7 +954,8 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     targetItems?: BudgetItem[], 
     clientNameParam?: string, 
     cardTotalParam?: number, 
-    installmentsParam?: number
+    installmentsParam?: number,
+    downPaymentParam?: number
   ) => {
     const items = targetItems || budgetItems;
     if (items.length === 0) {
@@ -939,9 +972,15 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     const pageWidth = 210;
     const pageHeight = 297;
     const totalCash = items.reduce((acc, curr) => acc + curr.itemTotal, 0);
+    const deposit =
+      downPaymentParam !== undefined
+        ? Math.max(0, Number(downPaymentParam) || 0)
+        : downPaymentValue;
+    const remCash = Math.max(0, totalCash - deposit);
     const totalCard = cardTotalParam !== undefined ? cardTotalParam : (parseFloat(customCardTotal) || totalCash);
+    const remCard = Math.max(0, totalCard - deposit);
     const numInstallments = installmentsParam !== undefined ? installmentsParam : (installments || 1);
-    const installmentVal = totalCard / Math.max(1, numInstallments);
+    const installmentVal = (deposit > 0 ? remCard : totalCard) / Math.max(1, numInstallments);
     const clientTitle = clientNameParam || activeBudgetClient?.name || "Cliente Consumidor";
 
     // Fundo branco base
@@ -1149,7 +1188,8 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     // =========================================================================
     // 5. QUADRO DE RESUMO FINANCEIRO (À VISTA & PARCELADO NO CARTÃO)
     // =========================================================================
-    if (y + 40 > 280) {
+    const summaryBoxHeight = deposit > 0 ? 40 : 30;
+    if (y + summaryBoxHeight + 10 > 280) {
       doc.addPage();
       y = 18;
     } else {
@@ -1160,7 +1200,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     const boxWidth = (pageWidth - 28) / 2;
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(12, y, boxWidth + 8, 30, 1.5, 1.5, "FD");
+    doc.roundedRect(12, y, boxWidth + 8, summaryBoxHeight, 1.5, 1.5, "FD");
 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(8);
@@ -1175,9 +1215,14 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7);
     doc.setTextColor(4, 120, 87);
-    doc.text(`À VISTA (PIX / Dinheiro):`, 18, y + 13);
+    doc.text(deposit > 0 ? `À VISTA (PIX / Dinheiro) - Restante:` : `À VISTA (PIX / Dinheiro):`, 18, y + 13);
     doc.setFontSize(8.5);
-    doc.text(`R$ ${totalCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, 14 + boxWidth, y + 13, { align: "right" });
+    doc.text(
+      `R$ ${(deposit > 0 ? remCash : totalCash).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+      14 + boxWidth,
+      y + 13,
+      { align: "right" }
+    );
 
     // Destaque parcelado no Cartão
     doc.setFillColor(240, 249, 255);
@@ -1187,30 +1232,101 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7);
     doc.setTextColor(3, 105, 161);
-    doc.text(`PARCELADO NO CARTÃO:`, 18, y + 23.5);
-    doc.setFontSize(8);
-    doc.text(`${numInstallments}x de R$ ${installmentVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Total R$ ${totalCard.toFixed(2)})`, 14 + boxWidth, y + 23.5, { align: "right" });
+    doc.text(deposit > 0 ? `CARTÃO (Restante):` : `PARCELADO NO CARTÃO:`, 18, y + 23.5);
+    doc.setFontSize(7.8);
+    doc.text(
+      deposit > 0
+        ? `${numInstallments}x de R$ ${installmentVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Rest. R$ ${remCard.toFixed(2)})`
+        : `${numInstallments}x de R$ ${installmentVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Total R$ ${totalCard.toFixed(2)})`,
+      14 + boxWidth,
+      y + 23.5,
+      { align: "right" }
+    );
+
+    if (deposit > 0) {
+      doc.setFillColor(255, 251, 235);
+      doc.setDrawColor(253, 230, 138);
+      doc.roundedRect(15, y + 28.5, boxWidth + 2, 8.5, 1, 1, "FD");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7);
+      doc.setTextColor(180, 83, 9);
+      doc.text(`SINAL / ENTRADA:`, 18, y + 33.8);
+      doc.setFontSize(8.2);
+      doc.text(
+        `R$ ${deposit.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+        14 + boxWidth,
+        y + 33.8,
+        { align: "right" }
+      );
+    }
 
     // Box da direita: Total Geral do Orçamento
     const rightBoxX = 12 + boxWidth + 12;
     const rightBoxWidth = pageWidth - rightBoxX - 12;
 
     doc.setFillColor(15, 23, 42);
-    doc.roundedRect(rightBoxX, y, rightBoxWidth, 30, 1.5, 1.5, "F");
+    doc.roundedRect(rightBoxX, y, rightBoxWidth, summaryBoxHeight, 1.5, 1.5, "F");
 
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    doc.setTextColor(148, 163, 184);
-    doc.text("TOTAL DO ORÇAMENTO (À VISTA)", rightBoxX + rightBoxWidth / 2, y + 7.5, { align: "center" });
+    if (deposit > 0) {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7);
+      doc.setTextColor(148, 163, 184);
+      doc.text("VALOR TOTAL:", rightBoxX + 5, y + 8);
+      doc.setTextColor(255, 255, 255);
+      doc.setFontSize(8.5);
+      doc.text(
+        `R$ ${totalCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+        rightBoxX + rightBoxWidth - 5,
+        y + 8,
+        { align: "right" }
+      );
 
-    doc.setFontSize(14);
-    doc.setTextColor(245, 158, 11);
-    doc.text(`R$ ${totalCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, rightBoxX + rightBoxWidth / 2, y + 17, { align: "center" });
+      doc.setFontSize(7);
+      doc.setTextColor(251, 191, 36);
+      doc.text("SINAL / ENTRADA:", rightBoxX + 5, y + 15);
+      doc.setFontSize(8.5);
+      doc.text(
+        `- R$ ${deposit.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+        rightBoxX + rightBoxWidth - 5,
+        y + 15,
+        { align: "right" }
+      );
 
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.5);
-    doc.setTextColor(148, 163, 184);
-    doc.text(`Validade da proposta: ${pdfConfig.validity || "15 dias"}`, rightBoxX + rightBoxWidth / 2, y + 24, { align: "center" });
+      doc.setDrawColor(51, 65, 85);
+      doc.line(rightBoxX + 5, y + 19, rightBoxX + rightBoxWidth - 5, y + 19);
+
+      doc.setFontSize(6.8);
+      doc.setTextColor(110, 231, 183);
+      doc.text("RESTANTE A PAGAR:", rightBoxX + rightBoxWidth / 2, y + 24, { align: "center" });
+
+      doc.setFontSize(12.5);
+      doc.setTextColor(245, 158, 11);
+      doc.text(
+        `R$ ${remCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+        rightBoxX + rightBoxWidth / 2,
+        y + 31.5,
+        { align: "center" }
+      );
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.2);
+      doc.setTextColor(148, 163, 184);
+      doc.text(`Validade da proposta: ${pdfConfig.validity || "15 dias"}`, rightBoxX + rightBoxWidth / 2, y + 36.8, { align: "center" });
+    } else {
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(148, 163, 184);
+      doc.text("TOTAL DO ORÇAMENTO (À VISTA)", rightBoxX + rightBoxWidth / 2, y + 7.5, { align: "center" });
+
+      doc.setFontSize(14);
+      doc.setTextColor(245, 158, 11);
+      doc.text(`R$ ${totalCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, rightBoxX + rightBoxWidth / 2, y + 17, { align: "center" });
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.5);
+      doc.setTextColor(148, 163, 184);
+      doc.text(`Validade da proposta: ${pdfConfig.validity || "15 dias"}`, rightBoxX + rightBoxWidth / 2, y + 24, { align: "center" });
+    }
 
     // =========================================================================
     // 6. RODAPÉ INSTITUCIONAL
@@ -1404,10 +1520,19 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
   const generateQuoteText = () => {
     const lines = budgetItems.length > 0 ? budgetItems.map((item, i) => `${i+1}. ${item.materialName} - R$ ${item.itemTotal.toFixed(2)}`).join("\n") : `1. ${selectedMaterial.name} - R$ ${totalItemPrice.toFixed(2)}`;
-    return `📋 *ORÇAMENTO DE COMUNICAÇÃO VISUAL - TOP PRINT*\n` +
+    const totalVal = budgetItems.length > 0 ? grandTotal : totalItemPrice;
+    const remVal = Math.max(0, totalVal - downPaymentValue);
+    const companyTitle = (pdfConfig.companyName || company?.tradingName || "ORÇAMENTO").toUpperCase();
+    const totalsBlock =
+      downPaymentValue > 0
+        ? `💰 *Valor Total: R$ ${totalVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}*\n` +
+          `💵 *Sinal / Entrada: R$ ${downPaymentValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}*\n` +
+          `✅ *Restante a Pagar: R$ ${remVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}*\n`
+        : `💰 *Valor Total: R$ ${totalVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}*\n`;
+    return `📋 *ORÇAMENTO DE COMUNICAÇÃO VISUAL - ${companyTitle}*\n` +
            lines +
            `\n----------------------------------------\n` +
-           `💰 *VALOR TOTAL: R$ ${ (budgetItems.length > 0 ? grandTotal : totalItemPrice).toLocaleString("pt-BR", { minimumFractionDigits: 2 }) }*\n` +
+           totalsBlock +
            `_Gerado por Sistema Gráfica Núcleo_`;
   };
 
@@ -2350,14 +2475,68 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
             {/* 1. OPÇÕES DE PAGAMENTO NO ORÇAMENTO */}
             <div className="bg-slate-950/95 rounded-xl p-2.5 border border-slate-800 space-y-2 shadow-sm">
+              {/* Campo de Sinal / Entrada (R$) + Botão rápido 50% */}
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-amber-300 uppercase tracking-wider flex items-center justify-between">
+                  <span>Valor de Sinal / Entrada (R$)</span>
+                  {downPaymentValue > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setDownPaymentInput("")}
+                      className="text-[10px] text-slate-400 hover:text-rose-400 font-semibold cursor-pointer normal-case"
+                    >
+                      Limpar sinal
+                    </button>
+                  )}
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={downPaymentInput}
+                    onChange={(e) => setDownPaymentInput(e.target.value)}
+                    placeholder="0,00"
+                    className="flex-1 bg-slate-900 border border-amber-500/35 focus:border-amber-400 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono font-bold outline-none"
+                    title="Informe o valor de sinal / entrada pago antecipadamente"
+                  />
+                  <button
+                    type="button"
+                    disabled={grandTotal <= 0}
+                    onClick={() => setDownPaymentInput((grandTotal / 2).toFixed(2))}
+                    className="px-2.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500/35 disabled:opacity-40 disabled:cursor-not-allowed text-amber-300 border border-amber-500/45 text-[11px] font-black font-mono cursor-pointer transition active:scale-95 shrink-0"
+                    title="Preencher automaticamente 50% da Soma Total"
+                  >
+                    50%
+                  </button>
+                </div>
+              </div>
+
+              {/* Destaque do Restante na Entrega / Retirada quando houver sinal > 0 */}
+              {downPaymentValue > 0 && (
+                <div className="px-2.5 py-1.5 bg-amber-500/12 border border-amber-400/50 rounded-lg space-y-0.5 text-xs font-mono">
+                  <div className="flex items-center justify-between text-amber-200 font-black">
+                    <span>Restante na Entrega / Retirada:</span>
+                    <span className="text-sm text-amber-300">
+                      R$ {remainingCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                    </span>
+                  </div>
+                  <div className="hidden print:block text-[10px] text-slate-200 pt-1 border-t border-amber-400/30 space-y-0.5">
+                    <div>Valor Total: R$ {grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</div>
+                    <div>Sinal / Entrada: R$ {downPaymentValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</div>
+                    <div>Restante a Pagar: R$ {remainingCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</div>
+                  </div>
+                </div>
+              )}
+
               {/* Observação automática Valor à Vista */}
               <div className="flex items-center justify-between px-2.5 py-1.5 bg-emerald-950/40 border border-emerald-800/40 rounded-lg text-emerald-300 text-xs font-mono font-bold">
                 <span className="flex items-center gap-1.5">
                   <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  <span>À vista no PIX ou Dinheiro:</span>
+                  <span>{downPaymentValue > 0 ? "Restante no PIX / Dinheiro:" : "À vista no PIX ou Dinheiro:"}</span>
                 </span>
                 <span className="text-emerald-400 font-black">
-                  R$ {grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                  R$ {(downPaymentValue > 0 ? remainingCash : grandTotal).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
                 </span>
               </div>
 
@@ -2391,7 +2570,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                   >
                     {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((num) => (
                       <option key={num} value={num} className="bg-slate-900 text-white">
-                        {num}x {num === 1 ? "(À vista no cartão)" : `de R$ ${(parsedCardTotal / num).toFixed(2)}`}
+                        {num}x {num === 1 ? "(À vista no cartão)" : `de R$ ${(effectiveCardBase / num).toFixed(2)}`}
                       </option>
                     ))}
                   </select>
@@ -2399,13 +2578,15 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
               </div>
 
               {/* Destaque do Cálculo da Parcela */}
-              <div className="flex items-center justify-between px-2.5 py-1.5 bg-cyan-950/30 border border-cyan-800/40 rounded-lg text-xs font-mono">
+              <div className="flex items-center justify-between px-2.5 py-1.5 bg-cyan-950/30 border border-cyan-800/40 rounded-lg text-xs font-mono gap-2">
                 <span className="text-cyan-300 font-bold flex items-center gap-1.5">
                   <span className="text-[9px] bg-cyan-500/20 text-cyan-300 px-1 py-0.5 rounded font-black">CARTÃO</span>
                   <span>{installments}x de R$ {installmentValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</span>
                 </span>
-                <span className="text-slate-400 text-[10px]">
-                  Total: R$ {parsedCardTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                <span className="text-slate-400 text-[10px] text-right">
+                  {downPaymentValue > 0
+                    ? `Restante: R$ ${remainingCardTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
+                    : `Total: R$ ${parsedCardTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
@@ -2804,11 +2985,21 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                         </div>
                       </div>
 
-                      <div className="text-right">
+                      <div className="text-right space-y-0.5">
                         <span className="text-[10px] text-slate-500 block uppercase font-mono">Valor Total</span>
-                        <span className="text-sm font-mono font-black text-emerald-400">
+                        <span className="text-sm font-mono font-black text-emerald-400 block">
                           R$ {saved.totalAmount.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
                         </span>
+                        {saved.downPayment !== undefined && saved.downPayment > 0 && (
+                          <div className="text-[10px] font-mono space-y-0.5 pt-0.5">
+                            <div className="text-amber-300 font-bold">
+                              Sinal / Entrada: R$ {saved.downPayment.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                            </div>
+                            <div className="text-cyan-300 font-bold">
+                              Restante a Pagar: R$ {Math.max(0, saved.totalAmount - saved.downPayment).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                            </div>
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -2851,7 +3042,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
                       <button
                         type="button"
-                        onClick={() => handleDownloadPdf(saved.items, saved.clientName, saved.cardTotal, saved.installments)}
+                        onClick={() => handleDownloadPdf(saved.items, saved.clientName, saved.cardTotal, saved.installments, saved.downPayment)}
                         className="px-2.5 py-1 bg-slate-800 hover:bg-slate-750 text-cyan-300 rounded-lg text-[11px] font-bold border border-slate-700 transition flex items-center gap-1 cursor-pointer"
                         title="Baixar PDF deste cliente"
                       >
@@ -2873,7 +3064,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                         type="button"
                         onClick={() => {
                           setIsSavedListOpen(false);
-                          handleSendToSale(saved.items, { name: saved.clientName, phone: saved.clientPhone });
+                          handleSendToSale(saved.items, { name: saved.clientName, phone: saved.clientPhone }, saved.downPayment);
                         }}
                         className="px-3.5 py-1 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white rounded-lg text-[11px] font-black shadow-md shadow-emerald-950/40 transition flex items-center gap-1 cursor-pointer"
                         title="Enviar este orçamento guardado direto para a tela de Venda"

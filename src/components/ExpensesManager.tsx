@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
+import { emitGlobalToast } from "../utils/globalFeedback";
 import {
   TrendingDown,
   Plus,
@@ -628,13 +629,13 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!cashRegister?.currentSession) {
-      alert("⚠️ CAIXA FECHADO!\n\nVocê precisa abrir o caixa antes de registrar qualquer despesa no sistema. Você será redirecionado para a tela de abertura de caixa.");
+      emitGlobalToast("Caixa Fechado! Abra o caixa antes de registrar qualquer despesa.", "error");
       onRequestOpenRegister?.();
       return;
     }
     const numValue = parseFloat(value);
     if (!description.trim() || isNaN(numValue) || numValue <= 0) {
-      alert("Por favor, preencha a descrição e um valor de gasto válido.");
+      emitGlobalToast("Por favor, preencha a descrição e um valor de gasto válido.", "error");
       return;
     }
 

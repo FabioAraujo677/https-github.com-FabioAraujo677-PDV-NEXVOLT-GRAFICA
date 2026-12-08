@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { emitGlobalToast } from "../utils/globalFeedback";
 import { 
   X, 
   Calendar, 
@@ -95,16 +96,25 @@ export function RemindersCalendarModal({ isOpen, onClose }: RemindersCalendarMod
 
   const handleToggleChecked = (id: string) => {
     const safeReminders = Array.isArray(reminders) ? reminders : [];
+    const target = safeReminders.find((rem) => rem.id === id);
     const updated = safeReminders.map((rem) => 
       rem.id === id ? { ...rem, completed: !rem.completed } : rem
     );
     syncAndStoreReminders(updated);
+    emitGlobalToast(
+      target && !target.completed
+        ? `Lembrete "${target.title || "Item"}" concluído!`
+        : `Lembrete "${target?.title || "Item"}" reaberto.`,
+      "status"
+    );
   };
 
   const handleDelete = (id: string) => {
     const safeReminders = Array.isArray(reminders) ? reminders : [];
+    const target = safeReminders.find((rem) => rem.id === id);
     const updated = safeReminders.filter((rem) => rem.id !== id);
     syncAndStoreReminders(updated);
+    emitGlobalToast(`Lembrete "${target?.title || "Item"}" excluído.`, "deleted");
   };
 
   // Build grid of 42 slots representing the monthly calendar grid view

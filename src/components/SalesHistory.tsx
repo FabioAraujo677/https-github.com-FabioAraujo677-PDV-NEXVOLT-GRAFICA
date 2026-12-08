@@ -3,6 +3,7 @@ import {
   drawModernCustomerBlock,
   drawModernReceiptFooter,
 } from "../utils/receiptPdfHelper";
+import { emitGlobalToast } from "../utils/globalFeedback";
 import {
   Search,
   Calendar,
@@ -191,7 +192,7 @@ export function SalesHistory({
           if (onEditSale) onEditSale(sale);
         }, "Edição de vendas registradas exige autorização do Administrador.");
       } else {
-        alert("Apenas o Administrador pode editar vendas finalizadas.");
+        emitGlobalToast("Apenas o Administrador pode editar vendas finalizadas.", "warning");
       }
       return;
     }
@@ -205,7 +206,7 @@ export function SalesHistory({
           setSaleToDelete(sale);
         }, "Exclusão de vendas no histórico é estritamente restrita ao Administrador para prevenir desvios.");
       } else {
-        alert("Apenas o Administrador pode excluir vendas do histórico.");
+        emitGlobalToast("Apenas o Administrador pode excluir vendas do histórico.", "warning");
       }
       return;
     }
@@ -219,7 +220,7 @@ export function SalesHistory({
           if (onEditBudget) onEditBudget(budget);
         }, "Edição de orçamentos exige autorização do Administrador.");
       } else {
-        alert("Apenas o Administrador pode editar orçamentos.");
+        emitGlobalToast("Apenas o Administrador pode editar orçamentos.", "warning");
       }
       return;
     }
@@ -233,7 +234,7 @@ export function SalesHistory({
           setBudgetToDelete(budget);
         }, "Exclusão de orçamentos é restrita ao Administrador.");
       } else {
-        alert("Apenas o Administrador pode excluir orçamentos.");
+        emitGlobalToast("Apenas o Administrador pode excluir orçamentos.", "warning");
       }
       return;
     }
@@ -995,12 +996,13 @@ export function SalesHistory({
     // Save PDF file
     const docName = `Recibo_${sale.clientName.replace(/\s+/g, "_")}_${docId}.pdf`;
     doc.save(docName);
+    emitGlobalToast(`PDF gerado e baixado: ${docName}`, "quote");
   };
 
   const handleShareWhatsApp = (sale: Sale) => {
     const phoneDigits = sale.clientPhone.replace(/\D/g, "");
     if (!phoneDigits) {
-      alert("O cliente não possui um número de telefone celular registrado.");
+      emitGlobalToast("O cliente não possui um número de telefone celular registrado.", "warning");
       return;
     }
 
@@ -1115,7 +1117,7 @@ export function SalesHistory({
 
     const amountPaidNow = parsePriceInput(payAmount);
     if (amountPaidNow <= 0) {
-      alert("Por favor, insira um valor válido de pagamento.");
+      emitGlobalToast("Por favor, insira um valor válido de pagamento.", "error");
       return;
     }
 

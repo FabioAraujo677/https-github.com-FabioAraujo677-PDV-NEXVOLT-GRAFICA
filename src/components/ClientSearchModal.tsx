@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from "react";
+import { emitGlobalToast } from "../utils/globalFeedback";
 import { 
   X, 
   Search, 
@@ -370,12 +371,12 @@ export function ClientSearchModal({
     const amountToPay = rawVal ? parseFloat(rawVal.replace(",", ".")) : sale.balanceDue;
 
     if (isNaN(amountToPay) || amountToPay <= 0) {
-      alert("Por favor, digite um valor válido para dar baixa.");
+      emitGlobalToast("Por favor, digite um valor válido para dar baixa.", "error");
       return;
     }
 
     if (amountToPay > sale.balanceDue + 0.01) {
-      alert(`O valor digitado (${formatBRL(amountToPay)}) é maior que o saldo pendente (${formatBRL(sale.balanceDue)}).`);
+      emitGlobalToast(`O valor digitado (${formatBRL(amountToPay)}) é maior que o saldo pendente (${formatBRL(sale.balanceDue)}).`, "error");
       return;
     }
 
@@ -399,7 +400,11 @@ export function ClientSearchModal({
 
     onSaveSale(updatedSale);
     setBaixaAmount(prev => ({ ...prev, [sale.id]: "" }));
-    alert(`Baixa de ${formatBRL(amountToPay)} realizada com sucesso para a Notinha #${sale.id}!`);
+    emitGlobalToast(
+      `Baixa de ${formatBRL(amountToPay)} realizada para a Notinha #${sale.id} (${sale.clientName})!`,
+      "sale",
+      { title: "Baixa Recebida", amountLabel: formatBRL(amountToPay) }
+    );
   };
 
   // Generate Receipt PDF for a specific sale ticket
@@ -543,7 +548,9 @@ export function ClientSearchModal({
     doc.text("Obrigado pela preferência e confiança!", 10, 270);
     doc.text(`Documento gerado em ${new Date().toLocaleString("pt-BR")}`, 10, 275);
 
-    doc.save(`Notinha_${sale.id}_${sale.clientName.replace(/\s+/g, "_")}.pdf`);
+    const fileName = `Notinha_${sale.id}_${sale.clientName.replace(/\s+/g, "_")}.pdf`;
+    doc.save(fileName);
+    emitGlobalToast(`PDF gerado e baixado: ${fileName}`, "quote");
   };
 
   return (

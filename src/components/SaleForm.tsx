@@ -3,6 +3,7 @@ import {
   drawModernCustomerBlock,
   drawModernReceiptFooter,
 } from "../utils/receiptPdfHelper";
+import { emitGlobalToast } from "../utils/globalFeedback";
 import {
   Plus,
   Trash2,
@@ -162,7 +163,7 @@ export function SaleForm({
 
   const checkRegisterBeforeAction = (actionDesc = "lançar informações na venda"): boolean => {
     if (!isRegisterOpen) {
-      alert(`⚠️ CAIXA FECHADO!\n\nVocê precisa abrir o caixa antes de ${actionDesc}. Clique no botão "Abrir Caixa Agora" para iniciar seu turno de trabalho.`);
+      emitGlobalToast(`Caixa Fechado! Abra o caixa antes de ${actionDesc}.`, "error");
       onRequestOpenRegister?.();
       return false;
     }
@@ -298,7 +299,7 @@ export function SaleForm({
           state: data.uf || "",
         });
       } else {
-        alert("CEP de entrega não encontrado.");
+        emitGlobalToast("CEP de entrega não encontrado.", "warning");
       }
     } catch (err) {
       console.error("Erro ao buscar CEP de entrega:", err);
@@ -679,7 +680,7 @@ export function SaleForm({
       e.stopPropagation();
     }
     if (isPricingLocked) {
-      alert("Apenas o Administrador pode editar botões de Vendas Rápidas.");
+      emitGlobalToast("Apenas o Administrador pode editar botões de Vendas Rápidas.", "warning");
       return;
     }
     setEditingQSId(qs.id);
@@ -692,22 +693,22 @@ export function SaleForm({
   const handleAddNewQS = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isPricingLocked) {
-      alert("Apenas o Administrador pode cadastrar ou alterar botões de Vendas Rápidas.");
+      emitGlobalToast("Apenas o Administrador pode cadastrar ou alterar botões de Vendas Rápidas.", "warning");
       return;
     }
     if (!newQSDescription.trim()) {
-      alert("Por favor, digite a descrição da venda rápida.");
+      emitGlobalToast("Por favor, digite a descrição da venda rápida.", "error");
       return;
     }
     const priceVal = parseFloat(newQSPrice.replace(",", "."));
     if (isNaN(priceVal) || priceVal < 0) {
-      alert("Por favor, digite um preço de venda válido.");
+      emitGlobalToast("Por favor, digite um preço de venda válido.", "error");
       return;
     }
 
     const costVal = newQSCost ? parseFloat(newQSCost.replace(",", ".")) : 0;
     if (isNaN(costVal) || costVal < 0) {
-      alert("Por favor, digite um preço de custo válido (ou deixe vazio para R$ 0,00).");
+      emitGlobalToast("Por favor, digite um preço de custo válido (ou deixe vazio para R$ 0,00).", "error");
       return;
     }
     
@@ -746,7 +747,7 @@ export function SaleForm({
       setNewQSDescription("");
       setNewQSPrice("");
       setNewQSCost("");
-      alert("Venda rápida atualizada com sucesso!");
+      emitGlobalToast("Venda rápida atualizada com sucesso!", "register");
     } else {
       // Create Mode
       const newQS = {
@@ -780,7 +781,7 @@ export function SaleForm({
       setNewQSDescription("");
       setNewQSPrice("");
       setNewQSCost("");
-      alert("Venda rápida cadastrada com sucesso!");
+      emitGlobalToast("Venda rápida cadastrada com sucesso!", "register");
     }
   };
 
@@ -790,12 +791,14 @@ export function SaleForm({
       e.stopPropagation();
     }
     if (isPricingLocked) {
-      alert("Apenas o Administrador pode excluir botões de Vendas Rápidas.");
+      emitGlobalToast("Apenas o Administrador pode excluir botões de Vendas Rápidas.", "warning");
       return;
     }
     if (confirm("Deseja realmente excluir esta venda rápida?")) {
+      const deletedQS = quickSales.find(q => q.id === id);
       const updatedList = quickSales.filter(q => q.id !== id);
       setQuickSales(updatedList);
+      emitGlobalToast(`Venda rápida "${deletedQS?.description || "Item"}" excluída.`, "deleted");
       
       if (currentUser?.id) {
         const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
@@ -1032,7 +1035,7 @@ export function SaleForm({
   const handleAddItem = () => {
     if (!checkRegisterBeforeAction("adicionar produtos ou serviços")) return;
     if (isPricingLocked) {
-      alert("Atendentes só podem vender produtos previamente cadastrados no Catálogo ou nas Vendas Rápidas.");
+      emitGlobalToast("Atendentes só podem vender produtos previamente cadastrados no Catálogo ou nas Vendas Rápidas.", "warning");
       const catalogSelect = document.getElementById("catalog-product-selector");
       if (catalogSelect) {
         catalogSelect.focus();
@@ -1195,7 +1198,7 @@ export function SaleForm({
   const processImageFiles = async (files: File[]) => {
     const validImages = files.filter(file => file.type.startsWith("image/"));
     if (validImages.length === 0) {
-      alert("Por favor, adicione apenas arquivos de imagem válidos.");
+      emitGlobalToast("Por favor, adicione apenas arquivos de imagem válidos.", "error");
       return;
     }
 
@@ -1413,7 +1416,7 @@ export function SaleForm({
   // Save changes to Database/State
   const handleSaveSale = async (isQuickSale = false) => {
     if (!isRegisterOpen) {
-      alert("⚠️ CAIXA FECHADO!\n\nVocê precisa abrir o caixa antes de registrar vendas no sistema.");
+      emitGlobalToast("Caixa Fechado! Abra o caixa antes de registrar vendas no sistema.", "error");
       onRequestOpenRegister?.();
       return;
     }
@@ -1425,7 +1428,7 @@ export function SaleForm({
     
     const validItems = items.filter(item => item.description.trim() !== "");
     if (validItems.length === 0) {
-      alert("Por favor, adicione pelo menos um item com descrição.");
+      emitGlobalToast("Por favor, adicione pelo menos um item com descrição.", "error");
       return;
     }
 
@@ -1561,7 +1564,7 @@ export function SaleForm({
 
     const validItems = items.filter(item => item.description.trim() !== "");
     if (validItems.length === 0) {
-      alert("Por favor, adicione pelo menos um item com descrição.");
+      emitGlobalToast("Por favor, adicione pelo menos um item com descrição.", "error");
       return;
     }
 
@@ -1618,7 +1621,7 @@ export function SaleForm({
   // Execute budget and convert into a definitive Sale
   const handleExecuteBudget = async () => {
     if (!isRegisterOpen) {
-      alert("⚠️ CAIXA FECHADO!\n\nVocê precisa abrir o caixa antes de converter orçamentos em vendas.");
+      emitGlobalToast("Caixa Fechado! Abra o caixa antes de converter orçamentos em vendas.", "error");
       onRequestOpenRegister?.();
       return;
     }
@@ -1628,7 +1631,7 @@ export function SaleForm({
 
     const validItems = items.filter(item => item.description.trim() !== "");
     if (validItems.length === 0) {
-      alert("Por favor, adicione pelo menos um item com descrição.");
+      emitGlobalToast("Por favor, adicione pelo menos um item com descrição.", "error");
       return;
     }
 
@@ -1696,7 +1699,7 @@ export function SaleForm({
   const handleShareWhatsApp = () => {
     const phoneDigits = clientPhone.replace(/\D/g, "");
     if (!phoneDigits) {
-      alert("Por favor, preencha o celular do cliente com DDD para enviar.");
+      emitGlobalToast("Por favor, preencha o celular do cliente com DDD para enviar.", "error");
       return;
     }
 
@@ -2176,12 +2179,13 @@ export function SaleForm({
       console.warn("Aviso ao abrir visualização do PDF:", e);
     }
     doc.save(docName);
+    emitGlobalToast(`PDF gerado e baixado: ${docName}`, "quote");
   };
 
   // Impressão nativa do Cupom Não Fiscal (Térmica 80mm)
   const handlePrintThermalReceipt = () => {
     if (items.length === 0 && finalTotalValue <= 0) {
-      alert("Por favor, adicione itens ou valor à venda antes de imprimir o cupom.");
+      emitGlobalToast("Por favor, adicione itens ou valor à venda antes de imprimir o cupom.", "error");
       return;
     }
     window.print();
@@ -3054,7 +3058,7 @@ export function SaleForm({
                         if (!checkRegisterBeforeAction("salvar vendas rápidas")) return;
                         const validItems = items.filter(item => item.description.trim() !== "");
                         if (validItems.length === 0) {
-                          alert("Adicione produtos clicando nas vendas rápidas acima antes de salvar.");
+                          emitGlobalToast("Adicione produtos clicando nas vendas rápidas acima antes de salvar.", "error");
                           return;
                         }
                         await handleSaveSale(true);
@@ -3071,7 +3075,7 @@ export function SaleForm({
                         if (!checkRegisterBeforeAction("imprimir vendas rápidas")) return;
                         const validItems = items.filter(item => item.description.trim() !== "");
                         if (validItems.length === 0) {
-                          alert("Adicione produtos clicando nas vendas rápidas acima antes de imprimir.");
+                          emitGlobalToast("Adicione produtos clicando nas vendas rápidas acima antes de imprimir.", "error");
                           return;
                         }
                         generatePDF(false, true);
@@ -3194,7 +3198,7 @@ export function SaleForm({
                       onClick={() => {
                         const qtyVal = parseInt(quickSaleQty);
                         if (isNaN(qtyVal) || qtyVal <= 0) {
-                          alert("Por favor, digite uma quantidade maior de 0.");
+                          emitGlobalToast("Por favor, digite uma quantidade maior que 0.", "error");
                           return;
                         }
                         handleAddQuickSaleToForm(activeQuickSaleItem.description, activeQuickSaleItem.price, qtyVal, activeQuickSaleItem.cost || 0);

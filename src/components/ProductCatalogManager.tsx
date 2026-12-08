@@ -370,7 +370,6 @@ export function ProductCatalogManager({
           const errText = saveRes.error || `Falha ao salvar produto "${prod.description}" no SuperDB.`;
           setErrorMessage(errText);
           addToast(errText, "error");
-          alert("Erro ao salvar produto: " + errText);
           return;
         }
       }
@@ -401,7 +400,9 @@ export function ProductCatalogManager({
   const handleSaveProduct = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!description.trim()) {
-      setErrorMessage("Por favor, preencha o nome / descrição do produto.");
+      const msg = "Por favor, preencha o nome / descrição do produto.";
+      setErrorMessage(msg);
+      addToast(msg, "error");
       return;
     }
 
@@ -412,7 +413,9 @@ export function ProductCatalogManager({
     const profit = sale - cost;
 
     if (sale <= 0) {
-      setErrorMessage("O preço de venda precisa ser maior que zero.");
+      const msg = "O preço de venda precisa ser maior que zero.";
+      setErrorMessage(msg);
+      addToast(msg, "error");
       return;
     }
 
@@ -433,7 +436,6 @@ export function ProductCatalogManager({
       const errText = saveRes.error || "Falha ao salvar produto no SuperDB. Verifique sua conexão.";
       setErrorMessage(errText);
       addToast(errText, "error");
-      alert("Erro ao salvar produto: " + errText);
       return;
     }
     if (companyOwnerId) {

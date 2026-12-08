@@ -8,6 +8,7 @@ import {
   drawModernCustomerBlock,
   drawModernReceiptFooter,
 } from "../utils/receiptPdfHelper";
+import { emitGlobalToast } from "../utils/globalFeedback";
 
 interface PendingSalesModalProps {
   isOpen: boolean;
@@ -163,7 +164,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
     const amountVal = parseFloat(editingPayment.amount.replace(",", "."));
     if (isNaN(amountVal) || amountVal <= 0) {
-      alert("Por favor, digite um valor de faturamento válido.");
+      emitGlobalToast("Por favor, digite um valor de faturamento válido.", "error");
       return;
     }
 
@@ -197,7 +198,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     const newBalanceDue = Number((currentTotal - newDownPayment).toFixed(2));
 
     if (newBalanceDue < 0) {
-      alert("Erro: O valor editado ultrapassa o total da venda!");
+      emitGlobalToast("O valor editado ultrapassa o total da venda!", "error");
       return;
     }
 
@@ -666,13 +667,14 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
     const docName = `Recibo_Atualizado_${sale.clientName.replace(/\s+/g, "_")}_${docId}.pdf`;
     doc.save(docName);
+    emitGlobalToast(`PDF gerado e baixado: ${docName}`, "quote");
   };
 
   // Dispatch WhatsApp with updated values
   const shareUpdatedWhatsApp = (sale: Sale, paymentAmount: number) => {
     const phoneDigits = sale.clientPhone.replace(/\D/g, "");
     if (!phoneDigits) {
-      alert("Celular do cliente não cadastrado.");
+      emitGlobalToast("Celular do cliente não cadastrado.", "warning");
       return;
     }
 
@@ -700,12 +702,12 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     const amountToPay = rawVal ? parsePriceInput(rawVal) : safeBalance;
 
     if (isNaN(amountToPay) || amountToPay <= 0) {
-      alert("Por favor, digite um valor de pagamento válido maior que R$ 0,00.");
+      emitGlobalToast("Por favor, digite um valor de pagamento válido maior que R$ 0,00.", "error");
       return;
     }
 
     if (amountToPay > safeBalance + 0.01) {
-      alert(`O valor digitado (${formatBRL(amountToPay)}) é maior que o saldo pendente (${formatBRL(safeBalance)}).`);
+      emitGlobalToast(`O valor digitado (${formatBRL(amountToPay)}) é maior que o saldo pendente (${formatBRL(safeBalance)}).`, "error");
       return;
     }
 
@@ -756,11 +758,14 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     onSaveSale(updatedSale);
 
     // Provide immediate user visual feedback
-    setSuccessMessage(
-      isFullyPaid
-        ? `Recebimento de ${formatBRL(amountToPay)} registrado e retirada concluída com sucesso para ${sale.clientName.toUpperCase()}!`
-        : `Pagamento parcial de ${formatBRL(amountToPay)} registrado para ${sale.clientName.toUpperCase()}! Saldo restante: ${formatBRL(finalBalanceDue)} (Status: Pendente).`
-    );
+    const feedbackMsg = isFullyPaid
+      ? `Recebimento de ${formatBRL(amountToPay)} registrado e retirada concluída para ${sale.clientName}!`
+      : `Pagamento parcial de ${formatBRL(amountToPay)} registrado para ${sale.clientName}! Restante: ${formatBRL(finalBalanceDue)}.`;
+    setSuccessMessage(feedbackMsg);
+    emitGlobalToast(feedbackMsg, "sale", {
+      title: isFullyPaid ? "Baixa & Retirada Concluída" : "Baixa Parcial Recebida",
+      amountLabel: formatBRL(amountToPay),
+    });
 
     // Reset localized states
     const updatedAmounts = { ...paymentAmounts };

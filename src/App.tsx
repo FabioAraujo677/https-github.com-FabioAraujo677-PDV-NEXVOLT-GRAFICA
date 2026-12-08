@@ -15,6 +15,17 @@ import { ArtQueueModal, playArtReminderChime } from "./components/ArtQueueModal"
 import { GoalCelebrationModal } from "./components/GoalCelebrationModal";
 import { MonthlyBill } from "./components/MonthlyExpensesMeta";
 import { FloatingCalculatorWidget } from "./components/CalculatorModal";
+import { GlobalToastContainer } from "./components/GlobalToastContainer";
+import {
+  emitGlobalToast,
+  playFeedbackSound,
+  setSoundEffectsEnabled,
+  subscribeGlobalToast,
+  subscribeSoundPreference,
+  type GlobalToastItem,
+  type GlobalToastOptions,
+  type RawToastType,
+} from "./utils/globalFeedback";
 
 const CompanySettings = React.lazy(() => import("./components/CompanySettings").then(m => ({ default: m.CompanySettings })));
 const ExpensesManager = React.lazy(() => import("./components/ExpensesManager").then(m => ({ default: m.ExpensesManager })));
@@ -1325,33 +1336,44 @@ export default function App() {
     downPayment?: number;
   } | null>(null);
 
-  interface ToastItem {
-    id: string;
-    message: string;
-    type: "success" | "info" | "warning" | "error" | "goal" | "reminder";
-  }
+  const [toasts, setToasts] = useState<GlobalToastItem[]>([]);
 
-  const [toasts, setToasts] = useState<ToastItem[]>([]);
-  
-  const addToast = (message: string, type: "success" | "info" | "warning" | "error" | "goal" | "reminder" = "success") => {
-    setToasts((prev) => {
-      // Prevent identical message spamming
-      if (prev.some((t) => t.message === message)) {
-        return prev;
-      }
-      const id = Math.random().toString(36).substring(2, 9);
-      setTimeout(() => {
-        setToasts((current) => current.filter((t) => t.id !== id));
-      }, 5000);
-      const next = [...prev, { id, message, type }];
-      return next.slice(-4);
+  const dismissToast = useCallback((id: string) => {
+    setToasts((current) => current.filter((t) => t.id !== id));
+  }, []);
+
+  useEffect(() => {
+    return subscribeGlobalToast((incoming) => {
+      setToasts((prev) => {
+        // Prevent identical message spamming while already visible
+        const filtered = prev.filter((t) => t.message !== incoming.message);
+        const next = [...filtered, incoming];
+        return next.slice(-5);
+      });
     });
-  };
+  }, []);
+
+  const addToast = useCallback(
+    (
+      message: string,
+      type: RawToastType = "success",
+      options?: GlobalToastOptions
+    ) => {
+      emitGlobalToast(message, type, options);
+    },
+    []
+  );
 
   const [soundEnabled, setSoundEnabled] = useState<boolean>(() => {
     const saved = localStorage.getItem("NUCLEO_SOUND_ENABLED");
     return saved !== "false"; // Default to true if not set
   });
+
+  useEffect(() => {
+    return subscribeSoundPreference((enabled) => {
+      setSoundEnabled(enabled);
+    });
+  }, []);
 
   const [cashRegister, setCashRegister] = useState<CashRegisterState>(() => {
     if (!hasMatchingTenantLocalCache()) return { currentSession: null, history: [] };
@@ -2238,11 +2260,20 @@ export default function App() {
     };
   }, [currentUser?.id, soundEnabled, company?.tradingName, pushAnimatedBanner]);
 
-  const handleToggleSound = (enabled: boolean) => {
+  const handleToggleSound = useCallback((enabled: boolean) => {
     setSoundEnabled(enabled);
-    localStorage.setItem("NUCLEO_SOUND_ENABLED", String(enabled));
-    addToast(enabled ? "Sons e alertas sonoros ATIVADOS! 🔊" : "Sons de notificação DESATIVADOS! 🔇", "info");
-  };
+    setSoundEffectsEnabled(enabled);
+    if (enabled) {
+      playFeedbackSound("toggle_on", true);
+    }
+    emitGlobalToast(
+      enabled
+        ? "Sons e efeitos sonoros ATIVADOS! 🔊"
+        : "Efeitos sonoros SILENCIADOS neste aparelho. 🔇",
+      "info",
+      { silent: true, title: enabled ? "Áudio Ativado" : "Áudio Silenciado", duration: 2800 }
+    );
+  }, []);
 
   // custom high-priority notification state
   const [highPriorityNotification, setHighPriorityNotification] = useState<{
@@ -3235,6 +3266,16 @@ export default function App() {
 
   const handleChangeArtQueueStatus = async (id: string, status: ArtQueueStatus): Promise<void> => {
     const ownerOrCompany = resolveCompanyId(currentUser);
+    const targetItem = (Array.isArray(artQueueItems) ? artQueueItems : []).find((it) => it.id === id);
+    const statusLabels: Record<string, string> = {
+      pendente: "Pendente",
+      enviada: "Arte Enviada",
+      aprovada: "Aprovada",
+      finalizada: "Finalizada",
+      producao: "Em Produção",
+      concluida: "Concluída",
+    };
+    const friendlyStage = statusLabels[status] || String(status).toUpperCase();
     setArtQueueItems((prev) =>
       sortArtQueueItems(
         (Array.isArray(prev) ? prev : []).map((it) =>
@@ -3249,6 +3290,11 @@ export default function App() {
     const res = await dbUpdateArtQueueItem(id, { status }, currentUser?.id || ownerOrCompany);
     if (!res.success && res.error) {
       addToast(`Status atualizado localmente (${res.error})`, "warning");
+    } else {
+      addToast(
+        `Fila de Artes: "${targetItem?.cliente || "Pedido"}" movido para ${friendlyStage}.`,
+        "status"
+      );
     }
   };
 
@@ -3270,12 +3316,17 @@ export default function App() {
 
   const handleDeleteArtQueueItem = async (id: string): Promise<void> => {
     const ownerOrCompany = resolveCompanyId(currentUser);
+    const targetItem = (Array.isArray(artQueueItems) ? artQueueItems : []).find((it) => it.id === id);
     setArtQueueItems((prev) => (Array.isArray(prev) ? prev : []).filter((it) => it.id !== id));
     if (activeArtAlarmItem?.id === id) {
       setActiveArtAlarmItem(null);
       lastRungArtAlarmKeyRef.current = null;
     }
     await dbDeleteArtQueueItem(id, currentUser?.id || ownerOrCompany);
+    addToast(
+      `Arte de "${targetItem?.cliente || "Item"}" removida da fila.`,
+      "deleted"
+    );
   };
 
   const handleSendArtToPdv = (item: ArtQueueItem) => {
@@ -5997,8 +6048,20 @@ export default function App() {
       paymentMethod: attributedSale.paymentMethod ? attributedSale.paymentMethod.toUpperCase() : "DINHEIRO",
     });
 
-    playCashRegisterSound();
-    addToast(exists ? "Venda atualizada com sucesso! 📝" : "Nova venda criada com sucesso! 💵", "success");
+    const formattedSaleTotal = `R$ ${Number(attributedSale.totalValue || 0).toLocaleString("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    })}`;
+    addToast(
+      exists
+        ? `Venda de "${attributedSale.clientName}" atualizada com sucesso!`
+        : `Venda de "${attributedSale.clientName}" salva com sucesso!`,
+      "sale",
+      {
+        title: exists ? "Venda Atualizada" : "Venda Salva",
+        amountLabel: formattedSaleTotal,
+      }
+    );
     return true;
   };
 
@@ -7056,6 +7119,8 @@ export default function App() {
         onArtQueueClick={() => setShowArtQueueModal(true)}
         subscriptionAccess={companySubscriptionAccess}
         pendingSupportCount={isMasterUser ? pendingSupportCount : 0}
+        soundEnabled={soundEnabled}
+        onToggleSound={handleToggleSound}
       />
 
       {readOnlyMode && (
@@ -8482,87 +8547,8 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Toast Notification Container stack */}
-      <div className="fixed bottom-3 right-3 left-3 md:left-auto md:bottom-6 md:right-6 z-[99999] flex flex-col gap-2 md:gap-2.5 md:max-w-sm md:w-full pointer-events-none">
-        <AnimatePresence>
-          {(Array.isArray(toasts) ? toasts : []).map((toast) => {
-            const getColorsAndIcons = () => {
-              switch (toast.type) {
-                case "goal":
-                  return {
-                    bg: "bg-emerald-950/95 border-emerald-500/55 shadow-emerald-950/30",
-                    text: "text-slate-100",
-                    boldText: "text-emerald-400",
-                    accent: "border-emerald-500",
-                    icon: <Trophy className="h-5 w-5 text-emerald-400 shrink-0" />
-                  };
-                case "reminder":
-                  return {
-                    bg: "bg-amber-950/95 border-amber-500/60 shadow-amber-950/40 ring-2 ring-amber-500/20",
-                    text: "text-slate-100",
-                    boldText: "text-amber-450",
-                    accent: "border-amber-500",
-                    icon: <Bell className="h-5 w-5 text-amber-400 shrink-0 animate-bounce" />
-                  };
-                case "success":
-                  return {
-                    bg: "bg-slate-900/95 border-brand-magenta/40 shadow-brand-magenta/10",
-                    text: "text-slate-100",
-                    boldText: "text-brand-magenta",
-                    accent: "border-brand-magenta",
-                    icon: <CheckCircle className="h-5 w-5 text-brand-magenta shrink-0" />
-                  };
-                case "warning":
-                case "error":
-                  return {
-                    bg: "bg-red-950/95 border-red-500/40 shadow-red-950/30",
-                    text: "text-slate-100",
-                    boldText: "text-red-400",
-                    accent: "border-red-500",
-                    icon: <AlertTriangle className="h-5 w-5 text-red-500 shrink-0" />
-                  };
-                case "info":
-                default:
-                  return {
-                    bg: "bg-slate-900/95 border-brand-cyan/40 shadow-slate-950/50",
-                    text: "text-slate-100",
-                    boldText: "text-brand-cyan",
-                    accent: "border-brand-cyan",
-                    icon: <Info className="h-5 w-5 text-brand-cyan shrink-0" />
-                  };
-              }
-            };
-
-            const styles = getColorsAndIcons();
-
-            return (
-              <motion.div
-                key={toast.id}
-                initial={{ opacity: 0, x: 100, y: 30, scale: 0.9 }}
-                animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
-                exit={{ opacity: 0, scale: 0.85, transition: { duration: 0.2 } }}
-                className={`${styles.bg} border rounded-xl p-3.5 shadow-2xl backdrop-blur-md flex items-start gap-3 pointer-events-auto select-none`}
-              >
-                <div className="mt-0.5 shrink-0">
-                  {styles.icon}
-                </div>
-                <div className="flex-grow min-w-0 font-sans pr-1">
-                  <p className={`text-[11px] leading-relaxed font-semibold ${styles.text}`}>
-                    {toast.message}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setToasts((prev) => prev.filter((t) => t.id !== toast.id))}
-                  className="text-slate-500 hover:text-slate-350 p-0.5 rounded cursor-pointer self-start shrink-0 hover:bg-slate-800/50 transition-all"
-                >
-                  <X className="h-3 w-3" />
-                </button>
-              </motion.div>
-            );
-          })}
-        </AnimatePresence>
-      </div>
+      {/* Global Neon Glassmorphism Toast Notification Stack */}
+      <GlobalToastContainer toasts={toasts} onDismiss={dismissToast} />
 
       {/* 🔔 PERSISTENT RINGING REMINDERS OVERLAY (Sound alarm keeps looping until accepted) - ONLY IF LOGGED IN */}
       <AnimatePresence>

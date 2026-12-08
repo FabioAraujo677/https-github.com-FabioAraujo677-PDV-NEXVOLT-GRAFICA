@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef } from "react";
+import { emitGlobalToast } from "../utils/globalFeedback";
 import {
   Building2,
   Phone,
@@ -257,7 +258,7 @@ export function CompanySettings({
 
   const handleAddReminder = () => {
     if (!newReminderTitle.trim()) {
-      alert("Por favor, preencha o assunto do seu lembrete.");
+      emitGlobalToast("Por favor, preencha o assunto do seu lembrete.", "error");
       return;
     }
     
@@ -285,6 +286,7 @@ export function CompanySettings({
     setReminders((prev) => [...(Array.isArray(prev) ? prev : []), newRem]);
     setNewReminderTitle("");
     setNewReminderIsAllDay(false);
+    emitGlobalToast(`Lembrete "${newRem.title}" salvo com sucesso!`, "register");
   };
 
   const [editingReminderId, setEditingReminderId] = useState<string | null>(null);
@@ -301,7 +303,7 @@ export function CompanySettings({
 
   const handleSaveEdit = () => {
     if (!newReminderTitle.trim()) {
-      alert("Por favor, preencha o assunto do seu lembrete.");
+      emitGlobalToast("Por favor, preencha o assunto do seu lembrete.", "error");
       return;
     }
 
@@ -1550,7 +1552,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
 
   const handleSave = async () => {
     if (!tradingName.trim()) {
-      alert("Por favor, preencha o Nome Fantasia da empresa.");
+      emitGlobalToast("Por favor, preencha o Nome Fantasia da empresa.", "error");
       return;
     }
 
@@ -1604,7 +1606,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       }
 
       setSavingProfile(false);
-      alert('Dados da empresa sincronizados com sucesso!');
+      emitGlobalToast("Dados da empresa salvos e sincronizados com sucesso!", "register");
       
       // REDIRECT: Go straight to "Tela de Descanso" (Standby Screen) after saving
       if (onGoToStandby) {
@@ -1613,7 +1615,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
     } catch (error: any) {
       console.error('Erro ao salvar dados da empresa:', error?.message || error);
       setSavingProfile(false);
-      alert('Erro ao salvar dados: ' + (error?.message || 'Falha na conexão.'));
+      emitGlobalToast("Erro ao salvar dados da empresa: " + (error?.message || "Falha na conexão."), "error");
     } finally {
       setSavingProfile(false);
     }

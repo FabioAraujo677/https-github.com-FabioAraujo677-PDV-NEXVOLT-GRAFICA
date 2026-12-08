@@ -1,4 +1,4 @@
-import { ClipboardList, LayoutDashboard, Building2, TrendingDown, TrendingUp, DollarSign, LogOut, User as UserIcon, Cloud, CloudOff, Users, UserCheck, BarChart3, Boxes, Calculator, Clock, Calendar, Fingerprint, Package, Lock, Bell, Trash2, Check, X, Search, ShieldAlert, Trophy, Wallet, RefreshCw, Sun, Moon, Headphones, Coffee, Maximize, Minimize, Palette, Ruler } from "lucide-react";
+import { ClipboardList, LayoutDashboard, Building2, TrendingDown, TrendingUp, DollarSign, LogOut, User as UserIcon, Cloud, CloudOff, Users, UserCheck, BarChart3, Boxes, Calculator, Clock, Calendar, Fingerprint, Package, Lock, Bell, Trash2, Check, X, Search, ShieldAlert, Trophy, Wallet, RefreshCw, Sun, Moon, Headphones, Coffee, Maximize, Minimize, Palette, Ruler, Volume2, VolumeX } from "lucide-react";
 import React from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { User } from "../types";
@@ -6,6 +6,7 @@ import { isSuperDbConfigured } from "../superdb";
 import { NexvoltLogo } from "./NexvoltLogo";
 import { RemindersCalendarModal } from "./RemindersCalendarModal";
 import { CalculatorModal } from "./CalculatorModal";
+import { emitGlobalToast } from "../utils/globalFeedback";
 
 interface HeaderProps {
   activeTab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento";
@@ -42,6 +43,8 @@ interface HeaderProps {
     daysRemaining: number | null;
   };
   pendingSupportCount?: number;
+  soundEnabled?: boolean;
+  onToggleSound?: (enabled: boolean) => void;
 }
 
 function FuturisticHeaderClock() {
@@ -150,6 +153,8 @@ export function Header({
   onArtQueueClick,
   subscriptionAccess,
   pendingSupportCount = 0,
+  soundEnabled = true,
+  onToggleSound,
 }: HeaderProps) {
   const isGeneralAdmin = currentUser?.email === "sistemadevendaadm@gmail.com" || currentUser?.email === "sistemavendaadm@gmail.com" || currentUser?.email === "vendas.impactodigital2@gmail.com";
 
@@ -290,10 +295,17 @@ export function Header({
       try {
         const parsed = JSON.parse(current);
         const safeParsed = Array.isArray(parsed) ? parsed : [];
+        const target = safeParsed.find((r: any) => r.id === id);
         const updated = safeParsed.map((r: any) => r.id === id ? { ...r, completed: !r.completed } : r);
         localStorage.setItem("NUCLEO_CUSTOM_REMINDERS", JSON.stringify(updated));
         setReminders(updated);
         window.dispatchEvent(new Event("storage"));
+        emitGlobalToast(
+          target && !target.completed
+            ? `Lembrete "${target.title || "Item"}" marcado como concluído!`
+            : `Lembrete "${target?.title || "Item"}" reaberto.`,
+          "status"
+        );
       } catch (err) {
         console.error(err);
       }
@@ -307,10 +319,15 @@ export function Header({
       try {
         const parsed = JSON.parse(current);
         const safeParsed = Array.isArray(parsed) ? parsed : [];
+        const target = safeParsed.find((r: any) => r.id === id);
         const updated = safeParsed.filter((r: any) => r.id !== id);
         localStorage.setItem("NUCLEO_CUSTOM_REMINDERS", JSON.stringify(updated));
         setReminders(updated);
         window.dispatchEvent(new Event("storage"));
+        emitGlobalToast(
+          `Lembrete "${target?.title || "Item"}" excluído.`,
+          "deleted"
+        );
       } catch (err) {
         console.error(err);
       }
@@ -857,6 +874,23 @@ export function Header({
                     <span className="absolute -top-1 -right-1 bg-brand-magenta text-white font-mono font-black text-[7px] h-3.5 w-3.5 rounded-full flex items-center justify-center">
                       {pendingReminders.length}
                     </span>
+                  </button>
+                )}
+
+                {/* Quick Sound Effects Toggle Button (🔊 / 🔇) */}
+                {onToggleSound && (
+                  <button
+                    type="button"
+                    onClick={() => onToggleSound(!soundEnabled)}
+                    aria-label={soundEnabled ? "Silenciar efeitos sonoros" : "Ativar efeitos sonoros"}
+                    className={`p-1.5 rounded-lg active:scale-95 transition-all cursor-pointer border shadow-sm shrink-0 ${
+                      soundEnabled
+                        ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/35 hover:bg-emerald-500/25 shadow-[0_0_10px_rgba(16,185,129,0.18)]"
+                        : "bg-slate-900/70 text-slate-500 border-slate-700/60 hover:text-rose-300 hover:border-rose-500/30 hover:bg-rose-500/10"
+                    }`}
+                    title={soundEnabled ? "Efeitos Sonoros ATIVADOS (clique para silenciar)" : "Efeitos Sonoros SILENCIADOS (clique para ativar)"}
+                  >
+                    {soundEnabled ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
                   </button>
                 )}
 

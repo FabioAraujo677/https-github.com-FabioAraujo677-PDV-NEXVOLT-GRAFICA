@@ -7,6 +7,11 @@ import {
 } from "lucide-react";
 import { dbGetClientes, dbSaveCliente, dbDeleteCliente, notifyRealtimeSync, parsePriceInput, resolveCompanyId } from "../superdb";
 import { jsPDF } from "jspdf";
+import {
+  drawModernReceiptHeader,
+  drawModernCustomerBlock,
+  drawModernReceiptFooter,
+} from "../utils/receiptPdfHelper";
 
 interface Cliente {
   id: string;
@@ -533,106 +538,51 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
     const subtotal = sale.items ? sale.items.reduce((acc: number, current: any) => acc + (current.totalValue || 0), 0) : 0;
 
     const drawReceiptCopy = (yOffset: number, label: "VIA DO CLIENTE" | "VIA DA EMPRESA") => {
-      doc.setFillColor(15, 23, 42); // slate-900
-      doc.rect(0, yOffset, 210, 32, "F");
+      const hasDeliveryFlag = Boolean(sale.useMotoboy || Number(sale.motoboyCost) > 0 || (sale.deliveryAddress || "").trim().length > 0);
+      const resolvedDeliveryAddress = (
+        sale.deliveryAddress ||
+        (hasDeliveryFlag ? selectedCliente?.address : "") ||
+        ""
+      ).trim();
+      const isDelivery = Boolean(hasDeliveryFlag || resolvedDeliveryAddress.length > 0);
 
-      let startTextX = 15;
-      if (company?.logo) {
-        try {
-          let format = "JPEG";
-          if (company.logo.includes("image/png")) format = "PNG";
-          else if (company.logo.includes("image/webp")) format = "WEBP";
-          doc.addImage(company.logo, format, 15, yOffset + 5, 22, 22, undefined, "FAST");
-          startTextX = 42;
-        } catch (e) {
-          console.error("Erro ao incluir logotipo no PDF:", e);
-        }
-      }
+      const headerBottomY = drawModernReceiptHeader({
+        doc,
+        yOffset,
+        company,
+        companyLogoBase64: company?.logo,
+        docTitle: sale.isBudget ? "ORÇAMENTO" : "RECIBO DE VENDA",
+        formattedDate,
+        formattedDocId,
+        viaLabel: label,
+        isDelivery,
+      });
 
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
-      doc.text((company?.tradingName || "SISTEMA NÚCLEO").toUpperCase(), startTextX, yOffset + 11);
+      const customerBottomY = drawModernCustomerBlock({
+        doc,
+        startY: headerBottomY + 2.2,
+        clientName: sale.clientName,
+        clientPhone: sale.clientPhone || selectedCliente?.phone,
+        isDelivery,
+        deliveryAddress: resolvedDeliveryAddress,
+        orderDate: sale.orderDate,
+        deliveryDate: sale.deliveryDate,
+      });
 
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7);
-      doc.setTextColor(190, 201, 214);
-      
-      let lineY = yOffset + 15;
-      if (company?.cnpjCpf) {
-        doc.text(`CNPJ/CPF: ${company.cnpjCpf}`, startTextX, lineY);
-        lineY += 3.5;
-      }
-      
-      doc.text(`Fone/Contato: ${company?.phone || "Não informado"}`, startTextX, lineY);
-      lineY += 3.5;
-      
-      const formattedAddress = [
-        company?.address, 
-        company?.number ? `${company.number}` : "", 
-        company?.neighborhood ? `${company.neighborhood}` : "",
-        company?.city ? `${company.city}` : "",
-        company?.cep ? `CEP ${company.cep}` : ""
-      ].filter(Boolean).join(" - ");
-      
-      if (formattedAddress.trim()) {
-        const truncatedAddress = formattedAddress.length > 60 ? formattedAddress.substring(0, 57) + "..." : formattedAddress;
-        doc.text(truncatedAddress, startTextX, lineY);
-        lineY += 3.5;
-      }
-
-      const openingTime = company?.openingTime || "08:00";
-      const closingTime = company?.closingTime || "18:00";
-      doc.text(`Horário de Funcionamento: ${openingTime} às ${closingTime}`, startTextX, lineY);
-
-      doc.setFontSize(9);
-      doc.setTextColor(0, 182, 255);
-      doc.setFont("helvetica", "bold");
-      doc.text("RECIBO DE VENDA", 145, yOffset + 11);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7.5);
-      doc.setTextColor(200, 200, 200);
-      doc.text(`Data: ${formattedDate}`, 145, yOffset + 15.5);
-      doc.text(`Documento: #${formattedDocId}`, 145, yOffset + 19.5);
-      
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.5);
-      doc.setTextColor(255, 255, 255);
-      doc.setFillColor(255, 20, 147);
-      doc.rect(145, yOffset + 22, 50, 4.5, "F");
-      doc.text(label, 147, yOffset + 25.5);
-
-      doc.setDrawColor(0, 182, 255);
-      doc.setLineWidth(1);
-      doc.line(0, yOffset + 32, 210, yOffset + 32);
-
-      doc.setFillColor(248, 250, 252);
-      doc.rect(10, yOffset + 36, 190, 9, "F");
-      doc.setDrawColor(226, 232, 240);
-      doc.setLineWidth(0.3);
-      doc.rect(10, yOffset + 36, 190, 9, "D");
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
-      doc.setTextColor(15, 23, 42);
-      doc.text(`CLIENTE: ${sale.clientName.toUpperCase()}`, 13, yOffset + 41.5);
-      doc.setFont("helvetica", "normal");
-      doc.setTextColor(71, 85, 105);
-      doc.text(`CONTATO: ${sale.clientPhone || "Não Informado"}`, 120, yOffset + 41.5);
+      const shiftY = Math.max(0, customerBottomY + 2.5 - (yOffset + 49));
 
       doc.setFillColor(15, 23, 42);
-      doc.rect(10, yOffset + 49, 190, 6, "F");
+      doc.rect(10, yOffset + 49 + shiftY, 190, 6, "F");
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(7.5);
       doc.setTextColor(255, 255, 255);
-      doc.text("DESCRIÇÃO DO ITEM / SERVIÇO", 13, yOffset + 53);
-      doc.text("QTD", 115, yOffset + 53);
-      doc.text("V. UNITÁRIO", 138, yOffset + 53);
-      doc.text("V. TOTAL", 170, yOffset + 53);
+      doc.text("DESCRIÇÃO DO ITEM / SERVIÇO", 13, yOffset + 53 + shiftY);
+      doc.text("QTD", 115, yOffset + 53 + shiftY);
+      doc.text("V. UNITÁRIO", 138, yOffset + 53 + shiftY);
+      doc.text("V. TOTAL", 170, yOffset + 53 + shiftY);
 
-      let itemY = yOffset + 58;
+      let itemY = yOffset + 58 + shiftY;
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.5);
       doc.setTextColor(50, 50, 50);
@@ -699,16 +649,14 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
         doc.text("ESTE DOCUMENTO É APENAS UM ORÇAMENTO", 120, itemY + 5);
       }
 
-      itemY += 15;
-      doc.setDrawColor(180, 180, 180);
-      doc.line(15, itemY, 95, itemY);
-      doc.line(115, itemY, 195, itemY);
-      
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.5);
-      doc.setTextColor(100, 100, 100);
-      doc.text("ASSINATURA DO EMISSOR", 40, itemY + 3.5);
-      doc.text("ASSINATURA DO CLIENTE / RETIRADA", 140, itemY + 3.5);
+      drawModernReceiptFooter({
+        doc,
+        startY: Math.min(itemY + 10.5, yOffset + 118.2),
+        companyPhone: company?.phone,
+        viaLabel: label,
+        compact: true,
+        fullWidth: true,
+      });
     };
 
     drawReceiptCopy(5, "VIA DO CLIENTE");

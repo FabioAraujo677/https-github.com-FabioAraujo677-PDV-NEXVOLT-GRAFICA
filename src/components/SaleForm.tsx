@@ -1,4 +1,9 @@
 import {
+  drawModernReceiptHeader,
+  drawModernCustomerBlock,
+  drawModernReceiptFooter,
+} from "../utils/receiptPdfHelper";
+import {
   Plus,
   Trash2,
   Upload,
@@ -1861,133 +1866,34 @@ export function SaleForm({
 
     // Helper to draw a single copy of the receipt at yOffset
     const drawReceiptCopy = (yOffset: number, label: "VIA DO CLIENTE" | "VIA DA EMPRESA") => {
-      // Color definitions matching design (Deep dark headers + pink accents inside text)
-      doc.setFillColor(15, 23, 42); // slate-900
-      doc.rect(0, yOffset, 210, 32, "F");
-
-      // Check if company has custom logo
-      let startTextX = 15;
-      if (companyLogoBase64) {
-        try {
-          let format = "JPEG";
-          if (companyLogoBase64.includes("image/png")) format = "PNG";
-          else if (companyLogoBase64.includes("image/webp")) format = "WEBP";
-          
-          // Draw logo inside header
-          doc.addImage(companyLogoBase64, format, 15, yOffset + 5, 22, 22, undefined, "FAST");
-          startTextX = 42; // Shift company text to avoid overlapping the Logo
-        } catch (e) {
-          console.error("Erro ao incluir logotipo da empresa no PDF:", e);
-        }
-      }
-
-      // Title & Header (Branding using user registered company details)
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(11);
-      doc.text((company?.tradingName || "SISTEMA NÚCLEO").toUpperCase(), startTextX, yOffset + 11);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7);
-      doc.setTextColor(190, 201, 214); // Sleek light gray
-      
-      let lineY = yOffset + 15;
-      if (company?.cnpjCpf) {
-        doc.text(`CNPJ/CPF: ${company.cnpjCpf}`, startTextX, lineY);
-        lineY += 3.5;
-      }
-      
-      doc.text(`Fone/Contato: ${company?.phone || "Não informado"}`, startTextX, lineY);
-      lineY += 3.5;
-      
-      const formattedAddress = [
-        company?.address, 
-        company?.number ? `${company.number}` : "", 
-        company?.neighborhood ? `${company.neighborhood}` : "",
-        company?.city ? `${company.city}` : "",
-        company?.cep ? `CEP ${company.cep}` : ""
-      ].filter(Boolean).join(" - ");
-      
-      if (formattedAddress.trim()) {
-        const truncatedAddress = formattedAddress.length > 60 ? formattedAddress.substring(0, 57) + "..." : formattedAddress;
-        doc.text(truncatedAddress, startTextX, lineY);
-        lineY += 3.5;
-      }
-
-      const openingTime = company?.openingTime || "08:00";
-      const closingTime = company?.closingTime || "18:00";
-      doc.text(`Horário de Funcionamento: ${openingTime} às ${closingTime}`, startTextX, lineY);
-
-      // Right-aligned Invoice Title Box
-      doc.setFontSize(9);
-      doc.setTextColor(0, 182, 255); // Neon Cyan Hex
-      doc.setFont("helvetica", "bold");
-      doc.text(isActuallyBudget ? "ORÇAMENTO" : "RECIBO DE VENDA", 145, yOffset + 11);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7.5);
-      doc.setTextColor(200, 200, 200);
-      doc.text(`Data: ${currentDateStr}`, 145, yOffset + 15.5);
-      doc.text(`Documento: #${formattedDocId}`, 145, yOffset + 19.5);
-      
-      // Label in Header
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.5);
-      doc.setTextColor(255, 255, 255);
-      doc.setFillColor(255, 20, 147); // deep pink background or just pink badge
-      doc.rect(145, yOffset + 22, 50, 4.5, "F");
-      doc.setTextColor(255, 255, 255);
-      doc.text(label, 147, yOffset + 25.5);
-
-      // Separator Line
-      doc.setDrawColor(0, 182, 255);
-      doc.setLineWidth(1);
-      doc.line(0, yOffset + 32, 210, yOffset + 32);
-
-      // Customer Information Block (Very clean, narrow single visual row)
+      const resolvedDeliveryAddress = (deliveryAddress || activeEditingSale?.deliveryAddress || "").trim();
+      const isDelivery = Boolean(useMotoboy || Number(motoboyCost) > 0 || resolvedDeliveryAddress.length > 0);
       const hasDates = !!orderDate || !!deliveryDate;
-      const boxHeight = hasDates ? 14 : 9;
-      const shiftY = hasDates ? 5 : 0;
 
-      doc.setFillColor(248, 250, 252);
-      doc.rect(10, yOffset + 36, 190, boxHeight, "F");
-      doc.setDrawColor(226, 232, 240);
-      doc.setLineWidth(0.3);
-      doc.rect(10, yOffset + 36, 190, boxHeight, "D");
+      const headerBottomY = drawModernReceiptHeader({
+        doc,
+        yOffset,
+        company,
+        companyLogoBase64,
+        docTitle: isActuallyBudget ? "ORÇAMENTO" : "RECIBO DE VENDA",
+        formattedDate: currentDateStr,
+        formattedDocId,
+        viaLabel: label,
+        isDelivery,
+      });
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
-      doc.setTextColor(15, 23, 42);
-      doc.text(`CLIENTE: ${finalClient.toUpperCase()}`, 13, yOffset + 41.5);
-      doc.setFont("helvetica", "normal");
-      doc.setTextColor(71, 85, 105);
-      doc.text(`CONTATO: ${clientPhone || "Não Informado"}`, 120, yOffset + 41.5);
+      const customerBottomY = drawModernCustomerBlock({
+        doc,
+        startY: headerBottomY + 2.2,
+        clientName: finalClient,
+        clientPhone,
+        isDelivery,
+        deliveryAddress: resolvedDeliveryAddress,
+        orderDate: hasDates ? effectiveOrderDate : undefined,
+        deliveryDate: hasDates ? effectiveDeliveryDate : undefined,
+      });
 
-      if (hasDates) {
-        const formatBtnDate = (dStr?: string) => {
-          if (!dStr) return "Não informada";
-          const parts = dStr.split("-");
-          if (parts.length === 3) {
-            return `${parts[2]}/${parts[1]}/${parts[0]}`;
-          }
-          return dStr;
-        };
-
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(7.5);
-        doc.setTextColor(15, 23, 42);
-        doc.text(`DATA PEDIDO:`, 13, yOffset + 46.5);
-        doc.setFont("helvetica", "normal");
-        doc.setTextColor(71, 85, 105);
-        doc.text(`${formatBtnDate(effectiveOrderDate)}`, 37, yOffset + 46.5);
-
-        doc.setFont("helvetica", "bold");
-        doc.setTextColor(15, 23, 42);
-        doc.text(`PREVISÃO ENTREGA:`, 120, yOffset + 46.5);
-        doc.setFont("helvetica", "normal");
-        doc.setTextColor(71, 85, 105);
-        doc.text(`${formatBtnDate(effectiveDeliveryDate)}`, 155, yOffset + 46.5);
-      }
+      const shiftY = Math.max(0, customerBottomY + 2.5 - (yOffset + 49));
 
       // Products & Services Table
       doc.setFillColor(15, 23, 42);
@@ -2147,66 +2053,50 @@ export function SaleForm({
         doc.text("COMPROVAÇÃO VISUAL DO SERVIÇO", 10, calcY + imgHeight + 3.5);
       }
 
-      // Payment Details & PIX Box on the left side
-      const pixBoxY = calcY;
-      const pixBoxWidth = 105;
-      const pixBoxHeight = preloadedBase64s.length > 0 ? 18 : 28;
-      const effectivePixBoxY = preloadedBase64s.length > 0 ? calcY + 24 : pixBoxY;
-
-      doc.setFillColor(248, 250, 252);
-      doc.rect(10, effectivePixBoxY, pixBoxWidth, pixBoxHeight, "F");
-      doc.setDrawColor(203, 213, 225);
-      doc.rect(10, effectivePixBoxY, pixBoxWidth, pixBoxHeight, "D");
-
+      // Compact Payment Details & PIX strip on the left side when there are no photos
       const chosenMethod = (paymentMethod || activeEditingSale?.paymentMethod || "dinheiro").toUpperCase();
       const pixKeyStr = company?.pixKey || "Chave PIX cadastrada no sistema";
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.5);
-      doc.setTextColor(15, 23, 42);
-      doc.text(`FORMA DE PAGAMENTO: ${chosenMethod}`, 13, effectivePixBoxY + 5);
+      if (preloadedBase64s.length === 0) {
+        const pixH = 11.2;
+        doc.setFillColor(240, 249, 255); // sky-50
+        doc.roundedRect(10, calcY, 105, pixH, 1.5, 1.5, "F");
+        doc.setDrawColor(186, 230, 253); // sky-200
+        doc.setLineWidth(0.28);
+        doc.roundedRect(10, calcY, 105, pixH, 1.5, 1.5, "D");
 
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7);
-      doc.setTextColor(30, 41, 59);
-      doc.text(`CHAVE PIX: ${pixKeyStr}`, 13, effectivePixBoxY + 10);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.5);
-      doc.setTextColor(71, 85, 105);
-      doc.text(`Beneficiário: ${company?.tradingName || "Empresa"}`, 13, effectivePixBoxY + 14.5);
-
-      if (company?.cnpjCpf) {
-        doc.text(`CNPJ/CPF: ${company.cnpjCpf}`, 13, effectivePixBoxY + 18.5);
-      }
-
-      if (deliveryAddress || useMotoboy) {
         doc.setFont("helvetica", "bold");
-        doc.setTextColor(14, 116, 144);
-        doc.text(`ENTREGA: ${deliveryAddress || "Entrega por Motoboy"}`, 13, effectivePixBoxY + (company?.cnpjCpf ? 23 : 19));
+        doc.setFontSize(6.6);
+        doc.setTextColor(12, 74, 110);
+        doc.text(`PAGAMENTO: ${chosenMethod}`, 13, calcY + 4.0);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(6.1);
+        doc.setTextColor(51, 65, 85);
+        const benefText = `Benef.: ${(company?.tradingName || "Empresa").substring(0, 26)}`;
+        doc.text(benefText, 112, calcY + 4.0, { align: "right" });
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(6.3);
+        doc.setTextColor(15, 23, 42);
+        const truncatedPix = pixKeyStr.length > 52 ? pixKeyStr.substring(0, 49) + "..." : pixKeyStr;
+        doc.text(`PIX: ${truncatedPix}`, 13, calcY + 8.3);
+
+        drawModernReceiptFooter({
+          doc,
+          startY: calcY + pixH + 2.0,
+          companyPhone: company?.phone,
+          viaLabel: label,
+          compact: true,
+        });
+      } else {
+        drawModernReceiptFooter({
+          doc,
+          startY: Math.min(calcY + 26.2, yOffset + 118.2),
+          companyPhone: company?.phone,
+          viaLabel: label,
+          compact: true,
+        });
       }
-
-      // Bottom Signature Row
-      const signatureY = yOffset + 112 + shiftY;
-
-      // Thanks text
-      doc.setFont("helvetica", "italic");
-      doc.setFontSize(7.5);
-      doc.setTextColor(100, 116, 139);
-      doc.text("Obrigado pela preferência e confiança!", 10, signatureY);
-      doc.text(`Contato de Suporte: ${company?.phone || "Não informado"}`, 10, signatureY + 4);
-
-      // Signature line
-      doc.setDrawColor(203, 213, 225);
-      doc.line(10, signatureY + 12, 90, signatureY + 12);
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7);
-      doc.setTextColor(51, 65, 85);
-      
-      const mainSigLabel = label === "VIA DO CLIENTE" 
-        ? "Assinatura do Cliente / Recebedor" 
-        : "Assinatura da Empresa / Responsável";
-      doc.text(mainSigLabel, 10, signatureY + 15.5);
     };
 
     // Draw Top Half - VIA DO CLIENTE

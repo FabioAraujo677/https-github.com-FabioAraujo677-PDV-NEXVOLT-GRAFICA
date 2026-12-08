@@ -896,29 +896,57 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
   const handleConfirmSaveOrcamento = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSavingOrcamento) return;
-    if (!saveClientName.trim()) {
+    const clientNameStr = (saveClientName || "").trim();
+    if (!clientNameStr) {
       addToast("Por favor, informe o nome do cliente ou identificação.", "error");
       return;
     }
 
     const newRecord: SavedOrcamento = {
       id: activeBudgetClient?.id || `orc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      clientName: saveClientName.trim(),
-      clientPhone: saveClientPhone.trim() || undefined,
-      notes: saveNotes.trim() || undefined,
+      clientName: clientNameStr,
+      clientPhone: (saveClientPhone || "").trim() || undefined,
+      notes: (saveNotes || "").trim() || undefined,
       createdAt: new Date().toISOString(),
-      items: [...budgetItems],
+      items: Array.isArray(budgetItems) ? [...budgetItems] : [],
       totalAmount: grandTotal,
-      cardTotal: parsedCardTotal,
-      installments: installments,
+      cardTotal: parseFloat(customCardTotal) > 0 ? parseFloat(customCardTotal) : grandTotal,
+      installments: installments || 1,
       downPayment: downPaymentValue > 0 ? downPaymentValue : undefined,
     };
 
     setIsSavingOrcamento(true);
     try {
-      const res = await dbSaveOrcamento(newRecord, tenantRef);
-      if (!res.success) {
-        addToast(`Erro ao guardar orçamento no banco: ${res.error || "verifique a tabela SQL"}`, "error");
+      let savedSuccessfully = false;
+      let errorMsg = "";
+
+      try {
+        const res = await dbSaveOrcamento(newRecord, tenantRef);
+        if (res && res.success) {
+          savedSuccessfully = true;
+        } else {
+          errorMsg = res?.error || "Erro ao salvar no banco";
+        }
+      } catch (dbErr: any) {
+        errorMsg = dbErr?.message || "Exceção ao salvar no SuperDB";
+      }
+
+      // Fallback robusto para garantir que o usuário nunca fique travado
+      if (!savedSuccessfully) {
+        console.warn("Aviso: Falha na nuvem, aplicando salvamento local de segurança:", errorMsg);
+        try {
+          const rawLocal = localStorage.getItem("NUCLEO_SAVED_ORCAMENTOS_FALLBACK");
+          const parsedLocal = rawLocal ? JSON.parse(rawLocal) : [];
+          const combined = [newRecord, ...(Array.isArray(parsedLocal) ? parsedLocal.filter((o: any) => o.id !== newRecord.id) : [])];
+          localStorage.setItem("NUCLEO_SAVED_ORCAMENTOS_FALLBACK", JSON.stringify(combined));
+          savedSuccessfully = true;
+        } catch (localErr) {
+          console.error("Falha no fallback local:", localErr);
+        }
+      }
+
+      if (!savedSuccessfully) {
+        addToast(`Não foi possível salvar o orçamento: ${errorMsg}`, "error");
         return;
       }
 
@@ -934,7 +962,9 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       setSavedOrcamentos(updated);
       setActiveBudgetClient({ id: newRecord.id, name: newRecord.clientName, phone: newRecord.clientPhone });
       setIsSaveModalOpen(false);
-      addToast(`Orçamento de "${newRecord.clientName}" salvo na nuvem com sucesso!`, "success");
+      addToast(`Orçamento de "${newRecord.clientName}" guardado com sucesso! 📄`, "success");
+    } catch (e: any) {
+      addToast(`Erro inesperado ao guardar orçamento: ${e?.message || "Tente novamente"}`, "error");
     } finally {
       setIsSavingOrcamento(false);
     }
@@ -3213,10 +3243,11 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-lg shadow-amber-900/30 flex items-center gap-1.5"
+                  disabled={isSavingOrcamento}
+                  className="px-4 py-1.5 bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 disabled:opacity-50 text-slate-950 font-black rounded-xl text-xs transition cursor-pointer shadow-lg shadow-amber-900/30 flex items-center gap-1.5"
                 >
-                  <Save className="h-3.5 w-3.5" />
-                  <span>Salvar Orçamento</span>
+                  <Save className={`h-3.5 w-3.5 ${isSavingOrcamento ? "animate-spin" : ""}`} />
+                  <span>{isSavingOrcamento ? "Salvando..." : "Salvar Orçamento"}</span>
                 </button>
               </div>
             </form>

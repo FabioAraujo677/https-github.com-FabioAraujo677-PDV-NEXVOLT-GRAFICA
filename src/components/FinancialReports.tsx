@@ -40,6 +40,7 @@ import {
 } from "recharts";
 import { jsPDF } from "jspdf";
 import { AttendantAuditReport } from "./AttendantAuditReport";
+import { FinancialConsultant } from "./FinancialConsultant";
 
 interface FinancialReportsProps {
   sales: Sale[];
@@ -49,7 +50,7 @@ interface FinancialReportsProps {
 }
 
 export function FinancialReports({ sales, expenses, company, cashRegister }: FinancialReportsProps) {
-  const [activeReportTab, setActiveReportTab] = useState<"financeiro" | "auditoria_atendente" | "acessos">("financeiro");
+  const [activeReportTab, setActiveReportTab] = useState<"financeiro" | "auditoria_atendente" | "acessos" | "consultor">("financeiro");
   // Local timezone safe date utility helper
   const getLocalDateFromISO = (isoStr: string): string => {
     if (!isoStr) return "";
@@ -1299,6 +1300,17 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
         </button>
         <button
           type="button"
+          onClick={() => setActiveReportTab("consultor")}
+          className={`py-2 px-3 md:px-4 text-xs font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+            activeReportTab === "consultor"
+              ? "bg-gradient-to-r from-cyan-500 to-fuchsia-600 text-white shadow-md shadow-fuchsia-500/25 font-black border border-cyan-300/50"
+              : "bg-slate-900 text-fuchsia-300 hover:bg-slate-850 hover:text-white border border-fuchsia-500/30"
+          }`}
+        >
+          <span>🧠 Consultor Financeiro & Detector de Riscos</span>
+        </button>
+        <button
+          type="button"
           onClick={() => setActiveReportTab("acessos")}
           className={`py-2 px-3 md:px-4 text-xs font-bold uppercase tracking-wider rounded-lg transition-all cursor-pointer ${
             activeReportTab === "acessos"
@@ -1310,7 +1322,9 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
         </button>
       </div>
 
-      {activeReportTab === "financeiro" ? (
+      {activeReportTab === "consultor" ? (
+        <FinancialConsultant sales={sales} expenses={expenses} formatBRL={formatBRL} />
+      ) : activeReportTab === "financeiro" ? (
         <>
           {/* Title Header with download button */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 md:gap-3.5 bg-slate-950/45 p-3.5 md:p-4 rounded-xl border border-slate-850 font-sans">

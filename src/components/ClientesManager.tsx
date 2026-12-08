@@ -12,6 +12,13 @@ import {
   drawModernCustomerBlock,
   drawModernReceiptFooter,
 } from "../utils/receiptPdfHelper";
+import {
+  enqueueOfflineSync,
+  isBrowserOnline,
+  isLikelyNetworkError,
+  loadOfflineMirror,
+  saveOfflineMirror,
+} from "../utils/offlineSyncQueue";
 
 interface Cliente {
   id: string;
@@ -109,14 +116,27 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
   const fetchClientes = async () => {
     setLoading(true);
     try {
+      if (!isBrowserOnline()) {
+        const cached = loadOfflineMirror<Cliente>("clientes", companyOwnerId);
+        setClientes(cached);
+        return;
+      }
       const data = await dbGetClientes(companyOwnerId);
       if (data) {
         setClientes(data);
+        saveOfflineMirror("clientes", companyOwnerId, data);
       } else {
         setClientes([]);
       }
     } catch (err) {
       console.error("Error loading clients:", err);
+      if (isLikelyNetworkError(err)) {
+        const cached = loadOfflineMirror<Cliente>("clientes", companyOwnerId);
+        if (cached.length > 0) {
+          setClientes(cached);
+          return;
+        }
+      }
       addToast("Erro ao carregar clientes do servidor.", "error");
     } finally {
       setLoading(false);
@@ -190,6 +210,37 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
       payload.id = "cli_" + Math.random().toString(36).substring(2, 9);
     }
 
+    const commitClientOffline = () => {
+      enqueueOfflineSync({
+        kind: "cliente",
+        recordId: payload.id,
+        companyId: companyOwnerId,
+        payload,
+      });
+      setClientes((prev) => {
+        const exists = prev.some((c) => c.id === payload.id);
+        const next = exists
+          ? prev.map((c) => (c.id === payload.id ? { ...c, ...payload } : c))
+          : [payload, ...prev];
+        saveOfflineMirror("clientes", companyOwnerId, next);
+        return next;
+      });
+      handleClearForm();
+      if (selectedCliente && selectedCliente.id === payload.id) {
+        setSelectedCliente(payload);
+      }
+      if (startSaleAfterCreate && onNewOrderWithClient) {
+        onNewOrderWithClient(payload.name, payload.phone || "");
+        setStartSaleAfterCreate(false);
+      }
+      addToast("Cliente salvo offline — será sincronizado ao voltar a internet.", "info");
+    };
+
+    if (!isBrowserOnline()) {
+      commitClientOffline();
+      return;
+    }
+
     try {
       const res = await dbSaveCliente(payload, companyOwnerId);
       const ok = typeof res === "object" && res !== null ? res.success : Boolean(res);
@@ -212,12 +263,18 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
           onNewOrderWithClient(payload.name, payload.phone || "");
           setStartSaleAfterCreate(false);
         }
+      } else if (isLikelyNetworkError(errMsg)) {
+        commitClientOffline();
       } else {
         addToast(errMsg, "error");
       }
     } catch (err: any) {
       console.error("Error saving client:", err);
-      addToast(err?.message || "Erro ao salvar o cliente.", "error");
+      if (isLikelyNetworkError(err)) {
+        commitClientOffline();
+      } else {
+        addToast(err?.message || "Erro ao salvar o cliente.", "error");
+      }
     }
   };
 

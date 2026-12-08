@@ -52,7 +52,16 @@ const LazyLoader = () => (
 );
 import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
 import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSuperDB } from "./utils/deletionAudit";
-import { writeToSalesWal, updateSalesWalEntryStatus, flushSalesWalQueue, getPendingWalCount } from "./utils/salesWal";
+import { writeToSalesWal, updateSalesWalEntryStatus, flushSalesWalQueue, getPendingWalCount, removeSalesWalEntry } from "./utils/salesWal";
+import {
+  enqueueOfflineSync,
+  flushOfflineSyncQueue,
+  getOfflineSyncCount,
+  isBrowserOnline,
+  isLikelyNetworkError,
+  saveOfflineMirror,
+  subscribeOfflineQueue,
+} from "./utils/offlineSyncQueue";
 import { extractSettingsFromBusinessHours } from "./utils/companySettingsSerializer";
 import {
   DAILY_BACKUP_DISMISSED_DATE_KEY,
@@ -128,6 +137,7 @@ import {
   getLocalArtQueueCache,
   sortArtQueueItems,
   dbMigrateLegacyOrcamentosFromBrowser,
+  dbSaveOrcamento,
   dbGetLembretes,
   dbMarkLembreteDisparado,
   type SuperDbLembrete,
@@ -3386,6 +3396,93 @@ export default function App() {
     };
   }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
 
+  // Lightweight Offline Continuity: network status + offline_sync_queue count + silent background mirrors + auto-flush on reconnect
+  const [isBrowserConnected, setIsBrowserConnected] = useState<boolean>(() => isBrowserOnline());
+  const [offlinePendingCount, setOfflinePendingCount] = useState<number>(0);
+
+  useEffect(() => {
+    const companyOwnerId = currentUser ? resolveCompanyId(currentUser) : undefined;
+    setOfflinePendingCount(getOfflineSyncCount(companyOwnerId));
+
+    const handleOnlineState = () => setIsBrowserConnected(true);
+    const handleOfflineState = () => setIsBrowserConnected(false);
+
+    window.addEventListener("online", handleOnlineState);
+    window.addEventListener("offline", handleOfflineState);
+    const unsubQueue = subscribeOfflineQueue((count) => {
+      setOfflinePendingCount(count);
+    }, companyOwnerId);
+
+    return () => {
+      window.removeEventListener("online", handleOnlineState);
+      window.removeEventListener("offline", handleOfflineState);
+      unsubQueue();
+    };
+  }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
+
+  // Auto-flush offline_sync_queue silently when connection returns (and once after login if pending items exist)
+  useEffect(() => {
+    if (!currentUser || !isSuperDbConfigured()) return;
+    const companyOwnerId = resolveCompanyId(currentUser);
+    if (!companyOwnerId) return;
+
+    const runOfflineQueueFlush = async () => {
+      if (!isBrowserOnline()) return;
+      if (getOfflineSyncCount(companyOwnerId) === 0) return;
+      const result = await flushOfflineSyncQueue(companyOwnerId, {
+        saveSale: dbSaveSale,
+        saveOrcamento: dbSaveOrcamento,
+        saveCliente: dbSaveCliente,
+      });
+      setOfflinePendingCount(result.remaining);
+      if (result.synced > 0) {
+        addToast(
+          `Conexão restaurada! ${result.synced} ${result.synced === 1 ? "registro sincronizado" : "registros sincronizados"} com o SuperDB.`,
+          "success"
+        );
+        window.dispatchEvent(new CustomEvent("app_remote_sync", { detail: { event: "sync" } }));
+      }
+    };
+
+    runOfflineQueueFlush();
+    const onReconnect = () => {
+      void runOfflineQueueFlush();
+    };
+    window.addEventListener("online", onReconnect);
+    return () => window.removeEventListener("online", onReconnect);
+  }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
+
+  // Silent non-blocking background mirrors (read reserve if Wi-Fi drops mid-shift)
+  useEffect(() => {
+    if (!currentUser || isInitialLoading) return;
+    const companyOwnerId = resolveCompanyId(currentUser);
+    if (!companyOwnerId) return;
+    saveOfflineMirror("vendas", companyOwnerId, sales);
+  }, [sales, currentUser?.id, currentUser?.company_id, currentUser?.owner_id, isInitialLoading]);
+
+  useEffect(() => {
+    if (!currentUser || isInitialLoading) return;
+    const companyOwnerId = resolveCompanyId(currentUser);
+    if (!companyOwnerId) return;
+    saveOfflineMirror("despesas", companyOwnerId, expenses);
+  }, [expenses, currentUser?.id, currentUser?.company_id, currentUser?.owner_id, isInitialLoading]);
+
+  useEffect(() => {
+    if (!currentUser || isInitialLoading) return;
+    const companyOwnerId = resolveCompanyId(currentUser);
+    if (!companyOwnerId) return;
+    saveOfflineMirror("produtos", companyOwnerId, catalogProducts);
+  }, [catalogProducts, currentUser?.id, currentUser?.company_id, currentUser?.owner_id, isInitialLoading]);
+
+  useEffect(() => {
+    if (!currentUser || isInitialLoading) return;
+    const companyOwnerId = resolveCompanyId(currentUser);
+    if (!companyOwnerId) return;
+    if (budgets.length > 0) {
+      saveOfflineMirror("orcamentos", companyOwnerId, budgets);
+    }
+  }, [budgets, currentUser?.id, currentUser?.company_id, currentUser?.owner_id, isInitialLoading]);
+
   // Active real-time background sync loop to keep data perfectly synchronized across multiple machines (every 45s fallback)
   useEffect(() => {
     if (!currentUser?.id || !isSuperDbConfigured()) return;
@@ -5932,20 +6029,55 @@ export default function App() {
     const walEntry = writeToSalesWal("SAVE_SALE", attributedSale, companyOwnerId);
 
     // 2. Persist to SuperDB FIRST before updating React state / localStorage
+    let savedOffline = false;
     if (currentUser && isSuperDbConfigured()) {
-      try {
-        const ok = await dbSaveSale(companyOwnerId, attributedSale);
-        if (!ok) {
-          updateSalesWalEntryStatus(walEntry.id, "failed", "dbSaveSale returned false");
-          addToast("❌ Erro ao salvar venda no SuperDB. Tente novamente.", "error");
-          return false;
+      if (!isBrowserOnline()) {
+        removeSalesWalEntry(walEntry.id);
+        enqueueOfflineSync({
+          kind: "sale",
+          recordId: attributedSale.id,
+          companyId: companyOwnerId,
+          payload: attributedSale,
+        });
+        savedOffline = true;
+      } else {
+        try {
+          const ok = await dbSaveSale(companyOwnerId, attributedSale);
+          if (!ok) {
+            if (!isBrowserOnline()) {
+              removeSalesWalEntry(walEntry.id);
+              enqueueOfflineSync({
+                kind: "sale",
+                recordId: attributedSale.id,
+                companyId: companyOwnerId,
+                payload: attributedSale,
+              });
+              savedOffline = true;
+            } else {
+              updateSalesWalEntryStatus(walEntry.id, "failed", "dbSaveSale returned false");
+              addToast("❌ Erro ao salvar venda no SuperDB. Tente novamente.", "error");
+              return false;
+            }
+          } else {
+            updateSalesWalEntryStatus(walEntry.id, "synced");
+          }
+        } catch (err: any) {
+          if (isLikelyNetworkError(err)) {
+            removeSalesWalEntry(walEntry.id);
+            enqueueOfflineSync({
+              kind: "sale",
+              recordId: attributedSale.id,
+              companyId: companyOwnerId,
+              payload: attributedSale,
+            });
+            savedOffline = true;
+          } else {
+            console.error("Error syncing sale to SuperDB via WAL:", err);
+            updateSalesWalEntryStatus(walEntry.id, "failed", err?.message);
+            addToast("❌ Falha ao sincronizar venda com o banco de dados.", "error");
+            return false;
+          }
         }
-        updateSalesWalEntryStatus(walEntry.id, "synced");
-      } catch (err: any) {
-        console.error("Error syncing sale to SuperDB via WAL:", err);
-        updateSalesWalEntryStatus(walEntry.id, "failed", err?.message);
-        addToast("❌ Falha ao sincronizar venda com o banco de dados.", "error");
-        return false;
       }
     }
 
@@ -6053,12 +6185,14 @@ export default function App() {
       maximumFractionDigits: 2,
     })}`;
     addToast(
-      exists
+      savedOffline
+        ? `Venda de "${attributedSale.clientName}" salva offline — será sincronizada ao voltar a internet.`
+        : exists
         ? `Venda de "${attributedSale.clientName}" atualizada com sucesso!`
         : `Venda de "${attributedSale.clientName}" salva com sucesso!`,
-      "sale",
+      savedOffline ? "info" : "sale",
       {
-        title: exists ? "Venda Atualizada" : "Venda Salva",
+        title: savedOffline ? "Venda Salva Offline" : exists ? "Venda Atualizada" : "Venda Salva",
         amountLabel: formattedSaleTotal,
       }
     );
@@ -6085,17 +6219,48 @@ export default function App() {
     const companyOwnerId = resolveCompanyId(currentUser) || "global";
 
     // 1. Persist to SuperDB FIRST
+    let budgetSavedOffline = false;
     if (currentUser && isSuperDbConfigured()) {
-      try {
-        const ok = await dbSaveSale(companyOwnerId, attributedBudget);
-        if (!ok) {
-          addToast("❌ Erro ao salvar orçamento no SuperDB. Tente novamente.", "error");
-          return false;
+      if (!isBrowserOnline()) {
+        enqueueOfflineSync({
+          kind: "budget",
+          recordId: attributedBudget.id,
+          companyId: companyOwnerId,
+          payload: attributedBudget,
+        });
+        budgetSavedOffline = true;
+      } else {
+        try {
+          const ok = await dbSaveSale(companyOwnerId, attributedBudget);
+          if (!ok) {
+            if (!isBrowserOnline()) {
+              enqueueOfflineSync({
+                kind: "budget",
+                recordId: attributedBudget.id,
+                companyId: companyOwnerId,
+                payload: attributedBudget,
+              });
+              budgetSavedOffline = true;
+            } else {
+              addToast("❌ Erro ao salvar orçamento no SuperDB. Tente novamente.", "error");
+              return false;
+            }
+          }
+        } catch (err) {
+          if (isLikelyNetworkError(err)) {
+            enqueueOfflineSync({
+              kind: "budget",
+              recordId: attributedBudget.id,
+              companyId: companyOwnerId,
+              payload: attributedBudget,
+            });
+            budgetSavedOffline = true;
+          } else {
+            console.error("Error syncing budget to SuperDB:", err);
+            addToast("❌ Falha ao conectar ao banco de dados para salvar orçamento.", "error");
+            return false;
+          }
         }
-      } catch (err) {
-        console.error("Error syncing budget to SuperDB:", err);
-        addToast("❌ Falha ao conectar ao banco de dados para salvar orçamento.", "error");
-        return false;
       }
     }
 
@@ -6115,10 +6280,19 @@ export default function App() {
     });
     setActiveEditingSale(null);
 
-    broadcastRealtime("sales_updated", { sale: attributedBudget }, companyOwnerId);
+    if (!budgetSavedOffline) {
+      broadcastRealtime("sales_updated", { sale: attributedBudget }, companyOwnerId);
+    }
 
     playAlertSound("success");
-    addToast(exists ? "Orçamento atualizado com sucesso! 📝" : "Novo orçamento registrado! 📋", "success");
+    addToast(
+      budgetSavedOffline
+        ? "Orçamento salvo offline — será sincronizado ao voltar a internet."
+        : exists
+        ? "Orçamento atualizado com sucesso! 📝"
+        : "Novo orçamento registrado! 📋",
+      budgetSavedOffline ? "info" : "success"
+    );
     return true;
   };
 
@@ -7140,6 +7314,8 @@ export default function App() {
         pendingSupportCount={isMasterUser ? pendingSupportCount : 0}
         soundEnabled={soundEnabled}
         onToggleSound={handleToggleSound}
+        isOnline={isBrowserConnected}
+        offlinePendingCount={offlinePendingCount}
       />
 
       {readOnlyMode && (

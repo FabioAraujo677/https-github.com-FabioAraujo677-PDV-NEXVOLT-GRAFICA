@@ -13,6 +13,13 @@ import {
   resolveCompanyId,
 } from "../superdb";
 import { CompanyProfile, User as AppUser } from "../types";
+import {
+  enqueueOfflineSync,
+  isBrowserOnline,
+  isLikelyNetworkError,
+  loadOfflineMirror,
+  saveOfflineMirror,
+} from "../utils/offlineSyncQueue";
 
 interface MaterialItem {
   id: string;
@@ -102,6 +109,10 @@ interface OrcamentoViewProps {
 
 export function OrcamentoView({ addToast, onSendToSale, onClose, company, currentUser, userId, initialOpenSavedList = false }: OrcamentoViewProps) {
   const tenantRef = currentUser || userId;
+  const companyScopeId =
+    resolveCompanyId(currentUser) ||
+    (typeof userId === "string" && userId.trim() ? userId.trim() : "") ||
+    "global";
   const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}|${userId || ""}`;
   // Individual panel expand / focus mode (ideal for tablet & mobile)
   const [expandedPanel, setExpandedPanel] = useState<null | "drawing" | "measures" | "items">(null);
@@ -168,12 +179,33 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
   const loadOrcamentosFromDb = async (silent = true) => {
     setIsLoadingOrcamentos(true);
     try {
+      if (!isBrowserOnline()) {
+        const cached = loadOfflineMirror<SavedOrcamento>("orcamentos", companyScopeId);
+        if (cached.length > 0) setSavedOrcamentos(cached);
+        return;
+      }
       const { data, error } = await dbGetOrcamentos(tenantRef);
       if (error) {
+        if (isLikelyNetworkError(error)) {
+          const cached = loadOfflineMirror<SavedOrcamento>("orcamentos", companyScopeId);
+          if (cached.length > 0) {
+            setSavedOrcamentos(cached);
+            return;
+          }
+        }
         if (!silent) addToast(`Erro ao carregar orçamentos do banco: ${error}`, "error");
         return;
       }
-      setSavedOrcamentos(data as SavedOrcamento[]);
+      const list = data as SavedOrcamento[];
+      setSavedOrcamentos(list);
+      saveOfflineMirror("orcamentos", companyScopeId, list);
+    } catch (err) {
+      if (isLikelyNetworkError(err)) {
+        const cached = loadOfflineMirror<SavedOrcamento>("orcamentos", companyScopeId);
+        if (cached.length > 0) setSavedOrcamentos(cached);
+      } else if (!silent) {
+        addToast("Erro ao carregar orçamentos do banco.", "error");
+      }
     } finally {
       setIsLoadingOrcamentos(false);
     }
@@ -918,22 +950,43 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     setIsSavingOrcamento(true);
     try {
       let savedSuccessfully = false;
+      let savedOffline = false;
       let errorMsg = "";
 
-      try {
-        const res = await dbSaveOrcamento(newRecord, tenantRef);
-        if (res && res.success) {
-          savedSuccessfully = true;
-        } else {
-          errorMsg = res?.error || "Erro ao salvar no banco";
+      if (!isBrowserOnline()) {
+        errorMsg = "offline";
+        savedOffline = true;
+      } else {
+        try {
+          const res = await dbSaveOrcamento(newRecord, tenantRef);
+          if (res && res.success) {
+            savedSuccessfully = true;
+          } else {
+            errorMsg = res?.error || "Erro ao salvar no banco";
+            if (isLikelyNetworkError(errorMsg)) {
+              savedOffline = true;
+            }
+          }
+        } catch (dbErr: any) {
+          errorMsg = dbErr?.message || "Exceção ao salvar no SuperDB";
+          if (isLikelyNetworkError(dbErr)) {
+            savedOffline = true;
+          }
         }
-      } catch (dbErr: any) {
-        errorMsg = dbErr?.message || "Exceção ao salvar no SuperDB";
       }
 
       // Fallback robusto para garantir que o usuário nunca fique travado
       if (!savedSuccessfully) {
-        console.warn("Aviso: Falha na nuvem, aplicando salvamento local de segurança:", errorMsg);
+        if (savedOffline) {
+          enqueueOfflineSync({
+            kind: "orcamento",
+            recordId: newRecord.id,
+            companyId: companyScopeId,
+            payload: newRecord,
+          });
+        } else {
+          console.warn("Aviso: Falha na nuvem, aplicando salvamento local de segurança:", errorMsg);
+        }
         try {
           const rawLocal = localStorage.getItem("NUCLEO_SAVED_ORCAMENTOS_FALLBACK");
           const parsedLocal = rawLocal ? JSON.parse(rawLocal) : [];
@@ -942,6 +995,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
           savedSuccessfully = true;
         } catch (localErr) {
           console.error("Falha no fallback local:", localErr);
+          if (savedOffline) savedSuccessfully = true;
         }
       }
 
@@ -960,9 +1014,15 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       }
 
       setSavedOrcamentos(updated);
+      saveOfflineMirror("orcamentos", companyScopeId, updated);
       setActiveBudgetClient({ id: newRecord.id, name: newRecord.clientName, phone: newRecord.clientPhone });
       setIsSaveModalOpen(false);
-      addToast(`Orçamento de "${newRecord.clientName}" guardado com sucesso! 📄`, "success");
+      addToast(
+        savedOffline
+          ? `Orçamento de "${newRecord.clientName}" salvo offline — será sincronizado ao voltar a internet.`
+          : `Orçamento de "${newRecord.clientName}" guardado com sucesso! 📄`,
+        savedOffline ? "info" : "success"
+      );
     } catch (e: any) {
       addToast(`Erro inesperado ao guardar orçamento: ${e?.message || "Tente novamente"}`, "error");
     } finally {

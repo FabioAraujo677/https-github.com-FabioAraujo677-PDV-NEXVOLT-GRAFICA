@@ -14,19 +14,29 @@ export default defineConfig(() => {
         includeAssets: ['icon-512.png', 'favicon.ico'],
         workbox: {
           maximumFileSizeToCacheInBytes: 10000000,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          // Minimal precache only — zero 17MB stall and zero stale JS/HTML trapped in cache
+          globPatterns: ['icon-512.png', 'favicon.ico'],
+          navigateFallback: null,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
           runtimeCaching: [
             {
-              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-              handler: 'CacheFirst',
+              // Never cache SuperDB API calls inside the Service Worker;
+              // lightweight localStorage mirror handles offline read fallback.
+              urlPattern: /^https:\/\/.*\.superdb\.com\.br\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              // HTML page navigations: always try live network first so updates apply immediately
+              urlPattern: ({ request }) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
               options: {
-                cacheName: 'google-fonts-cache',
+                cacheName: 'pages-network-first',
+                networkTimeoutSeconds: 4,
                 expiration: {
-                  maxEntries: 20,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                  maxEntries: 10,
+                  maxAgeSeconds: 60 * 60 * 24 * 7,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],
@@ -34,13 +44,34 @@ export default defineConfig(() => {
               },
             },
             {
-              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-              handler: 'CacheFirst',
+              // App JS, CSS and local assets: always check network first, fallback to cache only offline
+              urlPattern: ({ request }) =>
+                request.destination === 'script' ||
+                request.destination === 'style' ||
+                request.destination === 'image' ||
+                request.destination === 'font',
+              handler: 'NetworkFirst',
               options: {
-                cacheName: 'gstatic-fonts-cache',
+                cacheName: 'assets-network-first',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 80,
+                  maxAgeSeconds: 60 * 60 * 24 * 14,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'google-fonts-network-first',
+                networkTimeoutSeconds: 3,
                 expiration: {
                   maxEntries: 20,
-                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],
@@ -51,11 +82,11 @@ export default defineConfig(() => {
               urlPattern: /\/api\/.*/i,
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'api-cache',
-                networkTimeoutSeconds: 5,
+                cacheName: 'api-network-first',
+                networkTimeoutSeconds: 4,
                 expiration: {
-                  maxEntries: 50,
-                  maxAgeSeconds: 60 * 60 * 24,
+                  maxEntries: 40,
+                  maxAgeSeconds: 60 * 60 * 12,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

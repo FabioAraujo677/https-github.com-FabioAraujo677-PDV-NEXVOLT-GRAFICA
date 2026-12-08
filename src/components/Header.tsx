@@ -45,6 +45,8 @@ interface HeaderProps {
   pendingSupportCount?: number;
   soundEnabled?: boolean;
   onToggleSound?: (enabled: boolean) => void;
+  isOnline?: boolean;
+  offlinePendingCount?: number;
 }
 
 function FuturisticHeaderClock() {
@@ -155,6 +157,8 @@ export function Header({
   pendingSupportCount = 0,
   soundEnabled = true,
   onToggleSound,
+  isOnline = true,
+  offlinePendingCount = 0,
 }: HeaderProps) {
   const isGeneralAdmin = currentUser?.email === "sistemadevendaadm@gmail.com" || currentUser?.email === "sistemavendaadm@gmail.com" || currentUser?.email === "vendas.impactodigital2@gmail.com";
 
@@ -818,7 +822,31 @@ export function Header({
 
                 {/* Status Nuvem / Offline */}
                 <div className="shrink-0">
-                  {isSuperDbConfigured() ? (
+                  {!isOnline ? (
+                    <div
+                      className="flex items-center gap-1 text-[8px] text-amber-300 bg-amber-950/60 border border-amber-500/45 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help whitespace-nowrap"
+                      title={
+                        offlinePendingCount > 0
+                          ? `Sem internet. ${offlinePendingCount} registro(s) na fila offline aguardando conexão.`
+                          : "Sem internet. Novos registros serão salvos na fila offline."
+                      }
+                    >
+                      <span className="h-1.5 w-1.5 rounded-full bg-orange-400 animate-pulse shrink-0" />
+                      <span>
+                        {offlinePendingCount > 0
+                          ? `Offline (${offlinePendingCount} ${offlinePendingCount === 1 ? "pendente" : "pendentes"})`
+                          : "Offline"}
+                      </span>
+                    </div>
+                  ) : offlinePendingCount > 0 ? (
+                    <div
+                      className="flex items-center gap-1 text-[8px] text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help whitespace-nowrap"
+                      title={`Sincronizando ${offlinePendingCount} registro(s) salvo(s) offline com o SuperDB...`}
+                    >
+                      <RefreshCw className="h-2 w-2 text-cyan-400 animate-spin shrink-0" />
+                      <span>Sincronizando ({offlinePendingCount})</span>
+                    </div>
+                  ) : isSuperDbConfigured() ? (
                     <div 
                       className="flex items-center gap-1 text-[8px] text-emerald-400 bg-emerald-950/40 border border-emerald-900/50 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help"
                       title="Conectado à nuvem SuperDB em tempo real."

@@ -768,6 +768,12 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     addToast("Item removido do orçamento.", "info");
   };
 
+  const formatBRL = (val: number) =>
+    (Number.isFinite(val) ? val : 0).toLocaleString("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
   // Soma Total
   const grandTotal = budgetItems.reduce((acc, curr) => acc + curr.itemTotal, 0);
   const parsedDownPaymentRaw = parseFloat(String(downPaymentInput || "").replace(",", "."));
@@ -1031,7 +1037,12 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     let brandX = 14;
     if (company?.logo) {
       try {
-        doc.addImage(company.logo, "PNG", 14, 5, 22, 22);
+        const logoFmt = company.logo.includes("image/jpeg") || company.logo.includes("image/jpg")
+          ? "JPEG"
+          : company.logo.includes("image/webp")
+            ? "WEBP"
+            : "PNG";
+        doc.addImage(company.logo, logoFmt, 14, 5, 22, 22, undefined, "FAST");
         brandX = 39;
       } catch (e) {
         brandX = 14;
@@ -1215,15 +1226,19 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     });
 
     // =========================================================================
-    // 5. QUADRO DE RESUMO FINANCEIRO (À VISTA & PARCELADO NO CARTÃO)
+    // 5. QUADRO DE RESUMO FINANCEIRO (CARTÃO PRIMEIRO -> DESCONTO NO PIX DEPOIS)
     // =========================================================================
-    const summaryBoxHeight = deposit > 0 ? 40 : 30;
+    const summaryBoxHeight = deposit > 0 ? 41 : 31;
     if (y + summaryBoxHeight + 10 > 280) {
       doc.addPage();
       y = 18;
     } else {
       y += 6;
     }
+
+    const effectiveCashDisplay = deposit > 0 ? remCash : totalCash;
+    const effectiveCardDisplay = deposit > 0 ? remCard : totalCard;
+    const pixSavings = Math.max(0, effectiveCardDisplay - effectiveCashDisplay);
 
     // Box da esquerda: Condições de Pagamento
     const boxWidth = (pageWidth - 28) / 2;
@@ -1232,62 +1247,101 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     doc.roundedRect(12, y, boxWidth + 8, summaryBoxHeight, 1.5, 1.5, "FD");
 
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(8);
+    doc.setFontSize(7.8);
     doc.setTextColor(15, 23, 42);
     doc.text("FORMAS E CONDIÇÕES DE PAGAMENTO", 16, y + 5);
 
-    // Destaque à vista (PIX / Dinheiro)
-    doc.setFillColor(236, 253, 245);
-    doc.setDrawColor(167, 243, 208);
-    doc.roundedRect(15, y + 7.5, boxWidth + 2, 9, 1, 1, "FD");
+    let payRowY = y + 7.5;
 
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
-    doc.setTextColor(4, 120, 87);
-    doc.text(deposit > 0 ? `À VISTA (PIX / Dinheiro) - Restante:` : `À VISTA (PIX / Dinheiro):`, 18, y + 13);
-    doc.setFontSize(8.5);
-    doc.text(
-      `R$ ${(deposit > 0 ? remCash : totalCash).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
-      14 + boxWidth,
-      y + 13,
-      { align: "right" }
-    );
-
-    // Destaque parcelado no Cartão
-    doc.setFillColor(240, 249, 255);
-    doc.setDrawColor(186, 230, 253);
-    doc.roundedRect(15, y + 18, boxWidth + 2, 9, 1, 1, "FD");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
-    doc.setTextColor(3, 105, 161);
-    doc.text(deposit > 0 ? `CARTÃO (Restante):` : `PARCELADO NO CARTÃO:`, 18, y + 23.5);
-    doc.setFontSize(7.8);
-    doc.text(
-      deposit > 0
-        ? `${numInstallments}x de R$ ${installmentVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Rest. R$ ${remCard.toFixed(2)})`
-        : `${numInstallments}x de R$ ${installmentVal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} (Total R$ ${totalCard.toFixed(2)})`,
-      14 + boxWidth,
-      y + 23.5,
-      { align: "right" }
-    );
-
+    // Se houver sinal/entrada, mostrar claramente antes do parcelamento/PIX do saldo restante
     if (deposit > 0) {
       doc.setFillColor(255, 251, 235);
       doc.setDrawColor(253, 230, 138);
-      doc.roundedRect(15, y + 28.5, boxWidth + 2, 8.5, 1, 1, "FD");
+      doc.roundedRect(15, payRowY, boxWidth + 2, 8, 1, 1, "FD");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(7);
+      doc.setFontSize(6.8);
       doc.setTextColor(180, 83, 9);
-      doc.text(`SINAL / ENTRADA:`, 18, y + 33.8);
-      doc.setFontSize(8.2);
+      doc.text("SINAL / ENTRADA PAGO:", 18, payRowY + 5.1);
+      doc.setFontSize(8);
       doc.text(
-        `R$ ${deposit.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+        `R$ ${formatBRL(deposit)}`,
         14 + boxWidth,
-        y + 33.8,
+        payRowY + 5.1,
         { align: "right" }
       );
+      payRowY += 9.5;
     }
+
+    // 1º - Cartão de Crédito (Parcelado 1x a 12x)
+    doc.setFillColor(240, 249, 255);
+    doc.setDrawColor(125, 211, 252);
+    doc.roundedRect(15, payRowY, boxWidth + 2, 10, 1, 1, "FD");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.7);
+    doc.setTextColor(3, 105, 161);
+    doc.text(
+      deposit > 0 ? "1. CARTÃO DE CRÉDITO (Saldo Restante):" : "1. CARTÃO DE CRÉDITO:",
+      18,
+      payRowY + 4.1
+    );
+    doc.setFontSize(8.1);
+    doc.setTextColor(12, 74, 110);
+    doc.text(
+      `${numInstallments}x de R$ ${formatBRL(installmentVal)}`,
+      14 + boxWidth,
+      payRowY + 4.4,
+      { align: "right" }
+    );
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.1);
+    doc.setTextColor(71, 85, 105);
+    doc.text(
+      deposit > 0
+        ? `Parcelamento em até 12x • Restante no cartão: R$ ${formatBRL(remCard)}`
+        : `Parcelamento em até 12x • Total no cartão: R$ ${formatBRL(totalCard)}`,
+      18,
+      payRowY + 8.0
+    );
+
+    payRowY += 11.5;
+
+    // 2º - Valor com Desconto Especial no PIX / Dinheiro
+    doc.setFillColor(236, 253, 245);
+    doc.setDrawColor(52, 211, 153);
+    doc.roundedRect(15, payRowY, boxWidth + 2, 10, 1, 1, "FD");
+
+    // Ícone verde vetorial de destaque (jsPDF helvetica não renderiza emoji)
+    doc.setFillColor(16, 185, 129);
+    doc.circle(19.2, payRowY + 4.0, 1.35, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.5);
+    doc.setTextColor(4, 120, 87);
+    doc.text(
+      deposit > 0
+        ? "2. COM DESCONTO NO PIX / DINHEIRO (Saldo):"
+        : "2. COM DESCONTO NO PIX / DINHEIRO:",
+      21.8,
+      payRowY + 4.2
+    );
+    doc.setFontSize(8.8);
+    doc.setTextColor(6, 95, 70);
+    doc.text(
+      `R$ ${formatBRL(effectiveCashDisplay)}`,
+      14 + boxWidth,
+      payRowY + 4.5,
+      { align: "right" }
+    );
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.0);
+    doc.setTextColor(5, 150, 105);
+    doc.text(
+      pixSavings > 0.009
+        ? `Economia de R$ ${formatBRL(pixSavings)} pagando à vista no PIX ou Dinheiro`
+        : "Condição especial para pagamento à vista no PIX ou Dinheiro",
+      18,
+      payRowY + 8.0
+    );
 
     // Box da direita: Total Geral do Orçamento
     const rightBoxX = 12 + boxWidth + 12;
@@ -1304,7 +1358,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       doc.setTextColor(255, 255, 255);
       doc.setFontSize(8.5);
       doc.text(
-        `R$ ${totalCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+        `R$ ${formatBRL(totalCash)}`,
         rightBoxX + rightBoxWidth - 5,
         y + 8,
         { align: "right" }
@@ -1312,10 +1366,10 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
       doc.setFontSize(7);
       doc.setTextColor(251, 191, 36);
-      doc.text("SINAL / ENTRADA:", rightBoxX + 5, y + 15);
+      doc.text("SINAL PAGO:", rightBoxX + 5, y + 15);
       doc.setFontSize(8.5);
       doc.text(
-        `- R$ ${deposit.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+        `- R$ ${formatBRL(deposit)}`,
         rightBoxX + rightBoxWidth - 5,
         y + 15,
         { align: "right" }
@@ -1324,37 +1378,44 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       doc.setDrawColor(51, 65, 85);
       doc.line(rightBoxX + 5, y + 19, rightBoxX + rightBoxWidth - 5, y + 19);
 
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.6);
       doc.setTextColor(110, 231, 183);
-      doc.text("RESTANTE A PAGAR:", rightBoxX + rightBoxWidth / 2, y + 24, { align: "center" });
+      doc.text("SALDO RESTANTE (PIX / DINHEIRO):", rightBoxX + rightBoxWidth / 2, y + 24.2, { align: "center" });
 
       doc.setFontSize(12.5);
-      doc.setTextColor(245, 158, 11);
+      doc.setTextColor(52, 211, 153);
       doc.text(
-        `R$ ${remCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`,
+        `R$ ${formatBRL(remCash)}`,
         rightBoxX + rightBoxWidth / 2,
-        y + 31.5,
+        y + 31.8,
         { align: "center" }
       );
 
       doc.setFont("helvetica", "normal");
       doc.setFontSize(6.2);
       doc.setTextColor(148, 163, 184);
-      doc.text(`Validade da proposta: ${pdfConfig.validity || "15 dias"}`, rightBoxX + rightBoxWidth / 2, y + 36.8, { align: "center" });
+      doc.text(`Validade da proposta: ${pdfConfig.validity || "15 dias"}`, rightBoxX + rightBoxWidth / 2, y + 37.6, { align: "center" });
     } else {
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.5);
-      doc.setTextColor(148, 163, 184);
-      doc.text("TOTAL DO ORÇAMENTO (À VISTA)", rightBoxX + rightBoxWidth / 2, y + 7.5, { align: "center" });
+      doc.setFontSize(7);
+      doc.setTextColor(125, 211, 252);
+      doc.text(`CARTÃO: ${numInstallments}x DE R$ ${formatBRL(installmentVal)}`, rightBoxX + rightBoxWidth / 2, y + 7.2, { align: "center" });
 
-      doc.setFontSize(14);
-      doc.setTextColor(245, 158, 11);
-      doc.text(`R$ ${totalCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`, rightBoxX + rightBoxWidth / 2, y + 17, { align: "center" });
+      doc.setDrawColor(51, 65, 85);
+      doc.line(rightBoxX + 6, y + 10.2, rightBoxX + rightBoxWidth - 6, y + 10.2);
+
+      doc.setFontSize(6.6);
+      doc.setTextColor(110, 231, 183);
+      doc.text("COM DESCONTO NO PIX / DINHEIRO", rightBoxX + rightBoxWidth / 2, y + 14.8, { align: "center" });
+
+      doc.setFontSize(13.5);
+      doc.setTextColor(52, 211, 153);
+      doc.text(`R$ ${formatBRL(totalCash)}`, rightBoxX + rightBoxWidth / 2, y + 22.4, { align: "center" });
 
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.5);
+      doc.setFontSize(6.3);
       doc.setTextColor(148, 163, 184);
-      doc.text(`Validade da proposta: ${pdfConfig.validity || "15 dias"}`, rightBoxX + rightBoxWidth / 2, y + 24, { align: "center" });
+      doc.text(`Validade da proposta: ${pdfConfig.validity || "15 dias"}`, rightBoxX + rightBoxWidth / 2, y + 27.6, { align: "center" });
     }
 
     // =========================================================================
@@ -1367,12 +1428,58 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     doc.setFontSize(6.5);
     doc.setTextColor(100, 116, 139);
     doc.text(`${pdfConfig.companyName || "GRÁFICA TOP PRINT"} • Qualidade, agilidade e garantia em comunicação visual.`, 12, pageHeight - 8);
-    doc.text(`Documento gerado em ${new Date().toLocaleDateString("pt-BR")} às ${new Date().toLocaleTimeString("pt-BR")}`, pageWidth - 12, pageHeight - 8, { align: "right" });
+    const nowTime = new Date();
+    const formattedClock = `${nowTime.getHours().toString().padStart(2, "0")}:${nowTime.getMinutes().toString().padStart(2, "0")}:${nowTime.getSeconds().toString().padStart(2, "0")}`;
+    doc.text(`Documento gerado em ${nowTime.toLocaleDateString("pt-BR")} às ${formattedClock}`, pageWidth - 12, pageHeight - 8, { align: "right" });
 
-    // Salvar arquivo
-    const fileSlug = clientTitle ? clientTitle.toLowerCase().replace(/[^a-z0-9]/g, "_") : "top_print";
-    doc.save(`orcamento_${fileSlug}.pdf`);
-    addToast("PDF comercial de alta qualidade gerado com sucesso! 📄", "success");
+    // Forçar download real imediato (Blob + <a download> com fallback doc.save, sem pop-up)
+    const rawSlug = clientTitle
+      ? clientTitle
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[^a-z0-9]+/g, "_")
+          .replace(/^_|_$/g, "")
+      : "";
+    const fileName =
+      rawSlug && rawSlug !== "cliente_consumidor"
+        ? `Orcamento_Grafica_${rawSlug}.pdf`
+        : "Orcamento_Grafica.pdf";
+
+    let downloaded = false;
+    try {
+      const pdfBlob = doc.output("blob");
+      const blobUrl = URL.createObjectURL(pdfBlob);
+      const link = document.createElement("a");
+      link.href = blobUrl;
+      link.download = fileName;
+      link.rel = "noopener noreferrer";
+      link.style.display = "none";
+      document.body.appendChild(link);
+      link.click();
+      window.setTimeout(() => {
+        try {
+          document.body.removeChild(link);
+        } catch {}
+        URL.revokeObjectURL(blobUrl);
+      }, 2000);
+      downloaded = true;
+    } catch (blobErr) {
+      console.warn("Download via Blob falhou, tentando doc.save:", blobErr);
+    }
+
+    if (!downloaded) {
+      try {
+        doc.save(fileName);
+        downloaded = true;
+      } catch (saveErr) {
+        console.error("Erro ao baixar PDF:", saveErr);
+        addToast("Não foi possível baixar o arquivo PDF. Tente novamente.", "error");
+        return;
+      }
+    }
+
+    addToast(`Download iniciado: ${fileName}`, "success");
   };
 
   // Garante que materiais padrões iniciais sejam gravados no banco na primeira edição/criação
@@ -2763,32 +2870,20 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
               {/* Destaque do Restante na Entrega / Retirada quando houver sinal > 0 */}
               {downPaymentValue > 0 && (
                 <div className="px-2.5 py-1.5 bg-amber-500/12 border border-amber-400/50 rounded-lg space-y-0.5 text-xs font-mono">
-                  <div className="flex items-center justify-between text-amber-200 font-black">
-                    <span>Restante na Entrega / Retirada:</span>
-                    <span className="text-sm text-amber-300">
-                      R$ {remainingCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                    </span>
+                  <div className="flex items-center justify-between text-[10px] text-slate-300">
+                    <span>Total: R$ {formatBRL(grandTotal)}</span>
+                    <span className="text-amber-300 font-bold">Sinal Pago: - R$ {formatBRL(downPaymentValue)}</span>
                   </div>
-                  <div className="hidden print:block text-[10px] text-slate-200 pt-1 border-t border-amber-400/30 space-y-0.5">
-                    <div>Valor Total: R$ {grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</div>
-                    <div>Sinal / Entrada: R$ {downPaymentValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</div>
-                    <div>Restante a Pagar: R$ {remainingCash.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</div>
+                  <div className="flex items-center justify-between text-amber-200 font-black pt-0.5 border-t border-amber-400/25">
+                    <span>Saldo Restante:</span>
+                    <span className="text-sm text-amber-300">
+                      R$ {formatBRL(remainingCash)}
+                    </span>
                   </div>
                 </div>
               )}
 
-              {/* Observação automática Valor à Vista */}
-              <div className="flex items-center justify-between px-2.5 py-1.5 bg-emerald-950/40 border border-emerald-800/40 rounded-lg text-emerald-300 text-xs font-mono font-bold">
-                <span className="flex items-center gap-1.5">
-                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
-                  <span>{downPaymentValue > 0 ? "Restante no PIX / Dinheiro:" : "À vista no PIX ou Dinheiro:"}</span>
-                </span>
-                <span className="text-emerald-400 font-black">
-                  R$ {(downPaymentValue > 0 ? remainingCash : grandTotal).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                </span>
-              </div>
-
-              {/* Opções de Cartão / Parcelamento */}
+              {/* 1º - Opções de Cartão / Parcelamento (1x até 12x) */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-0.5">
                 <div className="space-y-0.5">
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1">
@@ -2809,7 +2904,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
                 <div className="space-y-0.5">
                   <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Parcelamento
+                    Parcelamento (1x a 12x)
                   </label>
                   <select
                     value={installments}
@@ -2818,24 +2913,50 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                   >
                     {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((num) => (
                       <option key={num} value={num} className="bg-slate-900 text-white">
-                        {num}x {num === 1 ? "(À vista no cartão)" : `de R$ ${(effectiveCardBase / num).toFixed(2)}`}
+                        {num}x de R$ {formatBRL(effectiveCardBase / num)}{num === 1 ? " (Crédito)" : ""}
                       </option>
                     ))}
                   </select>
                 </div>
               </div>
 
-              {/* Destaque do Cálculo da Parcela */}
-              <div className="flex items-center justify-between px-2.5 py-1.5 bg-cyan-950/30 border border-cyan-800/40 rounded-lg text-xs font-mono gap-2">
-                <span className="text-cyan-300 font-bold flex items-center gap-1.5">
-                  <span className="text-[9px] bg-cyan-500/20 text-cyan-300 px-1 py-0.5 rounded font-black">CARTÃO</span>
-                  <span>{installments}x de R$ {installmentValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</span>
+              {/* 1º Destaque: Valor no Cartão de Crédito (Parcelado) */}
+              <div className="flex items-center justify-between px-2.5 py-1.5 bg-cyan-950/35 border border-cyan-500/45 rounded-lg text-xs font-mono gap-2">
+                <span className="text-cyan-200 font-bold flex items-center gap-1.5 min-w-0">
+                  <span className="text-[9px] bg-cyan-500/25 text-cyan-300 px-1.5 py-0.5 rounded font-black shrink-0">CARTÃO</span>
+                  <span className="truncate">
+                    Cartão de Crédito: <strong className="text-white">{installments}x de R$ {formatBRL(installmentValue)}</strong>
+                  </span>
                 </span>
-                <span className="text-slate-400 text-[10px] text-right">
+                <span className="text-cyan-300/80 text-[10px] text-right shrink-0">
                   {downPaymentValue > 0
-                    ? `Restante: R$ ${remainingCardTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`
-                    : `Total: R$ ${parsedCardTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
+                    ? `Rest.: R$ ${formatBRL(remainingCardTotal)}`
+                    : `Total: R$ ${formatBRL(parsedCardTotal)}`}
                 </span>
+              </div>
+
+              {/* 2º Destaque: Valor com Desconto Especial no PIX / Dinheiro */}
+              <div className="px-2.5 py-2 bg-emerald-950/50 border border-emerald-500/55 rounded-lg text-emerald-200 text-xs font-mono shadow-[0_0_12px_rgba(16,185,129,0.18)]">
+                <div className="flex items-center justify-between gap-2 font-bold">
+                  <span className="flex items-center gap-1.5 min-w-0">
+                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                    <span className="text-[11px] leading-tight">
+                      {downPaymentValue > 0
+                        ? "Restante c/ Desconto no PIX ou Dinheiro:"
+                        : "Com Desconto Especial no PIX ou Dinheiro:"}
+                    </span>
+                  </span>
+                  <span className="text-sm text-emerald-300 font-black shrink-0">
+                    R$ {formatBRL(downPaymentValue > 0 ? remainingCash : grandTotal)}
+                  </span>
+                </div>
+                {effectiveCardBase - (downPaymentValue > 0 ? remainingCash : grandTotal) > 0.009 && (
+                  <div className="mt-1 flex justify-end">
+                    <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 px-1.5 py-0.5 rounded font-bold">
+                      Economize R$ {formatBRL(effectiveCardBase - (downPaymentValue > 0 ? remainingCash : grandTotal))} à vista
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
 

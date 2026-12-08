@@ -14,6 +14,7 @@ import { ClientSearchModal } from "./components/ClientSearchModal";
 import { ArtQueueModal, playArtReminderChime } from "./components/ArtQueueModal";
 import { GoalCelebrationModal } from "./components/GoalCelebrationModal";
 import { MonthlyBill } from "./components/MonthlyExpensesMeta";
+import { FloatingCalculatorWidget } from "./components/CalculatorModal";
 
 const CompanySettings = React.lazy(() => import("./components/CompanySettings").then(m => ({ default: m.CompanySettings })));
 const ExpensesManager = React.lazy(() => import("./components/ExpensesManager").then(m => ({ default: m.ExpensesManager })));
@@ -9100,6 +9101,9 @@ export default function App() {
         onDismiss={dismissAnimatedBanner}
         onSnooze={snoozeAnimatedBanner}
       />
+
+      {/* Botão flutuante permanente da Calculadora arrastável (F2 ou Alt+C) */}
+      <FloatingCalculatorWidget />
     </div>
   );
 }

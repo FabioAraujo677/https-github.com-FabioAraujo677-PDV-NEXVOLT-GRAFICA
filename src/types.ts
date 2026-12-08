@@ -65,7 +65,10 @@ export interface CompanyProfile {
   trialEndsAt?: string | null;
   paidUntil?: string | null;
   lastPaymentId?: string | null;
+  printerFormat?: PrinterFormat;
 }
+
+export type PrinterFormat = "a4" | "thermal_80mm" | "thermal_58mm";
 
 export interface ProductSaleItem {
   id: string;

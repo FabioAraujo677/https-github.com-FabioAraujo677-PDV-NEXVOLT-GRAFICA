@@ -7124,7 +7124,7 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-[100dvh] md:min-h-screen max-w-[100vw] overflow-x-hidden bg-brand-dark-navy text-slate-100 flex flex-col justify-between">
+    <div className="min-h-[100dvh] md:min-h-screen max-w-[100vw] overflow-x-hidden bg-transparent text-slate-100 flex flex-col justify-between">
       {/* Fixed Top Banner for Fila de Artes Alarm */}
       {activeArtAlarmItem && (
         <div className="fixed top-0 inset-x-0 z-[9998] bg-red-950/95 border-b border-red-500/60 backdrop-blur-md px-3 sm:px-6 py-2.5 shadow-2xl">

@@ -383,7 +383,7 @@ export function Header({
   const effectiveTodayExpense = todayExpense ?? 0;
 
   return (
-    <header className="border-b border-slate-800 bg-brand-dark-navy py-2 px-2 md:py-2.5 md:px-4 relative md:sticky top-0 z-50 backdrop-blur-md bg-opacity-95 shadow-xl font-sans select-none max-w-full overflow-x-hidden">
+    <header className="border-b border-cyan-500/20 bg-[#090D16]/90 py-2 px-2 md:py-2.5 md:px-4 relative md:sticky top-0 z-50 backdrop-blur-xl shadow-[0_10px_34px_rgba(0,0,0,0.55)] font-sans select-none max-w-full overflow-x-hidden">
       <div className="max-w-[1700px] 2xl:max-w-[1920px] mx-auto flex flex-col gap-2 md:gap-2.5 w-full overflow-x-hidden">
         
         {/* ========================================================================= */}
@@ -440,71 +440,71 @@ export function Header({
 
           {/* Direita: 4 Mini-Cards Financeiros Dinâmicos (DATA DE HOJE) */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full xl:w-auto shrink-0">
-            {/* Card 1 (Verde): Receitas Hoje */}
-            <div className="flex items-center gap-2 px-2.5 xl:px-3 py-1.5 md:py-2 bg-emerald-950/40 border border-emerald-500/35 rounded-xl shadow-[0_0_10px_rgba(16,185,129,0.1)] min-w-0">
-              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-emerald-400 shrink-0">
+            {/* Card 1 (Verde Esmeralda Neon): Receitas Hoje */}
+            <div className="flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-emerald-400/50 rounded-2xl shadow-[0_0_18px_rgba(16,185,129,0.2)] hover:border-emerald-400/80 transition-colors min-w-0">
+              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-emerald-500/20 border border-emerald-400/45 flex items-center justify-center text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.25)] shrink-0">
                 <TrendingUp className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
-                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-emerald-400/80 block whitespace-nowrap truncate">
+                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-emerald-300/90 block whitespace-nowrap truncate">
                   Receitas Hoje
                 </span>
-                <span className="text-xs xl:text-sm font-mono font-black text-emerald-300 whitespace-nowrap">
+                <span className="text-xs xl:text-sm font-mono font-black text-white tabular-nums whitespace-nowrap">
                   {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayRevenue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
 
-            {/* Card 2 (Vermelho): Despesas Hoje */}
-            <div className="flex items-center gap-2 px-2.5 xl:px-3 py-1.5 md:py-2 bg-rose-950/40 border border-rose-500/35 rounded-xl shadow-[0_0_10px_rgba(244,63,94,0.1)] min-w-0">
-              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-lg bg-rose-500/20 border border-rose-500/40 flex items-center justify-center text-rose-400 shrink-0">
+            {/* Card 2 (Magenta/Rosa Neon): Despesas Hoje */}
+            <div className="flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-pink-500/50 rounded-2xl shadow-[0_0_18px_rgba(236,72,153,0.2)] hover:border-pink-400/80 transition-colors min-w-0">
+              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-pink-500/20 border border-pink-400/45 flex items-center justify-center text-pink-300 shadow-[0_0_10px_rgba(236,72,153,0.25)] shrink-0">
                 <TrendingDown className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
-                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-rose-400/80 block whitespace-nowrap truncate">
+                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-pink-300/90 block whitespace-nowrap truncate">
                   Despesas Hoje
                 </span>
-                <span className="text-xs xl:text-sm font-mono font-black text-rose-300 whitespace-nowrap">
+                <span className="text-xs xl:text-sm font-mono font-black text-white tabular-nums whitespace-nowrap">
                   {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayExpense.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
 
-            {/* Card 3 (Azul): Lucro Hoje */}
-            <div className="flex items-center gap-2 px-2.5 xl:px-3 py-1.5 md:py-2 bg-cyan-950/40 border border-cyan-500/35 rounded-xl shadow-[0_0_10px_rgba(6,182,212,0.1)] min-w-0">
-              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-lg bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-400 shrink-0">
+            {/* Card 3 (Ciano Neon): Lucro Hoje */}
+            <div className="flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-cyan-400/50 rounded-2xl shadow-[0_0_18px_rgba(6,182,212,0.2)] hover:border-cyan-300/80 transition-colors min-w-0">
+              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-cyan-500/20 border border-cyan-400/45 flex items-center justify-center text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.25)] shrink-0">
                 <Wallet className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
-                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-cyan-400/80 block whitespace-nowrap truncate">
+                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-cyan-300/90 block whitespace-nowrap truncate">
                   Lucro Hoje
                 </span>
-                <span className={`text-xs xl:text-sm font-mono font-black whitespace-nowrap ${todayNetProfitLive >= 0 ? "text-cyan-300" : "text-rose-400"}`}>
+                <span className={`text-xs xl:text-sm font-mono font-black tabular-nums whitespace-nowrap ${todayNetProfitLive >= 0 ? "text-white" : "text-rose-400"}`}>
                   {hideMetaValues ? "R$ ••••••" : `R$ ${todayNetProfitLive.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
 
-            {/* Card 4 (Meta): Meta do Dia */}
-            <div className="flex items-center gap-2 px-2.5 xl:px-3 py-1.5 md:py-2 bg-indigo-950/40 border border-indigo-500/35 rounded-xl shadow-[0_0_10px_rgba(99,102,241,0.1)] min-w-0">
-              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-lg bg-indigo-500/20 border border-indigo-500/40 flex items-center justify-center text-indigo-400 shrink-0">
+            {/* Card 4 (Roxo Neon): Meta do Dia */}
+            <div className="flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-violet-500/50 rounded-2xl shadow-[0_0_18px_rgba(139,92,246,0.2)] hover:border-violet-400/80 transition-colors min-w-0">
+              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-violet-500/20 border border-violet-400/45 flex items-center justify-center text-violet-300 shadow-[0_0_10px_rgba(139,92,246,0.25)] shrink-0">
                 <Trophy className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-indigo-300/80 whitespace-nowrap truncate">
+                  <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-violet-300/90 whitespace-nowrap truncate">
                     Meta do Dia
                   </span>
-                  <span className="text-[8.5px] xl:text-[9.5px] font-mono font-black text-indigo-300">
+                  <span className="text-[8.5px] xl:text-[9.5px] font-mono font-black text-violet-300 tabular-nums">
                     {Math.min(100, Math.round(progressPercent))}%
                   </span>
                 </div>
-                <span className="text-xs xl:text-sm font-mono font-black text-indigo-200 block whitespace-nowrap">
+                <span className="text-xs xl:text-sm font-mono font-black text-white tabular-nums block whitespace-nowrap">
                   {hideMetaValues ? "R$ ••••••" : `R$ ${dailyMetaGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
                 </span>
-                <div className="w-full bg-slate-800 rounded-full h-1 mt-0.5 overflow-hidden">
+                <div className="w-full bg-slate-800/90 rounded-full h-1 mt-0.5 overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all duration-500 ${isGoalReached ? "bg-emerald-400" : "bg-gradient-to-r from-cyan-400 to-indigo-400"}`}
+                    className={`h-full rounded-full transition-all duration-500 ${isGoalReached ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]" : "bg-gradient-to-r from-cyan-400 via-violet-400 to-pink-400"}`}
                     style={{ width: `${Math.min(100, Math.max(0, progressPercent))}%` }}
                   />
                 </div>
@@ -521,15 +521,15 @@ export function Header({
         {/* ========================================================================= */}
         <div className="flex flex-col gap-2 w-full">
           {/* FILEIRA DE CIMA (2A): Tela de Descanso até Suporte — 100% da largura sem buraco à direita */}
-          <div className="w-full flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 md:gap-2 bg-slate-900/60 p-1 rounded-xl border border-slate-800">
+          <div className="w-full flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 md:gap-2 bg-[#111827]/85 backdrop-blur-md p-1.5 rounded-2xl border border-cyan-500/20 shadow-[0_4px_20px_rgba(0,0,0,0.35)]">
             {onOpenStandby && (
               <button
                 type="button"
                 onClick={onOpenStandby}
-                className="flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-extrabold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-400 border border-emerald-500/30 hover:scale-[1.01] shadow-sm"
+                className="flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-extrabold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-400/40 hover:border-emerald-300/70 shadow-[0_0_12px_rgba(16,185,129,0.16)]"
                 title="Voltar para a Tela de Início / Standby"
               >
-                <Coffee className="h-4 w-4 text-emerald-400 animate-pulse shrink-0" />
+                <Coffee className="h-4 w-4 text-emerald-300 shrink-0" />
                 <span>Tela de Descanso</span>
               </button>
             )}
@@ -544,15 +544,15 @@ export function Header({
               }}
               disabled={!isCashRegisterOpen}
               title={!isCashRegisterOpen ? "O Caixa do Dia Está Fechado. Abertura obrigatória para registrar vendas." : "Nova Venda"}
-              className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 whitespace-nowrap ${
+              className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 whitespace-nowrap ${
                 !isCashRegisterOpen
                   ? "bg-slate-900/40 text-slate-500 border border-slate-800 opacity-60 cursor-not-allowed"
                   : activeTab === "sale"
-                    ? "bg-gradient-to-r from-brand-magenta to-brand-magenta/80 text-white shadow-lg shadow-brand-magenta/25 cursor-pointer"
-                    : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40 cursor-pointer"
+                    ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40 cursor-pointer"
+                    : "text-slate-300 hover:text-white hover:bg-white/5 cursor-pointer"
               }`}
             >
-              <ClipboardList className="h-4 w-4 shrink-0" />
+              <ClipboardList className={`h-4 w-4 shrink-0 ${activeTab === "sale" ? "text-white" : "text-pink-400"}`} />
               <span>Nova Venda</span>
               {!isCashRegisterOpen && (
                 <span className="text-[9px] bg-red-950/80 border border-red-800/60 text-red-400 px-1.5 py-0.5 rounded font-mono uppercase font-black shrink-0">
@@ -563,13 +563,13 @@ export function Header({
 
             <button
               onClick={() => handleTabClick("orcamento", "Acesso ao módulo de Orçamento.")}
-              className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+              className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                 activeTab === "orcamento"
-                  ? "bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-lg shadow-amber-500/25"
-                  : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                  ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                  : "text-slate-300 hover:text-white hover:bg-white/5"
               }`}
             >
-              <Ruler className="h-4 w-4 text-amber-400 shrink-0" />
+              <Ruler className={`h-4 w-4 shrink-0 ${activeTab === "orcamento" ? "text-white" : "text-amber-400"}`} />
               <span>Orçamento</span>
             </button>
 
@@ -577,85 +577,85 @@ export function Header({
               <>
                 <button
                   onClick={() => handleTabClick("dashboard", "Acesso ao Painel liberado.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "dashboard"
-                      ? "bg-gradient-to-r from-brand-cyan to-brand-cyan/80 text-white shadow-lg shadow-brand-cyan/25"
-                      : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                      : "text-slate-300 hover:text-white hover:bg-white/5"
                   }`}
                 >
-                  <LayoutDashboard className="h-4 w-4 shrink-0" />
+                  <LayoutDashboard className={`h-4 w-4 shrink-0 ${activeTab === "dashboard" ? "text-white" : "text-cyan-400"}`} />
                   <span>Painel</span>
                 </button>
 
                 <button
                   onClick={() => handleTabClick("gastos", "Acesso à área de Despesas.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "gastos"
-                      ? "bg-gradient-to-r from-red-500 to-red-650 text-white shadow-lg shadow-red-500/25 border border-red-550/20"
-                      : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                      : "text-slate-300 hover:text-white hover:bg-white/5"
                   }`}
                 >
-                  <TrendingDown className="h-4 w-4 shrink-0" />
+                  <TrendingDown className={`h-4 w-4 shrink-0 ${activeTab === "gastos" ? "text-white" : "text-rose-400"}`} />
                   <span className="flex items-center gap-1">
-                    Despesas {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-red-400 shrink-0" />}
+                    Despesas {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-rose-400 shrink-0" />}
                   </span>
                 </button>
 
                 <button
                   onClick={() => handleTabClick("gastosMeta", "Acesso ao Planejamento de Metas de Gastos.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "gastosMeta"
-                      ? "bg-gradient-to-r from-brand-magenta to-indigo-650 text-white shadow-lg shadow-brand-magenta/25 border border-brand-magenta/20"
-                      : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                      : "text-slate-300 hover:text-white hover:bg-white/5"
                   }`}
                 >
-                  <Calculator className="h-4 w-4 text-brand-cyan shrink-0" />
+                  <Calculator className={`h-4 w-4 shrink-0 ${activeTab === "gastosMeta" ? "text-white" : "text-sky-400"}`} />
                   <span className="flex items-center gap-1">
-                    Gastos & Meta {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-brand-magenta shrink-0 animate-pulse" />}
+                    Gastos & Meta {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-pink-400 shrink-0" />}
                   </span>
                 </button>
 
                 <button
                   onClick={() => handleTabClick("produtos", "Acesso ao controle de estoque de Produtos.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "produtos"
-                      ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/25 border border-emerald-550/20"
-                      : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                      : "text-slate-300 hover:text-white hover:bg-white/5"
                   }`}
                 >
-                  <Boxes className="h-4 w-4 text-emerald-300 shrink-0" />
+                  <Boxes className={`h-4 w-4 shrink-0 ${activeTab === "produtos" ? "text-white" : "text-emerald-400"}`} />
                   <span className="flex items-center gap-1">
-                    Produtos {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-emerald-450 shrink-0" />}
+                    Produtos {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-emerald-400 shrink-0" />}
                   </span>
                 </button>
 
                 <button
                   onClick={() => handleTabClick("clientes", "Acesso ao Cadastro de Clientes.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "clientes"
-                      ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/25 border border-cyan-550/20"
-                      : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                      : "text-slate-300 hover:text-white hover:bg-white/5"
                   }`}
                 >
-                  <Users className="h-4 w-4 text-cyan-300 shrink-0" />
+                  <Users className={`h-4 w-4 shrink-0 ${activeTab === "clientes" ? "text-white" : "text-cyan-400"}`} />
                   <span className="flex items-center gap-1">
-                    Clientes {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-cyan-455 shrink-0" />}
+                    Clientes {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-cyan-400 shrink-0" />}
                   </span>
                 </button>
 
                 <button
                   onClick={() => handleTabClick("suporte", "Acesso ao Suporte Técnico.")}
-                  className={`relative flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`relative flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "suporte"
-                      ? "bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-lg shadow-violet-500/25 border border-violet-550/20"
-                      : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                      : "text-slate-300 hover:text-white hover:bg-white/5"
                   }`}
                 >
-                  <Headphones className="h-4 w-4 text-violet-300 shrink-0" />
+                  <Headphones className={`h-4 w-4 shrink-0 ${activeTab === "suporte" ? "text-white" : "text-violet-400"}`} />
                   <span>Suporte</span>
                   {isMasterUser && pendingSupportCount > 0 && (
                     <span
-                      className="flex h-5 min-w-5 items-center justify-center rounded-full bg-red-500 px-1.5 text-[9px] font-black text-white animate-bounce shadow-md shadow-red-500/30 shrink-0"
+                      className="flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[9px] font-black text-white shadow-md shadow-rose-500/40 shrink-0"
                       title={`${pendingSupportCount} chamado(s) de suporte aguardando resposta`}
                     >
                       {pendingSupportCount}
@@ -670,13 +670,13 @@ export function Header({
                   <button
                     type="button"
                     onClick={() => handleTabClick("produtos", "Acesso ao Catálogo de Produtos")}
-                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                       activeTab === "produtos"
-                        ? "bg-gradient-to-r from-emerald-500 to-teal-600 text-white shadow-lg shadow-emerald-500/25"
-                        : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                        ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                        : "text-slate-300 hover:text-white hover:bg-white/5"
                     }`}
                   >
-                    <Boxes className="h-4 w-4 text-emerald-300 shrink-0" />
+                    <Boxes className={`h-4 w-4 shrink-0 ${activeTab === "produtos" ? "text-white" : "text-emerald-400"}`} />
                     <span>Produtos</span>
                   </button>
                 )}
@@ -684,25 +684,25 @@ export function Header({
                   <button
                     type="button"
                     onClick={() => handleTabClick("clientes", "Acesso a Clientes")}
-                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                       activeTab === "clientes"
-                        ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-lg shadow-cyan-500/25"
-                        : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                        ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                        : "text-slate-300 hover:text-white hover:bg-white/5"
                     }`}
                   >
-                    <Users className="h-4 w-4 text-cyan-300 shrink-0" />
+                    <Users className={`h-4 w-4 shrink-0 ${activeTab === "clientes" ? "text-white" : "text-cyan-400"}`} />
                     <span>Clientes</span>
                   </button>
                 )}
                 <button
                   onClick={() => handleTabClick("suporte", "Acesso ao Suporte Técnico.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "suporte"
-                      ? "bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-lg shadow-violet-500/25"
-                      : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                      : "text-slate-300 hover:text-white hover:bg-white/5"
                   }`}
                 >
-                  <Headphones className="h-4 w-4 text-violet-300 shrink-0" />
+                  <Headphones className={`h-4 w-4 shrink-0 ${activeTab === "suporte" ? "text-white" : "text-violet-400"}`} />
                   <span>Suporte</span>
                 </button>
               </>
@@ -712,16 +712,16 @@ export function Header({
           {/* FILEIRA DE BAIXO (2B): À esquerda Relatórios, Empresa, Atendentes, Usuários; À direita Cartão do Usuário */}
           <div className="w-full flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2">
             {/* À esquerda: Relatórios, Empresa, Atendentes, Usuários preenchendo o espaço até encostar no perfil */}
-            <div className="flex-1 flex flex-wrap lg:flex-nowrap items-center bg-slate-900/60 p-1 rounded-xl border border-slate-800 gap-1.5 md:gap-2">
+            <div className="flex-1 flex flex-wrap lg:flex-nowrap items-center bg-[#111827]/85 backdrop-blur-md p-1.5 rounded-2xl border border-violet-500/20 gap-1.5 md:gap-2 shadow-[0_4px_16px_rgba(0,0,0,0.3)]">
               <button
                 onClick={() => handleTabClick("relatorios", "Acesso aos Relatórios Financeiros.")}
-                className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                   activeTab === "relatorios"
-                    ? "bg-gradient-to-r from-violet-500 to-indigo-600 text-white shadow-lg shadow-violet-550/25 border border-violet-550/20"
-                    : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                    ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                    : "text-slate-300 hover:text-white hover:bg-white/5"
                 }`}
               >
-                <BarChart3 className="h-4 w-4 text-violet-400 shrink-0" />
+                <BarChart3 className={`h-4 w-4 shrink-0 ${activeTab === "relatorios" ? "text-white" : "text-violet-400"}`} />
                 <span className="flex items-center gap-1">
                   Relatórios {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-violet-400 shrink-0" />}
                 </span>
@@ -731,27 +731,27 @@ export function Header({
                 <>
                   <button
                     onClick={() => handleTabClick("company", "Acesso às Configurações da Empresa.")}
-                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                       activeTab === "company"
-                        ? "bg-slate-800 text-white border border-slate-700 shadow-md"
-                        : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                        ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                        : "text-slate-300 hover:text-white hover:bg-white/5"
                     }`}
                   >
-                    <Building2 className="h-4 w-4 text-brand-magenta shrink-0" />
+                    <Building2 className={`h-4 w-4 shrink-0 ${activeTab === "company" ? "text-white" : "text-pink-400"}`} />
                     <span className="flex items-center gap-1">
-                      Empresa {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-brand-magenta shrink-0" />}
+                      Empresa {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-pink-400 shrink-0" />}
                     </span>
                   </button>
 
                   <button
                     onClick={() => handleTabClick("atendentes", "Acesso aos Atendentes.")}
-                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                       activeTab === "atendentes"
-                        ? "bg-gradient-to-r from-cyan-600 via-teal-600 to-blue-600 text-white shadow-lg shadow-cyan-600/30 border border-cyan-400/30"
-                        : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                        ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                        : "text-slate-300 hover:text-white hover:bg-white/5"
                     }`}
                   >
-                    <UserCheck className="h-4 w-4 text-cyan-400 shrink-0" />
+                    <UserCheck className={`h-4 w-4 shrink-0 ${activeTab === "atendentes" ? "text-white" : "text-cyan-400"}`} />
                     <span className="flex items-center gap-1">
                       Atendentes {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-cyan-400 shrink-0 font-bold" />}
                     </span>
@@ -759,15 +759,15 @@ export function Header({
 
                   <button
                     onClick={() => handleTabClick("usuarios", "Acesso ao controle de Usuários.")}
-                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-lg transition-all duration-200 cursor-pointer whitespace-nowrap ${
+                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                       activeTab === "usuarios"
-                        ? "bg-gradient-to-r from-teal-500 to-teal-700 text-white shadow-lg shadow-teal-500/25 border border-teal-500/20"
-                        : "text-slate-400 hover:text-slate-100 hover:bg-slate-800/40"
+                        ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
+                        : "text-slate-300 hover:text-white hover:bg-white/5"
                     }`}
                   >
-                    <Users className="h-4 w-4 text-brand-cyan shrink-0" />
+                    <Users className={`h-4 w-4 shrink-0 ${activeTab === "usuarios" ? "text-white" : "text-teal-400"}`} />
                     <span className="flex items-center gap-1">
-                      Usuários {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-brand-cyan shrink-0 font-bold" />}
+                      Usuários {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-teal-400 shrink-0 font-bold" />}
                     </span>
                   </button>
                 </>
@@ -776,7 +776,7 @@ export function Header({
 
             {/* Alinhado à direita: Cartão compacto do usuário logado */}
             {currentUser && (
-              <div className="flex flex-wrap items-center bg-slate-950/60 p-1 px-2.5 md:px-3 rounded-xl border border-slate-800 gap-2 shrink-0 w-full lg:w-auto justify-between lg:justify-end shadow-sm">
+              <div className="flex flex-wrap items-center bg-[#111827]/85 backdrop-blur-md p-1.5 px-3 rounded-2xl border border-cyan-500/25 gap-2 shrink-0 w-full lg:w-auto justify-between lg:justify-end shadow-[0_4px_16px_rgba(0,0,0,0.3)]">
                 <div className="flex items-center gap-2">
                   <div className="h-7 w-7 rounded-lg bg-brand-cyan/10 border border-brand-cyan/25 flex items-center justify-center text-brand-cyan font-semibold shrink-0">
                     <UserIcon className="h-3.5 w-3.5" />
@@ -983,17 +983,17 @@ export function Header({
               }
               onDeliveriesClick();
             }}
-            className={`flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-xl font-extrabold text-xs xl:text-sm transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border shadow-sm whitespace-nowrap ${
+            className={`flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-2xl font-extrabold text-xs xl:text-sm transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md whitespace-nowrap ${
               todaysDeliveriesCount > 0
-                ? "bg-gradient-to-r from-cyan-950/80 to-blue-950/80 border-cyan-500/50 text-cyan-300 shadow-[0_0_12px_rgba(6,182,212,0.15)]"
-                : "bg-slate-900/80 hover:bg-slate-850 border-slate-800 text-slate-300"
+                ? "bg-[#111827]/90 border-cyan-400/60 text-cyan-200 shadow-[0_0_18px_rgba(6,182,212,0.22)]"
+                : "bg-[#111827]/80 hover:bg-[#162033] border-slate-700/70 hover:border-cyan-400/50 text-slate-200"
             }`}
             title="Clique para ver os clientes e materiais com entrega agendada para hoje"
           >
-            <Package className={`h-4 w-4 shrink-0 ${todaysDeliveriesCount > 0 ? "text-cyan-400 animate-pulse" : "text-slate-400"}`} />
+            <Package className={`h-4 w-4 shrink-0 ${todaysDeliveriesCount > 0 ? "text-cyan-300" : "text-cyan-400/80"}`} />
             <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">Materiais de Hoje</span>
             {todaysDeliveriesCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/25 border border-cyan-400/40 text-[10px] font-mono font-black text-cyan-300 shrink-0">
+              <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/25 border border-cyan-400/40 text-[10px] font-mono font-black text-cyan-200 shrink-0">
                 {todaysDeliveriesCount}
               </span>
             )}
@@ -1009,7 +1009,7 @@ export function Header({
               }
               onLocateClientClick?.();
             }}
-            className="flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-xl font-extrabold text-xs xl:text-sm text-white bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-500 hover:to-cyan-500 active:scale-95 transition-all duration-200 cursor-pointer shadow-md shadow-blue-900/20 border border-cyan-400/30 whitespace-nowrap"
+            className="flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-2xl font-extrabold text-xs xl:text-sm text-white bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 active:scale-95 transition-all duration-200 cursor-pointer shadow-[0_0_20px_rgba(6,182,212,0.35)] border border-cyan-300/50 whitespace-nowrap"
             title="Buscar Cliente & Histórico de Pedidos"
           >
             <Search className="h-4 w-4 shrink-0" />
@@ -1026,20 +1026,20 @@ export function Header({
               }
               onRetiradasClick?.();
             }}
-            className={`flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-xl font-extrabold text-xs xl:text-sm transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border shadow-sm whitespace-nowrap ${
+            className={`flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-2xl font-extrabold text-xs xl:text-sm transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md whitespace-nowrap ${
               pendingSalesCount > 0
-                ? "bg-gradient-to-r from-amber-950/75 to-yellow-950/70 hover:from-amber-900/75 hover:to-yellow-900/70 border-amber-500/55 hover:border-amber-400 text-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.18)]"
-                : "bg-slate-900/80 hover:bg-slate-850 border-amber-500/30 hover:border-amber-400 text-amber-300/90"
+                ? "bg-[#111827]/90 hover:bg-amber-950/60 border-amber-400/65 hover:border-amber-300 text-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.22)]"
+                : "bg-[#111827]/80 hover:bg-[#162033] border-amber-500/35 hover:border-amber-400/70 text-amber-200/90"
             }`}
             title="Abrir Retirada de Material & Recebimento de Saldos (Confirmar Entrega ou Dar Baixa)"
           >
-            <ShieldAlert className={`h-4 w-4 text-amber-400 shrink-0 ${pendingSalesCount > 0 ? "animate-pulse" : ""}`} />
+            <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
             <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">Retiradas:</span>
             <span
               className={`min-w-[22px] h-5 px-1.5 rounded-md font-mono tabular-nums font-black text-[11px] flex items-center justify-center shrink-0 ${
                 pendingSalesCount > 0
-                  ? "bg-amber-500 text-slate-950 shadow-sm"
-                  : "bg-amber-950/60 text-amber-300 border border-amber-800/50"
+                  ? "bg-amber-400 text-slate-950 shadow-sm"
+                  : "bg-amber-950/70 text-amber-300 border border-amber-500/40"
               }`}
             >
               {pendingSalesCount}
@@ -1050,16 +1050,16 @@ export function Header({
           <button
             type="button"
             onClick={onArtQueueClick}
-            className="flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 bg-slate-900/80 hover:bg-slate-850 rounded-xl border border-rose-500/40 hover:border-rose-400 text-slate-100 transition-all cursor-pointer text-xs xl:text-sm font-extrabold shadow-sm active:scale-95 whitespace-nowrap"
+            className="flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 bg-[#111827]/85 hover:bg-pink-950/50 backdrop-blur-md rounded-2xl border border-pink-500/45 hover:border-pink-400 text-slate-100 transition-all cursor-pointer text-xs xl:text-sm font-extrabold shadow-[0_0_16px_rgba(236,72,153,0.16)] active:scale-95 whitespace-nowrap"
             title="Abrir Fila de Artes & Lembretes"
           >
-            <Palette className="h-4 w-4 text-rose-400 shrink-0" />
+            <Palette className="h-4 w-4 text-pink-400 shrink-0" />
             <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">Fila de Artes</span>
             <span
               className={`min-w-[22px] h-5 px-1.5 rounded-md font-mono tabular-nums font-black text-[11px] flex items-center justify-center shrink-0 ${
                 artQueueCount > 0
-                  ? "bg-rose-600 text-white shadow-sm animate-pulse"
-                  : "bg-rose-950/60 text-rose-300 border border-rose-800/50"
+                  ? "bg-pink-500 text-white shadow-sm"
+                  : "bg-pink-950/70 text-pink-300 border border-pink-500/40"
               }`}
             >
               {artQueueCount}
@@ -1076,7 +1076,7 @@ export function Header({
               }
               onMetasSemanaClick?.();
             }}
-            className="flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 bg-gradient-to-r from-emerald-950/60 to-teal-950/60 hover:from-emerald-900/60 hover:to-teal-900/60 border border-emerald-500/35 hover:border-emerald-400 text-emerald-300 transition-all cursor-pointer text-xs xl:text-sm font-extrabold rounded-xl shadow-sm active:scale-95 whitespace-nowrap"
+            className="flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 bg-[#111827]/85 hover:bg-emerald-950/50 backdrop-blur-md border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition-all cursor-pointer text-xs xl:text-sm font-extrabold rounded-2xl shadow-[0_0_16px_rgba(16,185,129,0.15)] active:scale-95 whitespace-nowrap"
             title="Ver Metas da Semana"
           >
             <Trophy className="h-4 w-4 text-emerald-400 shrink-0" />
@@ -1087,10 +1087,10 @@ export function Header({
           <button
             type="button"
             onClick={onCashRegisterClick}
-            className={`flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-xl font-extrabold text-xs xl:text-sm transition-all cursor-pointer border shadow-sm active:scale-95 whitespace-nowrap ${
+            className={`flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 rounded-2xl font-extrabold text-xs xl:text-sm transition-all cursor-pointer border backdrop-blur-md active:scale-95 whitespace-nowrap ${
               isCashRegisterOpen
-                ? "bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-500/40 text-emerald-300 shadow-[0_0_12px_rgba(16,185,129,0.15)]"
-                : "bg-rose-500/20 hover:bg-rose-500/30 border-rose-500/40 text-rose-300"
+                ? "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/60 text-emerald-200 shadow-[0_0_18px_rgba(16,185,129,0.22)]"
+                : "bg-rose-500/15 hover:bg-rose-500/25 border-rose-400/60 text-rose-200 shadow-[0_0_18px_rgba(244,63,94,0.2)]"
             }`}
             title={isCashRegisterOpen ? "Caixa Aberto (clique para gerenciar/fechar)" : "Caixa Fechado (clique para abrir o caixa)"}
           >
@@ -1098,14 +1098,14 @@ export function Header({
             <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">
               {isCashRegisterOpen ? "Caixa Aberto" : "Caixa Fechado"}
             </span>
-            <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${isCashRegisterOpen ? "bg-emerald-400 animate-pulse" : "bg-rose-400"}`} />
+            <span className={`h-2 w-2 rounded-full shrink-0 ${isCashRegisterOpen ? "bg-emerald-400" : "bg-rose-400"}`} />
           </button>
 
           {/* Botão 7: Calculadora */}
           <button
             type="button"
             onClick={() => setIsCalculatorOpen(true)}
-            className="flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 bg-slate-900/80 hover:bg-slate-850 border border-cyan-500/30 hover:border-cyan-400 rounded-xl text-cyan-300 hover:text-cyan-200 transition-all cursor-pointer text-xs xl:text-sm font-extrabold shadow-sm active:scale-95 whitespace-nowrap"
+            className="flex-1 min-w-[140px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-3 py-2 bg-[#111827]/85 hover:bg-violet-950/50 backdrop-blur-md border border-violet-500/45 hover:border-cyan-400 rounded-2xl text-cyan-200 hover:text-white transition-all cursor-pointer text-xs xl:text-sm font-extrabold shadow-[0_0_16px_rgba(139,92,246,0.16)] active:scale-95 whitespace-nowrap"
             title="Abrir Calculadora Rápida"
           >
             <Calculator className="h-4 w-4 text-cyan-400 shrink-0" />

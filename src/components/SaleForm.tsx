@@ -5,6 +5,12 @@ import {
 } from "../utils/receiptPdfHelper";
 import { emitGlobalToast } from "../utils/globalFeedback";
 import {
+  getPrinterFormatLabel,
+  getSavedPrinterFormat,
+  isThermalPrinterFormat,
+  printThermalReceipt,
+} from "../utils/thermalPrint";
+import {
   Plus,
   Trash2,
   Upload,
@@ -2182,13 +2188,93 @@ export function SaleForm({
     emitGlobalToast(`PDF gerado e baixado: ${docName}`, "quote");
   };
 
-  // Impressão nativa do Cupom Não Fiscal (Térmica 80mm)
+  // Impressão de comprovante respeitando a impressora configurada na aba Empresa (A4 / 80mm / 58mm)
+  const triggerCurrentSaleThermalPrint = (
+    targetFormat: "thermal_80mm" | "thermal_58mm",
+    isQuickSale = false
+  ) => {
+    const validItems = (Array.isArray(items) ? items : []).filter(
+      (it) => String(it.description || "").trim() !== "" || Number(it.totalValue || 0) > 0
+    );
+    const resolvedDeliveryAddress = (deliveryAddress || activeEditingSale?.deliveryAddress || "").trim();
+    const isDelivery = !isQuickSale && Boolean(useMotoboy || Number(activeMotoboyCost) > 0 || resolvedDeliveryAddress.length > 0);
+    const seqOrder = activeEditingSale?.orderNumber;
+    const orderNumberLabel =
+      seqOrder && seqOrder > 0
+        ? `#${String(seqOrder).padStart(5, "0")}`
+        : activeEditingSale?.id
+        ? `#${activeEditingSale.id.slice(0, 8).toUpperCase()}`
+        : "#NOVO";
+
+    let deliveryDateLabel = "";
+    if (!isQuickSale && deliveryDate) {
+      const parts = String(deliveryDate).slice(0, 10).split("-");
+      deliveryDateLabel = parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : deliveryDate;
+    }
+
+    const companyAddr = [
+      company?.address,
+      company?.number,
+      company?.neighborhood,
+      [company?.city, company?.state].filter(Boolean).join("/"),
+    ]
+      .filter(Boolean)
+      .join(", ");
+
+    printThermalReceipt(
+      {
+        companyName: company?.tradingName || "GRÁFICA",
+        companyCnpjCpf: company?.cnpjCpf,
+        companyPhone: company?.phone,
+        companyAddress: companyAddr,
+        documentTitle: activeEditingSale?.isBudget
+          ? "ORÇAMENTO NÃO FISCAL"
+          : isQuickSale
+          ? "VENDA RÁPIDA - NÃO FISCAL"
+          : "COMPROVANTE NÃO FISCAL",
+        orderNumberLabel,
+        isDelivery,
+        deliveryAddress: isDelivery ? resolvedDeliveryAddress : undefined,
+        deliveryDateLabel: deliveryDateLabel || undefined,
+        clientName: isQuickSale ? "Cliente Balcão" : clientName.trim() || "Consumidor",
+        clientPhone: isQuickSale ? undefined : clientPhone.trim() || undefined,
+        items: validItems.map((it) => {
+          const qty = Math.max(0, Number(String(it.quantity || "1").replace(",", ".")) || 1);
+          const unit = Math.max(0, Number(String(it.unitValue || "0").replace(",", ".")) || 0);
+          const sub = Number.isFinite(Number(it.totalValue)) && Number(it.totalValue) > 0
+            ? Number(it.totalValue)
+            : qty * unit;
+          return {
+            name: String(it.description || "Item").trim(),
+            quantity: qty,
+            unitPrice: unit,
+            subtotal: sub,
+          };
+        }),
+        subtotalItems: subtotalProducts,
+        deliveryFee: isQuickSale ? 0 : activeMotoboyCost,
+        discount: isQuickSale ? 0 : discount,
+        totalAmount: finalTotalValue,
+        downPayment: isQuickSale ? finalTotalValue : downPayment,
+        balanceDue: isQuickSale ? 0 : balanceDueValue,
+        paymentMethod: paymentMethod || "PIX",
+      },
+      targetFormat
+    );
+  };
+
   const handlePrintThermalReceipt = () => {
     if (items.length === 0 && finalTotalValue <= 0) {
       emitGlobalToast("Por favor, adicione itens ou valor à venda antes de imprimir o cupom.", "error");
       return;
     }
-    window.print();
+    const configuredFormat = getSavedPrinterFormat(company);
+    if (isThermalPrinterFormat(configuredFormat)) {
+      triggerCurrentSaleThermalPrint(configuredFormat, false);
+      return;
+    }
+    // Se estiver configurado para Papel Normal (A4), imprime direto via recibo PDF A4 atual
+    generatePDF();
   };
 
   return (
@@ -2473,10 +2559,12 @@ export function SaleForm({
         <div className="lg:col-span-2 space-y-3.5 md:space-y-6 min-w-0">
           
           {/* Section 1: Client Metadata */}
-          <div id="dados-do-cliente" className="bg-brand-card border border-slate-800 rounded-xl p-3 md:p-4 relative">
+          <div id="dados-do-cliente" className="bg-[#111827]/85 backdrop-blur-md border border-cyan-500/40 rounded-2xl p-3.5 md:p-5 relative shadow-[0_0_26px_rgba(6,182,212,0.12)]">
             <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-              <h2 className="text-xs font-black text-slate-100 uppercase tracking-widest flex items-center gap-1.5">
-                <span className="h-4.5 w-1 rounded bg-brand-magenta"></span>
+              <h2 className="text-sm md:text-base font-bold text-white tracking-tight flex items-center gap-2">
+                <span className="h-7 w-7 rounded-lg bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+                  <UserIcon className="h-4 w-4" />
+                </span>
                 Dados do Cliente
               </h2>
               <button
@@ -2486,9 +2574,9 @@ export function SaleForm({
                   setClientSearchTerm("");
                   setShowLocateClientModal(true);
                 }}
-                className="flex items-center gap-1 px-2.5 py-1 rounded-md text-[10px] font-black text-white bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 active:scale-95 transition-all duration-200 cursor-pointer border border-blue-450/20 shrink-0"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold text-white bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 active:scale-95 transition-all duration-200 cursor-pointer border border-cyan-300/40 shadow-[0_0_14px_rgba(6,182,212,0.3)] shrink-0"
               >
-                <Search className="h-3 w-3" />
+                <Search className="h-3.5 w-3.5" />
                 Localizar Cliente
               </button>
             </div>
@@ -2635,20 +2723,22 @@ export function SaleForm({
           </div>
 
           {/* Section 2: Products & Line Items Table */}
-          <div className="bg-brand-card border border-slate-800 rounded-xl md:rounded-2xl p-3.5 md:p-6 relative">
+          <div className="bg-[#111827]/85 backdrop-blur-md border border-sky-500/40 rounded-2xl p-3.5 md:p-6 relative shadow-[0_0_26px_rgba(14,165,233,0.12)]">
             <div className="flex flex-wrap justify-between items-center gap-2 mb-3 md:mb-4">
               <h2 className="text-sm md:text-lg font-bold text-white flex items-center gap-2">
-                <span className="h-4 md:h-5 w-1.5 rounded bg-brand-cyan"></span>
+                <span className="h-7 w-7 rounded-lg bg-sky-500/15 border border-sky-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+                  <Clipboard className="h-4 w-4" />
+                </span>
                 Itens e Serviços Adicionados
               </h2>
               
               <button
                 type="button"
                 onClick={handleAddItem}
-                className="flex items-center gap-1.5 px-2.5 py-1.5 md:px-3.5 text-xs font-semibold rounded-xl bg-brand-cyan/10 hover:bg-brand-cyan/20 text-brand-cyan border border-brand-cyan/20 transition-all cursor-pointer"
+                className="flex items-center gap-1.5 px-3 py-1.5 md:px-4 text-xs font-bold rounded-xl bg-gradient-to-r from-cyan-500/20 to-blue-600/20 hover:from-cyan-500/30 hover:to-blue-600/30 text-cyan-200 border border-cyan-400/45 shadow-[0_0_12px_rgba(6,182,212,0.18)] transition-all cursor-pointer active:scale-95"
                 title={isPricingLocked ? "Adicione produtos cadastrados pelo Administrador" : "Adicionar Linha"}
               >
-                <Plus className="h-3.5 w-3.5" />
+                <Plus className="h-3.5 w-3.5 text-cyan-300" />
                 {isPricingLocked ? "Adicionar Produto Cadastrado" : "Adicionar Linha"}
               </button>
             </div>
@@ -2820,10 +2910,12 @@ export function SaleForm({
           </div>
 
           {/* Section 3: Vendas Rápidas */}
-          <div className="bg-brand-card border border-slate-800 rounded-xl md:rounded-2xl p-3.5 md:p-6 relative">
+          <div className="bg-[#111827]/85 backdrop-blur-md border border-pink-500/40 rounded-2xl p-3.5 md:p-6 relative shadow-[0_0_28px_rgba(236,72,153,0.13)]">
             <div className="flex items-center justify-between mb-3 md:mb-4 flex-wrap gap-2">
               <h2 className="text-sm md:text-lg font-bold text-white flex items-center gap-2">
-                <span className="h-4 md:h-5 w-1.5 rounded bg-brand-magenta"></span>
+                <span className="h-7 w-7 rounded-lg bg-pink-500/15 border border-pink-400/40 flex items-center justify-center text-pink-400 shrink-0">
+                  <Zap className="h-4 w-4" />
+                </span>
                 Vendas Rápidas
               </h2>
               {(!isAttendant || adminUnlocked) && (
@@ -3016,42 +3108,62 @@ export function SaleForm({
                     Nenhum botão de venda rápida configurado. Clique em &quot;Personalizar Botões&quot; para adicionar.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2">
-                    {quickSales.map((qs) => (
-                      <button
-                        key={qs.id}
-                        type="button"
-                        onClick={() => {
-                          if (!checkRegisterBeforeAction("lançar itens de vendas rápidas")) return;
-                          setActiveQuickSaleItem(qs);
-                          setQuickSaleQty("1");
-                        }}
-                        className={`w-full h-full min-h-[46px] py-1.5 px-2 flex flex-col items-center justify-center rounded-lg bg-gradient-to-br ${qs.gradient || "from-purple-600 via-fuchsia-600 to-pink-500"} shadow-sm shadow-black/25 hover:shadow-md hover:brightness-110 active:scale-95 cursor-pointer transition-all duration-150 border border-white/10 text-center`}
-                      >
-                        <span className="text-[11px] font-bold text-white leading-tight uppercase line-clamp-2 break-words drop-shadow-sm">
-                          {qs.description}
-                        </span>
-                        <span className="text-[10px] font-normal font-mono text-white/75 mt-0.5 leading-none tabular-nums whitespace-nowrap">
-                          R$ {Number(qs.price || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
-                        </span>
-                      </button>
-                    ))}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-7 gap-2.5">
+                    {quickSales.map((qs, idx) => {
+                      const vibrantPalette = [
+                        "from-amber-400 via-orange-500 to-amber-600 shadow-amber-500/30",
+                        "from-cyan-400 via-sky-500 to-blue-600 shadow-cyan-500/30",
+                        "from-blue-500 via-indigo-500 to-violet-600 shadow-blue-500/30",
+                        "from-pink-500 via-fuchsia-600 to-purple-600 shadow-pink-500/30",
+                        "from-emerald-400 via-teal-500 to-green-600 shadow-emerald-500/30",
+                        "from-violet-500 via-purple-600 to-fuchsia-600 shadow-violet-500/30",
+                        "from-rose-500 via-pink-500 to-red-600 shadow-rose-500/30",
+                      ];
+                      const hasDefaultOnly =
+                        !qs.gradient ||
+                        qs.gradient === "from-purple-600 via-fuchsia-600 to-pink-500";
+                      const tileGradient = hasDefaultOnly
+                        ? vibrantPalette[idx % vibrantPalette.length]
+                        : qs.gradient;
+                      return (
+                        <button
+                          key={qs.id}
+                          type="button"
+                          onClick={() => {
+                            if (!checkRegisterBeforeAction("lançar itens de vendas rápidas")) return;
+                            setActiveQuickSaleItem(qs);
+                            setQuickSaleQty("1");
+                          }}
+                          className={`group w-full h-full min-h-[54px] py-2 px-2.5 flex flex-col items-center justify-center rounded-xl bg-gradient-to-br ${tileGradient} shadow-lg hover:brightness-110 hover:-translate-y-0.5 active:scale-95 cursor-pointer transition-all duration-150 border border-white/25 text-center`}
+                        >
+                          <div className="flex items-center justify-center gap-1 max-w-full">
+                            <Zap className="h-3 w-3 text-white/95 shrink-0 drop-shadow-sm" />
+                            <span className="text-[11px] font-extrabold text-white leading-tight uppercase line-clamp-2 break-words drop-shadow-sm">
+                              {qs.description}
+                            </span>
+                          </div>
+                          <span className="text-[10px] font-semibold font-mono text-white/90 mt-1 leading-none tabular-nums whitespace-nowrap bg-black/20 px-1.5 py-0.5 rounded-md">
+                            R$ {Number(qs.price || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                          </span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
 
                 {/* Real-time Order Summary and Fast Actions */}
-                <div className="mt-4 pt-4 border-t border-slate-800/80 space-y-4">
+                <div className="mt-4 pt-4 border-t border-slate-700/60 space-y-4">
                   <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-1.5">
-                      <Zap className="h-4 w-4 text-brand-magenta fill-brand-magenta" />
-                      <span className="text-xs font-bold text-slate-300">Total do Carrinho:</span>
+                    <div className="flex items-center gap-2">
+                      <Zap className="h-4 w-4 text-pink-400 fill-pink-400" />
+                      <span className="text-xs md:text-sm font-bold text-slate-200">Total do Carrinho:</span>
                     </div>
-                    <span className="text-lg font-mono font-black text-white bg-slate-900 border border-slate-850 px-3 py-1 rounded-xl shadow-[0_0_10px_rgba(255,20,147,0.1)]">
+                    <span className="text-lg font-mono font-black tabular-nums text-white bg-[#0A0F1C] border border-cyan-400/50 px-4 py-1.5 rounded-xl shadow-[0_0_16px_rgba(6,182,212,0.18)]">
                       R$ {subtotalProducts.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
                     </span>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2 md:gap-3 pt-1">
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3 pt-1">
                     <button
                       type="button"
                       onClick={async () => {
@@ -3063,9 +3175,9 @@ export function SaleForm({
                         }
                         await handleSaveSale(true);
                       }}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl font-bold text-xs text-white bg-gradient-to-r from-emerald-500 to-green-600 hover:from-green-600 hover:to-emerald-500 shadow-md shadow-emerald-900/20 active:scale-95 transition-all cursor-pointer"
+                      className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-extrabold text-xs md:text-sm text-white bg-gradient-to-r from-emerald-400 via-emerald-500 to-teal-600 hover:from-emerald-300 hover:to-teal-500 shadow-[0_0_22px_rgba(16,185,129,0.35)] border border-emerald-300/40 active:scale-95 transition-all cursor-pointer"
                     >
-                      <Save className="h-3.5 w-3.5" />
+                      <Save className="h-4 w-4" />
                       <span>Salvar Venda Rápida</span>
                     </button>
 
@@ -3078,9 +3190,14 @@ export function SaleForm({
                           emitGlobalToast("Adicione produtos clicando nas vendas rápidas acima antes de imprimir.", "error");
                           return;
                         }
-                        generatePDF(false, true);
+                        const configuredFormat = getSavedPrinterFormat(company);
+                        if (isThermalPrinterFormat(configuredFormat)) {
+                          triggerCurrentSaleThermalPrint(configuredFormat, true);
+                        } else {
+                          generatePDF(false, true);
+                        }
                       }}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl font-bold text-xs text-white bg-gradient-to-r from-brand-cyan to-blue-600 hover:from-blue-600 hover:to-brand-cyan shadow-md shadow-cyan-900/20 active:scale-95 transition-all cursor-pointer"
+                      className="flex-1 flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-extrabold text-xs md:text-sm text-white bg-gradient-to-r from-cyan-500 via-blue-600 to-violet-600 hover:from-cyan-400 hover:to-violet-500 shadow-[0_0_22px_rgba(6,182,212,0.35)] border border-cyan-300/40 active:scale-95 transition-all cursor-pointer"
                     >
                       <FileDown className="h-3.5 w-3.5" />
                       <span>Imprimir Venda Rápida</span>
@@ -3218,14 +3335,16 @@ export function SaleForm({
         {/* Right Financial Dashboard Column (1/3 width on large) */}
         <div className="space-y-3.5 md:space-y-6 min-w-0">
           {/* Motoboy Service Frame */}
-          <div className="bg-brand-card border border-slate-800 rounded-xl md:rounded-2xl p-3.5 md:p-6 relative">
+          <div className="bg-[#111827]/85 backdrop-blur-md border border-violet-500/40 rounded-2xl p-3.5 md:p-6 relative shadow-[0_0_26px_rgba(139,92,246,0.13)]">
             <h2 className="text-sm md:text-lg font-bold text-white mb-3 md:mb-4 flex items-center gap-2">
-              <span className="h-4 md:h-5 w-1.5 rounded bg-brand-cyan"></span>
+              <span className="h-7 w-7 rounded-lg bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+                <Truck className="h-4 w-4" />
+              </span>
               Serviço de Motoboy
             </h2>
 
             <div className="space-y-4">
-              <label className="flex items-center gap-3 p-3 bg-slate-950/65 border border-slate-850 rounded-xl cursor-pointer hover:border-brand-cyan/30 transition-all select-none">
+              <label className="flex items-center gap-3 p-3 bg-[#0A0F1C] border border-slate-700/80 rounded-xl cursor-pointer hover:border-cyan-400/50 transition-all select-none">
                 <input
                   type="checkbox"
                   checked={useMotoboy}
@@ -3501,10 +3620,12 @@ export function SaleForm({
           </div>
 
           {/* Section 4: Checkout & Ledger (Gasto da Venda, Sinal, Desconto, Totais) */}
-          <div className="bg-brand-card border-2 border-slate-800 rounded-xl md:rounded-2xl p-3.5 md:p-6 relative">
+          <div className="bg-[#111827]/85 backdrop-blur-md border border-cyan-500/45 rounded-2xl p-3.5 md:p-6 relative shadow-[0_0_30px_rgba(6,182,212,0.15)]">
             <h2 className="text-sm md:text-lg font-bold text-white mb-3 md:mb-4 flex flex-wrap items-center justify-between gap-2 w-full">
               <span className="flex items-center gap-2">
-                <span className="h-4 md:h-5 w-1.5 rounded bg-brand-magenta"></span>
+                <span className="h-7 w-7 rounded-lg bg-emerald-500/15 border border-emerald-400/40 flex items-center justify-center text-emerald-300 shrink-0">
+                  <DollarSign className="h-4 w-4" />
+                </span>
                 Ajustes Financeiros
               </span>
               {!isAttendant && (
@@ -3780,9 +3901,9 @@ export function SaleForm({
                   </div>
                 )}
 
-                <div className="flex justify-between text-base font-bold bg-slate-950 p-2.5 rounded-xl border border-slate-850 text-white leading-normal">
-                  <span className="text-brand-cyan">Total Cobrado:</span>
-                  <span className="text-brand-cyan font-extrabold">
+                <div className="flex justify-between items-center text-base font-bold bg-[#0A0F1C] px-3.5 py-3 rounded-xl border border-cyan-400/55 shadow-[0_0_18px_rgba(6,182,212,0.18)] text-white leading-normal">
+                  <span className="text-cyan-300">Total Cobrado:</span>
+                  <span className="text-white font-mono font-black text-lg tabular-nums drop-shadow-[0_0_10px_rgba(6,182,212,0.45)]">
                     R$ {finalTotalValue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
                   </span>
                 </div>
@@ -3899,7 +4020,7 @@ export function SaleForm({
                         type="button"
                         disabled={isUploading || !isRegisterOpen}
                         onClick={() => handleSaveSale(false)}
-                        className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold text-white bg-gradient-to-r from-brand-magenta to-pink-600 hover:from-pink-600 hover:to-brand-magenta shadow-lg shadow-pink-900/30 transition-all cursor-pointer transform hover:-translate-y-0.5 disabled:opacity-50 disabled:pointer-events-none"
+                        className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-extrabold text-white bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 hover:from-pink-400 hover:to-violet-500 shadow-[0_0_24px_rgba(236,72,153,0.4)] border border-pink-300/40 transition-all cursor-pointer transform hover:-translate-y-0.5 disabled:opacity-50 disabled:pointer-events-none"
                       >
                         {isUploading ? (
                           <RefreshCw className="h-4 w-4 animate-spin" />
@@ -3917,7 +4038,7 @@ export function SaleForm({
                       type="button"
                       disabled={isUploading || !isRegisterOpen}
                       onClick={() => handleSaveSale(false)}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 md:py-3 px-3 rounded-xl font-bold text-white bg-gradient-to-r from-brand-magenta to-pink-600 hover:from-pink-600 hover:to-brand-magenta shadow-lg shadow-pink-900/30 transition-all cursor-pointer transform hover:-translate-y-0.5 text-xs md:text-sm disabled:opacity-50 disabled:pointer-events-none"
+                      className="flex-1 flex items-center justify-center gap-1.5 py-3 px-3 rounded-xl font-extrabold text-white bg-gradient-to-r from-pink-500 via-fuchsia-600 to-rose-500 hover:from-pink-400 hover:to-rose-400 shadow-[0_0_22px_rgba(236,72,153,0.4)] border border-pink-300/40 transition-all cursor-pointer transform hover:-translate-y-0.5 text-xs md:text-sm disabled:opacity-50 disabled:pointer-events-none"
                     >
                       {isUploading ? (
                         <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
@@ -3931,7 +4052,7 @@ export function SaleForm({
                       type="button"
                       disabled={isUploading || !isRegisterOpen}
                       onClick={handleSaveBudget}
-                      className="flex-1 flex items-center justify-center gap-1.5 py-2.5 md:py-3 px-3 rounded-xl font-bold text-slate-950 bg-gradient-to-r from-brand-cyan to-cyan-500 shadow-lg shadow-brand-cyan/20 cursor-pointer transform hover:-translate-y-0.5 transition-all text-xs md:text-sm disabled:opacity-50 disabled:pointer-events-none"
+                      className="flex-1 flex items-center justify-center gap-1.5 py-3 px-3 rounded-xl font-extrabold text-slate-950 bg-gradient-to-r from-cyan-400 via-sky-400 to-cyan-500 hover:from-cyan-300 hover:to-sky-300 shadow-[0_0_22px_rgba(6,182,212,0.38)] border border-cyan-200/50 cursor-pointer transform hover:-translate-y-0.5 transition-all text-xs md:text-sm disabled:opacity-50 disabled:pointer-events-none"
                     >
                       {isUploading ? (
                         <RefreshCw className="h-4 w-4 shrink-0 animate-spin" />
@@ -3947,18 +4068,18 @@ export function SaleForm({
                   <button
                     type="button"
                     onClick={() => generatePDF()}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl font-bold text-slate-200 bg-slate-900 border border-slate-800 hover:border-brand-cyan/40 hover:bg-slate-850 cursor-pointer transition-colors text-[10px] md:text-xs"
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl font-bold text-slate-100 bg-[#0A0F1C] border border-cyan-500/35 hover:border-cyan-400 hover:bg-cyan-950/40 shadow-[0_0_12px_rgba(6,182,212,0.1)] cursor-pointer transition-all text-[10px] md:text-xs"
                     title="Gerar e abrir PDF do cupom A4 na tela para download"
                   >
-                    <FileDown className="h-4 w-4 text-brand-cyan shrink-0" />
+                    <FileDown className="h-4 w-4 text-cyan-400 shrink-0" />
                     <span>Emissão PDF</span>
                   </button>
 
                   <button
                     type="button"
                     onClick={handlePrintThermalReceipt}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl font-bold text-amber-400 bg-slate-900 border border-slate-800 hover:border-amber-500/40 hover:bg-slate-850 cursor-pointer transition-colors text-[10px] md:text-xs"
-                    title="Imprimir Cupom Não Fiscal (Térmica 80mm)"
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl font-bold text-amber-300 bg-[#0A0F1C] border border-amber-500/35 hover:border-amber-400 hover:bg-amber-950/40 shadow-[0_0_12px_rgba(245,158,11,0.1)] cursor-pointer transition-all text-[10px] md:text-xs"
+                    title={`Imprimir Comprovante (${getPrinterFormatLabel(getSavedPrinterFormat(company))})`}
                   >
                     <Printer className="h-4 w-4 text-amber-400 shrink-0" />
                     <span>Imprimir Cupom</span>

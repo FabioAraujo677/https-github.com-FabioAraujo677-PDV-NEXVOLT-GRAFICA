@@ -1216,12 +1216,12 @@ export function SalesHistory({
   }, [localSales, localBudgets, currentView, activeSelectedDate, activeStartDate, activeEndDate, searchTerm, activeStatusFilter]);
 
   return (
-    <div className="bg-brand-card border border-slate-800 rounded-2xl p-3 md:p-6 space-y-3.5 md:space-y-6 max-w-full overflow-x-hidden">
+    <div className="bg-[#111827]/85 backdrop-blur-md border border-cyan-500/35 rounded-2xl p-3.5 md:p-6 space-y-3.5 md:space-y-6 max-w-full overflow-x-hidden shadow-[0_0_28px_rgba(6,182,212,0.11)]">
       {/* ROW 1: Header + Vendas/Orçamentos Section switcher */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4 border-b border-slate-850 pb-4 md:pb-5">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4 border-b border-slate-700/60 pb-4 md:pb-5">
         <div className="min-w-0">
-          <h2 className="text-lg md:text-xl font-black text-white flex items-center gap-2">
-            <span className={`h-5 w-1.5 rounded shrink-0 ${currentView === "sales" ? "bg-brand-magenta" : "bg-brand-cyan"}`}></span>
+          <h2 className="text-lg md:text-xl font-black text-white flex items-center gap-2.5">
+            <span className={`h-5 w-1.5 rounded-full shrink-0 ${currentView === "sales" ? "bg-gradient-to-b from-pink-400 to-violet-500 shadow-[0_0_10px_rgba(236,72,153,0.6)]" : "bg-gradient-to-b from-cyan-400 to-blue-500 shadow-[0_0_10px_rgba(6,182,212,0.6)]"}`}></span>
             {currentView === "sales" ? "Histórico e Listagem de Vendas" : "Painel & Relatório de Orçamentos"}
           </h2>
           <p className="text-xs text-slate-400 mt-1">
@@ -1233,32 +1233,32 @@ export function SalesHistory({
         </div>
 
         {/* Tab Switcher between Vendas and Orçamentos */}
-        <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-850 shrink-0 select-none self-start md:self-auto w-full md:w-auto">
+        <div className="flex bg-[#0A0F1C] p-1 rounded-xl border border-slate-700/70 shrink-0 select-none self-start md:self-auto w-full md:w-auto">
           <button
             type="button"
             onClick={() => setCurrentView("sales")}
-            className={`flex-1 md:flex-none justify-center px-4 py-2 text-[11px] md:text-xs font-bold uppercase rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`flex-1 md:flex-none justify-center px-4 py-2 text-[11px] md:text-xs font-extrabold uppercase rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
               currentView === "sales"
-                ? "bg-gradient-to-r from-brand-magenta to-pink-650 text-white shadow-md shadow-brand-magenta/30"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_16px_rgba(236,72,153,0.4)] border border-pink-300/35"
+                : "text-slate-400 hover:text-slate-100"
             }`}
           >
             💰 Vendas 
-            <span className="bg-slate-900/60 px-1.5 py-0.5 rounded text-[10px] text-white/90 ml-1">
+            <span className="bg-black/25 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums text-white ml-1">
               {filteredSales.length}
             </span>
           </button>
           <button
             type="button"
             onClick={() => setCurrentView("budgets")}
-            className={`flex-1 md:flex-none justify-center px-4 py-2 text-[11px] md:text-xs font-bold uppercase rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+            className={`flex-1 md:flex-none justify-center px-4 py-2 text-[11px] md:text-xs font-extrabold uppercase rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
               currentView === "budgets"
-                ? "bg-gradient-to-r from-brand-cyan to-cyan-600 text-slate-950 shadow-md font-bold"
-                : "text-slate-400 hover:text-slate-200"
+                ? "bg-gradient-to-r from-cyan-400 to-blue-500 text-slate-950 shadow-[0_0_16px_rgba(6,182,212,0.4)] font-extrabold"
+                : "text-slate-400 hover:text-slate-100"
             }`}
           >
             📋 Orçamentos
-            <span className="bg-slate-900/60 px-1.5 py-0.5 rounded text-[10px] text-white/90 ml-1">
+            <span className="bg-black/25 px-1.5 py-0.5 rounded text-[10px] font-mono tabular-nums text-white ml-1">
               {filteredBudgets.length}
             </span>
           </button>

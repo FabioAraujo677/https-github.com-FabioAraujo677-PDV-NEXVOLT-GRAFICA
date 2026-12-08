@@ -42,9 +42,17 @@ import {
   ShoppingCart,
   Receipt,
   Package,
-  BookOpen
+  BookOpen,
+  Printer,
+  Smartphone
 } from "lucide-react";
-import { CompanyProfile, User, CustomReminder, CashRegisterState, CashRegisterSession, BusinessHours, DailyAutoBackupMode, DailyAutoBackupMeta, DailyLocalBackupSnapshot } from "../types";
+import { CompanyProfile, PrinterFormat, User, CustomReminder, CashRegisterState, CashRegisterSession, BusinessHours, DailyAutoBackupMode, DailyAutoBackupMeta, DailyLocalBackupSnapshot } from "../types";
+import {
+  getPrinterFormatLabel,
+  getSavedPrinterFormat,
+  printTestReceipt,
+  savePrinterFormatLocal,
+} from "../utils/thermalPrint";
 import { dbExportAllData, dbImportAllData, dbGetCompanyProfile, dbSaveCompanyProfile, dbSaveCompanyLogoUrl, dbUploadLogoDetailed, isSuperDbConfigured, getAdminDomain, normalizeUserString, notifyRealtimeSync, getSuperdb, superdb, dbResetSystemData, resolveCompanyId, isMissingColumnError } from "../superdb";
 import { setIndexedDbItem } from "../utils/indexedDb";
 import { extractSettingsFromBusinessHours } from "../utils/companySettingsSerializer";
@@ -145,6 +153,8 @@ export function CompanySettings({
   );
   const [savingCashReminderConfig, setSavingCashReminderConfig] = useState(false);
   const [cashReminderFeedback, setCashReminderFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
+  const [printerFormat, setPrinterFormat] = useState<PrinterFormat>(() => getSavedPrinterFormat(company));
+  const [savingPrinterFormat, setSavingPrinterFormat] = useState(false);
   
   const [businessHours, setBusinessHours] = useState<BusinessHours>(() => {
     return company.businessHours || defaultBusinessHours;
@@ -1272,6 +1282,10 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           if (data.cashClosingReminderEnabled !== undefined) setCashClosingReminderEnabled(data.cashClosingReminderEnabled);
           if (data.cashClosingReminderTime !== undefined) setCashClosingReminderTime(data.cashClosingReminderTime);
           if (data.cashClosingReminderMessage !== undefined) setCashClosingReminderMessage(data.cashClosingReminderMessage);
+          if (data.printerFormat) {
+            setPrinterFormat(data.printerFormat);
+            savePrinterFormatLocal(data.printerFormat);
+          }
 
           onSaveCompany({
             ...company,
@@ -1341,6 +1355,9 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         setCashClosingReminderEnabled(initialProfile.cashClosingReminderEnabled ?? false);
         setCashClosingReminderTime(initialProfile.cashClosingReminderTime || "");
         setCashClosingReminderMessage(initialProfile.cashClosingReminderMessage || "Excelente dia de trabalho! O horário de encerramento do expediente foi atingido. Deseja realizar o fechamento do caixa e salvar seus relatórios antes de fechar o programa?");
+        const resolvedFormat = getSavedPrinterFormat(initialProfile);
+        setPrinterFormat(resolvedFormat);
+        savePrinterFormatLocal(resolvedFormat);
         if (initialProfile.businessHours) {
           setBusinessHours(initialProfile.businessHours);
         } else {
@@ -1541,7 +1558,8 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           businessHours,
           cashClosingReminderEnabled,
           cashClosingReminderTime,
-          cashClosingReminderMessage
+          cashClosingReminderMessage,
+          printerFormat
         },
         true
       );
@@ -1586,7 +1604,9 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       cashClosingReminderEnabled: cashClosingReminderEnabled,
       cashClosingReminderTime: cashClosingReminderTime,
       cashClosingReminderMessage: cashClosingReminderMessage,
+      printerFormat: printerFormat,
     };
+    savePrinterFormatLocal(printerFormat);
 
     try {
       const userId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id;
@@ -1655,6 +1675,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         cashClosingReminderEnabled,
         cashClosingReminderTime,
         cashClosingReminderMessage,
+        printerFormat,
         ...overrides,
       };
 
@@ -1724,6 +1745,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         cashClosingReminderEnabled,
         cashClosingReminderTime,
         cashClosingReminderMessage,
+        printerFormat,
         ...overrides,
       };
       const ok = await onSaveCompany(updatedProfile);
@@ -2098,6 +2120,195 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             )}
             <span>{savingProfile ? "Gravando Dados..." : "Salvar Dados da Empresa"}</span>
           </button>
+        </div>
+      </div>
+
+      {/* 🖨️ CONFIGURAÇÃO DE IMPRESSORA (RECIBOS E COMPROVANTES) */}
+      <div className="space-y-4 bg-slate-950/40 border border-slate-850 rounded-2xl p-3.5 md:p-6">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <div className="p-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-400 shrink-0">
+              <Printer className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-sm md:text-base font-bold text-white uppercase tracking-wider">
+                Configuração de Impressora (Recibos e Comprovantes)
+              </h3>
+              <p className="text-xs text-slate-400">
+                Escolha entre papel normal (A4) ou bobina térmica não fiscal (80mm / 58mm). O layout atual do PDF permanece intacto.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              printTestReceipt(
+                {
+                  ...company,
+                  tradingName: tradingName.trim() || company.tradingName,
+                  cnpjCpf: cnpjCpf.trim() || company.cnpjCpf,
+                  phone: phone.trim() || company.phone,
+                  address: address.trim() || company.address,
+                  number: number.trim() || company.number,
+                  neighborhood: neighborhood.trim() || company.neighborhood,
+                  city: city.trim() || company.city,
+                  state: state.trim() || company.state,
+                },
+                printerFormat
+              );
+              emitGlobalToast(
+                `Enviando cupom de teste (${getPrinterFormatLabel(printerFormat)}) para impressão...`,
+                "info"
+              );
+            }}
+            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs text-slate-950 bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300 shadow-md shadow-amber-950/30 active:scale-95 transition-all cursor-pointer shrink-0"
+            title="Testar alinhamento e largura do papel na impressora selecionada"
+          >
+            <Printer className="h-4 w-4 shrink-0" />
+            <span>🖨️ Imprimir Cupom de Teste</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          {(
+            [
+              {
+                id: "a4" as PrinterFormat,
+                title: "Papel Normal (A4 / Meia Folha)",
+                subtitle: "Impressoras jato de tinta ou laser",
+                desc: "Mantém o recibo completo atual em folha A4 sem nenhuma alteração.",
+                badge: "Padrão Completo",
+                icon: FileText,
+              },
+              {
+                id: "thermal_80mm" as PrinterFormat,
+                title: "Cupom Térmico 80mm",
+                subtitle: "Padrão balcão — Elgin, Bematech, Epson",
+                desc: "Bobina 80mm de alto contraste (fundo branco, texto preto puro) com etiqueta de Entrega ou Retirada.",
+                badge: "Mais Usada",
+                icon: Receipt,
+              },
+              {
+                id: "thermal_58mm" as PrinterFormat,
+                title: "Cupom Térmico 58mm",
+                subtitle: "Mini impressoras portáteis / Bluetooth",
+                desc: "Layout compacto otimizado para bobina estreita de 58mm com leitura nítida.",
+                badge: "Compacta",
+                icon: Smartphone,
+              },
+            ]
+          ).map((opt) => {
+            const Icon = opt.icon;
+            const selected = printerFormat === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={savingPrinterFormat}
+                onClick={async () => {
+                  const nextFormat = opt.id;
+                  setPrinterFormat(nextFormat);
+                  savePrinterFormatLocal(nextFormat);
+                  setSavingPrinterFormat(true);
+                  try {
+                    const updatedProfile: CompanyProfile = {
+                      ...company,
+                      tradingName: tradingName.trim() || company.tradingName,
+                      phone: phone.trim(),
+                      cep: cep.trim(),
+                      address: address.trim(),
+                      number: number.trim(),
+                      neighborhood: neighborhood.trim(),
+                      city: city.trim(),
+                      state: state.trim(),
+                      cnpjCpf: cnpjCpf.trim(),
+                      logo,
+                      pixKey: pixKey.trim(),
+                      goalsReminderEnabled,
+                      goalsReminderTime,
+                      openingTime,
+                      closingTime,
+                      autoCloseRegisterEnabled,
+                      autoBackupDownloadEnabled,
+                      dailyAutoBackupEnabled,
+                      dailyAutoBackupMode,
+                      dailyAutoBackupTime,
+                      dailyAutoBackupUseClosingTime,
+                      businessHours,
+                      cashClosingReminderEnabled,
+                      cashClosingReminderTime,
+                      cashClosingReminderMessage,
+                      printerFormat: nextFormat,
+                    };
+                    await onSaveCompany(updatedProfile);
+                    emitGlobalToast(
+                      `Impressora definida para ${getPrinterFormatLabel(nextFormat)} e salva!`,
+                      "register"
+                    );
+                  } catch {
+                    emitGlobalToast(
+                      `Formato ${getPrinterFormatLabel(nextFormat)} salvo localmente no navegador.`,
+                      "info"
+                    );
+                  } finally {
+                    setSavingPrinterFormat(false);
+                  }
+                }}
+                className={`text-left p-4 rounded-xl border-2 transition-all cursor-pointer flex flex-col justify-between gap-2.5 disabled:opacity-70 ${
+                  selected
+                    ? "bg-amber-500/10 border-amber-400 shadow-[0_0_20px_rgba(251,191,36,0.16)]"
+                    : "bg-slate-900/60 border-slate-800 hover:border-slate-700 hover:bg-slate-900"
+                }`}
+              >
+                <div className="space-y-2">
+                  <div className="flex items-start justify-between gap-2">
+                    <div
+                      className={`p-2 rounded-lg border shrink-0 ${
+                        selected
+                          ? "bg-amber-400/20 border-amber-400/40 text-amber-300"
+                          : "bg-slate-950 border-slate-800 text-slate-400"
+                      }`}
+                    >
+                      <Icon className="h-4 w-4" />
+                    </div>
+                    <span
+                      className={`text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                        selected
+                          ? "bg-amber-400 text-slate-950 border-amber-300"
+                          : "bg-slate-950 text-slate-400 border-slate-800"
+                      }`}
+                    >
+                      {selected ? "Ativo" : opt.badge}
+                    </span>
+                  </div>
+                  <div>
+                    <div className="text-xs md:text-sm font-extrabold text-white leading-snug">
+                      {opt.title}
+                    </div>
+                    <div className="text-[11px] font-semibold text-amber-300/90 mt-0.5">
+                      {opt.subtitle}
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-400 leading-relaxed">
+                    {opt.desc}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 text-[11px] font-bold pt-1 border-t border-slate-800/70">
+                  {selected ? (
+                    <>
+                      <CheckCircle className="h-3.5 w-3.5 text-amber-400" />
+                      <span className="text-amber-300">
+                        {savingPrinterFormat ? "Salvando no SuperDB..." : "Selecionado e salvo"}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-slate-500">Clique para selecionar</span>
+                  )}
+                </div>
+              </button>
+            );
+          })}
         </div>
       </div>
 

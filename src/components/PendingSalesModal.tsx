@@ -9,6 +9,12 @@ import {
   drawModernReceiptFooter,
 } from "../utils/receiptPdfHelper";
 import { emitGlobalToast } from "../utils/globalFeedback";
+import {
+  getPrinterFormatLabel,
+  getSavedPrinterFormat,
+  isThermalPrinterFormat,
+  printThermalSaleReceipt,
+} from "../utils/thermalPrint";
 
 interface PendingSalesModalProps {
   isOpen: boolean;
@@ -1451,8 +1457,15 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
                           <button
                             type="button"
-                            onClick={() => generateUpdatedPDF(sale)}
-                            title="Imprimir Recibo Atual"
+                            onClick={() => {
+                              const fmt = getSavedPrinterFormat(company);
+                              if (isThermalPrinterFormat(fmt)) {
+                                printThermalSaleReceipt(sale, company, fmt, sales);
+                              } else {
+                                generateUpdatedPDF(sale);
+                              }
+                            }}
+                            title={`Imprimir Recibo Atual (${getPrinterFormatLabel(getSavedPrinterFormat(company))})`}
                             className="bg-slate-950 hover:bg-slate-900 border border-slate-800 text-slate-300 hover:text-white p-1.5 rounded-lg transition-all cursor-pointer"
                           >
                             <Printer className="h-3.5 w-3.5" />
@@ -1486,8 +1499,15 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
                           <button
                             type="button"
-                            onClick={() => generateUpdatedPDF(sale)}
-                            title="Imprimir Recibo Atual"
+                            onClick={() => {
+                              const fmt = getSavedPrinterFormat(company);
+                              if (isThermalPrinterFormat(fmt)) {
+                                printThermalSaleReceipt(sale, company, fmt, sales);
+                              } else {
+                                generateUpdatedPDF(sale);
+                              }
+                            }}
+                            title={`Imprimir Recibo Atual (${getPrinterFormatLabel(getSavedPrinterFormat(company))})`}
                             className="bg-slate-950 hover:bg-slate-900 border border-slate-800 text-slate-300 hover:text-white p-2 rounded-lg transition-all cursor-pointer"
                           >
                             <Printer className="h-4 w-4" />

@@ -20,6 +20,12 @@ import {
   loadOfflineMirror,
   saveOfflineMirror,
 } from "../utils/offlineSyncQueue";
+import {
+  getPrinterFormatLabel,
+  getSavedPrinterFormat,
+  isThermalPrinterFormat,
+  printThermalReceipt,
+} from "../utils/thermalPrint";
 
 interface MaterialItem {
   id: string;
@@ -1894,9 +1900,68 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => {
+                const fmt = getSavedPrinterFormat(company);
+                if (!isThermalPrinterFormat(fmt)) {
+                  window.print();
+                  return;
+                }
+                if (budgetItems.length === 0) {
+                  addToast("Adicione ao menos um item ao orçamento antes de imprimir.", "error");
+                  return;
+                }
+                const parsedCard = parseFloat(String(customCardTotal || "").replace(",", "."));
+                const cardVal = Number.isFinite(parsedCard) && parsedCard > 0 ? parsedCard : 0;
+                const remainingVal = Math.max(0, grandTotal - downPaymentValue);
+                printThermalReceipt(
+                  {
+                    companyName: pdfConfig.companyName || company?.tradingName || "GRÁFICA",
+                    companyCnpjCpf: pdfConfig.cnpj || company?.cnpjCpf,
+                    companyPhone: pdfConfig.whatsapp || pdfConfig.phone || company?.phone,
+                    companyAddress: pdfConfig.address,
+                    documentTitle: "ORÇAMENTO NÃO FISCAL",
+                    orderNumberLabel: activeBudgetClient?.id
+                      ? `#${activeBudgetClient.id.replace(/^orc-/i, "").slice(0, 6).toUpperCase()}`
+                      : "#ORCAM",
+                    isDelivery: false,
+                    clientName: activeBudgetClient?.name || saveClientName.trim() || "Cliente",
+                    clientPhone: activeBudgetClient?.phone || saveClientPhone.trim() || undefined,
+                    items: budgetItems.map((it) => {
+                      const measuresParts: string[] = [];
+                      if (it.width && it.height) {
+                        measuresParts.push(
+                          `${Number(it.width).toFixed(2).replace(".", ",")}m x ${Number(it.height).toFixed(2).replace(".", ",")}m`
+                        );
+                      }
+                      if (it.area && it.area > 0) {
+                        measuresParts.push(`${Number(it.area).toFixed(2).replace(".", ",")}m²`);
+                      }
+                      if (it.ilhoses === "Sim") measuresParts.push("c/ Ilhós");
+                      if (it.estrutura === "Sim") measuresParts.push("c/ Estrutura");
+                      const qty = Math.max(1, Number(it.quantity || 1));
+                      const sub = Number(it.itemTotal || 0);
+                      const unit = qty > 0 ? sub / qty : sub;
+                      return {
+                        name: it.materialName || "Item",
+                        measures: measuresParts.length > 0 ? measuresParts.join(" • ") : undefined,
+                        quantity: qty,
+                        unitPrice: unit,
+                        subtotal: sub,
+                      };
+                    }),
+                    totalAmount: grandTotal,
+                    downPayment: downPaymentValue > 0 ? downPaymentValue : 0,
+                    balanceDue: downPaymentValue > 0 ? remainingVal : grandTotal,
+                    cardTotal: cardVal > 0 ? cardVal : undefined,
+                    cardInstallments: cardVal > 0 ? installments || 1 : undefined,
+                    notes: saveNotes.trim() || (pdfConfig.validity ? `Validade: ${pdfConfig.validity}` : undefined),
+                    footerMessage: "Orçamento sujeito a confirmação. Obrigado!",
+                  },
+                  fmt
+                );
+              }}
               className="hidden sm:flex px-2.5 py-1.5 bg-[#08152b]/90 hover:bg-sky-500/20 text-sky-200 hover:text-white rounded-xl text-xs font-bold items-center gap-1.5 border border-sky-400/50 shadow-[0_0_12px_rgba(56,189,248,0.18)] transition active:scale-95 cursor-pointer"
-              title="Imprimir tela"
+              title={`Imprimir orçamento (${getPrinterFormatLabel(getSavedPrinterFormat(company))})`}
             >
               <Printer className="h-3.5 w-3.5 text-sky-300" />
               <span className="hidden 2xl:inline">Imprimir</span>

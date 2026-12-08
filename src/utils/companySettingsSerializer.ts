@@ -74,6 +74,14 @@ export function extractSettingsFromBusinessHours(rawBusinessHours: any): {
   if (sys.closingTime || rawBusinessHours.closingTime) {
     extractedSettings.closingTime = sys.closingTime || rawBusinessHours.closingTime;
   }
+  const rawPrinterFormat = sys.printerFormat ?? rawBusinessHours.printerFormat;
+  if (
+    rawPrinterFormat === "a4" ||
+    rawPrinterFormat === "thermal_80mm" ||
+    rawPrinterFormat === "thermal_58mm"
+  ) {
+    extractedSettings.printerFormat = rawPrinterFormat;
+  }
 
   const hasDayKeys = WEEKDAY_KEYS.some((k) => rawBusinessHours[k] !== undefined);
   if (!hasDayKeys) {
@@ -119,6 +127,7 @@ export function packBusinessHoursWithSettings(profile: CompanyProfile): Record<s
     goalsReminderTime: profile.goalsReminderTime || "09:00",
     openingTime: profile.openingTime || "08:00",
     closingTime: profile.closingTime || "18:00",
+    printerFormat: profile.printerFormat || "a4",
   };
 
   return baseHours;

@@ -1304,7 +1304,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       payRowY += 11.5;
     }
 
-    // 2º - Valor com Desconto Especial no PIX / Dinheiro
+    // 2º - Valor com Desconto Especial no PIX / Dinheiro (Mostra sempre o Valor Total cheio do orçamento)
     doc.setFillColor(236, 253, 245);
     doc.setDrawColor(52, 211, 153);
     doc.roundedRect(15, payRowY, boxWidth + 2, 10, 1, 1, "FD");
@@ -1315,16 +1315,14 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     doc.setFontSize(6.5);
     doc.setTextColor(4, 120, 87);
     doc.text(
-      deposit > 0
-        ? "COM DESCONTO NO PIX / DINHEIRO (Saldo):"
-        : (hasCardSection ? "2. COM DESCONTO NO PIX / DINHEIRO:" : "COM DESCONTO NO PIX / DINHEIRO:"),
+      hasCardSection ? "2. COM DESCONTO NO PIX / DINHEIRO:" : "COM DESCONTO NO PIX / DINHEIRO:",
       21.8,
       payRowY + 4.2
     );
     doc.setFontSize(8.8);
     doc.setTextColor(6, 95, 70);
     doc.text(
-      `R$ ${formatBRL(effectiveCashDisplay)}`,
+      `R$ ${formatBRL(totalCash)}`,
       14 + boxWidth,
       payRowY + 4.5,
       { align: "right" }
@@ -1333,9 +1331,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     doc.setFontSize(6.0);
     doc.setTextColor(5, 150, 105);
     doc.text(
-      deposit > 0
-        ? `Saldo restante à vista no PIX ou Dinheiro`
-        : `Condição especial para pagamento à vista no PIX ou Dinheiro`,
+      `Condição especial para pagamento à vista no PIX ou Dinheiro`,
       18,
       payRowY + 8.0
     );
@@ -2932,19 +2928,17 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                 </div>
               )}
 
-              {/* 2º Destaque: Valor com Desconto Especial no PIX / Dinheiro */}
+              {/* 2º Destaque: Valor com Desconto Especial no PIX / Dinheiro (Exibe sempre o Valor Total Cheio) */}
               <div className="px-2.5 py-2 bg-emerald-950/50 border border-emerald-500/55 rounded-lg text-emerald-200 text-xs font-mono shadow-[0_0_12px_rgba(16,185,129,0.18)]">
                 <div className="flex items-center justify-between gap-2 font-bold">
                   <span className="flex items-center gap-1.5 min-w-0">
                     <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
                     <span className="text-[11px] leading-tight">
-                      {downPaymentValue > 0
-                        ? "Restante c/ Desconto no PIX ou Dinheiro:"
-                        : "Com Desconto Especial no PIX ou Dinheiro:"}
+                      Com Desconto no PIX ou Dinheiro:
                     </span>
                   </span>
                   <span className="text-sm text-emerald-300 font-black shrink-0">
-                    R$ {formatBRL(downPaymentValue > 0 ? remainingCash : grandTotal)}
+                    R$ {formatBRL(grandTotal)}
                   </span>
                 </div>
               </div>

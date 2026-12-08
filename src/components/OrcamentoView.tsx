@@ -782,9 +782,11 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       ? parsedDownPaymentRaw
       : 0;
   const remainingCash = Math.max(0, grandTotal - downPaymentValue);
-  const parsedCardTotal = parseFloat(customCardTotal) > 0 ? parseFloat(customCardTotal) : grandTotal;
-  const remainingCardTotal = Math.max(0, parsedCardTotal - downPaymentValue);
-  const effectiveCardBase = downPaymentValue > 0 ? remainingCardTotal : parsedCardTotal;
+  
+  // VALOR P/ CARTÃO: Independente do sinal, divide exatamente o valor digitado (ou 0 se vazio)
+  const hasUserEnteredCard = parseFloat(customCardTotal) > 0;
+  const typedCardTotal = hasUserEnteredCard ? parseFloat(customCardTotal) : 0;
+  const effectiveCardBase = typedCardTotal;
   const installmentValue = effectiveCardBase / Math.max(1, installments);
 
   // Enviar para Venda com Itens Estruturados e Desenhos Anexados
@@ -1012,10 +1014,11 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
         ? Math.max(0, Number(downPaymentParam) || 0)
         : downPaymentValue;
     const remCash = Math.max(0, totalCash - deposit);
-    const totalCard = cardTotalParam !== undefined ? cardTotalParam : (parseFloat(customCardTotal) || totalCash);
-    const remCard = Math.max(0, totalCard - deposit);
+
+    const hasCardParam = cardTotalParam !== undefined && cardTotalParam > 0;
+    const rawTypedCard = hasCardParam ? cardTotalParam : (parseFloat(customCardTotal) > 0 ? parseFloat(customCardTotal) : 0);
     const numInstallments = installmentsParam !== undefined ? installmentsParam : (installments || 1);
-    const installmentVal = (deposit > 0 ? remCard : totalCard) / Math.max(1, numInstallments);
+    const installmentVal = rawTypedCard > 0 ? rawTypedCard / Math.max(1, numInstallments) : 0;
     const clientTitle = clientNameParam || activeBudgetClient?.name || "Cliente Consumidor";
 
     // Fundo branco base
@@ -1226,9 +1229,10 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     });
 
     // =========================================================================
-    // 5. QUADRO DE RESUMO FINANCEIRO (CARTÃO PRIMEIRO -> DESCONTO NO PIX DEPOIS)
+    // 5. QUADRO DE RESUMO FINANCEIRO (CARTÃO INDEPENDENTE QUANDO > 0)
     // =========================================================================
-    const summaryBoxHeight = deposit > 0 ? 41 : 31;
+    const hasCardSection = rawTypedCard > 0;
+    const summaryBoxHeight = deposit > 0 ? (hasCardSection ? 48 : 38) : (hasCardSection ? 41 : 28);
     if (y + summaryBoxHeight + 10 > 280) {
       doc.addPage();
       y = 18;
@@ -1237,8 +1241,6 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     }
 
     const effectiveCashDisplay = deposit > 0 ? remCash : totalCash;
-    const effectiveCardDisplay = deposit > 0 ? remCard : totalCard;
-    const pixSavings = Math.max(0, effectiveCardDisplay - effectiveCashDisplay);
 
     // Box da esquerda: Condições de Pagamento
     const boxWidth = (pageWidth - 28) / 2;
@@ -1253,65 +1255,60 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
     let payRowY = y + 7.5;
 
-    // Se houver sinal/entrada, mostrar claramente antes do parcelamento/PIX do saldo restante
+    // Se houver sinal/entrada, mostrar claramente
     if (deposit > 0) {
       doc.setFillColor(255, 251, 235);
       doc.setDrawColor(253, 230, 138);
-      doc.roundedRect(15, payRowY, boxWidth + 2, 8, 1, 1, "FD");
+      doc.roundedRect(15, payRowY, boxWidth + 2, 7.5, 1, 1, "FD");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(6.8);
+      doc.setFontSize(6.7);
       doc.setTextColor(180, 83, 9);
-      doc.text("SINAL / ENTRADA PAGO:", 18, payRowY + 5.1);
-      doc.setFontSize(8);
+      doc.text("SINAL / ENTRADA PAGO:", 18, payRowY + 4.8);
+      doc.setFontSize(7.8);
       doc.text(
         `R$ ${formatBRL(deposit)}`,
         14 + boxWidth,
-        payRowY + 5.1,
+        payRowY + 4.8,
         { align: "right" }
       );
-      payRowY += 9.5;
+      payRowY += 8.5;
     }
 
-    // 1º - Cartão de Crédito (Parcelado 1x a 12x)
-    doc.setFillColor(240, 249, 255);
-    doc.setDrawColor(125, 211, 252);
-    doc.roundedRect(15, payRowY, boxWidth + 2, 10, 1, 1, "FD");
+    // 1º - Cartão de Crédito (Apenas se rawTypedCard > 0)
+    if (hasCardSection) {
+      doc.setFillColor(240, 249, 255);
+      doc.setDrawColor(125, 211, 252);
+      doc.roundedRect(15, payRowY, boxWidth + 2, 10, 1, 1, "FD");
 
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.7);
-    doc.setTextColor(3, 105, 161);
-    doc.text(
-      deposit > 0 ? "1. CARTÃO DE CRÉDITO (Saldo Restante):" : "1. CARTÃO DE CRÉDITO:",
-      18,
-      payRowY + 4.1
-    );
-    doc.setFontSize(8.1);
-    doc.setTextColor(12, 74, 110);
-    doc.text(
-      `${numInstallments}x de R$ ${formatBRL(installmentVal)}`,
-      14 + boxWidth,
-      payRowY + 4.4,
-      { align: "right" }
-    );
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.1);
-    doc.setTextColor(71, 85, 105);
-    doc.text(
-      deposit > 0
-        ? `Parcelamento em até 12x • Restante no cartão: R$ ${formatBRL(remCard)}`
-        : `Parcelamento em até 12x • Total no cartão: R$ ${formatBRL(totalCard)}`,
-      18,
-      payRowY + 8.0
-    );
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(6.7);
+      doc.setTextColor(3, 105, 161);
+      doc.text("1. CARTÃO DE CRÉDITO:", 18, payRowY + 4.1);
+      doc.setFontSize(8.1);
+      doc.setTextColor(12, 74, 110);
+      doc.text(
+        `${numInstallments}x de R$ ${formatBRL(installmentVal)}`,
+        14 + boxWidth,
+        payRowY + 4.4,
+        { align: "right" }
+      );
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.1);
+      doc.setTextColor(71, 85, 105);
+      doc.text(
+        `Parcelamento em até 12x • Total no cartão: R$ ${formatBRL(rawTypedCard)}`,
+        18,
+        payRowY + 8.0
+      );
 
-    payRowY += 11.5;
+      payRowY += 11.5;
+    }
 
     // 2º - Valor com Desconto Especial no PIX / Dinheiro
     doc.setFillColor(236, 253, 245);
     doc.setDrawColor(52, 211, 153);
     doc.roundedRect(15, payRowY, boxWidth + 2, 10, 1, 1, "FD");
 
-    // Ícone verde vetorial de destaque (jsPDF helvetica não renderiza emoji)
     doc.setFillColor(16, 185, 129);
     doc.circle(19.2, payRowY + 4.0, 1.35, "F");
     doc.setFont("helvetica", "bold");
@@ -1319,8 +1316,8 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     doc.setTextColor(4, 120, 87);
     doc.text(
       deposit > 0
-        ? "2. COM DESCONTO NO PIX / DINHEIRO (Saldo):"
-        : "2. COM DESCONTO NO PIX / DINHEIRO:",
+        ? "COM DESCONTO NO PIX / DINHEIRO (Saldo):"
+        : (hasCardSection ? "2. COM DESCONTO NO PIX / DINHEIRO:" : "COM DESCONTO NO PIX / DINHEIRO:"),
       21.8,
       payRowY + 4.2
     );
@@ -1336,9 +1333,9 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     doc.setFontSize(6.0);
     doc.setTextColor(5, 150, 105);
     doc.text(
-      pixSavings > 0.009
-        ? `Economia de R$ ${formatBRL(pixSavings)} pagando à vista no PIX ou Dinheiro`
-        : "Condição especial para pagamento à vista no PIX ou Dinheiro",
+      deposit > 0
+        ? `Saldo restante à vista no PIX ou Dinheiro`
+        : `Condição especial para pagamento à vista no PIX ou Dinheiro`,
       18,
       payRowY + 8.0
     );
@@ -2896,9 +2893,9 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                     min="0"
                     value={customCardTotal}
                     onChange={(e) => setCustomCardTotal(e.target.value)}
-                    placeholder={grandTotal > 0 ? grandTotal.toFixed(2) : "0.00"}
+                    placeholder="0,00"
                     className="w-full bg-slate-900 border border-slate-800 focus:border-cyan-500 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono font-bold outline-none"
-                    title="Digite um valor com acréscimo para cartão ou deixe em branco para usar a soma total"
+                    title="Digite o valor exato a ser parcelado no cartão (independente do sinal)"
                   />
                 </div>
 
@@ -2920,20 +2917,20 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                 </div>
               </div>
 
-              {/* 1º Destaque: Valor no Cartão de Crédito (Parcelado) */}
-              <div className="flex items-center justify-between px-2.5 py-1.5 bg-cyan-950/35 border border-cyan-500/45 rounded-lg text-xs font-mono gap-2">
-                <span className="text-cyan-200 font-bold flex items-center gap-1.5 min-w-0">
-                  <span className="text-[9px] bg-cyan-500/25 text-cyan-300 px-1.5 py-0.5 rounded font-black shrink-0">CARTÃO</span>
-                  <span className="truncate">
-                    Cartão de Crédito: <strong className="text-white">{installments}x de R$ {formatBRL(installmentValue)}</strong>
+              {/* 1º Destaque: Valor no Cartão de Crédito (Apenas se customCardTotal > 0) */}
+              {hasUserEnteredCard && (
+                <div className="flex items-center justify-between px-2.5 py-1.5 bg-cyan-950/35 border border-cyan-500/45 rounded-lg text-xs font-mono gap-2">
+                  <span className="text-cyan-200 font-bold flex items-center gap-1.5 min-w-0">
+                    <span className="text-[9px] bg-cyan-500/25 text-cyan-300 px-1.5 py-0.5 rounded font-black shrink-0">CARTÃO</span>
+                    <span className="truncate">
+                      Cartão de Crédito: <strong className="text-white">{installments}x de R$ {formatBRL(installmentValue)}</strong>
+                    </span>
                   </span>
-                </span>
-                <span className="text-cyan-300/80 text-[10px] text-right shrink-0">
-                  {downPaymentValue > 0
-                    ? `Rest.: R$ ${formatBRL(remainingCardTotal)}`
-                    : `Total: R$ ${formatBRL(parsedCardTotal)}`}
-                </span>
-              </div>
+                  <span className="text-cyan-300/80 text-[10px] text-right shrink-0">
+                    Total: R$ {formatBRL(typedCardTotal)}
+                  </span>
+                </div>
+              )}
 
               {/* 2º Destaque: Valor com Desconto Especial no PIX / Dinheiro */}
               <div className="px-2.5 py-2 bg-emerald-950/50 border border-emerald-500/55 rounded-lg text-emerald-200 text-xs font-mono shadow-[0_0_12px_rgba(16,185,129,0.18)]">
@@ -2950,13 +2947,6 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                     R$ {formatBRL(downPaymentValue > 0 ? remainingCash : grandTotal)}
                   </span>
                 </div>
-                {effectiveCardBase - (downPaymentValue > 0 ? remainingCash : grandTotal) > 0.009 && (
-                  <div className="mt-1 flex justify-end">
-                    <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-400/35 px-1.5 py-0.5 rounded font-bold">
-                      Economize R$ {formatBRL(effectiveCardBase - (downPaymentValue > 0 ? remainingCash : grandTotal))} à vista
-                    </span>
-                  </div>
-                )}
               </div>
             </div>
 

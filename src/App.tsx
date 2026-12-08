@@ -6559,13 +6559,21 @@ export default function App() {
   });
 
   const handleSubscriptionVerified = (snapshot: CompanySubscriptionSnapshot) => {
+    const normalizedStatus = (snapshot.subscriptionStatus || "").toLowerCase().trim();
+    const isNowActive = normalizedStatus === "active" || normalizedStatus === "ativo";
+    const resolvedPaidUntil =
+      snapshot.paidUntil ||
+      (isNowActive
+        ? new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString()
+        : company.paidUntil);
+
     setCompany((prev) => {
       const nextCompany: CompanyProfile = {
         ...prev,
-        subscriptionStatus: snapshot.subscriptionStatus,
-        trialEndsAt: snapshot.trialEndsAt,
-        paidUntil: snapshot.paidUntil,
-        lastPaymentId: snapshot.lastPaymentId,
+        subscriptionStatus: isNowActive ? "active" : snapshot.subscriptionStatus,
+        trialEndsAt: snapshot.trialEndsAt ?? prev.trialEndsAt,
+        paidUntil: resolvedPaidUntil,
+        lastPaymentId: snapshot.lastPaymentId ?? prev.lastPaymentId,
       };
       try {
         localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(nextCompany));
@@ -6573,20 +6581,29 @@ export default function App() {
       return nextCompany;
     });
 
-    if (currentUser && (snapshot.subscriptionStatus === "active" || snapshot.subscriptionStatus === "ativo")) {
+    setIsSubscriptionLocked(false);
+    setShowAsaasCheckoutModal(false);
+
+    if (currentUser && isNowActive) {
       const updatedUser: User = {
         ...currentUser,
         status: "ativo",
         status_assinatura: "ativo",
-        ...(snapshot.paidUntil ? { data_expiracao: snapshot.paidUntil } : {}),
+        ...(resolvedPaidUntil ? { data_expiracao: resolvedPaidUntil } : {}),
       };
+      (updatedUser as any).status_sistema = "ativo";
+      if (resolvedPaidUntil) {
+        (updatedUser as any).trial_end = resolvedPaidUntil;
+      }
       setCurrentUser(updatedUser);
       try {
         localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updatedUser));
       } catch {}
-      addToast("✅ Assinatura ativa confirmada! Acesso 100% liberado.", "success");
+      addToast("Assinatura ativa confirmada! Acesso 100% liberado.", "sale", {
+        title: "Assinatura Liberada",
+      });
     } else {
-      addToast("✅ Status de acesso atualizado com sucesso!", "success");
+      addToast("Status de acesso atualizado com sucesso!", "status");
     }
   };
 
@@ -6597,12 +6614,13 @@ export default function App() {
     companySubscriptionAccess.state === "trial";
 
   const isLegacyBlocked =
-    directStatusStr === "bloqueado" ||
-    directStatusStr === "blocked" ||
-    directSysStatusStr === "bloqueado" ||
-    directSysStatusStr === "blocked" ||
-    directUserStatusStr === "bloqueado" ||
-    directUserStatusStr === "blocked";
+    companySubscriptionAccess.state !== "active" &&
+    (directStatusStr === "bloqueado" ||
+      directStatusStr === "blocked" ||
+      directSysStatusStr === "bloqueado" ||
+      directSysStatusStr === "blocked" ||
+      directUserStatusStr === "bloqueado" ||
+      directUserStatusStr === "blocked");
 
   const isLegacyExpired =
     !hasExplicitCompanyUnlock &&
@@ -6634,7 +6652,8 @@ export default function App() {
               }
         }
         onSubscriptionVerified={handleSubscriptionVerified}
-        onLogout={handleLogout}
+        onClose={() => setShowAsaasCheckoutModal(false)}
+        onLogout={executeActualLogout}
       />
     );
   }
@@ -9078,7 +9097,7 @@ export default function App() {
           accessInfo={companySubscriptionAccess}
           onSubscriptionVerified={handleSubscriptionVerified}
           onClose={() => setShowAsaasCheckoutModal(false)}
-          onLogout={handleLogout}
+          onLogout={executeActualLogout}
         />
       )}
       {/* Banner animado global de lembretes, metas e testes */}

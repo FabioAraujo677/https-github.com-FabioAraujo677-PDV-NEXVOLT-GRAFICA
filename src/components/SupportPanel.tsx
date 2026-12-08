@@ -16,7 +16,9 @@ import {
   AlertCircle,
   Volume2,
   Sparkles,
+  BookOpen,
 } from "lucide-react";
+import { generateSystemManualPdf } from "../utils/systemManualPdf";
 import { motion, AnimatePresence } from "motion/react";
 import { User, CompanyProfile } from "../types";
 import { resolveCompanyId } from "../superdb";
@@ -54,6 +56,7 @@ export function SupportPanel({
   const [format, setFormat] = useState<SupportMessageFormat>("text");
   const [messageText, setMessageText] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [generatingManual, setGeneratingManual] = useState(false);
   const [formBanner, setFormBanner] = useState<{
     type: "success" | "error";
     text: string;
@@ -311,7 +314,34 @@ export function SupportPanel({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 text-xs font-bold">
+          <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+            <button
+              type="button"
+              disabled={generatingManual}
+              onClick={async () => {
+                if (generatingManual) return;
+                setGeneratingManual(true);
+                try {
+                  await generateSystemManualPdf(company);
+                } catch (err: any) {
+                  addToast(
+                    err?.message || "Erro ao gerar o Manual em PDF.",
+                    "error"
+                  );
+                } finally {
+                  setGeneratingManual(false);
+                }
+              }}
+              className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-gradient-to-r from-cyan-500 via-violet-500 to-fuchsia-500 hover:from-cyan-400 hover:via-violet-400 hover:to-fuchsia-400 text-white font-black text-xs shadow-[0_0_20px_rgba(6,182,212,0.35)] border border-cyan-300/40 active:scale-95 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+              title="Baixar Manual Oficial Ilustrado em PDF (Modo Escuro Neon)"
+            >
+              <BookOpen className={`h-4 w-4 shrink-0 ${generatingManual ? "animate-pulse" : ""}`} />
+              <span>
+                {generatingManual
+                  ? "Gerando Manual PDF..."
+                  : "📖 Baixar Manual do Sistema (PDF)"}
+              </span>
+            </button>
             <span className="px-3 py-1.5 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-300">
               {pendingCount} {pendingCount === 1 ? "pendente" : "pendentes"}
             </span>

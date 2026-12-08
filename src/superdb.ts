@@ -577,8 +577,8 @@ export async function dbVerifyRegistrationOtpAndSetup(params: {
   if (!cleanName || !cleanUsername) {
     return { user: null, error: "Preencha nome completo e usuário de login." };
   }
-  if (!password || password.length < 6) {
-    return { user: null, error: "A senha deve ter no mínimo 6 caracteres." };
+  if (!password || password.length < 8) {
+    return { user: null, error: "A senha deve ter no mínimo 8 caracteres." };
   }
 
   try {
@@ -695,8 +695,8 @@ export async function dbConfirmPasswordReset(token: string, newPassword: string)
   if (!cleanToken) {
     return { success: false, error: "Token de recuperação ausente ou inválido. Solicite um novo link." };
   }
-  if (!newPassword || newPassword.length < 6) {
-    return { success: false, error: "A nova senha deve ter no mínimo 6 caracteres." };
+  if (!newPassword || newPassword.length < 8) {
+    return { success: false, error: "A nova senha deve ter no mínimo 8 caracteres." };
   }
 
   try {
@@ -1020,8 +1020,11 @@ export async function dbSignUp(fullName: string, username: string, emailOptional
   const cleanName = fullName.trim();
   const cleanUser = username.trim().toLowerCase().replace(/^@/, "");
   const cleanEmail = emailOptional.trim().toLowerCase();
-  if (!cleanName || !cleanUser || !AUTH_EMAIL_REGEX.test(cleanEmail) || password.length < 6) {
+  if (!cleanName || !cleanUser || !AUTH_EMAIL_REGEX.test(cleanEmail)) {
     return { user: null, error: "Preencha todos os dados corretamente." };
+  }
+  if (!password || password.length < 8) {
+    return { user: null, error: "A senha deve ter no mínimo 8 caracteres." };
   }
   try {
     clearAllTenantBrowserCache({ keepAuthSession: false });

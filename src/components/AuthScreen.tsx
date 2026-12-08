@@ -300,8 +300,8 @@ export function AuthScreen({
       return;
     }
 
-    if (password.length < 6) {
-      setError("A senha deve ter no mínimo 6 caracteres.");
+    if (password.length < 8) {
+      setError("A senha deve ter no mínimo 8 caracteres.");
       return;
     }
 
@@ -459,8 +459,8 @@ export function AuthScreen({
       return;
     }
 
-    if (!newPassword || newPassword.length < 6) {
-      setError("A nova senha deve ter no mínimo 6 caracteres.");
+    if (!newPassword || newPassword.length < 8) {
+      setError("A nova senha deve ter no mínimo 8 caracteres.");
       return;
     }
 
@@ -634,7 +634,7 @@ export function AuthScreen({
                           <span>Definir Nova Senha</span>
                         </h2>
                         <p className="text-xs sm:text-sm text-slate-200/85 mt-1">
-                          Crie uma nova senha de no mínimo 6 caracteres para acessar sua conta.
+                          Crie uma nova senha de no mínimo 8 caracteres para acessar sua conta.
                         </p>
                       </div>
 
@@ -662,10 +662,10 @@ export function AuthScreen({
                             <input
                               type={showNewPassword ? "text" : "password"}
                               required
-                              minLength={6}
+                              minLength={8}
                               value={newPassword}
                               onChange={(e) => setNewPassword(e.target.value)}
-                              placeholder="Mínimo 6 caracteres"
+                              placeholder="Mín. 8 caract."
                               className="w-full bg-[#091224]/70 font-medium text-white placeholder-slate-400 text-sm border border-white/25 rounded-xl py-3 [@media(orientation:landscape)_and_(max-height:520px)]:py-2 pl-10 pr-12 outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-400/30 transition-all"
                             />
                             <button
@@ -691,7 +691,7 @@ export function AuthScreen({
                             <input
                               type={showNewPassword ? "text" : "password"}
                               required
-                              minLength={6}
+                              minLength={8}
                               value={confirmNewPassword}
                               onChange={(e) => setConfirmNewPassword(e.target.value)}
                               placeholder="Repita a nova senha"
@@ -1094,10 +1094,10 @@ export function AuthScreen({
                             <input
                               type="password"
                               required
-                              minLength={6}
+                              minLength={8}
                               value={password}
                               onChange={(e) => setPassword(e.target.value)}
-                              placeholder="Mín. 6 caract."
+                              placeholder="Mín. 8 caract."
                               className="w-full bg-[#091326]/65 font-medium text-white placeholder-slate-400 text-xs sm:text-sm border border-white/25 rounded-xl py-2.5 [@media(orientation:landscape)_and_(max-height:520px)]:py-1.5 px-3 outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-400/25 transition-all"
                             />
                           </div>
@@ -1108,7 +1108,7 @@ export function AuthScreen({
                             <input
                               type="password"
                               required
-                              minLength={6}
+                              minLength={8}
                               value={confirmPassword}
                               onChange={(e) => setConfirmPassword(e.target.value)}
                               placeholder="Repita a senha"

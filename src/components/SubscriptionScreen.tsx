@@ -124,20 +124,88 @@ export function SubscriptionScreen({
     text: string;
   } | null>(null);
   const [unlockedSuccess, setUnlockedSuccess] = useState(false);
+  const [unlockedSnapshot, setUnlockedSnapshot] =
+    useState<CompanySubscriptionSnapshot | null>(null);
 
   const pollInFlightRef = useRef(false);
   const unlockedRef = useRef(false);
+  const autoEnterTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const enteredSystemRef = useRef(false);
 
   const companyId = currentUser ? resolveCompanyId(currentUser) : "";
 
+  const clearAutoEnterTimer = useCallback(() => {
+    if (autoEnterTimerRef.current) {
+      clearTimeout(autoEnterTimerRef.current);
+      autoEnterTimerRef.current = null;
+    }
+  }, []);
+
   useEffect(() => {
-    if (mode !== "modal" || !onClose) return;
+    return () => {
+      clearAutoEnterTimer();
+    };
+  }, [clearAutoEnterTimer]);
+
+  const enterSystemNow = useCallback(
+    (snapshotOverride?: CompanySubscriptionSnapshot | null) => {
+      clearAutoEnterTimer();
+      const targetSnapshot: CompanySubscriptionSnapshot = snapshotOverride ||
+        unlockedSnapshot || {
+          subscriptionStatus: "active",
+          trialEndsAt: accessInfo.trialEndsAt,
+          paidUntil:
+            accessInfo.paidUntil ||
+            new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+          lastPaymentId: accessInfo.lastPaymentId || "",
+          found: true,
+        };
+      if (!enteredSystemRef.current) {
+        enteredSystemRef.current = true;
+      }
+      onSubscriptionVerified(targetSnapshot);
+      if (onClose) onClose();
+    },
+    [
+      clearAutoEnterTimer,
+      unlockedSnapshot,
+      accessInfo.trialEndsAt,
+      accessInfo.paidUntil,
+      accessInfo.lastPaymentId,
+      onSubscriptionVerified,
+      onClose,
+    ]
+  );
+
+  const handleSafeLogout = useCallback(() => {
+    clearAutoEnterTimer();
+    setIsPollingPix(false);
+    if (onLogout) {
+      onLogout();
+      return;
+    }
+    try {
+      localStorage.removeItem("NUCLEO_CURRENT_USER");
+      localStorage.removeItem("superdb.auth.session");
+      sessionStorage.clear();
+    } catch {
+      // ignore
+    }
+    window.location.replace("/");
+  }, [clearAutoEnterTimer, onLogout]);
+
+  useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
+      if (e.key !== "Escape") return;
+      if (unlockedSuccess) {
+        enterSystemNow();
+      } else if (mode === "modal" && onClose) {
+        onClose();
+      }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [mode, onClose]);
+  }, [mode, onClose, unlockedSuccess, enterSystemNow]);
 
   const completeUnlock = useCallback(
     async (
@@ -168,14 +236,24 @@ export function SubscriptionScreen({
         }
       }
 
+      const normalizedSnapshot: CompanySubscriptionSnapshot = {
+        ...snapshot,
+        subscriptionStatus: snapshot.subscriptionStatus || "active",
+        paidUntil:
+          snapshot.paidUntil ||
+          new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString(),
+        found: true,
+      };
+
+      setUnlockedSnapshot(normalizedSnapshot);
       setUnlockedSuccess(true);
       setIsPollingPix(false);
-      const paidLabel = formatSubscriptionDateBr(snapshot.paidUntil);
+      const paidLabel = formatSubscriptionDateBr(normalizedSnapshot.paidUntil);
       setCheckFeedback({
         type: "success",
         text: paidLabel
-          ? `Pagamento aprovado! Assinatura ativa até ${paidLabel}. Liberando o sistema...`
-          : "Pagamento aprovado! Assinatura ativa. Liberando o sistema...",
+          ? `Pagamento aprovado! Assinatura ativa até ${paidLabel}. Entrando no sistema...`
+          : "Pagamento aprovado! Assinatura ativa. Entrando no sistema...",
       });
 
       playGoalCelebrationMelody();
@@ -191,12 +269,12 @@ export function SubscriptionScreen({
         // ignore
       }
 
-      setTimeout(() => {
-        onSubscriptionVerified(snapshot);
-        if (mode === "modal" && onClose) onClose();
-      }, 1000);
+      clearAutoEnterTimer();
+      autoEnterTimerRef.current = setTimeout(() => {
+        enterSystemNow(normalizedSnapshot);
+      }, 1500);
     },
-    [currentUser, mode, onClose, onSubscriptionVerified]
+    [currentUser, clearAutoEnterTimer, enterSystemNow]
   );
 
   // Gerar PIX Instantâneo via API do servidor (/api/mercadopago/pix)
@@ -570,17 +648,36 @@ export function SubscriptionScreen({
           }`}
         />
 
-        {/* Botão Fechar (apenas no modo modal) */}
-        {!isLockMode && onClose && (
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fechar janela de assinatura"
-            className="absolute top-4 right-4 z-10 p-2 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-300 hover:text-white border border-slate-700 cursor-pointer transition-colors"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
+        {/* Botão Fechar / Sair (X) sempre visível no canto superior direito */}
+        <button
+          type="button"
+          onClick={() => {
+            if (unlockedSuccess) {
+              enterSystemNow();
+            } else if (!isLockMode && onClose) {
+              onClose();
+            } else {
+              handleSafeLogout();
+            }
+          }}
+          aria-label={
+            unlockedSuccess
+              ? "Entrar no sistema"
+              : isLockMode
+              ? "Sair e voltar para o login"
+              : "Fechar janela de assinatura"
+          }
+          title={
+            unlockedSuccess
+              ? "Fechar e entrar no sistema"
+              : isLockMode
+              ? "Fechar e voltar à tela de login"
+              : "Fechar janela de assinatura"
+          }
+          className="absolute top-4 right-4 z-20 p-2 rounded-xl bg-slate-800/90 hover:bg-rose-500/20 text-slate-300 hover:text-white border border-slate-700 hover:border-rose-400/50 cursor-pointer transition-all active:scale-95 shadow-lg"
+        >
+          <X className="h-4 w-4" />
+        </button>
 
         <div className="p-5 sm:p-8 space-y-6">
           {/* Cabeçalho */}
@@ -956,13 +1053,23 @@ export function SubscriptionScreen({
                 )}
               </div>
 
-              {/* Ação principal: Já paguei / Verificar Liberação */}
+              {/* Ação principal: Já paguei / Verificar Liberação | Entrar no Sistema */}
               <div className="space-y-2.5 pt-3 border-t border-slate-800/80">
                 <button
                   type="button"
-                  onClick={() => void handleVerifyPayment()}
-                  disabled={checking || unlockedSuccess}
-                  className="w-full py-3.5 px-5 rounded-2xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 font-black text-xs sm:text-sm uppercase tracking-wide shadow-xl shadow-cyan-500/15 flex items-center justify-center gap-2 cursor-pointer transition-all disabled:opacity-65"
+                  onClick={() => {
+                    if (unlockedSuccess) {
+                      enterSystemNow();
+                    } else {
+                      void handleVerifyPayment();
+                    }
+                  }}
+                  disabled={unlockedSuccess ? false : checking}
+                  className={`w-full py-3.5 px-5 rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wide flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-[0.99] disabled:opacity-65 ${
+                    unlockedSuccess
+                      ? "bg-gradient-to-r from-emerald-400 via-teal-400 to-emerald-500 hover:from-emerald-300 hover:to-emerald-400 text-slate-950 shadow-[0_0_28px_rgba(16,185,129,0.5)] ring-2 ring-emerald-300/60"
+                      : "bg-gradient-to-r from-cyan-500 to-emerald-500 hover:from-cyan-400 hover:to-emerald-400 text-slate-950 shadow-xl shadow-cyan-500/15"
+                  }`}
                 >
                   {checking ? (
                     <>
@@ -971,8 +1078,8 @@ export function SubscriptionScreen({
                     </>
                   ) : unlockedSuccess ? (
                     <>
-                      <CheckCircle2 className="h-4 w-4" />
-                      <span>Assinatura Liberada!</span>
+                      <CheckCircle2 className="h-5 w-5" />
+                      <span>ASSINATURA LIBERADA! (ENTRAR NO SISTEMA)</span>
                     </>
                   ) : (
                     <>
@@ -984,29 +1091,35 @@ export function SubscriptionScreen({
 
                 <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
                   <span>
-                    Libera 30 dias automaticamente após aprovação.
+                    {unlockedSuccess
+                      ? "Redirecionando automaticamente... ou clique no botão verde acima."
+                      : "Libera 30 dias automaticamente após aprovação."}
                   </span>
 
-                  {isLockMode && onLogout && (
+                  <div className="flex items-center gap-3">
+                    {!isLockMode && onClose && !unlockedSuccess && (
+                      <button
+                        type="button"
+                        onClick={onClose}
+                        className="inline-flex items-center gap-1 text-slate-400 hover:text-white font-semibold cursor-pointer transition-colors"
+                      >
+                        Continuar no teste grátis
+                      </button>
+                    )}
+
                     <button
                       type="button"
-                      onClick={onLogout}
+                      onClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        handleSafeLogout();
+                      }}
                       className="inline-flex items-center gap-1.5 text-slate-400 hover:text-rose-300 font-semibold cursor-pointer transition-colors"
                     >
                       <LogOut className="h-3.5 w-3.5" />
                       <span>Sair da conta</span>
                     </button>
-                  )}
-
-                  {!isLockMode && onClose && (
-                    <button
-                      type="button"
-                      onClick={onClose}
-                      className="inline-flex items-center gap-1 text-slate-400 hover:text-white font-semibold cursor-pointer transition-colors"
-                    >
-                      Continuar no teste grátis
-                    </button>
-                  )}
+                  </div>
                 </div>
               </div>
             </div>

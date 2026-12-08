@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { emitGlobalToast } from "../utils/globalFeedback";
+import { generateSystemManualPdf } from "../utils/systemManualPdf";
 import {
   Building2,
   Phone,
@@ -40,7 +41,8 @@ import {
   FileCheck,
   ShoppingCart,
   Receipt,
-  Package
+  Package,
+  BookOpen
 } from "lucide-react";
 import { CompanyProfile, User, CustomReminder, CashRegisterState, CashRegisterSession, BusinessHours, DailyAutoBackupMode, DailyAutoBackupMeta, DailyLocalBackupSnapshot } from "../types";
 import { dbExportAllData, dbImportAllData, dbGetCompanyProfile, dbSaveCompanyProfile, dbSaveCompanyLogoUrl, dbUploadLogoDetailed, isSuperDbConfigured, getAdminDomain, normalizeUserString, notifyRealtimeSync, getSuperdb, superdb, dbResetSystemData, resolveCompanyId, isMissingColumnError } from "../superdb";
@@ -134,6 +136,7 @@ export function CompanySettings({
   const [dailyBackupMeta, setDailyBackupMeta] = useState<DailyAutoBackupMeta | null>(() => getDailyAutoBackupMeta());
   const [dailyBackupHistory, setDailyBackupHistory] = useState<DailyLocalBackupSnapshot[]>([]);
   const [runningDailyBackupNow, setRunningDailyBackupNow] = useState(false);
+  const [generatingManual, setGeneratingManual] = useState(false);
   const [savingDailyBackupConfig, setSavingDailyBackupConfig] = useState(false);
   const [cashClosingReminderEnabled, setCashClosingReminderEnabled] = useState<boolean>(company.cashClosingReminderEnabled ?? false);
   const [cashClosingReminderTime, setCashClosingReminderTime] = useState<string>(company.cashClosingReminderTime || "");
@@ -1801,12 +1804,56 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           </p>
         </div>
 
-        {statusMessage && (
-          <div className="flex items-center gap-2 px-3.5 py-1.5 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-lg text-xs font-semibold animate-fade-in shrink-0">
-            <CheckCircle className="h-3.5 w-3.5" />
-            <span>{statusMessage}</span>
-          </div>
-        )}
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          <button
+            type="button"
+            disabled={generatingManual}
+            onClick={async () => {
+              if (generatingManual) return;
+              setGeneratingManual(true);
+              try {
+                await generateSystemManualPdf({
+                  ...company,
+                  tradingName: tradingName.trim() || company.tradingName,
+                  cnpjCpf: cnpjCpf.trim() || company.cnpjCpf,
+                  phone: phone.trim() || company.phone,
+                  cep: cep.trim() || company.cep,
+                  address: address.trim() || company.address,
+                  number: number.trim() || company.number,
+                  neighborhood: neighborhood.trim() || company.neighborhood,
+                  city: city.trim() || company.city,
+                  state: state.trim() || company.state,
+                  logo: logo ?? company.logo,
+                  openingTime: openingTime || company.openingTime,
+                  closingTime: closingTime || company.closingTime,
+                });
+              } catch (err: any) {
+                emitGlobalToast(
+                  err?.message || "Erro ao gerar o Manual em PDF.",
+                  "error"
+                );
+              } finally {
+                setGeneratingManual(false);
+              }
+            }}
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-gradient-to-r from-cyan-500 via-violet-500 to-fuchsia-500 hover:from-cyan-400 hover:via-violet-400 hover:to-fuchsia-400 text-white font-black text-xs shadow-[0_0_20px_rgba(6,182,212,0.35)] border border-cyan-300/40 active:scale-95 transition-all cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+            title="Baixar Manual Oficial Ilustrado em PDF (Modo Escuro Neon)"
+          >
+            <BookOpen className={`h-4 w-4 shrink-0 ${generatingManual ? "animate-pulse" : ""}`} />
+            <span>
+              {generatingManual
+                ? "Gerando Manual PDF..."
+                : "📖 Baixar Manual do Sistema (PDF)"}
+            </span>
+          </button>
+
+          {statusMessage && (
+            <div className="flex items-center gap-2 px-3.5 py-1.5 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 rounded-lg text-xs font-semibold animate-fade-in shrink-0">
+              <CheckCircle className="h-3.5 w-3.5" />
+              <span>{statusMessage}</span>
+            </div>
+          )}
+        </div>
       </div>
 
       {/* 🏢 SEÇÃO 1: DADOS CADASTRAIS E PERFIL DA EMPRESA */}

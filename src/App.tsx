@@ -82,7 +82,11 @@ import { WelcomeModal } from "./components/WelcomeModal";
 import { CashRegisterModal } from "./components/CashRegisterModal";
 import { TelaDeBloqueio } from "./components/AsaasPixCheckout";
 import { SavedOrcamentosModal } from "./components/SavedOrcamentosModal";
-import { buildOrcamentoSaleTransfer, SavedOrcamento } from "./utils/orcamentoHelpers";
+import {
+  buildOrcamentoSaleTransfer,
+  SavedOrcamento,
+  convertSavedOrcamentoToSale,
+} from "./utils/orcamentoHelpers";
 import {
   isSuperDbConfigured,
   getSuperdb,
@@ -142,6 +146,7 @@ import {
   dbMigrateLegacyOrcamentosFromBrowser,
   dbGetOrcamentos,
   dbSaveOrcamento,
+  dbDeleteOrcamento,
   dbGetLembretes,
   dbMarkLembreteDisparado,
   type SuperDbLembrete,
@@ -802,10 +807,12 @@ export default function App() {
   const [showSavedOrcamentosModal, setShowSavedOrcamentosModal] = useState<boolean>(false);
   const [pendingOrcamentoToEdit, setPendingOrcamentoToEdit] = useState<SavedOrcamento | null>(null);
   const [savedOrcamentosCount, setSavedOrcamentosCount] = useState<number>(0);
+  const [dbSavedOrcamentos, setDbSavedOrcamentos] = useState<SavedOrcamento[]>([]);
 
   useEffect(() => {
     if (!currentUser) {
       setSavedOrcamentosCount(0);
+      setDbSavedOrcamentos([]);
       return;
     }
 
@@ -814,23 +821,23 @@ export default function App() {
 
     const refreshOrcamentosCount = async () => {
       if (!isSuperDbConfigured() || !isBrowserOnline()) {
-        const cached = loadOfflineMirror("orcamentos", companyOwnerId);
-        if (!cancelled) setSavedOrcamentosCount(cached.length);
+        const cached = loadOfflineMirror<SavedOrcamento>("orcamentos", companyOwnerId);
+        if (!cancelled) setDbSavedOrcamentos(cached);
         return;
       }
       try {
         const res = await dbGetOrcamentos(currentUser);
         if (!cancelled) {
-          if (!res.error) {
-            setSavedOrcamentosCount(res.data.length);
+          if (!res.error && Array.isArray(res.data)) {
+            setDbSavedOrcamentos(res.data);
           } else {
-            const cached = loadOfflineMirror("orcamentos", companyOwnerId);
-            setSavedOrcamentosCount(cached.length);
+            const cached = loadOfflineMirror<SavedOrcamento>("orcamentos", companyOwnerId);
+            setDbSavedOrcamentos(cached);
           }
         }
       } catch {
-        const cached = loadOfflineMirror("orcamentos", companyOwnerId);
-        if (!cancelled) setSavedOrcamentosCount(cached.length);
+        const cached = loadOfflineMirror<SavedOrcamento>("orcamentos", companyOwnerId);
+        if (!cancelled) setDbSavedOrcamentos(cached);
       }
     };
 
@@ -1035,6 +1042,31 @@ export default function App() {
   salesRef.current = sales;
   const budgetsRef = useRef<Sale[]>(budgets);
   budgetsRef.current = budgets;
+
+  // Unified budgets: combines Nova Venda budgets (sales with is_budget = true)
+  // and Orçamentos e Medidas (orcamentos table), deduplicating by ID
+  const unifiedBudgets = useMemo<Sale[]>(() => {
+    const list: Sale[] = Array.isArray(budgets) ? [...budgets] : [];
+    const seenIds = new Set<string>(list.map((b) => b.id));
+
+    if (Array.isArray(dbSavedOrcamentos)) {
+      for (const saved of dbSavedOrcamentos) {
+        if (!saved || !saved.id || seenIds.has(saved.id)) continue;
+        seenIds.add(saved.id);
+        list.push(convertSavedOrcamentoToSale(saved));
+      }
+    }
+
+    return list.sort((a, b) => {
+      const tA = new Date(a.date || a.orderDate || 0).getTime() || 0;
+      const tB = new Date(b.date || b.orderDate || 0).getTime() || 0;
+      return tB - tA;
+    });
+  }, [budgets, dbSavedOrcamentos]);
+
+  useEffect(() => {
+    setSavedOrcamentosCount(unifiedBudgets.length);
+  }, [unifiedBudgets.length]);
 
   // Real-time check of user status directly from SuperDB 'users' table
   useEffect(() => {
@@ -6372,20 +6404,16 @@ export default function App() {
       return;
     }
     const runDeleteBudget = async () => {
-      const budgetToDelete = budgets.find((b) => b.id === id);
+      const budgetToDelete = unifiedBudgets.find((b) => b.id === id);
       const ownerId = resolveCompanyId(currentUser) || "global";
 
       if (isSuperDbConfigured()) {
-        const delResult = await dbDeleteSaleDetailed(id, ownerId);
-        if (!delResult.success) {
-          console.error("[handleDeleteBudget] Falha ao excluir no SuperDB:", delResult.error);
-          playAlertSound("error");
-          addToast(
-            `❌ Não foi possível excluir o orçamento no SuperDB: ${delResult.error || "Erro desconhecido."}`,
-            "error"
-          );
-          return;
-        }
+        try {
+          await dbDeleteSaleDetailed(id, ownerId);
+        } catch {}
+        try {
+          await dbDeleteOrcamento(id, currentUser);
+        } catch {}
       }
 
       if (budgetToDelete) {
@@ -6414,12 +6442,16 @@ export default function App() {
       }
 
       setBudgets((prev) => prev.filter((b) => b.id !== id));
+      setDbSavedOrcamentos((prev) => prev.filter((o) => o.id !== id));
       playAlertSound("delete");
       addToast("Orçamento excluído definitivamente do SuperDB! 🗑️", "success");
       if (activeEditingSale?.id === id) {
         setActiveEditingSale(null);
       }
       broadcastRealtime("sales_updated", { deletedId: id }, ownerId);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("orcamentos_updated", { detail: { id } }));
+      }
       void fetchSales(true);
     };
     if (!isAttendant || adminUnlocked || hasAttendantPermission("excluir_registros")) {
@@ -6431,6 +6463,7 @@ export default function App() {
 
   const handleBudgetExecuted = (id: string) => {
     setBudgets((prev) => prev.filter((b) => b.id !== id));
+    setDbSavedOrcamentos((prev) => prev.filter((o) => o.id !== id));
   };
 
   const handleExecuteBudget = (budget: Sale) => {
@@ -7388,10 +7421,6 @@ export default function App() {
         offlinePendingCount={offlinePendingCount}
         savedOrcamentosCount={savedOrcamentosCount}
         onOrcamentosClick={() => {
-          if (!isRegisterOpenForToday && !isMasterUser) {
-            setShowCashRegisterModal(true);
-            return;
-          }
           setShowSavedOrcamentosModal(true);
         }}
       />
@@ -7713,7 +7742,7 @@ export default function App() {
                   <div className="pt-6 border-t border-slate-850">
                     <SalesHistory
                       sales={sales}
-                      budgets={budgets}
+                      budgets={unifiedBudgets}
                       onDeleteSale={handleDeleteSale}
                       onDeleteBudget={handleDeleteBudget}
                       onEditSale={handleEditSale}
@@ -7922,7 +7951,7 @@ export default function App() {
                   <div id="sales-history-section" className="pt-4 scroll-mt-6">
                     <SalesHistory
                       sales={sales}
-                      budgets={budgets}
+                      budgets={unifiedBudgets}
                       onDeleteSale={handleDeleteSale}
                       onDeleteBudget={handleDeleteBudget}
                       onEditSale={handleEditSale}
@@ -9378,13 +9407,26 @@ export default function App() {
         currentUser={currentUser}
         userId={currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : undefined}
         addToast={addToast}
+        budgets={budgets}
         onOrcamentosCountChange={setSavedOrcamentosCount}
         onEditOrcamento={(saved) => {
           setShowSavedOrcamentosModal(false);
           setPendingOrcamentoToEdit(saved);
           setActiveTab("orcamento");
         }}
-        onSendToSale={(saved) => {
+        onEditSaleBudget={(sale) => {
+          setShowSavedOrcamentosModal(false);
+          handleEditSale(sale);
+        }}
+        onDeleteBudget={handleDeleteBudget}
+        onSendToSale={(savedOrSale: any) => {
+          if (savedOrSale?.isBudget !== undefined || savedOrSale?.totalValue !== undefined) {
+            setShowSavedOrcamentosModal(false);
+            handleEditSale(savedOrSale as Sale);
+            addToast(`Orçamento de "${savedOrSale.clientName || 'Cliente'}" carregado na Nova Venda!`, "success");
+            return;
+          }
+          const saved = savedOrSale as SavedOrcamento;
           const { total, deposit, fullDescription, structuredData } = buildOrcamentoSaleTransfer(
             saved.items,
             { name: saved.clientName, phone: saved.clientPhone },

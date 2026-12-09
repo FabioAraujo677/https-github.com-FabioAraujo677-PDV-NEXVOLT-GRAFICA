@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { isSuperDbConfigured, dbGetUsers, dbDeleteUser, dbSaveAttendantAccount, resolveCompanyId, getAuthenticatedOwnerUserId, parseJsonResponseSafe, sanitizeApiErrorMessage } from "../superdb";
 import { motion, AnimatePresence } from "motion/react";
+import { dedupeById } from "../utils/dedupe";
 
 interface UsersManagerProps {
   currentUser: User;
@@ -100,9 +101,11 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       try {
         const dbUsers = await dbGetUsers(activeCompanyId);
         if (Array.isArray(dbUsers) && dbUsers.length > 0) {
-          const tenantUsers = dbUsers
-            .filter(u => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
-            .map(u => ({ ...u, password: "" }));
+          const tenantUsers = dedupeById(
+            dbUsers
+              .filter(u => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
+              .map(u => ({ ...u, password: "" }))
+          );
 
           setUsers(tenantUsers);
           localStorage.setItem("NUCLEO_USERS", JSON.stringify(tenantUsers));
@@ -120,9 +123,11 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       if (res.ok) {
         const json = await res.json();
         if (json.success && Array.isArray(json.users)) {
-          const sanitized = json.users
-            .filter((u: User) => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
-            .map((u: User) => ({ ...u, password: "" }));
+          const sanitized = dedupeById(
+            json.users
+              .filter((u: User) => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
+              .map((u: User) => ({ ...u, password: "" }))
+          );
           setUsers(sanitized);
           localStorage.setItem("NUCLEO_USERS", JSON.stringify(sanitized));
           setLoading(false);
@@ -131,9 +136,11 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
       }
     } catch (e) {}
 
-    const localTenantUsers = localUsers
-      .filter(u => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
-      .map(u => ({ ...u, password: "" }));
+    const localTenantUsers = dedupeById(
+      localUsers
+        .filter(u => (u.company_id ? u.company_id === activeCompanyId : (u.owner_id === ownerId || u.id === ownerId)))
+        .map(u => ({ ...u, password: "" }))
+    );
 
     setUsers(localTenantUsers);
     setLoading(false);
@@ -144,7 +151,7 @@ export function UsersManager({ currentUser, onUpdateCurrentUser, onNavigateToAte
   }, []);
 
   // Filtered list
-  const safeUsers = Array.isArray(users) ? users : [];
+  const safeUsers = dedupeById(Array.isArray(users) ? users : []);
   const filteredUsers = safeUsers.filter(user => 
     (user.name || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
     (user.username || "").toLowerCase().includes(searchTerm.toLowerCase()) ||

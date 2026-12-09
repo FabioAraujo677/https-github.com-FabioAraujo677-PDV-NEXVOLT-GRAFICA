@@ -20,6 +20,7 @@ import {
 import { motion, AnimatePresence } from "motion/react";
 import { getSuperdb, notifyRealtimeSync, resolveCompanyId, getAuthenticatedOwnerUserId, isMissingColumnError } from "../superdb";
 import { User } from "../types";
+import { dedupeById } from "../utils/dedupe";
 
 export interface MonthlyBill {
   id: string;
@@ -139,14 +140,14 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
       if (error) {
         console.error("Erro ao carregar os dados do SuperDB:", error);
       } else if (Array.isArray(data)) {
-        const mappedBills: MonthlyBill[] = data.map((d: any) => ({
+        const mappedBills: MonthlyBill[] = dedupeById(data.map((d: any) => ({
           id: d.id,
           name: d.name || d.description || d.titulo || d.nome || "",
           value: Number(d.value || d.valor || 0),
           category: d.category || d.categoria || "Outros",
           dueDate: d.due_date || d.dueDate || d.vencimento || "",
           observation: d.observation || d.observacao || ""
-        }));
+        })));
         setBills(mappedBills);
         try {
           localStorage.setItem("NUCLEO_MONTHLY_BILLS", JSON.stringify(mappedBills));
@@ -377,7 +378,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
         }
 
         // 2. Update React state
-        setBills((prev) => [newBill, ...prev]);
+        setBills((prev) => dedupeById([newBill, ...prev]));
 
         showLocalToast("Gasto cadastrado! O formulário está pronto para o próximo cadastro. 🔥", "success");
 
@@ -447,7 +448,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     setFunnyMsgIndex(nextIdx);
   };
 
-  const safeBills = Array.isArray(bills) ? bills : [];
+  const safeBills = dedupeById(Array.isArray(bills) ? bills : []);
   const filteredBills = categoryFilter === "Todos" 
     ? safeBills 
     : safeBills.filter((b) => b.category === categoryFilter);

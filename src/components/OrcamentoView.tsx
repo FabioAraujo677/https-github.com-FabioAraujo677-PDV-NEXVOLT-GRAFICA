@@ -1121,405 +1121,197 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     doc.setFillColor(255, 255, 255);
     doc.rect(0, 0, pageWidth, pageHeight, "F");
 
-    // =========================================================================
-    // 1. CABEÇALHO MODERNO (GRÁFICA TOP PRINT)
-    // =========================================================================
-    // Barra superior sólida azul escuro
-    doc.setFillColor(15, 23, 42);
-    doc.rect(0, 0, pageWidth, 32, "F");
-
-    // Faixa dourada decorativa
-    doc.setFillColor(245, 158, 11);
-    doc.rect(0, 32, pageWidth, 1.8, "F");
-
-    // Logo ou ícone gráfico
-    let brandX = 14;
-    if (company?.logo) {
-      try {
-        const logoFmt = company.logo.includes("image/jpeg") || company.logo.includes("image/jpg")
-          ? "JPEG"
-          : company.logo.includes("image/webp")
-            ? "WEBP"
-            : "PNG";
-        doc.addImage(company.logo, logoFmt, 14, 5, 22, 22, undefined, "FAST");
-        brandX = 39;
-      } catch (e) {
-        brandX = 14;
-      }
-    }
-
-    // Nome da Empresa
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(16);
-    doc.setTextColor(255, 255, 255);
-    doc.text(pdfConfig.companyName || "GRÁFICA TOP PRINT", brandX, 13);
-
-    // Subtítulo da empresa
-    doc.setFontSize(7.5);
-    doc.setTextColor(245, 158, 11);
-    doc.text("COMUNICAÇÃO VISUAL • IMPRESSÃO DIGITAL • FACHADAS & ADESIVOS", brandX, 18);
-
-    // Informações de contato editáveis (Telefone, WhatsApp, CNPJ, Endereço)
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7);
-    doc.setTextColor(203, 213, 225);
-    const contactLine1 = `WhatsApp: ${pdfConfig.whatsapp || pdfConfig.phone}  |  Telefone: ${pdfConfig.phone}  |  CNPJ: ${pdfConfig.cnpj}`;
-    const contactLine2 = `Endereço: ${pdfConfig.address}`;
-    doc.text(contactLine1, brandX, 23);
-    doc.text(contactLine2, brandX, 27.5);
-
-    // Cartão de Metadados do Orçamento (Canto superior direito)
-    doc.setFillColor(30, 41, 59);
-    doc.roundedRect(pageWidth - 62, 5, 48, 22, 1.5, 1.5, "F");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    doc.setTextColor(245, 158, 11);
-    doc.text("ORÇAMENTO", pageWidth - 38, 11, { align: "center" });
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(7);
-    doc.setTextColor(255, 255, 255);
-    doc.text(`Data: ${new Date().toLocaleDateString("pt-BR")}`, pageWidth - 60, 15.5);
-    doc.text(`Validade: ${pdfConfig.validity || "15 dias"}`, pageWidth - 60, 19.5);
-    doc.text(`Doc: #${Date.now().toString().slice(-6)}`, pageWidth - 60, 23.5);
-
-    // =========================================================================
-    // 2. FAIXA DE IDENTIFICAÇÃO DO CLIENTE
-    // =========================================================================
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(12, 37, pageWidth - 24, 11, 1, 1, "FD");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(9);
-    doc.setTextColor(15, 23, 42);
-    doc.text(`CLIENTE:`, 16, 44);
-
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(2, 132, 199);
-    doc.text(clientTitle.toUpperCase(), 33, 44);
-
-    if (activeBudgetClient?.phone) {
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(8);
-      doc.setTextColor(100, 116, 139);
-      doc.text(`CONTATO: ${activeBudgetClient.phone}`, pageWidth - 68, 44);
-    }
-
-    // =========================================================================
-    // 3. CABEÇALHO DA TABELA DE ITENS
-    // =========================================================================
-    const renderTableHeader = (currY: number) => {
+    const drawBudgetCopy = (yOffset: number, label: "VIA DO CLIENTE" | "VIA DA GRÁFICA / PRODUÇÃO") => {
+      // 1. Header background
       doc.setFillColor(15, 23, 42);
-      doc.rect(12, currY, pageWidth - 24, 7, "F");
+      doc.rect(10, yOffset, 190, 26, "F");
+      doc.setFillColor(245, 158, 11);
+      doc.rect(10, yOffset + 26, 190, 1.5, "F");
+
+      let brandX = 14;
+      if (company?.logo) {
+        try {
+          const logoFmt = company.logo.includes("image/jpeg") || company.logo.includes("image/jpg")
+            ? "JPEG"
+            : company.logo.includes("image/webp")
+              ? "WEBP"
+              : "PNG";
+          doc.addImage(company.logo, logoFmt, 14, yOffset + 3, 20, 20, undefined, "FAST");
+          brandX = 36;
+        } catch (e) {
+          brandX = 14;
+        }
+      }
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(13);
+      doc.setTextColor(255, 255, 255);
+      doc.text(pdfConfig.companyName || "GRÁFICA TOP PRINT", brandX, yOffset + 8);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.5);
+      doc.setTextColor(245, 158, 11);
+      doc.text("COMUNICAÇÃO VISUAL • IMPRESSÃO DIGITAL • FACHADAS & ADESIVOS", brandX, yOffset + 12.5);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6);
+      doc.setTextColor(203, 213, 225);
+      doc.text(`WhatsApp: ${pdfConfig.whatsapp || pdfConfig.phone}  |  Tel: ${pdfConfig.phone}  |  CNPJ: ${pdfConfig.cnpj}`, brandX, yOffset + 17);
+      doc.text(`Endereço: ${pdfConfig.address || "Não informado"}`, brandX, yOffset + 21);
+
+      // Metadata card right side
+      doc.setFillColor(30, 41, 59);
+      doc.roundedRect(148, yOffset + 3, 50, 20, 1.2, 1.2, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.5);
+      doc.setTextColor(245, 158, 11);
+      doc.text("ORÇAMENTO", 173, yOffset + 8, { align: "center" });
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6);
+      doc.setTextColor(255, 255, 255);
+      doc.text(`Data: ${new Date().toLocaleDateString("pt-BR")}`, 151, yOffset + 12.5);
+      doc.text(`Validade: ${pdfConfig.validity || "15 dias"}`, 151, yOffset + 16);
+      doc.text(`Doc: #${Date.now().toString().slice(-6)}`, 151, yOffset + 19.5);
+
+      // Label pill
+      doc.setFillColor(label.includes("CLIENTE") ? 236 : 99, label.includes("CLIENTE") ? 72 : 102, label.includes("CLIENTE") ? 153 : 241);
+      doc.roundedRect(148, yOffset + 24.5, 50, 4, 1, 1, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(5.8);
+      doc.setTextColor(255, 255, 255);
+      doc.text(label, 173, yOffset + 27.2, { align: "center" });
+
+      // Client block
+      const clientBoxY = yOffset + 29.5;
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(226, 232, 240);
+      doc.roundedRect(10, clientBoxY, 190, 8.5, 1, 1, "FD");
 
       doc.setFont("helvetica", "bold");
       doc.setFontSize(7.5);
-      doc.setTextColor(255, 255, 255);
-      doc.text("#", 15, currY + 4.8);
-      doc.text("ESBOÇO / CROQUI", 24, currY + 4.8);
-      doc.text("DESCRIÇÃO DO PRODUTO / SERVIÇO", 64, currY + 4.8);
-      doc.text("QTD", 142, currY + 4.8, { align: "center" });
-      doc.text("UNITÁRIO", 164, currY + 4.8, { align: "right" });
-      doc.text("TOTAL (R$)", pageWidth - 16, currY + 4.8, { align: "right" });
-    };
-
-    let y = 51;
-    renderTableHeader(y);
-    y += 7;
-
-    // =========================================================================
-    // 4. LINHAS DA TABELA (COM IMAGENS NÍTIDAS AO LADO DOS ITENS)
-    // =========================================================================
-    items.forEach((item, index) => {
-      const hasThumb = Boolean(item.dataUrl);
-      const rowHeight = hasThumb ? 22 : 14;
-
-      // Quebra de página se exceder o limite da folha A4
-      if (y + rowHeight > 235) {
-        doc.addPage();
-        y = 15;
-        renderTableHeader(y);
-        y += 7;
-      }
-
-      // Fundo alternado
-      if (index % 2 === 0) {
-        doc.setFillColor(248, 250, 252);
-        doc.rect(12, y, pageWidth - 24, rowHeight, "F");
-      }
-
-      // Linha divisória inferior
-      doc.setDrawColor(226, 232, 240);
-      doc.line(12, y + rowHeight, pageWidth - 12, y + rowHeight);
-
-      // Coluna 1: Número
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
       doc.setTextColor(15, 23, 42);
-      doc.text(`${index + 1}`, 15, y + 6);
+      doc.text("CLIENTE:", 13, clientBoxY + 5.5);
+      doc.setTextColor(2, 132, 199);
+      doc.text(clientTitle.toUpperCase(), 28, clientBoxY + 5.5);
 
-      // Coluna 2: Miniatura do Desenho Livre / Esboço
-      if (item.dataUrl) {
-        try {
-          doc.addImage(item.dataUrl, "PNG", 24, y + 1.5, 26, 19);
-          doc.setDrawColor(203, 213, 225);
-          doc.rect(24, y + 1.5, 26, 19, "S");
-        } catch (e) {
-          doc.setFontSize(6.5);
-          doc.setTextColor(148, 163, 184);
-          doc.text("(Croqui)", 26, y + 10);
+      if (activeBudgetClient?.phone) {
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7);
+        doc.setTextColor(100, 116, 139);
+        doc.text(`CONTATO: ${activeBudgetClient.phone}`, 145, clientBoxY + 5.5);
+      }
+
+      // Items table header
+      let tableY = clientBoxY + 10.5;
+      doc.setFillColor(15, 23, 42);
+      doc.rect(10, tableY, 190, 5.5, "F");
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(6.8);
+      doc.setTextColor(255, 255, 255);
+      doc.text("#", 13, tableY + 3.8);
+      doc.text("DESCRIÇÃO DO PRODUTO / SERVIÇO", 22, tableY + 3.8);
+      doc.text("QTD", 120, tableY + 3.8, { align: "center" });
+      doc.text("UNITÁRIO", 145, tableY + 3.8, { align: "right" });
+      doc.text("TOTAL", 185, tableY + 3.8, { align: "right" });
+
+      // Items rows with auto-scaling
+      let itemY = tableY + 5.5;
+      const maxItemsH = 32;
+      const rowH = Math.max(3.5, Math.min(5.5, maxItemsH / Math.max(1, items.length)));
+      const fontSize = Math.max(5.0, Math.min(7.0, 7.0 * (rowH / 5.5)));
+
+      items.forEach((item, index) => {
+        if (index % 2 === 0) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(10, itemY, 190, rowH, "F");
         }
-      } else {
+        doc.setDrawColor(226, 232, 240);
+        doc.line(10, itemY + rowH, 200, itemY + rowH);
+
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(fontSize);
+        doc.setTextColor(15, 23, 42);
+        doc.text(String(index + 1), 13, itemY + rowH * 0.7);
+
+        const desc = item.materialName || (item.isCustomText ? "Item Avulso" : "Produto");
+        doc.text(desc.substring(0, 48), 22, itemY + rowH * 0.7);
+
+        doc.setFont("helvetica", "bold");
+        doc.text(String(item.quantity), 120, itemY + rowH * 0.7, { align: "center" });
+
+        doc.setFont("helvetica", "normal");
+        const uPrice = item.isCustomText ? (item.unitPrice || 0) : (item.itemTotal / Math.max(1, item.quantity));
+        doc.text(`R$ ${uPrice.toFixed(2)}`, 145, itemY + rowH * 0.7, { align: "right" });
+
+        doc.setFont("helvetica", "bold");
+        doc.setTextColor(16, 185, 129);
+        doc.text(`R$ ${item.itemTotal.toFixed(2)}`, 185, itemY + rowH * 0.7, { align: "right" });
+
+        itemY += rowH;
+      });
+
+      // Financial summary box below items
+      const calcY = itemY + 2.0;
+      const calcBoxW = 75;
+      const calcBoxX = 125;
+
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(203, 213, 225);
+      doc.roundedRect(calcBoxX, calcY, calcBoxW, 14, 1, 1, "FD");
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7);
+      doc.setTextColor(15, 23, 42);
+      doc.text("VALOR TOTAL:", calcBoxX + 4, calcY + 5);
+      doc.setTextColor(16, 185, 129);
+      doc.text(`R$ ${totalCash.toFixed(2)}`, calcBoxX + calcBoxW - 4, calcY + 5, { align: "right" });
+
+      if (deposit > 0) {
         doc.setFont("helvetica", "normal");
         doc.setFontSize(6.5);
-        doc.setTextColor(148, 163, 184);
-        doc.text("(Sem croqui)", 26, y + 8);
-      }
+        doc.setTextColor(180, 83, 9);
+        doc.text("Sinal / Entrada:", calcBoxX + 4, calcY + 9.5);
+        doc.text(`- R$ ${deposit.toFixed(2)}`, calcBoxX + calcBoxW - 4, calcY + 9.5, { align: "right" });
 
-      // Coluna 3: Descrição e Acabamentos
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(9);
-      doc.setTextColor(15, 23, 42);
-      doc.text(item.materialName, 64, y + 5.5);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7.5);
-      doc.setTextColor(71, 85, 105);
-
-      if (item.isCustomText) {
-        doc.text(`Item Avulso / Serviço Especial`, 64, y + 10);
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(6.8);
+        doc.setTextColor(30, 58, 138);
+        doc.text("Saldo Restante:", calcBoxX + 4, calcY + 13);
+        doc.text(`R$ ${remCash.toFixed(2)}`, calcBoxX + calcBoxW - 4, calcY + 13, { align: "right" });
       } else {
-        const line1 = `Dimensões: ${item.width?.toFixed(2)}m × ${item.height?.toFixed(2)}m (${item.area?.toFixed(2)} m²)`;
-        const finishes = [];
-        if (item.ilhoses === "Sim") finishes.push("C/ Ilhós");
-        if (item.estrutura === "Sim") finishes.push(`C/ Estrutura (+R$ ${item.structureCost?.toFixed(2)})`);
-        const line2 = finishes.length > 0 ? `Acabamentos: ${finishes.join(" • ")}` : "Sem acabamento adicional";
-        doc.text(line1, 64, y + 10);
-        doc.text(line2, 64, y + 14.5);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(6.0);
+        doc.setTextColor(71, 85, 105);
+        doc.text("À vista no PIX ou Dinheiro", calcBoxX + 4, calcY + 9.5);
+        doc.text(`Validade: ${pdfConfig.validity || "15 dias"}`, calcBoxX + 4, calcY + 13);
       }
 
-      // Coluna 4: Quantidade
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(15, 23, 42);
-      doc.text(`${item.quantity}`, 142, y + 8, { align: "center" });
-
-      // Coluna 5: Unitário
-      const unitPriceStr = item.isCustomText 
-        ? (item.unitPrice || 0).toFixed(2)
-        : (item.itemTotal / Math.max(1, item.quantity)).toFixed(2);
       doc.setFont("helvetica", "normal");
-      doc.setFontSize(8);
-      doc.setTextColor(71, 85, 105);
-      doc.text(`R$ ${unitPriceStr}`, 164, y + 8, { align: "right" });
+      doc.setFontSize(6);
+      doc.setTextColor(100, 116, 139);
+      doc.text("Obrigado pela preferência!", 12, calcY + 5);
+      doc.text(`WhatsApp: ${pdfConfig.whatsapp || pdfConfig.phone}`, 12, calcY + 9);
+      doc.text(`Validade: ${pdfConfig.validity || "15 dias"}`, 12, calcY + 13);
+    };
 
-      // Coluna 6: Total
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(8.5);
-      doc.setTextColor(16, 185, 129);
-      doc.text(`R$ ${item.itemTotal.toFixed(2)}`, pageWidth - 16, y + 8, { align: "right" });
+    // Draw Top Half - VIA DO CLIENTE
+    drawBudgetCopy(5, "VIA DO CLIENTE");
 
-      y += rowHeight;
-    });
-
-    // =========================================================================
-    // 5. QUADRO DE RESUMO FINANCEIRO (CARTÃO INDEPENDENTE QUANDO > 0)
-    // =========================================================================
-    const hasCardSection = rawTypedCard > 0;
-    const summaryBoxHeight = deposit > 0 ? (hasCardSection ? 48 : 38) : (hasCardSection ? 41 : 28);
-    if (y + summaryBoxHeight + 10 > 280) {
-      doc.addPage();
-      y = 18;
-    } else {
-      y += 6;
+    // Dash Line Divider at y = 148.5mm
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.4);
+    for (let i = 0; i < 210; i += 4) {
+      doc.line(i, 148.5, i + 2, 148.5);
     }
-
-    const effectiveCashDisplay = deposit > 0 ? remCash : totalCash;
-
-    // Box da esquerda: Condições de Pagamento
-    const boxWidth = (pageWidth - 28) / 2;
-    doc.setFillColor(248, 250, 252);
-    doc.setDrawColor(226, 232, 240);
-    doc.roundedRect(12, y, boxWidth + 8, summaryBoxHeight, 1.5, 1.5, "FD");
-
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.8);
-    doc.setTextColor(15, 23, 42);
-    doc.text("FORMAS E CONDIÇÕES DE PAGAMENTO", 16, y + 5);
-
-    let payRowY = y + 7.5;
-
-    // Se houver sinal/entrada, mostrar claramente
-    if (deposit > 0) {
-      doc.setFillColor(255, 251, 235);
-      doc.setDrawColor(253, 230, 138);
-      doc.roundedRect(15, payRowY, boxWidth + 2, 7.5, 1, 1, "FD");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(6.7);
-      doc.setTextColor(180, 83, 9);
-      doc.text("SINAL / ENTRADA PAGO:", 18, payRowY + 4.8);
-      doc.setFontSize(7.8);
-      doc.text(
-        `R$ ${formatBRL(deposit)}`,
-        14 + boxWidth,
-        payRowY + 4.8,
-        { align: "right" }
-      );
-      payRowY += 8.5;
-    }
-
-    // 1º - Cartão de Crédito (Apenas se rawTypedCard > 0)
-    if (hasCardSection) {
-      doc.setFillColor(240, 249, 255);
-      doc.setDrawColor(125, 211, 252);
-      doc.roundedRect(15, payRowY, boxWidth + 2, 10, 1, 1, "FD");
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(6.7);
-      doc.setTextColor(3, 105, 161);
-      doc.text("1. CARTÃO DE CRÉDITO:", 18, payRowY + 4.1);
-      doc.setFontSize(8.1);
-      doc.setTextColor(12, 74, 110);
-      doc.text(
-        `${numInstallments}x de R$ ${formatBRL(installmentVal)}`,
-        14 + boxWidth,
-        payRowY + 4.4,
-        { align: "right" }
-      );
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.1);
-      doc.setTextColor(71, 85, 105);
-      doc.text(
-        `Parcelamento em até 12x • Total no cartão: R$ ${formatBRL(rawTypedCard)}`,
-        18,
-        payRowY + 8.0
-      );
-
-      payRowY += 11.5;
-    }
-
-    // 2º - Valor com Desconto Especial no PIX / Dinheiro (Mostra sempre o Valor Total cheio do orçamento)
-    doc.setFillColor(236, 253, 245);
-    doc.setDrawColor(52, 211, 153);
-    doc.roundedRect(15, payRowY, boxWidth + 2, 10, 1, 1, "FD");
-
-    doc.setFillColor(16, 185, 129);
-    doc.circle(19.2, payRowY + 4.0, 1.35, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.5);
-    doc.setTextColor(4, 120, 87);
-    doc.text(
-      hasCardSection ? "2. COM DESCONTO NO PIX / DINHEIRO:" : "COM DESCONTO NO PIX / DINHEIRO:",
-      21.8,
-      payRowY + 4.2
-    );
-    doc.setFontSize(8.8);
-    doc.setTextColor(6, 95, 70);
-    doc.text(
-      `R$ ${formatBRL(totalCash)}`,
-      14 + boxWidth,
-      payRowY + 4.5,
-      { align: "right" }
-    );
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.0);
-    doc.setTextColor(5, 150, 105);
-    doc.text(
-      `Condição especial para pagamento à vista no PIX ou Dinheiro`,
-      18,
-      payRowY + 8.0
-    );
-
-    // Box da direita: Total Geral do Orçamento
-    const rightBoxX = 12 + boxWidth + 12;
-    const rightBoxWidth = pageWidth - rightBoxX - 12;
-
-    doc.setFillColor(15, 23, 42);
-    doc.roundedRect(rightBoxX, y, rightBoxWidth, summaryBoxHeight, 1.5, 1.5, "F");
-
-    if (deposit > 0) {
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7);
-      doc.setTextColor(148, 163, 184);
-      doc.text("VALOR TOTAL:", rightBoxX + 5, y + 8);
-      doc.setTextColor(255, 255, 255);
-      doc.setFontSize(8.5);
-      doc.text(
-        `R$ ${formatBRL(totalCash)}`,
-        rightBoxX + rightBoxWidth - 5,
-        y + 8,
-        { align: "right" }
-      );
-
-      doc.setFontSize(7);
-      doc.setTextColor(251, 191, 36);
-      doc.text("SINAL PAGO:", rightBoxX + 5, y + 15);
-      doc.setFontSize(8.5);
-      doc.text(
-        `- R$ ${formatBRL(deposit)}`,
-        rightBoxX + rightBoxWidth - 5,
-        y + 15,
-        { align: "right" }
-      );
-
-      doc.setDrawColor(51, 65, 85);
-      doc.line(rightBoxX + 5, y + 19, rightBoxX + rightBoxWidth - 5, y + 19);
-
-      doc.setFontSize(6.6);
-      doc.setTextColor(110, 231, 183);
-      doc.text("SALDO RESTANTE (PIX / DINHEIRO):", rightBoxX + rightBoxWidth / 2, y + 24.2, { align: "center" });
-
-      doc.setFontSize(12.5);
-      doc.setTextColor(52, 211, 153);
-      doc.text(
-        `R$ ${formatBRL(remCash)}`,
-        rightBoxX + rightBoxWidth / 2,
-        y + 31.8,
-        { align: "center" }
-      );
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.2);
-      doc.setTextColor(148, 163, 184);
-      doc.text(`Validade da proposta: ${pdfConfig.validity || "15 dias"}`, rightBoxX + rightBoxWidth / 2, y + 37.6, { align: "center" });
-    } else {
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7);
-      doc.setTextColor(125, 211, 252);
-      doc.text(`CARTÃO: ${numInstallments}x DE R$ ${formatBRL(installmentVal)}`, rightBoxX + rightBoxWidth / 2, y + 7.2, { align: "center" });
-
-      doc.setDrawColor(51, 65, 85);
-      doc.line(rightBoxX + 6, y + 10.2, rightBoxX + rightBoxWidth - 6, y + 10.2);
-
-      doc.setFontSize(6.6);
-      doc.setTextColor(110, 231, 183);
-      doc.text("COM DESCONTO NO PIX / DINHEIRO", rightBoxX + rightBoxWidth / 2, y + 14.8, { align: "center" });
-
-      doc.setFontSize(13.5);
-      doc.setTextColor(52, 211, 153);
-      doc.text(`R$ ${formatBRL(totalCash)}`, rightBoxX + rightBoxWidth / 2, y + 22.4, { align: "center" });
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.3);
-      doc.setTextColor(148, 163, 184);
-      doc.text(`Validade da proposta: ${pdfConfig.validity || "15 dias"}`, rightBoxX + rightBoxWidth / 2, y + 27.6, { align: "center" });
-    }
-
-    // =========================================================================
-    // 6. RODAPÉ INSTITUCIONAL
-    // =========================================================================
-    doc.setDrawColor(226, 232, 240);
-    doc.line(12, pageHeight - 12, pageWidth - 12, pageHeight - 12);
-
-    doc.setFont("helvetica", "normal");
     doc.setFontSize(6.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(`${pdfConfig.companyName || "GRÁFICA TOP PRINT"} • Qualidade, agilidade e garantia em comunicação visual.`, 12, pageHeight - 8);
-    const nowTime = new Date();
-    const formattedClock = `${nowTime.getHours().toString().padStart(2, "0")}:${nowTime.getMinutes().toString().padStart(2, "0")}:${nowTime.getSeconds().toString().padStart(2, "0")}`;
-    doc.text(`Documento gerado em ${nowTime.toLocaleDateString("pt-BR")} às ${formattedClock}`, pageWidth - 12, pageHeight - 8, { align: "right" });
+    doc.text("✂ Corte aqui", 105, 149.5, { align: "center" });
+
+    // Draw Bottom Half - VIA DA GRÁFICA / PRODUÇÃO
+    drawBudgetCopy(153.5, "VIA DA GRÁFICA / PRODUÇÃO");
 
     // Forçar download real imediato (Blob + <a download> com fallback doc.save, sem pop-up)
     const rawSlug = clientTitle

@@ -37,6 +37,7 @@ import {
   isIosDevice,
   isStandalonePwa,
 } from "../utils/pwaNotifications";
+import { dedupeById } from "../utils/dedupe";
 
 interface NotificationCenterSectionProps {
   currentUser: User | null;
@@ -153,7 +154,7 @@ export function NotificationCenterSection({
       } else {
         setDbError(null);
         setTableMissing(false);
-        setLembretes(res.data);
+        setLembretes(dedupeById(res.data));
       }
       if (!silent) setLoadingList(false);
     },
@@ -772,7 +773,7 @@ export function NotificationCenterSection({
                 Nenhum lembrete cadastrado ainda. Adicione ao lado para avisar automaticamente todos os aparelhos conectados.
               </div>
             ) : (
-              lembretes.map((rem) => {
+              dedupeById(lembretes).map((rem) => {
                 const isBusy = Boolean(busyIds[rem.id]);
                 const firedToday = rem.ultimo_disparo === todayStr;
                 return (

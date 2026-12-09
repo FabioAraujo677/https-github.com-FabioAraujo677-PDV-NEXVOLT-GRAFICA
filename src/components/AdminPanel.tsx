@@ -36,6 +36,7 @@ import {
   dbSignUp,
 } from "../superdb";
 import { SupportConfig } from "../types";
+import { dedupeById } from "../utils/dedupe";
 import {
   SupportMessageRecord,
   fetchAllSupportMessagesForMaster,
@@ -216,8 +217,13 @@ export function AdminPanel({
     setLoading(true);
     setLoadError(null);
     const res = await fetchMasterHierarchy();
-    setAccounts(res.accounts);
-    setOrphanSubUsers(res.orphanSubUsers);
+    setAccounts(
+      dedupeById(res.accounts || []).map((acc) => ({
+        ...acc,
+        subUsers: dedupeById(acc.subUsers || []),
+      }))
+    );
+    setOrphanSubUsers(dedupeById(res.orphanSubUsers || []));
     if (res.error) {
       setLoadError(res.error);
     }
@@ -233,7 +239,7 @@ export function AdminPanel({
           fetchAllSupportMessagesForMaster(),
           supportConfig ? Promise.resolve(supportConfig) : dbGetSupportConfig(),
         ]);
-        setSupportMessages(msgRes.messages);
+        setSupportMessages(dedupeById(msgRes.messages || []));
         setSupportLoadError(msgRes.error || null);
         onPendingSupportChange?.(msgRes.pendingCount);
         if (cfg && !supportConfig) setSupportConfig(cfg);

@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import React, { useState } from "react";
 import { Sale, getSaleOrderDate, getSaleOperationCost, isQuickSaleClient } from "../types";
+import { dedupeById } from "../utils/dedupe";
 import {
   LineChart,
   Line,
@@ -608,7 +609,7 @@ export function DashboardCharts({
                 <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Últimos Lançamentos Individuais</span>
                 
                 <div className="max-h-52 overflow-y-auto space-y-2 pr-1">
-                  {activeSales.slice(-5).reverse().map((sale) => (
+                  {dedupeById(activeSales).slice(-5).reverse().map((sale) => (
                     <div key={sale.id} className="bg-slate-950/40 border border-slate-850 p-2.5 rounded-xl flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 text-xs font-mono">
                       <div className="space-y-0.5 min-w-0">
                         <span className="text-slate-200 block font-bold truncate">{sale.clientName}</span>

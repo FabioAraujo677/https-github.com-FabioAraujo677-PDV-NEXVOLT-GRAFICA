@@ -28,6 +28,7 @@ import {
 import { Expense, ExpenseItemDetail, Sale, getSaleOperationCost, CashRegisterState, User } from "../types";
 import { dbSaveExpense, isSuperDbConfigured } from "../superdb";
 import { MonthlyBill } from "./MonthlyExpensesMeta";
+import { dedupeById } from "../utils/dedupe";
 import {
   BarChart,
   Bar,
@@ -719,7 +720,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       }
     };
 
-    const safeExpenses = Array.isArray(expenses) ? expenses : [];
+    const safeExpenses = dedupeById(Array.isArray(expenses) ? expenses : []);
     return safeExpenses.filter((exp) => {
       // Exibe exclusivamente despesas operacionais / comprovantes (exclui custos automáticos de venda)
       const tipo = exp.tipo_gasto || "operacional_comprovante";
@@ -949,7 +950,9 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       }
     });
 
-    return list.sort((a: any, b: any) => (new Date(b.created_at || b.date || 0).getTime() || 0) - (new Date(a.created_at || a.date || 0).getTime() || 0));
+    return dedupeById(
+      list.sort((a: any, b: any) => (new Date(b.created_at || b.date || 0).getTime() || 0) - (new Date(a.created_at || a.date || 0).getTime() || 0))
+    );
   }, [filteredExpensesByPeriod, filteredSalesByPeriod, activeCardFilter, bills, expenses]);
 
   // Combine both standalone expenses AND sale-specific costs for absolute accuracy
@@ -1006,7 +1009,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       }
     });
 
-    return list;
+    return dedupeById(list);
   }, [expenses, sales]);
 
   // Filter analytics data based on selected period

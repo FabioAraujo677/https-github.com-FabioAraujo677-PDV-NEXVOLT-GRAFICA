@@ -59,6 +59,7 @@ import {
   getOfflineSyncCount,
   isBrowserOnline,
   isLikelyNetworkError,
+  loadOfflineMirror,
   saveOfflineMirror,
   subscribeOfflineQueue,
 } from "./utils/offlineSyncQueue";
@@ -80,6 +81,8 @@ import { TrialCountdown } from "./components/TrialCountdown";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { CashRegisterModal } from "./components/CashRegisterModal";
 import { TelaDeBloqueio } from "./components/AsaasPixCheckout";
+import { SavedOrcamentosModal } from "./components/SavedOrcamentosModal";
+import { buildOrcamentoSaleTransfer, SavedOrcamento } from "./utils/orcamentoHelpers";
 import {
   isSuperDbConfigured,
   getSuperdb,
@@ -137,6 +140,7 @@ import {
   getLocalArtQueueCache,
   sortArtQueueItems,
   dbMigrateLegacyOrcamentosFromBrowser,
+  dbGetOrcamentos,
   dbSaveOrcamento,
   dbGetLembretes,
   dbMarkLembreteDisparado,
@@ -795,7 +799,73 @@ export default function App() {
     }
   }, [isAttendant, adminUnlocked, activeTab, currentUser?.permissions]);
 
-  const [openOrcamentosSavedOnMount, setOpenOrcamentosSavedOnMount] = useState<boolean>(false);
+  const [showSavedOrcamentosModal, setShowSavedOrcamentosModal] = useState<boolean>(false);
+  const [pendingOrcamentoToEdit, setPendingOrcamentoToEdit] = useState<SavedOrcamento | null>(null);
+  const [savedOrcamentosCount, setSavedOrcamentosCount] = useState<number>(0);
+
+  useEffect(() => {
+    if (!currentUser) {
+      setSavedOrcamentosCount(0);
+      return;
+    }
+
+    let cancelled = false;
+    const companyOwnerId = resolveCompanyId(currentUser);
+
+    const refreshOrcamentosCount = async () => {
+      if (!isSuperDbConfigured() || !isBrowserOnline()) {
+        const cached = loadOfflineMirror("orcamentos", companyOwnerId);
+        if (!cancelled) setSavedOrcamentosCount(cached.length);
+        return;
+      }
+      try {
+        const res = await dbGetOrcamentos(currentUser);
+        if (!cancelled) {
+          if (!res.error) {
+            setSavedOrcamentosCount(res.data.length);
+          } else {
+            const cached = loadOfflineMirror("orcamentos", companyOwnerId);
+            setSavedOrcamentosCount(cached.length);
+          }
+        }
+      } catch {
+        const cached = loadOfflineMirror("orcamentos", companyOwnerId);
+        if (!cancelled) setSavedOrcamentosCount(cached.length);
+      }
+    };
+
+    void refreshOrcamentosCount();
+
+    const handleSyncEvent = () => {
+      void refreshOrcamentosCount();
+    };
+    window.addEventListener("orcamentos_updated", handleSyncEvent);
+    window.addEventListener("app_remote_sync", handleSyncEvent);
+
+    const sb = getSuperdb();
+    let channel: any = null;
+    if (sb) {
+      channel = sb
+        .channel(`app_orcamentos_count_${companyOwnerId || "global"}`)
+        .on("postgres_changes", { event: "*", schema: "public", table: "orcamentos" }, () => {
+          void refreshOrcamentosCount();
+        })
+        .subscribe();
+    }
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener("orcamentos_updated", handleSyncEvent);
+      window.removeEventListener("app_remote_sync", handleSyncEvent);
+      if (sb && channel) {
+        try {
+          sb.removeChannel(channel);
+        } catch {
+          // ignore
+        }
+      }
+    };
+  }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
   const [isStandbyActive, setIsStandbyActive] = useState<boolean>(() => {
     try {
       const savedSession = sessionStorage.getItem("NUCLEO_STANDBY_ACTIVE");
@@ -6520,7 +6590,14 @@ export default function App() {
     }
   };
 
-  const handleSwitchTab = (tab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster") => {
+  const handleUpdateCurrentUser = (updatedUser: User) => {
+    setCurrentUser(updatedUser);
+    try {
+      localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(updatedUser));
+    } catch {}
+  };
+
+  const handleSwitchTab = (tab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento") => {
     if (tab === "adminMaster") {
       if (!isMasterUser) {
         addToast("Acesso negado: área exclusiva do Administrador Master.", "error");
@@ -6755,7 +6832,6 @@ export default function App() {
       return nextCompany;
     });
 
-    setIsSubscriptionLocked(false);
     setShowAsaasCheckoutModal(false);
 
     if (currentUser && isNowActive) {
@@ -7011,23 +7087,20 @@ export default function App() {
               return;
             }
             setIsStandbyActive(false);
-            setOpenOrcamentosSavedOnMount(false);
             setActiveTab("sale");
           }}
           onOpenOrcamentos={() => {
             setIsStandbyActive(false);
-            setOpenOrcamentosSavedOnMount(true);
             setActiveTab("orcamento");
+            setShowSavedOrcamentosModal(true);
           }}
           onOpenPendingSales={() => {
             setIsStandbyActive(false);
-            setOpenOrcamentosSavedOnMount(false);
             setActiveTab("sale");
             setShowPendingModal(true);
           }}
           onOpenDeliveries={() => {
             setIsStandbyActive(false);
-            setOpenOrcamentosSavedOnMount(false);
             setActiveTab("sale");
             playAlertSound("info");
             setShowLogisticsAiModal(true);
@@ -7045,13 +7118,11 @@ export default function App() {
                 return;
               }
               setIsStandbyActive(false);
-              setOpenOrcamentosSavedOnMount(false);
               setActiveTab("sale");
               return;
             }
             if (target === "orcamento") {
               setIsStandbyActive(false);
-              setOpenOrcamentosSavedOnMount(false);
               setActiveTab("orcamento");
               return;
             }
@@ -7068,7 +7139,6 @@ export default function App() {
               return;
             }
             setIsStandbyActive(false);
-            setOpenOrcamentosSavedOnMount(false);
             handleSwitchTab(target as any);
           }}
           onLogout={handleLogout}
@@ -7316,6 +7386,14 @@ export default function App() {
         onToggleSound={handleToggleSound}
         isOnline={isBrowserConnected}
         offlinePendingCount={offlinePendingCount}
+        savedOrcamentosCount={savedOrcamentosCount}
+        onOrcamentosClick={() => {
+          if (!isRegisterOpenForToday && !isMasterUser) {
+            setShowCashRegisterModal(true);
+            return;
+          }
+          setShowSavedOrcamentosModal(true);
+        }}
       />
 
       {readOnlyMode && (
@@ -7595,6 +7673,10 @@ export default function App() {
                   <SaleForm
                     onSaleSaved={handleSaleSaved}
                     onBudgetSaved={handleBudgetSaved}
+                    onOrcamentoCreated={() => {
+                      setSavedOrcamentosCount((prev) => Math.max(1, prev + 1));
+                      setShowSavedOrcamentosModal(true);
+                    }}
                     onBudgetExecuted={handleBudgetExecuted}
                     onRefreshCatalog={async () => {
                       const companyOwnerId = resolveCompanyId(currentUser);
@@ -7759,11 +7841,16 @@ export default function App() {
                   <OrcamentoView 
                     addToast={addToast} 
                     company={company}
+                    catalogProducts={catalogProducts}
                     currentUser={currentUser}
+                    adminUnlocked={adminUnlocked}
+                    onRequestAdminUnlock={requestAdminUnlock}
                     userId={currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : undefined}
-                    initialOpenSavedList={openOrcamentosSavedOnMount}
+                    initialEditOrcamento={pendingOrcamentoToEdit}
+                    onInitialEditConsumed={() => setPendingOrcamentoToEdit(null)}
+                    onOrcamentosCountChange={setSavedOrcamentosCount}
                     onClose={() => {
-                      setOpenOrcamentosSavedOnMount(false);
+                      setPendingOrcamentoToEdit(null);
                       setActiveTab("sale");
                     }}
                     onSendToSale={(totalAmount, description, structuredData) => {
@@ -9281,6 +9368,45 @@ export default function App() {
         banners={animatedBanners}
         onDismiss={dismissAnimatedBanner}
         onSnooze={snoozeAnimatedBanner}
+      />
+
+      {/* Modal Orçamentos Guardados em Tela Cheia Responsiva (abre por cima sem trocar a tela de fundo) */}
+      <SavedOrcamentosModal
+        isOpen={showSavedOrcamentosModal}
+        onClose={() => setShowSavedOrcamentosModal(false)}
+        company={company}
+        currentUser={currentUser}
+        userId={currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : undefined}
+        addToast={addToast}
+        onOrcamentosCountChange={setSavedOrcamentosCount}
+        onEditOrcamento={(saved) => {
+          setShowSavedOrcamentosModal(false);
+          setPendingOrcamentoToEdit(saved);
+          setActiveTab("orcamento");
+        }}
+        onSendToSale={(saved) => {
+          const { total, deposit, fullDescription, structuredData } = buildOrcamentoSaleTransfer(
+            saved.items,
+            { name: saved.clientName, phone: saved.clientPhone },
+            saved.downPayment || 0
+          );
+          setPreselectedClient({
+            name: structuredData.clientName || "",
+            phone: structuredData.clientPhone || "",
+            serviceDescription: fullDescription,
+            items: structuredData.items,
+            images: structuredData.images,
+            downPayment: deposit > 0 ? deposit : undefined,
+          });
+          setShowSavedOrcamentosModal(false);
+          setActiveTab("sale");
+          addToast(
+            deposit > 0
+              ? `Orçamento consolidado de R$ ${total.toFixed(2)} (Sinal: R$ ${deposit.toFixed(2)}) enviado para a Nova Venda!`
+              : `Orçamento consolidado de R$ ${total.toFixed(2)} enviado para a Nova Venda!`,
+            "success"
+          );
+        }}
       />
 
       {/* Botão flutuante permanente da Calculadora arrastável (F2 ou Alt+C) */}

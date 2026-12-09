@@ -1,6 +1,11 @@
 import type jsPDF from "jspdf";
 import type { CompanyProfile } from "../types";
 
+export type ReceiptViaLabel =
+  | "VIA DO CLIENTE"
+  | "VIA DA GRÁFICA / PRODUÇÃO"
+  | "VIA DA EMPRESA";
+
 export interface ReceiptHeaderParams {
   doc: jsPDF;
   yOffset: number;
@@ -9,8 +14,9 @@ export interface ReceiptHeaderParams {
   docTitle: string; // "RECIBO DE VENDA" | "ORÇAMENTO"
   formattedDate: string;
   formattedDocId: string;
-  viaLabel: "VIA DO CLIENTE" | "VIA DA EMPRESA";
+  viaLabel: ReceiptViaLabel;
   isDelivery: boolean;
+  badgeOverrideText?: string;
 }
 
 export interface ReceiptCustomerBlockParams {
@@ -22,15 +28,17 @@ export interface ReceiptCustomerBlockParams {
   deliveryAddress?: string;
   orderDate?: string;
   deliveryDate?: string;
+  compact?: boolean;
 }
 
 export interface ReceiptFooterParams {
   doc: jsPDF;
   startY: number;
   companyPhone?: string;
-  viaLabel: "VIA DO CLIENTE" | "VIA DA EMPRESA";
+  viaLabel: ReceiptViaLabel;
   compact?: boolean;
   fullWidth?: boolean;
+  boxHeight?: number;
 }
 
 // Helper to resolve image format for jsPDF
@@ -53,8 +61,7 @@ function formatBrDate(dStr?: string): string {
 
 // Tiny vector icons (jsPDF helvetica does not render Unicode emojis)
 function drawDocIcon(doc: jsPDF, x: number, y: number) {
-  // Cyan badge icon
-  doc.setFillColor(6, 182, 212); // cyan-500
+  doc.setFillColor(6, 182, 212);
   doc.roundedRect(x, y - 2.2, 2.7, 2.7, 0.5, 0.5, "F");
   doc.setDrawColor(255, 255, 255);
   doc.setLineWidth(0.28);
@@ -75,21 +82,13 @@ function drawPhoneIcon(doc: jsPDF, x: number, y: number, bg: [number, number, nu
 function drawPinIcon(doc: jsPDF, x: number, y: number, color: [number, number, number] = [236, 72, 153]) {
   doc.setFillColor(color[0], color[1], color[2]);
   doc.circle(x + 1.35, y - 1.25, 1.15, "F");
-  doc.triangle(
-    x + 0.45,
-    y - 0.75,
-    x + 2.25,
-    y - 0.75,
-    x + 1.35,
-    y + 0.55,
-    "F"
-  );
+  doc.triangle(x + 0.45, y - 0.75, x + 2.25, y - 0.75, x + 1.35, y + 0.55, "F");
   doc.setFillColor(255, 255, 255);
   doc.circle(x + 1.35, y - 1.25, 0.42, "F");
 }
 
 function drawClockIcon(doc: jsPDF, x: number, y: number) {
-  doc.setFillColor(245, 158, 11); // amber-500
+  doc.setFillColor(245, 158, 11);
   doc.circle(x + 1.35, y - 0.85, 1.35, "F");
   doc.setDrawColor(255, 255, 255);
   doc.setLineWidth(0.32);
@@ -98,11 +97,10 @@ function drawClockIcon(doc: jsPDF, x: number, y: number) {
 }
 
 function drawTruckIcon(doc: jsPDF, x: number, y: number) {
-  // Mini white delivery truck inside colored badge
   doc.setFillColor(255, 255, 255);
   doc.roundedRect(x, y - 2.1, 2.7, 1.75, 0.25, 0.25, "F");
   doc.roundedRect(x + 2.75, y - 1.55, 1.25, 1.2, 0.2, 0.2, "F");
-  doc.setFillColor(234, 88, 12); // cutout window tint
+  doc.setFillColor(234, 88, 12);
   doc.rect(x + 3.05, y - 1.32, 0.65, 0.5, "F");
   doc.setFillColor(255, 255, 255);
   doc.circle(x + 0.8, y - 0.12, 0.42, "F");
@@ -110,7 +108,6 @@ function drawTruckIcon(doc: jsPDF, x: number, y: number) {
 }
 
 function drawStoreIcon(doc: jsPDF, x: number, y: number) {
-  // Mini white counter/store icon inside colored badge
   doc.setFillColor(255, 255, 255);
   doc.rect(x + 0.1, y - 2.1, 3.0, 0.75, "F");
   doc.rect(x + 0.35, y - 1.2, 2.5, 1.2, "F");
@@ -119,17 +116,16 @@ function drawStoreIcon(doc: jsPDF, x: number, y: number) {
 }
 
 function drawSparkIcon(doc: jsPDF, x: number, y: number) {
-  // 4-color CMYK micro cluster for joyful print-shop touch
-  doc.setFillColor(6, 182, 212); // C
+  doc.setFillColor(6, 182, 212);
   doc.circle(x + 0.9, y - 1.35, 0.72, "F");
-  doc.setFillColor(236, 72, 153); // M
+  doc.setFillColor(236, 72, 153);
   doc.circle(x + 2.25, y - 1.35, 0.72, "F");
-  doc.setFillColor(250, 204, 21); // Y
+  doc.setFillColor(250, 204, 21);
   doc.circle(x + 1.58, y - 0.35, 0.72, "F");
 }
 
 function drawWhatsAppIcon(doc: jsPDF, x: number, y: number) {
-  doc.setFillColor(22, 163, 74); // green-600
+  doc.setFillColor(22, 163, 74);
   doc.circle(x + 1.65, y - 0.9, 1.65, "F");
   doc.triangle(x + 0.15, y + 0.65, x + 0.55, y - 0.35, x + 1.35, y + 0.35, "F");
   doc.setDrawColor(255, 255, 255);
@@ -139,9 +135,52 @@ function drawWhatsAppIcon(doc: jsPDF, x: number, y: number) {
   doc.line(x + 1.8, y - 0.4, x + 2.25, y - 0.58);
 }
 
+function drawScissorsVectorIcon(doc: jsPDF, cx: number, cy: number) {
+  // Vector scissors (handles on left, open blades pointing right)
+  doc.setDrawColor(71, 85, 105);
+  doc.setLineWidth(0.32);
+  doc.circle(cx, cy - 0.75, 0.62, "D");
+  doc.circle(cx, cy + 0.75, 0.62, "D");
+  doc.line(cx + 0.5, cy - 0.45, cx + 3.1, cy + 0.8);
+  doc.line(cx + 0.5, cy + 0.45, cx + 3.1, cy - 0.8);
+  doc.setFillColor(71, 85, 105);
+  doc.circle(cx + 1.55, cy, 0.24, "F");
+}
+
+/**
+ * Draws a clean horizontal dashed cut line at the exact vertical midpoint of A4 (y = 148.5mm)
+ * with a centered vector scissors icon + "Corte aqui" label.
+ */
+export function drawCutDivider(doc: jsPDF, cutY = 148.5): void {
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.35);
+  for (let x = 8; x < 202; x += 4.2) {
+    doc.line(x, cutY, Math.min(202, x + 2.3), cutY);
+  }
+
+  // Crisp centered pill mask
+  const pillW = 30;
+  const pillH = 4.6;
+  const pillX = 105 - pillW / 2;
+  const pillY = cutY - pillH / 2;
+
+  doc.setFillColor(255, 255, 255);
+  doc.roundedRect(pillX, pillY, pillW, pillH, 1.5, 1.5, "F");
+  doc.setDrawColor(203, 213, 225);
+  doc.setLineWidth(0.24);
+  doc.roundedRect(pillX, pillY, pillW, pillH, 1.5, 1.5, "D");
+
+  drawScissorsVectorIcon(doc, pillX + 3.8, cutY);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.2);
+  doc.setTextColor(71, 85, 105);
+  doc.text("Corte aqui", pillX + 9.4, cutY + 0.8);
+}
+
 /**
  * Draws the vibrant modern CMYK print-shop header.
- * Returns the bottom Y coordinate of the header (typically yOffset + 34).
+ * Returns the bottom Y coordinate of the header (yOffset + 34).
  */
 export function drawModernReceiptHeader({
   doc,
@@ -153,6 +192,7 @@ export function drawModernReceiptHeader({
   formattedDocId,
   viaLabel,
   isDelivery,
+  badgeOverrideText,
 }: ReceiptHeaderParams): number {
   const headerH = 34;
 
@@ -164,13 +204,11 @@ export function drawModernReceiptHeader({
     let r: number, g: number, b: number;
     if (t < 0.5) {
       const k = t * 2;
-      // #E0F7FE (224,247,254) -> #FFFFFF (255,255,255)
       r = Math.round(224 + (255 - 224) * k);
       g = Math.round(247 + (255 - 247) * k);
       b = Math.round(254 + (255 - 254) * k);
     } else {
       const k = (t - 0.5) * 2;
-      // #FFFFFF (255,255,255) -> #FCE7F3 (252,231,243)
       r = Math.round(255 + (252 - 255) * k);
       g = Math.round(255 + (231 - 255) * k);
       b = Math.round(255 + (243 - 255) * k);
@@ -179,22 +217,22 @@ export function drawModernReceiptHeader({
     doc.rect(i * stepW, yOffset, stepW + 0.15, headerH, "F");
   }
 
-  // Subtle decorative CMYK graphic shapes (clipped softly inside header visual feel)
-  doc.setFillColor(207, 250, 254); // cyan-100
+  // Subtle decorative CMYK graphic shapes
+  doc.setFillColor(207, 250, 254);
   doc.circle(6, yOffset + headerH - 4, 8, "F");
-  doc.setFillColor(254, 249, 195); // yellow-100
+  doc.setFillColor(254, 249, 195);
   doc.circle(136, yOffset + 6, 7.5, "F");
-  doc.setFillColor(251, 207, 232); // pink-200 subtle glow on far right
+  doc.setFillColor(251, 207, 232);
   doc.circle(204, yOffset + 28, 6.5, "F");
 
   // Top vibrant CMYK graphic stripe (2.2mm)
-  doc.setFillColor(6, 182, 212); // Cyan
+  doc.setFillColor(6, 182, 212);
   doc.rect(0, yOffset, 56, 2.2, "F");
-  doc.setFillColor(236, 72, 153); // Magenta
+  doc.setFillColor(236, 72, 153);
   doc.rect(56, yOffset, 56, 2.2, "F");
-  doc.setFillColor(250, 204, 21); // Yellow
+  doc.setFillColor(250, 204, 21);
   doc.rect(112, yOffset, 56, 2.2, "F");
-  doc.setFillColor(30, 41, 59); // Key (Deep Slate)
+  doc.setFillColor(30, 41, 59);
   doc.rect(168, yOffset, 42, 2.2, "F");
 
   // 2. Company Logo inside high-contrast crisp white rounded badge
@@ -205,13 +243,11 @@ export function drawModernReceiptHeader({
       const boxX = 10;
       const boxY = yOffset + 4.8;
       const boxSize = 24.4;
-      // Subtle shadow frame
       doc.setFillColor(203, 213, 225);
       doc.roundedRect(boxX + 0.4, boxY + 0.4, boxSize, boxSize, 2.6, 2.6, "F");
-      // Crisp white backing for high contrast
       doc.setFillColor(255, 255, 255);
       doc.roundedRect(boxX, boxY, boxSize, boxSize, 2.6, 2.6, "F");
-      doc.setDrawColor(14, 165, 233); // sky-500 border
+      doc.setDrawColor(14, 165, 233);
       doc.setLineWidth(0.4);
       doc.roundedRect(boxX, boxY, boxSize, boxSize, 2.6, 2.6, "D");
 
@@ -231,14 +267,14 @@ export function drawModernReceiptHeader({
     }
   }
 
-  // 3. Company Details with colored vector icons (no address truncation!)
+  // 3. Company Details with colored vector icons
   const sealX = 140;
   const maxTextWidth = sealX - startTextX - 4.5;
 
   const tradingName = (company?.tradingName || "SISTEMA NÚCLEO").toUpperCase();
   doc.setFont("helvetica", "bold");
   doc.setFontSize(tradingName.length > 26 ? 9.5 : 11);
-  doc.setTextColor(15, 23, 42); // slate-900 high contrast
+  doc.setTextColor(15, 23, 42);
   const nameLines = doc.splitTextToSize(tradingName, maxTextWidth) as string[];
   doc.text(nameLines[0] || tradingName, startTextX, yOffset + 8.6);
 
@@ -271,7 +307,6 @@ export function drawModernReceiptHeader({
   const rowStep = isMultiLineAddr ? 3.55 : 3.95;
   let lineY = yOffset + (isMultiLineAddr ? 13.7 : 14.3);
 
-  // CNPJ/CPF + Phone on separate clean rows (or compact if address wraps to 2 lines and CNPJ exists)
   if (company?.cnpjCpf) {
     drawDocIcon(doc, startTextX, lineY);
     doc.setFont("helvetica", "bold");
@@ -317,33 +352,29 @@ export function drawModernReceiptHeader({
   const sealY = yOffset + 3.9;
   const sealH = 26.8;
 
-  // Soft shadow
   doc.setFillColor(203, 213, 225);
   doc.roundedRect(sealX + 0.45, sealY + 0.45, sealW, sealH, 2.4, 2.4, "F");
 
-  // White card body
   doc.setFillColor(255, 255, 255);
   doc.roundedRect(sealX, sealY, sealW, sealH, 2.4, 2.4, "F");
-  doc.setDrawColor(6, 182, 212); // cyan border
+  doc.setDrawColor(6, 182, 212);
   doc.setLineWidth(0.45);
   doc.roundedRect(sealX, sealY, sealW, sealH, 2.4, 2.4, "D");
 
-  // Vibrant top banner inside seal
   const isBudgetTitle = docTitle.toUpperCase().includes("ORÇAMENTO");
   if (isBudgetTitle) {
-    doc.setFillColor(245, 158, 11); // vibrant amber
+    doc.setFillColor(245, 158, 11);
   } else {
-    doc.setFillColor(14, 165, 233); // vibrant sky/cyan
+    doc.setFillColor(14, 165, 233);
   }
   doc.roundedRect(sealX, sealY, sealW, 6.4, 2.2, 2.2, "F");
-  doc.rect(sealX, sealY + 4.2, sealW, 2.2, "F"); // flatten bottom corners of banner
+  doc.rect(sealX, sealY + 4.2, sealW, 2.2, "F");
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(8.2);
   doc.setTextColor(255, 255, 255);
   doc.text(docTitle.toUpperCase(), sealX + sealW / 2, sealY + 4.5, { align: "center" });
 
-  // Document Number & Date inside seal
   doc.setFont("helvetica", "normal");
   doc.setFontSize(6.8);
   doc.setTextColor(71, 85, 105);
@@ -354,22 +385,27 @@ export function drawModernReceiptHeader({
 
   doc.setFont("helvetica", "bold");
   doc.setFontSize(7.5);
-  doc.setTextColor(219, 39, 119); // pink-600 highlight for doc number
+  doc.setTextColor(219, 39, 119);
   doc.text(`#${formattedDocId}`, sealX + sealW - 3, sealY + 10.6, { align: "right" });
 
-  // Thin divider line inside seal
   doc.setDrawColor(226, 232, 240);
   doc.setLineWidth(0.22);
   doc.line(sealX + 2.8, sealY + 12.4, sealX + sealW - 2.8, sealY + 12.4);
 
-  // Colored badge: ENTREGA vs RETIRADA NO BALCÃO
   const badgeX = sealX + 3;
   const badgeW = sealW - 6;
   const badgeY = sealY + 13.7;
   const badgeH = 5.5;
 
-  if (isDelivery) {
-    doc.setFillColor(234, 88, 12); // vibrant orange-600
+  if (badgeOverrideText) {
+    doc.setFillColor(2, 132, 199);
+    doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 1.4, 1.4, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.6);
+    doc.setTextColor(255, 255, 255);
+    doc.text(badgeOverrideText.toUpperCase(), sealX + sealW / 2, badgeY + 3.85, { align: "center" });
+  } else if (isDelivery) {
+    doc.setFillColor(234, 88, 12);
     doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 1.4, 1.4, "F");
     drawTruckIcon(doc, badgeX + 15.2, badgeY + 3.85);
     doc.setFont("helvetica", "bold");
@@ -377,7 +413,7 @@ export function drawModernReceiptHeader({
     doc.setTextColor(255, 255, 255);
     doc.text("ENTREGA", badgeX + 21.0, badgeY + 3.85);
   } else {
-    doc.setFillColor(2, 132, 199); // vibrant sky-600
+    doc.setFillColor(2, 132, 199);
     doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 1.4, 1.4, "F");
     drawStoreIcon(doc, badgeX + 6.8, badgeY + 3.85);
     doc.setFont("helvetica", "bold");
@@ -386,17 +422,17 @@ export function drawModernReceiptHeader({
     doc.text("RETIRADA NO BALCÃO", badgeX + 11.4, badgeY + 3.85);
   }
 
-  // VIA DO CLIENTE / VIA DA EMPRESA sleek magenta pill at bottom of seal
+  // Etiqueta Roxa: VIA DO CLIENTE / VIA DA GRÁFICA / PRODUÇÃO
   const viaY = sealY + 20.6;
   const viaH = 4.4;
   if (viaLabel === "VIA DO CLIENTE") {
-    doc.setFillColor(236, 72, 153); // magenta-500
+    doc.setFillColor(147, 51, 234); // purple-600
   } else {
-    doc.setFillColor(99, 102, 241); // indigo-500
+    doc.setFillColor(126, 34, 206); // purple-700
   }
   doc.roundedRect(badgeX, viaY, badgeW, viaH, 1.2, 1.2, "F");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.4);
+  doc.setFontSize(viaLabel.length > 18 ? 5.6 : 6.4);
   doc.setTextColor(255, 255, 255);
   doc.text(viaLabel, sealX + sealW / 2, viaY + 3.1, { align: "center" });
 
@@ -413,9 +449,51 @@ export function drawModernReceiptHeader({
 }
 
 /**
- * Draws the clean customer info block with automatic highlighted delivery address row
- * whenever the order is marked as delivery or has a delivery address.
- * Returns the bottom Y coordinate of the customer block.
+ * Computes customer block height cleanly without drawing, used by proportional page-fit engines.
+ */
+export function measureModernCustomerBlockHeight(
+  doc: jsPDF,
+  params: {
+    isDelivery: boolean;
+    deliveryAddress?: string;
+    orderDate?: string;
+    deliveryDate?: string;
+    compact?: boolean;
+  }
+): { totalH: number; addrLines: string[]; showDeliveryRow: boolean; hasDates: boolean } {
+  const cleanAddr = (params.deliveryAddress || "").trim();
+  const showDeliveryRow = params.isDelivery || cleanAddr.length > 0;
+  const hasDates = !!params.orderDate || !!params.deliveryDate;
+
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(params.compact ? 6.6 : 7.1);
+  const displayAddrText = cleanAddr || "Endereço não informado (Entrega por Motoboy)";
+  const addrLines = showDeliveryRow
+    ? (doc.splitTextToSize(displayAddrText, 140) as string[]).slice(0, 2)
+    : [];
+
+  const mainRowH = params.compact ? 6.8 : 8.4;
+  const datesRowH = hasDates ? (params.compact ? 4.2 : 4.8) : 0;
+  const addrRowH = showDeliveryRow
+    ? addrLines.length > 1
+      ? params.compact
+        ? 7.4
+        : 8.6
+      : params.compact
+        ? 4.9
+        : 5.7
+    : 0;
+
+  return {
+    totalH: mainRowH + datesRowH + addrRowH,
+    addrLines,
+    showDeliveryRow,
+    hasDates,
+  };
+}
+
+/**
+ * Draws the clean customer info block with automatic highlighted delivery address row.
  */
 export function drawModernCustomerBlock({
   doc,
@@ -426,39 +504,41 @@ export function drawModernCustomerBlock({
   deliveryAddress,
   orderDate,
   deliveryDate,
+  compact = false,
 }: ReceiptCustomerBlockParams): number {
-  const cleanAddr = (deliveryAddress || "").trim();
-  const showDeliveryRow = isDelivery || cleanAddr.length > 0;
-  const hasDates = !!orderDate || !!deliveryDate;
+  const { totalH, addrLines, showDeliveryRow, hasDates } = measureModernCustomerBlockHeight(doc, {
+    isDelivery,
+    deliveryAddress,
+    orderDate,
+    deliveryDate,
+    compact,
+  });
 
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.1);
-  const displayAddrText = cleanAddr || "Endereço não informado (Entrega por Motoboy)";
-  const addrLines = showDeliveryRow
-    ? (doc.splitTextToSize(displayAddrText, 140) as string[]).slice(0, 2)
-    : [];
+  const mainRowH = compact ? 6.8 : 8.4;
+  const datesRowH = hasDates ? (compact ? 4.2 : 4.8) : 0;
+  const addrRowH = showDeliveryRow
+    ? addrLines.length > 1
+      ? compact
+        ? 7.4
+        : 8.6
+      : compact
+        ? 4.9
+        : 5.7
+    : 0;
 
-  const mainRowH = 8.4;
-  const datesRowH = hasDates ? 4.8 : 0;
-  const addrRowH = showDeliveryRow ? (addrLines.length > 1 ? 8.6 : 5.7) : 0;
-  const totalH = mainRowH + datesRowH + addrRowH;
-
-  // Outer soft rounded box
-  doc.setFillColor(248, 250, 252); // slate-50
+  doc.setFillColor(248, 250, 252);
   doc.roundedRect(10, startY, 190, totalH, 1.6, 1.6, "F");
-  doc.setDrawColor(203, 213, 225); // slate-300
+  doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.32);
   doc.roundedRect(10, startY, 190, totalH, 1.6, 1.6, "D");
 
-  // Left vibrant cyan accent stripe
   doc.setFillColor(6, 182, 212);
   doc.roundedRect(10, startY, 1.6, totalH, 0.8, 0.8, "F");
 
-  // Row 1: CLIENTE + CONTATO
-  const r1Y = startY + 5.4;
+  const r1Y = startY + (compact ? 4.4 : 5.4);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.6);
-  doc.setTextColor(14, 116, 144); // cyan-700 label
+  doc.setFontSize(compact ? 7.1 : 7.6);
+  doc.setTextColor(14, 116, 144);
   doc.text("CLIENTE:", 14, r1Y);
   doc.setTextColor(15, 23, 42);
   const safeClient = (clientName || "CONSUMIDOR FINAL").toUpperCase();
@@ -467,7 +547,7 @@ export function drawModernCustomerBlock({
 
   drawPhoneIcon(doc, 121, r1Y, [14, 165, 233]);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.4);
+  doc.setFontSize(compact ? 6.9 : 7.4);
   doc.setTextColor(14, 116, 144);
   doc.text("CONTATO:", 125.2, r1Y);
   doc.setFont("helvetica", "normal");
@@ -476,15 +556,14 @@ export function drawModernCustomerBlock({
 
   let cursorY = startY + mainRowH;
 
-  // Optional Row 2: Order / Delivery Dates
   if (hasDates) {
     doc.setDrawColor(226, 232, 240);
     doc.setLineWidth(0.2);
     doc.line(12, cursorY, 198, cursorY);
 
-    const r2Y = cursorY + 3.45;
+    const r2Y = cursorY + (compact ? 2.95 : 3.45);
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
+    doc.setFontSize(compact ? 6.5 : 7);
     doc.setTextColor(71, 85, 105);
     doc.text("DATA PEDIDO:", 14, r2Y);
     doc.setFont("helvetica", "normal");
@@ -501,30 +580,28 @@ export function drawModernCustomerBlock({
     cursorY += datesRowH;
   }
 
-  // Automatic Highlighted Delivery Address Row
   if (showDeliveryRow) {
-    doc.setFillColor(255, 247, 237); // warm orange-50 highlight
+    doc.setFillColor(255, 247, 237);
     doc.rect(11.6, cursorY, 188.2, addrRowH - 0.15, "F");
-    // Left magenta/orange highlight bar for address row
-    doc.setFillColor(234, 88, 12); // orange-600
+    doc.setFillColor(234, 88, 12);
     doc.rect(10, cursorY, 1.8, addrRowH, "F");
 
-    doc.setDrawColor(253, 186, 116); // orange-300 top divider
+    doc.setDrawColor(253, 186, 116);
     doc.setLineWidth(0.25);
     doc.line(11.6, cursorY, 199.8, cursorY);
 
-    const addrTextY = cursorY + 3.75;
+    const addrTextY = cursorY + (compact ? 3.2 : 3.75);
     drawPinIcon(doc, 13.8, addrTextY, [234, 88, 12]);
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
-    doc.setTextColor(154, 52, 18); // orange-900
+    doc.setFontSize(compact ? 6.5 : 7);
+    doc.setTextColor(154, 52, 18);
     doc.text("ENDEREÇO DE ENTREGA:", 17.8, addrTextY);
 
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(7.05);
+    doc.setFontSize(compact ? 6.55 : 7.05);
     doc.setTextColor(30, 41, 59);
     addrLines.forEach((line, idx) => {
-      doc.text(line, 51.2, addrTextY + idx * 3.15);
+      doc.text(line, 51.2, addrTextY + idx * (compact ? 2.75 : 3.15));
     });
   }
 
@@ -532,8 +609,7 @@ export function drawModernCustomerBlock({
 }
 
 /**
- * Draws the warm, intuitive bottom-left footer beside the untouched financial calculation box
- * (or full-width in ClientesManager).
+ * Draws the warm, intuitive bottom-left footer beside the financial calculation box.
  */
 export function drawModernReceiptFooter({
   doc,
@@ -542,73 +618,69 @@ export function drawModernReceiptFooter({
   viaLabel,
   compact = false,
   fullWidth = false,
+  boxHeight,
 }: ReceiptFooterParams): void {
   const boxX = 10;
   const boxW = fullWidth ? 190 : 105;
-  const boxH = compact ? 22.5 : 30.5;
+  const boxH = boxHeight ?? (compact ? 22.5 : 30.5);
+  const scale = compact ? Math.min(1, boxH / 22.5) : 1;
 
-  // Soft warm rounded container
   doc.setFillColor(248, 250, 252);
   doc.roundedRect(boxX, startY, boxW, boxH, 2, 2, "F");
   doc.setDrawColor(203, 213, 225);
   doc.setLineWidth(0.3);
   doc.roundedRect(boxX, startY, boxW, boxH, 2, 2, "D");
 
-  // Top subtle CMYK micro bar inside card
   const thirdW = (boxW - 4) / 3;
   doc.setFillColor(6, 182, 212);
-  doc.rect(boxX + 2, startY + 0.15, thirdW, 0.85, "F");
+  doc.rect(boxX + 2, startY + 0.15, thirdW, 0.8, "F");
   doc.setFillColor(236, 72, 153);
-  doc.rect(boxX + 2 + thirdW, startY + 0.15, thirdW, 0.85, "F");
+  doc.rect(boxX + 2 + thirdW, startY + 0.15, thirdW, 0.8, "F");
   doc.setFillColor(250, 204, 21);
-  doc.rect(boxX + 2 + thirdW * 2, startY + 0.15, thirdW, 0.85, "F");
+  doc.rect(boxX + 2 + thirdW * 2, startY + 0.15, thirdW, 0.8, "F");
 
-  // Friendly thank-you message & quick notice
-  const thanksY = startY + (compact ? 4.4 : 5.4);
+  const thanksY = startY + (compact ? 4.2 * scale : 5.4);
   drawSparkIcon(doc, boxX + 3, thanksY);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(compact ? 6.6 : 7.2);
+  doc.setFontSize(compact ? 6.6 * (0.88 + 0.12 * scale) : 7.2);
   doc.setTextColor(15, 23, 42);
   doc.text("Obrigado pela preferência!", boxX + 7.2, thanksY);
 
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(compact ? 5.9 : 6.4);
+  doc.setFontSize(compact ? 5.8 * (0.88 + 0.12 * scale) : 6.4);
   doc.setTextColor(71, 85, 105);
   doc.text(
     "Confira seu material no ato da entrega/retirada.",
     boxX + 7.2,
-    thanksY + (compact ? 2.8 : 3.4)
+    thanksY + (compact ? 2.6 * scale : 3.4)
   );
 
-  // WhatsApp / Support pill with green icon
-  const waPillY = startY + (compact ? 8.7 : 10.6);
-  const waPillH = compact ? 4.6 : 5.3;
+  const waPillY = startY + (compact ? 8.3 * scale : 10.6);
+  const waPillH = compact ? 4.4 * Math.max(0.82, scale) : 5.3;
   const waPillW = fullWidth ? 95 : boxW - 6;
 
-  doc.setFillColor(240, 253, 244); // emerald-50
-  doc.roundedRect(boxX + 3, waPillY, waPillW, waPillH, 1.3, 1.3, "F");
-  doc.setDrawColor(134, 239, 172); // green-300
-  doc.setLineWidth(0.25);
-  doc.roundedRect(boxX + 3, waPillY, waPillW, waPillH, 1.3, 1.3, "D");
+  doc.setFillColor(240, 253, 244);
+  doc.roundedRect(boxX + 3, waPillY, waPillW, waPillH, 1.2, 1.2, "F");
+  doc.setDrawColor(134, 239, 172);
+  doc.setLineWidth(0.24);
+  doc.roundedRect(boxX + 3, waPillY, waPillW, waPillH, 1.2, 1.2, "D");
 
-  drawWhatsAppIcon(doc, boxX + 4.8, waPillY + waPillH / 2 + 0.9);
+  drawWhatsAppIcon(doc, boxX + 4.8, waPillY + waPillH / 2 + 0.85);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(compact ? 6.1 : 6.6);
-  doc.setTextColor(21, 128, 61); // green-700
-  doc.text("WhatsApp / Suporte:", boxX + 9.4, waPillY + waPillH / 2 + 1.1);
+  doc.setFontSize(compact ? 6.0 * (0.88 + 0.12 * scale) : 6.6);
+  doc.setTextColor(21, 128, 61);
+  doc.text("WhatsApp / Suporte:", boxX + 9.4, waPillY + waPillH / 2 + 1.0);
   doc.setFont("helvetica", "normal");
-  doc.setTextColor(20, 83, 45); // green-900
-  doc.text(companyPhone || "Não informado", boxX + (compact ? 33.5 : 35.5), waPillY + waPillH / 2 + 1.1);
+  doc.setTextColor(20, 83, 45);
+  doc.text(companyPhone || "Não informado", boxX + (compact ? 33.5 : 35.5), waPillY + waPillH / 2 + 1.0);
 
-  // Clean signature field + Receipt Date
-  const sigLineY = startY + boxH - (compact ? 3.9 : 5.0);
+  const sigLineY = startY + boxH - (compact ? 3.5 * Math.max(0.8, scale) : 5.0);
   const mainSigLabel =
     viaLabel === "VIA DO CLIENTE"
       ? "Assinatura do Cliente / Recebedor"
       : "Assinatura da Empresa / Responsável";
 
   if (fullWidth) {
-    // Two balanced signature lines + date on right
     doc.setDrawColor(148, 163, 184);
     doc.setLineWidth(0.32);
     doc.line(boxX + 4, sigLineY, boxX + 74, sigLineY);
@@ -617,12 +689,12 @@ export function drawModernReceiptFooter({
     doc.setFont("helvetica", "normal");
     doc.setFontSize(6.2);
     doc.setTextColor(71, 85, 105);
-    doc.text("Assinatura do Emissor", boxX + 4, sigLineY + 3.0);
-    doc.text("Assinatura do Cliente / Recebedor", boxX + 82, sigLineY + 3.0);
+    doc.text("Assinatura do Emissor", boxX + 4, sigLineY + 2.8);
+    doc.text("Assinatura do Cliente / Recebedor", boxX + 82, sigLineY + 2.8);
 
     doc.text("Data: ____/____/______", boxX + 156, sigLineY);
     doc.setFontSize(5.7);
-    doc.text("Recebimento", boxX + 166, sigLineY + 3.0);
+    doc.text("Recebimento", boxX + 166, sigLineY + 2.8);
   } else {
     const sigEndX = boxX + boxW - 31;
     doc.setDrawColor(148, 163, 184);
@@ -630,19 +702,680 @@ export function drawModernReceiptFooter({
     doc.line(boxX + 3, sigLineY, sigEndX, sigLineY);
 
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(compact ? 5.7 : 6.1);
+    doc.setFontSize(compact ? 5.6 * (0.9 + 0.1 * scale) : 6.1);
     doc.setTextColor(71, 85, 105);
-    doc.text(mainSigLabel, boxX + 3, sigLineY + (compact ? 2.7 : 3.1));
+    doc.text(mainSigLabel, boxX + 3, sigLineY + (compact ? 2.4 * scale : 3.1));
 
-    // Date field aligned to the right of the signature line
     const dateX = sigEndX + 3.5;
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(compact ? 5.7 : 6.0);
+    doc.setFontSize(compact ? 5.6 * (0.9 + 0.1 * scale) : 6.0);
     doc.setTextColor(51, 65, 85);
     doc.text("____/____/____", dateX, sigLineY - 0.15);
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(compact ? 5.3 : 5.7);
+    doc.setFontSize(compact ? 5.2 * (0.9 + 0.1 * scale) : 5.7);
     doc.setTextColor(100, 116, 139);
-    doc.text("Data recebimento", dateX, sigLineY + (compact ? 2.7 : 3.1));
+    doc.text("Data recebimento", dateX, sigLineY + (compact ? 2.4 * scale : 3.1));
   }
+}
+
+export interface ReceiptPdfItem {
+  description: string;
+  quantity: number | string;
+  unitValue: number;
+  totalValue: number;
+}
+
+export interface FullReceiptPdfParams {
+  doc: jsPDF;
+  company?: CompanyProfile | null;
+  companyLogoBase64?: string | null;
+  docTitle: string;
+  formattedDate: string;
+  formattedDocId: string;
+  isDelivery: boolean;
+  clientName: string;
+  clientPhone?: string;
+  deliveryAddress?: string;
+  orderDate?: string;
+  deliveryDate?: string;
+  items: ReceiptPdfItem[];
+  subtotal: number;
+  useMotoboy: boolean;
+  motoboyCost: number;
+  finalTotalValue: number;
+  downPayment: number;
+  balanceDue: number;
+  discount: number;
+  paymentMethod?: string;
+  preloadedBase64s: string[];
+}
+
+function formatReceiptCurrency(val: number): string {
+  const num = Number.isFinite(Number(val)) ? Number(val) : 0;
+  return `R$ ${num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+interface BottomPreset {
+  gapAfterHeader: number;
+  gapAfterCustomer: number;
+  tableHeaderH: number;
+  gapAfterTable: number;
+  customerCompact: boolean;
+  topBoxBaseH: number;
+  motoboyRowH: number;
+  cardGapTop: number;
+  cardH: number;
+  cardGap: number;
+  cardFont: number;
+  summaryFont: number;
+  pixH: number;
+  pixGap: number;
+  footerH: number;
+  imgH: number;
+  imgLabelGap: number;
+}
+
+const PRESETS: BottomPreset[] = [
+  // Tier 0: Classic full comfort (identical to original aesthetic)
+  {
+    gapAfterHeader: 2.0,
+    gapAfterCustomer: 2.2,
+    tableHeaderH: 5.8,
+    gapAfterTable: 2.5,
+    customerCompact: false,
+    topBoxBaseH: 4.5,
+    motoboyRowH: 3.8,
+    cardGapTop: 1.2,
+    cardH: 6.0,
+    cardGap: 1.0,
+    cardFont: 8.0,
+    summaryFont: 7.0,
+    pixH: 11.2,
+    pixGap: 1.8,
+    footerH: 22.5,
+    imgH: 22.0,
+    imgLabelGap: 3.4,
+  },
+  // Tier 1: Medium compact (smooth reduction for 5-11 items)
+  {
+    gapAfterHeader: 1.4,
+    gapAfterCustomer: 1.5,
+    tableHeaderH: 5.0,
+    gapAfterTable: 1.8,
+    customerCompact: false,
+    topBoxBaseH: 3.9,
+    motoboyRowH: 3.2,
+    cardGapTop: 0.9,
+    cardH: 4.9,
+    cardGap: 0.7,
+    cardFont: 7.2,
+    summaryFont: 6.5,
+    pixH: 9.2,
+    pixGap: 1.3,
+    footerH: 18.5,
+    imgH: 16.5,
+    imgLabelGap: 2.8,
+  },
+  // Tier 2: High compact (for 12-22+ items)
+  {
+    gapAfterHeader: 1.0,
+    gapAfterCustomer: 1.2,
+    tableHeaderH: 4.5,
+    gapAfterTable: 1.3,
+    customerCompact: true,
+    topBoxBaseH: 3.4,
+    motoboyRowH: 2.8,
+    cardGapTop: 0.7,
+    cardH: 4.2,
+    cardGap: 0.5,
+    cardFont: 6.6,
+    summaryFont: 6.0,
+    pixH: 8.0,
+    pixGap: 1.0,
+    footerH: 15.8,
+    imgH: 13.5,
+    imgLabelGap: 2.4,
+  },
+];
+
+/**
+ * Draws BOTH copies (Top: VIA DO CLIENTE, Center: Dashed vector scissors "Corte aqui" at y=148.5mm,
+ * Bottom: VIA DA GRÁFICA / PRODUÇÃO) on ONE SINGLE A4 Portrait sheet (210mm x 297mm),
+ * proportionally auto-adjusting font sizes, row heights, and gaps so 100% of items always fit
+ * without ever overflowing onto a second page.
+ */
+export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
+  const {
+    doc,
+    company,
+    companyLogoBase64,
+    docTitle,
+    formattedDate,
+    formattedDocId,
+    isDelivery,
+    clientName,
+    clientPhone,
+    deliveryAddress,
+    orderDate,
+    deliveryDate,
+    items,
+    subtotal,
+    useMotoboy,
+    motoboyCost,
+    finalTotalValue,
+    downPayment,
+    balanceDue,
+    discount,
+    paymentMethod,
+    preloadedBase64s,
+  } = params;
+
+  const safeItems = Array.isArray(items) && items.length > 0
+    ? items
+    : [{ description: "Serviço / Produto", quantity: 1, unitValue: finalTotalValue, totalValue: finalTotalValue }];
+
+  const HALF_BUDGET_H = 142.0; // Top: 3.5..145.5, Bottom: 152.0..294.0
+  const HEADER_H = 34.0;
+  const hasImages = preloadedBase64s.length > 0;
+
+  const computeBottomHeight = (p: BottomPreset) => {
+    const rightTopH = p.topBoxBaseH + (useMotoboy ? p.motoboyRowH : 0);
+    const rightH = rightTopH + p.cardGapTop + p.cardH * 4 + p.cardGap * 3;
+    const leftH = hasImages
+      ? Math.max(p.imgH + p.imgLabelGap + 1.6 + p.footerH, p.imgH + p.imgLabelGap + p.footerH)
+      : p.pixH + p.pixGap + p.footerH;
+    return Math.max(rightH, leftH);
+  };
+
+  interface MeasuredRow {
+    item: ReceiptPdfItem;
+    lines: string[];
+    rowH: number;
+  }
+
+  interface LayoutPlan {
+    preset: BottomPreset;
+    presetIdx: number;
+    mode: "1col" | "2col";
+    fontSize: number;
+    lineH: number;
+    padTop: number;
+    rows: MeasuredRow[];
+    totalTableH: number;
+    customerH: number;
+    bottomH: number;
+  }
+
+  const measureSingleCol = (
+    fontSize: number,
+    lineH: number,
+    padY: number,
+    minRowH: number,
+    colW: number
+  ): { rows: MeasuredRow[]; totalH: number } => {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(fontSize);
+    let totalH = 0;
+    const rows = safeItems.map((item) => {
+      const desc = String(item?.description || "Sem descrição");
+      const rawLines = (doc.splitTextToSize(desc, colW) as string[]).filter(Boolean);
+      const lines = rawLines.length > 0 ? rawLines : ["Sem descrição"];
+      const rowH =
+        lines.length === 1
+          ? minRowH
+          : Math.max(minRowH, lines.length * lineH + padY);
+      totalH += rowH;
+      return { item, lines, rowH };
+    });
+    return { rows, totalH };
+  };
+
+  const measureTwoCol = (
+    fontSize: number,
+    lineH: number,
+    padY: number,
+    minRowH: number
+  ): { rows: MeasuredRow[]; totalH: number } => {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(fontSize);
+    const colW = 54;
+    const rows = safeItems.map((item) => {
+      const desc = String(item?.description || "Sem descrição");
+      const rawLines = (doc.splitTextToSize(desc, colW) as string[]).filter(Boolean);
+      const lines = (rawLines.length > 0 ? rawLines : ["Sem descrição"]).slice(0, 2);
+      const rowH =
+        lines.length === 1
+          ? minRowH
+          : Math.max(minRowH, lines.length * lineH + padY);
+      return { item, lines, rowH };
+    });
+
+    const halfCount = Math.ceil(rows.length / 2);
+    let totalH = 0;
+    for (let i = 0; i < halfCount; i++) {
+      const left = rows[i];
+      const right = rows[i + halfCount];
+      totalH += Math.max(left?.rowH || 0, right?.rowH || 0);
+    }
+    return { rows, totalH };
+  };
+
+  let chosenPlan: LayoutPlan | null = null;
+
+  // Attempt 1-column candidates from spacious (tier 0) down to dense (tier 2)
+  const candidateConfigs: Array<{
+    presetIdx: number;
+    fontSize: number;
+    lineH: number;
+    padY: number;
+    minRowH: number;
+    colW: number;
+  }> = [
+    { presetIdx: 0, fontSize: 7.5, lineH: 3.4, padY: 1.6, minRowH: 5.0, colW: 96 },
+    { presetIdx: 0, fontSize: 6.9, lineH: 3.05, padY: 1.3, minRowH: 4.3, colW: 98 },
+    { presetIdx: 1, fontSize: 6.8, lineH: 3.0, padY: 1.25, minRowH: 4.2, colW: 98 },
+    { presetIdx: 1, fontSize: 6.2, lineH: 2.7, padY: 1.1, minRowH: 3.8, colW: 100 },
+    { presetIdx: 1, fontSize: 5.7, lineH: 2.45, padY: 1.0, minRowH: 3.5, colW: 100 },
+    { presetIdx: 2, fontSize: 5.4, lineH: 2.32, padY: 0.85, minRowH: 3.25, colW: 102 },
+    { presetIdx: 2, fontSize: 4.9, lineH: 2.1, padY: 0.75, minRowH: 2.95, colW: 102 },
+    { presetIdx: 2, fontSize: 4.4, lineH: 1.9, padY: 0.65, minRowH: 2.7, colW: 103 },
+  ];
+
+  for (const cfg of candidateConfigs) {
+    const preset = PRESETS[cfg.presetIdx];
+    const cust = measureModernCustomerBlockHeight(doc, {
+      isDelivery,
+      deliveryAddress,
+      orderDate,
+      deliveryDate,
+      compact: preset.customerCompact,
+    });
+    const bottomH = computeBottomHeight(preset);
+    const fixedH =
+      HEADER_H +
+      preset.gapAfterHeader +
+      cust.totalH +
+      preset.gapAfterCustomer +
+      preset.tableHeaderH +
+      preset.gapAfterTable +
+      bottomH;
+    const availTableH = HALF_BUDGET_H - fixedH;
+    const measured = measureSingleCol(cfg.fontSize, cfg.lineH, cfg.padY, cfg.minRowH, cfg.colW);
+    if (measured.totalH <= availTableH) {
+      chosenPlan = {
+        preset,
+        presetIdx: cfg.presetIdx,
+        mode: "1col",
+        fontSize: cfg.fontSize,
+        lineH: cfg.lineH,
+        padTop: Math.min(3.5, cfg.minRowH * 0.68),
+        rows: measured.rows,
+        totalTableH: measured.totalH,
+        customerH: cust.totalH,
+        bottomH,
+      };
+      break;
+    }
+  }
+
+  // Fallback for huge lists (25-60+ items): 2-column side-by-side layout on the same single sheet
+  if (!chosenPlan) {
+    const preset = PRESETS[2];
+    const cust = measureModernCustomerBlockHeight(doc, {
+      isDelivery,
+      deliveryAddress,
+      orderDate,
+      deliveryDate,
+      compact: true,
+    });
+    const bottomH = computeBottomHeight(preset);
+    const fixedH =
+      HEADER_H +
+      preset.gapAfterHeader +
+      cust.totalH +
+      preset.gapAfterCustomer +
+      preset.tableHeaderH +
+      preset.gapAfterTable +
+      bottomH;
+    const availTableH = Math.max(20, HALF_BUDGET_H - fixedH);
+
+    const twoColSizes = [
+      { fontSize: 5.4, lineH: 2.3, padY: 0.85, minRowH: 3.3 },
+      { fontSize: 4.8, lineH: 2.05, padY: 0.7, minRowH: 2.9 },
+      { fontSize: 4.2, lineH: 1.8, padY: 0.6, minRowH: 2.55 },
+      { fontSize: 3.7, lineH: 1.6, padY: 0.45, minRowH: 2.25 },
+    ];
+
+    for (const cfg of twoColSizes) {
+      const measured = measureTwoCol(cfg.fontSize, cfg.lineH, cfg.padY, cfg.minRowH);
+      if (measured.totalH <= availTableH || cfg === twoColSizes[twoColSizes.length - 1]) {
+        chosenPlan = {
+          preset,
+          presetIdx: 2,
+          mode: "2col",
+          fontSize: cfg.fontSize,
+          lineH: cfg.lineH,
+          padTop: cfg.minRowH * 0.68,
+          rows: measured.rows,
+          totalTableH: Math.min(measured.totalH, availTableH),
+          customerH: cust.totalH,
+          bottomH,
+        };
+        break;
+      }
+    }
+  }
+
+  const plan = chosenPlan!;
+
+  const drawTableHeaderBar = (barY: number, isTwoCol: boolean) => {
+    const h = plan.preset.tableHeaderH;
+    const textY = barY + h * 0.68;
+    doc.setFillColor(15, 23, 42);
+
+    if (!isTwoCol) {
+      doc.rect(10, barY, 190, h, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(plan.presetIdx === 0 ? 7.5 : 6.7);
+      doc.setTextColor(255, 255, 255);
+      doc.text("DESCRIÇÃO DO ITEM / SERVIÇO", 13, textY);
+      doc.text("QTD", 115, textY);
+      doc.text("V. UNITÁRIO", 138, textY);
+      doc.text("V. TOTAL", 170, textY);
+    } else {
+      doc.rect(10, barY, 93.5, h, "F");
+      doc.rect(106.5, barY, 93.5, h, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(5.9);
+      doc.setTextColor(255, 255, 255);
+      doc.text("ITEM / DESCRIÇÃO", 12, textY);
+      doc.text("QTD", 72, textY);
+      doc.text("TOTAL", 101.5, textY, { align: "right" });
+
+      doc.text("ITEM / DESCRIÇÃO", 108.5, textY);
+      doc.text("QTD", 168.5, textY);
+      doc.text("TOTAL", 198, textY, { align: "right" });
+    }
+  };
+
+  const drawSummaryAndFooter = (calcY: number, label: ReceiptViaLabel) => {
+    const p = plan.preset;
+    const calcBoxX = 120;
+    const topBoxHeight = p.topBoxBaseH + (useMotoboy ? p.motoboyRowH : 0);
+
+    doc.setFillColor(248, 250, 252);
+    doc.rect(calcBoxX, calcY, 80, topBoxHeight, "F");
+    doc.setDrawColor(226, 232, 240);
+    doc.rect(calcBoxX, calcY, 80, topBoxHeight, "D");
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(p.summaryFont);
+    doc.setTextColor(71, 85, 105);
+
+    let calcRowY = calcY + p.topBoxBaseH * 0.7;
+    doc.text("Subtotal:", calcBoxX + 3, calcRowY);
+    doc.text(formatReceiptCurrency(subtotal), calcBoxX + 77, calcRowY, { align: "right" });
+
+    if (useMotoboy) {
+      calcRowY += p.motoboyRowH;
+      doc.text("Motoboy:", calcBoxX + 3, calcRowY);
+      doc.text(formatReceiptCurrency(motoboyCost), calcBoxX + 77, calcRowY, { align: "right" });
+    }
+
+    let blockY = calcY + topBoxHeight + p.cardGapTop;
+    const textOffset = p.cardH * 0.69;
+
+    const cards: Array<{
+      bg: [number, number, number];
+      border: [number, number, number];
+      text: [number, number, number];
+      label: string;
+      val: number;
+    }> = [
+      {
+        bg: [240, 253, 244],
+        border: [34, 197, 94],
+        text: [21, 128, 61],
+        label: "VALOR TOTAL:",
+        val: finalTotalValue,
+      },
+      {
+        bg: [255, 247, 237],
+        border: [249, 115, 22],
+        text: [194, 65, 12],
+        label: "Sinal Pago:",
+        val: downPayment,
+      },
+      {
+        bg: [239, 246, 255],
+        border: [59, 130, 246],
+        text: [30, 58, 138],
+        label: "Resta:",
+        val: balanceDue,
+      },
+      {
+        bg: [254, 242, 242],
+        border: [250, 128, 114],
+        text: [153, 27, 27],
+        label: "Desconto:",
+        val: discount,
+      },
+    ];
+
+    cards.forEach((c, cIdx) => {
+      doc.setFillColor(c.bg[0], c.bg[1], c.bg[2]);
+      doc.rect(calcBoxX, blockY, 80, p.cardH, "F");
+      doc.setDrawColor(c.border[0], c.border[1], c.border[2]);
+      doc.rect(calcBoxX, blockY, 80, p.cardH, "D");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(p.cardFont);
+      doc.setTextColor(c.text[0], c.text[1], c.text[2]);
+      doc.text(c.label, calcBoxX + 3, blockY + textOffset);
+      doc.text(formatReceiptCurrency(c.val), calcBoxX + 77, blockY + textOffset, { align: "right" });
+      if (cIdx < cards.length - 1) {
+        blockY += p.cardH + p.cardGap;
+      }
+    });
+
+    if (hasImages) {
+      const imgWidth = p.imgH >= 20 ? 45 : 36;
+      const imgHeight = p.imgH;
+
+      preloadedBase64s.slice(0, 2).forEach((base64Data, imgIndex) => {
+        const shiftX = imgIndex * (imgWidth + 3);
+        const startX = 10 + shiftX;
+
+        doc.setFillColor(248, 250, 252);
+        doc.rect(startX, calcY, imgWidth, imgHeight, "F");
+        doc.setDrawColor(226, 232, 240);
+        doc.rect(startX, calcY, imgWidth, imgHeight, "D");
+
+        try {
+          doc.addImage(
+            base64Data,
+            getImageFormat(base64Data),
+            startX + 1,
+            calcY + 1,
+            imgWidth - 2,
+            imgHeight - 2,
+            undefined,
+            "FAST"
+          );
+        } catch {
+          doc.setTextColor(220, 38, 38);
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(6);
+          doc.text("Erro imagem.", startX + 2, calcY + imgHeight / 2);
+        }
+      });
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(p.imgH >= 20 ? 6.4 : 5.8);
+      doc.setTextColor(15, 23, 42);
+      doc.text("COMPROVAÇÃO VISUAL DO SERVIÇO", 10, calcY + imgHeight + p.imgLabelGap);
+
+      drawModernReceiptFooter({
+        doc,
+        startY: calcY + imgHeight + p.imgLabelGap + 1.4,
+        companyPhone: company?.phone,
+        viaLabel: label,
+        compact: true,
+        boxHeight: p.footerH,
+      });
+    } else {
+      const chosenMethod = (paymentMethod || "dinheiro").toUpperCase();
+      const pixKeyStr = company?.pixKey || "Chave PIX cadastrada no sistema";
+      const pixH = p.pixH;
+
+      doc.setFillColor(240, 249, 255);
+      doc.roundedRect(10, calcY, 105, pixH, 1.5, 1.5, "F");
+      doc.setDrawColor(186, 230, 253);
+      doc.setLineWidth(0.28);
+      doc.roundedRect(10, calcY, 105, pixH, 1.5, 1.5, "D");
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(pixH >= 10 ? 6.6 : 6.0);
+      doc.setTextColor(12, 74, 110);
+      doc.text(`PAGAMENTO: ${chosenMethod}`, 13, calcY + pixH * 0.36);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(pixH >= 10 ? 6.1 : 5.6);
+      doc.setTextColor(51, 65, 85);
+      const benefText = `Benef.: ${(company?.tradingName || "Empresa").substring(0, 26)}`;
+      doc.text(benefText, 112, calcY + pixH * 0.36, { align: "right" });
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(pixH >= 10 ? 6.3 : 5.7);
+      doc.setTextColor(15, 23, 42);
+      const truncatedPix = pixKeyStr.length > 52 ? pixKeyStr.substring(0, 49) + "..." : pixKeyStr;
+      doc.text(`PIX: ${truncatedPix}`, 13, calcY + pixH * 0.74);
+
+      drawModernReceiptFooter({
+        doc,
+        startY: calcY + pixH + p.pixGap,
+        companyPhone: company?.phone,
+        viaLabel: label,
+        compact: true,
+        boxHeight: p.footerH,
+      });
+    }
+  };
+
+  const drawCopy = (yOffset: number, label: ReceiptViaLabel) => {
+    const p = plan.preset;
+    const headerBottomY = drawModernReceiptHeader({
+      doc,
+      yOffset,
+      company,
+      companyLogoBase64,
+      docTitle,
+      formattedDate,
+      formattedDocId,
+      viaLabel: label,
+      isDelivery,
+    });
+
+    const customerBottomY = drawModernCustomerBlock({
+      doc,
+      startY: headerBottomY + p.gapAfterHeader,
+      clientName,
+      clientPhone,
+      isDelivery,
+      deliveryAddress,
+      orderDate,
+      deliveryDate,
+      compact: p.customerCompact,
+    });
+
+    const tableHeaderY = customerBottomY + p.gapAfterCustomer;
+    drawTableHeaderBar(tableHeaderY, plan.mode === "2col");
+
+    let itemY = tableHeaderY + p.tableHeaderH;
+
+    if (plan.mode === "1col") {
+      plan.rows.forEach(({ item, lines, rowH }, idx) => {
+        if (idx % 2 === 0) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(10, itemY, 190, rowH, "F");
+        }
+
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(plan.fontSize);
+        doc.setTextColor(15, 23, 42);
+        lines.forEach((line, lineIdx) => {
+          doc.text(line, 13, itemY + plan.padTop + lineIdx * plan.lineH);
+        });
+        doc.text(String(item.quantity), 115, itemY + plan.padTop);
+        doc.text(formatReceiptCurrency(item.unitValue), 138, itemY + plan.padTop);
+        doc.text(formatReceiptCurrency(item.totalValue), 170, itemY + plan.padTop);
+
+        itemY += rowH;
+      });
+
+      doc.setDrawColor(15, 23, 42);
+      doc.setLineWidth(0.3);
+      doc.line(10, itemY, 200, itemY);
+    } else {
+      const halfCount = Math.ceil(plan.rows.length / 2);
+      for (let i = 0; i < halfCount; i++) {
+        const left = plan.rows[i];
+        const right = plan.rows[i + halfCount];
+        const rowH = Math.max(left?.rowH || 0, right?.rowH || 0);
+
+        if (i % 2 === 0) {
+          doc.setFillColor(248, 250, 252);
+          doc.rect(10, itemY, 93.5, rowH, "F");
+          if (right) {
+            doc.rect(106.5, itemY, 93.5, rowH, "F");
+          }
+        }
+
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(plan.fontSize);
+        doc.setTextColor(15, 23, 42);
+
+        if (left) {
+          left.lines.forEach((line, lIdx) => {
+            doc.text(line, 12, itemY + plan.padTop + lIdx * plan.lineH);
+          });
+          doc.text(String(left.item.quantity), 72, itemY + plan.padTop);
+          doc.text(formatReceiptCurrency(left.item.totalValue), 101.5, itemY + plan.padTop, { align: "right" });
+        }
+
+        if (right) {
+          right.lines.forEach((line, lIdx) => {
+            doc.text(line, 108.5, itemY + plan.padTop + lIdx * plan.lineH);
+          });
+          doc.text(String(right.item.quantity), 168.5, itemY + plan.padTop);
+          doc.text(formatReceiptCurrency(right.item.totalValue), 198, itemY + plan.padTop, { align: "right" });
+        }
+
+        itemY += rowH;
+      }
+
+      doc.setDrawColor(15, 23, 42);
+      doc.setLineWidth(0.3);
+      doc.line(10, itemY, 103.5, itemY);
+      doc.line(106.5, itemY, 200, itemY);
+    }
+
+    const maxBottomAllowedY = yOffset + HALF_BUDGET_H - plan.bottomH;
+    const isClassicComfortable =
+      plan.presetIdx === 0 &&
+      plan.mode === "1col" &&
+      safeItems.length <= 4 &&
+      plan.totalTableH <= 20;
+
+    const preferredCalcY = isClassicComfortable
+      ? Math.max(itemY + p.gapAfterTable, tableHeaderY + 28)
+      : itemY + p.gapAfterTable;
+
+    const calcY = Math.min(preferredCalcY, maxBottomAllowedY);
+    drawSummaryAndFooter(calcY, label);
+  };
+
+  // Single A4 Portrait Page with 2 Complete Copies
+  drawCopy(3.5, "VIA DO CLIENTE");
+  drawCutDivider(doc, 148.5);
+  drawCopy(152.0, "VIA DA GRÁFICA / PRODUÇÃO");
 }

@@ -30,6 +30,8 @@ import {
 import { Sale, CompanyProfile, isQuickSaleClient, getSaleOrderDate } from "../types";
 import { jsPDF } from "jspdf";
 import { parseClientImages } from "../superdb";
+import { drawFullReceiptPdf } from "../utils/receiptPdfHelper";
+import { dedupeById } from "../utils/dedupe";
 
 interface ClientSearchModalProps {
   isOpen: boolean;
@@ -179,7 +181,7 @@ export function ClientSearchModal({
   const allOrders = useMemo(() => {
     const safeSales = Array.isArray(sales) ? sales : [];
     const safeBudgets = Array.isArray(budgets) ? budgets : [];
-    return [...safeSales, ...safeBudgets];
+    return dedupeById([...safeSales, ...safeBudgets]);
   }, [sales, budgets]);
 
   // Available unique months from all orders for dropdown
@@ -407,146 +409,76 @@ export function ClientSearchModal({
     );
   };
 
-  // Generate Receipt PDF for a specific sale ticket
+  // Generate Receipt PDF for a specific sale ticket (2-Via Single A4 Portrait CMYK layout)
   const handlePrintReceiptPDF = async (sale: Sale) => {
     const doc = new jsPDF({
       orientation: "portrait",
       unit: "mm",
-      format: "a4"
+      format: "a4",
     });
 
-    const primaryColor = [14, 165, 233]; // Cyan 500
-    const darkBg = [15, 23, 42]; // Slate 900
-    const lightGray = [241, 245, 249];
-
-    // Header Branding Box
-    doc.setFillColor(darkBg[0], darkBg[1], darkBg[2]);
-    doc.rect(10, 10, 190, 32, "F");
-
-    let logoXOffset = 15;
-    if (company?.logo) {
+    let companyLogoBase64: string | null = company?.logo || null;
+    if (companyLogoBase64 && !companyLogoBase64.startsWith("data:")) {
       try {
-        const img = new Image();
-        img.src = company.logo;
-        await new Promise((resolve) => {
-          img.onload = resolve;
-          img.onerror = resolve;
+        const res = await fetch(companyLogoBase64);
+        const blob = await res.blob();
+        companyLogoBase64 = await new Promise<string>((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () => resolve((reader.result as string) || "");
+          reader.onerror = () => resolve("");
+          reader.readAsDataURL(blob);
         });
-        if (img.complete && img.naturalWidth !== 0) {
-          doc.addImage(img, "PNG", 15, 13, 24, 24);
-          logoXOffset = 43;
-        }
-      } catch (e) {
-        console.warn("Error adding logo to PDF:", e);
+      } catch {
+        companyLogoBase64 = null;
       }
     }
 
-    doc.setTextColor(255, 255, 255);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(14);
-    doc.text((company?.tradingName || "SISTEMA NÚCLEO").toUpperCase(), logoXOffset, 20);
+    const formattedDocId = (() => {
+      const rawId = sale.id || "";
+      const digits = rawId.replace(/\D/g, "");
+      if (digits) return digits.padStart(5, "0");
+      return String(rawId).padStart(5, "0");
+    })();
 
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8);
-    doc.setTextColor(203, 213, 225);
-    let lineY = 25;
-    if (company?.cnpjCpf) {
-      doc.text(`CNPJ/CPF: ${company.cnpjCpf}`, logoXOffset, lineY);
-      lineY += 4;
-    }
-    doc.text(`Contato: ${company?.phone || "Não informado"}`, logoXOffset, lineY);
+    const safeItems = Array.isArray(sale.items) ? sale.items : [];
+    const subtotal = safeItems.reduce(
+      (acc, cur) => acc + (Number(cur.totalValue || Number(cur.unitValue) * Number(cur.quantity)) || 0),
+      0
+    );
+    const resolvedDeliveryAddress = (sale.deliveryAddress || "").trim();
+    const isDelivery = Boolean(
+      sale.useMotoboy || Number(sale.motoboyCost) > 0 || resolvedDeliveryAddress.length > 0
+    );
 
-    // Document Title & Number
-    doc.setFontSize(11);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(56, 189, 248);
-    doc.text(`COMPROVANTE DE PEDIDO / NOTINHA #${sale.id}`, 195, 20, { align: "right" });
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(203, 213, 225);
-    doc.text(`Data: ${formatDate(sale.date)}`, 195, 26, { align: "right" });
-
-    // Client Info Box
-    doc.setFillColor(lightGray[0], lightGray[1], lightGray[2]);
-    doc.rect(10, 46, 190, 20, "F");
-    doc.setDrawColor(203, 213, 225);
-    doc.rect(10, 46, 190, 20, "S");
-
-    doc.setFontSize(9);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(15, 23, 42);
-    doc.text(`CLIENTE: ${sale.clientName.toUpperCase()}`, 14, 53);
-    doc.setFont("helvetica", "normal");
-    doc.text(`Telefone: ${sale.clientPhone || "Não informado"}`, 14, 59);
-
-    // Items Table Header
-    doc.setFillColor(primaryColor[0], primaryColor[1], primaryColor[2]);
-    doc.rect(10, 71, 190, 8, "F");
-
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(255, 255, 255);
-    doc.text("DESCRIÇÃO DO SERVIÇO / PRODUTO", 14, 76);
-    doc.text("QTD", 120, 76);
-    doc.text("V. UNITÁRIO", 145, 76);
-    doc.text("V. TOTAL", 180, 76);
-
-    let curY = 85;
-    if (sale.items && sale.items.length > 0) {
-      sale.items.forEach((item, idx) => {
-        if (idx % 2 === 0) {
-          doc.setFillColor(248, 250, 252);
-          doc.rect(10, curY - 4, 190, 7, "F");
-        }
-        doc.setFont("helvetica", "normal");
-        doc.setTextColor(30, 41, 59);
-        const itemTotal = Number(item.totalValue || item.unitValue * item.quantity);
-        doc.text(item.description.substring(0, 50), 14, curY);
-        doc.text(String(item.quantity), 120, curY);
-        doc.text(formatBRL(item.unitValue), 145, curY);
-        doc.text(formatBRL(itemTotal), 180, curY);
-        curY += 7;
-      });
-    } else {
-      doc.setFont("helvetica", "italic");
-      doc.setTextColor(100, 116, 139);
-      doc.text("Nenhum item discriminado.", 14, curY);
-      curY += 7;
-    }
-
-    // Totals Box
-    curY += 5;
-    doc.setFillColor(darkBg[0], darkBg[1], darkBg[2]);
-    doc.rect(110, curY, 90, 32, "F");
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(9);
-    doc.setTextColor(255, 255, 255);
-    doc.text("VALOR TOTAL:", 115, curY + 8);
-    doc.text(formatBRL(sale.totalValue), 195, curY + 8, { align: "right" });
-
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(203, 213, 225);
-    doc.text("Sinal / Valor Pago:", 115, curY + 16);
-    doc.text(formatBRL(sale.downPayment), 195, curY + 16, { align: "right" });
-
-    doc.setFont("helvetica", "bold");
-    if ((sale.balanceDue || 0) > 0) {
-      doc.setTextColor(248, 113, 113); // Red
-      doc.text("RESTANTE PENDENTE:", 115, curY + 24);
-      doc.text(formatBRL(sale.balanceDue), 195, curY + 24, { align: "right" });
-    } else {
-      doc.setTextColor(74, 222, 128); // Green
-      doc.text("STATUS: QUITADO", 115, curY + 24);
-      doc.text("R$ 0,00", 195, curY + 24, { align: "right" });
-    }
-
-    // Footer signature
-    doc.setFontSize(8);
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(148, 163, 184);
-    doc.text("Obrigado pela preferência e confiança!", 10, 270);
-    doc.text(`Documento gerado em ${new Date().toLocaleString("pt-BR")}`, 10, 275);
+    drawFullReceiptPdf({
+      doc,
+      company,
+      companyLogoBase64,
+      docTitle: sale.isBudget ? "ORÇAMENTO" : "RECIBO DE VENDA",
+      formattedDate: formatDate(sale.date),
+      formattedDocId,
+      isDelivery,
+      clientName: sale.clientName,
+      clientPhone: sale.clientPhone,
+      deliveryAddress: resolvedDeliveryAddress,
+      orderDate: sale.orderDate,
+      deliveryDate: sale.deliveryDate,
+      items: safeItems.map((item) => ({
+        description: item.description || "Sem descrição",
+        quantity: item.quantity || 1,
+        unitValue: Number(item.unitValue) || 0,
+        totalValue: Number(item.totalValue || Number(item.unitValue) * Number(item.quantity)) || 0,
+      })),
+      subtotal,
+      useMotoboy: Boolean(sale.useMotoboy),
+      motoboyCost: Number(sale.motoboyCost) || 0,
+      finalTotalValue: Number(sale.totalValue) || 0,
+      downPayment: Number(sale.downPayment) || 0,
+      balanceDue: Number(sale.balanceDue) || 0,
+      discount: Number(sale.discount) || 0,
+      paymentMethod: sale.paymentMethod || "dinheiro",
+      preloadedBase64s: [],
+    });
 
     const fileName = `Notinha_${sale.id}_${sale.clientName.replace(/\s+/g, "_")}.pdf`;
     doc.save(fileName);

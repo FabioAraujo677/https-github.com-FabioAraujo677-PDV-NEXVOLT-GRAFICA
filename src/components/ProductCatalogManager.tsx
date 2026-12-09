@@ -20,6 +20,7 @@ import {
 import { CatalogProduct, DeletionAuditRecord, User } from "../types";
 import { getSuperdb, isSuperDbConfigured, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput, resolveCompanyId } from "../superdb";
 import { saveLocalDeletionAuditRecord } from "../utils/deletionAudit";
+import { dedupeById } from "../utils/dedupe";
 
 // Helper to generate a valid RFC4122 v4 UUID
 const generateProductUUID = (): string => {
@@ -379,7 +380,7 @@ export function ProductCatalogManager({
     }
 
     setCatalogProducts(prev => {
-      const next = [...newProducts, ...(Array.isArray(prev) ? prev : [])];
+      const next = dedupeById([...newProducts, ...(Array.isArray(prev) ? prev : [])]);
       syncLocalCatalogCache(next);
       return next;
     });
@@ -447,7 +448,7 @@ export function ProductCatalogManager({
       const wasDeleted = deletedProducts.some(p => p.id === editingId);
       if (wasDeleted) {
         setCatalogProducts(prev => {
-          const next = [updatedProd, ...(Array.isArray(prev) ? prev : [])];
+          const next = dedupeById([updatedProd, ...(Array.isArray(prev) ? prev : []).filter(p => p.id !== editingId)]);
           syncLocalCatalogCache(next);
           return next;
         });
@@ -460,7 +461,7 @@ export function ProductCatalogManager({
         addToast("Produto restaurado e atualizado com sucesso! 📦✨", "success");
       } else {
         setCatalogProducts(prev => {
-          const next = (Array.isArray(prev) ? prev : []).map(p => p.id === editingId ? updatedProd : p);
+          const next = dedupeById((Array.isArray(prev) ? prev : []).map(p => p.id === editingId ? updatedProd : p));
           syncLocalCatalogCache(next);
           return next;
         });
@@ -468,7 +469,7 @@ export function ProductCatalogManager({
       }
     } else {
       setCatalogProducts(prev => {
-        const next = [updatedProd, ...(Array.isArray(prev) ? prev : [])];
+        const next = dedupeById([updatedProd, ...(Array.isArray(prev) ? prev : []).filter(p => p.id !== updatedProd.id)]);
         syncLocalCatalogCache(next);
         return next;
       });
@@ -515,8 +516,8 @@ export function ProductCatalogManager({
   };
 
   // Metrics Dashboard Computations
-  const safeCatalogProducts = Array.isArray(catalogProducts) ? catalogProducts : [];
-  const safeDeletedProducts = Array.isArray(deletedProducts) ? deletedProducts : [];
+  const safeCatalogProducts = dedupeById(Array.isArray(catalogProducts) ? catalogProducts : []);
+  const safeDeletedProducts = dedupeById(Array.isArray(deletedProducts) ? deletedProducts : []);
 
   const totalItems = safeCatalogProducts.length;
   const totalCostAsset = safeCatalogProducts.reduce((sum, p) => sum + (Number(p.costPrice) || 0) * (Number(p.currentStock) || 0), 0);

@@ -819,32 +819,27 @@ export function SalesHistory({
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.5);
 
-      const itemsToRender = sale.items.slice(0, 4);
+      const itemsToRender = sale.items;
+      const maxItemsH = 36;
+      const rowH = Math.max(3.0, Math.min(5.0, maxItemsH / Math.max(1, itemsToRender.length)));
+      const fontSize = Math.max(5.0, Math.min(7.5, 7.5 * (rowH / 5.0)));
+
       itemsToRender.forEach((item, idx) => {
         if (idx % 2 === 0) {
           doc.setFillColor(248, 250, 252);
-          doc.rect(10, itemY, 190, 5, "F");
+          doc.rect(10, itemY, 190, rowH, "F");
         }
         doc.setTextColor(15, 23, 42);
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(fontSize);
         const desc = item.description || "Sem descrição";
         const truncatedDesc = desc.length > 55 ? desc.substring(0, 52) + "..." : desc;
-        doc.text(truncatedDesc, 13, itemY + 3.5);
-        doc.text(String(item.quantity), 115, itemY + 3.5);
-        doc.text(formatCurrency(item.unitValue), 138, itemY + 3.5);
-        doc.text(formatCurrency(item.totalValue), 170, itemY + 3.5);
-        itemY += 5;
+        doc.text(truncatedDesc, 13, itemY + rowH * 0.7);
+        doc.text(String(item.quantity), 115, itemY + rowH * 0.7);
+        doc.text(formatCurrency(item.unitValue), 138, itemY + rowH * 0.7);
+        doc.text(formatCurrency(item.totalValue), 170, itemY + rowH * 0.7);
+        itemY += rowH;
       });
-
-      // Truncation Notice
-      if (sale.items.length > 4) {
-        doc.setFillColor(254, 242, 242);
-        doc.rect(10, itemY, 190, 4.5, "F");
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(7);
-        doc.setTextColor(220, 38, 38);
-        doc.text(`* ${sale.items.length - 4} mais itens resumidos no totalizador *`, 13, itemY + 3);
-        itemY += 4.5;
-      }
 
       // Draw bottom table border
       doc.setDrawColor(15, 23, 42);
@@ -852,7 +847,7 @@ export function SalesHistory({
       doc.line(10, itemY, 200, itemY);
 
       // Financial Calculation box & Image placement
-      const calcY = yOffset + 79 + shiftY;
+      const calcY = itemY + 2.0;
       const calcBoxX = 120;
       
       let topBoxHeight = 4.5;
@@ -988,10 +983,10 @@ export function SalesHistory({
     doc.setFont("helvetica", "bold");
     doc.setFontSize(6.5);
     doc.setTextColor(100, 116, 139);
-    doc.text("--- DOBRAR OU DIRECIONAR CORTE DA FOLHA AQUI ---", 105, 149.5, { align: "center" });
+    doc.text("✂ Corte aqui", 105, 149.5, { align: "center" });
 
-    // Draw Bottom Half - VIA DA EMPRESA
-    drawReceiptCopy(153.5, "VIA DA EMPRESA");
+    // Draw Bottom Half - VIA DA GRÁFICA / PRODUÇÃO
+    drawReceiptCopy(153.5, "VIA DA GRÁFICA / PRODUÇÃO");
 
     // Save PDF file
     const docName = `Recibo_${sale.clientName.replace(/\s+/g, "_")}_${docId}.pdf`;

@@ -16,6 +16,7 @@ import {
 import { User, CompanyProfile, Sale, Expense, CashRegisterState, CashRegisterSession, SupportFeedback, SupportConfig, CatalogProduct, ArtQueueItem, ArtQueueStatus } from "./types";
 import { broadcastRealtime } from "./realtime";
 import { extractSettingsFromBusinessHours, packBusinessHoursWithSettings } from "./utils/companySettingsSerializer";
+import { dedupeById } from "./utils/dedupe";
 
 export {
   superdb,
@@ -1415,7 +1416,7 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
         return tb - ta;
       });
 
-      return mapped;
+      return dedupeById(mapped);
     }
   } catch {}
   return [];
@@ -1676,7 +1677,7 @@ export async function dbGetExpenses(userId?: string): Promise<Expense[]> {
         const tb = new Date(b.created_at || b.date || 0).getTime() || 0;
         return tb - ta;
       });
-      return mapped;
+      return dedupeById(mapped);
     }
   } catch {}
   return [];
@@ -1826,17 +1827,19 @@ export async function dbGetClientes(userId?: string): Promise<any[]> {
     }
 
     if (!error && Array.isArray(data)) {
-      return data
-        .map((row: any) => ({
-          ...row,
-          id: row.id,
-          name: row.name || row.nome || "",
-          phone: row.phone || row.telefone || row.celular || "",
-          email: row.email || "",
-          address: row.address || row.endereco || "",
-          notes: row.notes ?? row.observacoes ?? ""
-        }))
-        .sort((a: any, b: any) => String(a.name || "").localeCompare(String(b.name || "")));
+      return dedupeById(
+        data
+          .map((row: any) => ({
+            ...row,
+            id: row.id,
+            name: row.name || row.nome || "",
+            phone: row.phone || row.telefone || row.celular || "",
+            email: row.email || "",
+            address: row.address || row.endereco || "",
+            notes: row.notes ?? row.observacoes ?? ""
+          }))
+          .sort((a: any, b: any) => String(a.name || "").localeCompare(String(b.name || "")))
+      );
     }
   } catch {}
   return [];
@@ -1947,42 +1950,44 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
     }
 
     if (!error && Array.isArray(data)) {
-      return data
-        .map((row: any) => {
-          const st = Number(row.current_stock ?? row.currentStock ?? row.estoque_atual ?? row.stock ?? 0);
-          const cost = Number(row.cost_price ?? row.costPrice ?? row.preco_custo ?? row.valor_custo ?? 0);
-          const sale = Number(row.sale_price ?? row.salePrice ?? row.preco_venda ?? row.valor_venda ?? 0);
-          const minSt = Number(row.min_stock ?? row.minStock ?? row.estoque_minimo ?? 0);
-          const pDesc = row.description || row.name || row.nome || row.descricao || "";
-          const pCat = row.categoria || row.category || "Geral";
-          const pUnit = row.unidade || row.unit || "un";
-          const pImages = Array.isArray(row.images) ? row.images : (row.image ? [row.image] : []);
-          return {
-            id: row.id || `prod_${Date.now()}`,
-            name: pDesc,
-            nome: pDesc,
-            description: pDesc,
-            category: pCat,
-            categoria: pCat,
-            costPrice: cost,
-            preco_custo: cost,
-            salePrice: sale,
-            preco_venda: sale,
-            profit: Number(row.profit ?? row.lucro ?? (sale - cost)),
-            stock: st,
-            currentStock: st,
-            estoque_atual: st,
-            minStock: minSt,
-            unit: pUnit,
-            unidade: pUnit,
-            images: pImages,
-            status: row.status || "ativo",
-            is_draft: Boolean(row.is_draft),
-            userId: row.user_id || row.userId || ownerUserId,
-            companyId: row.company_id || row.companyId || companyId
-          } as unknown as CatalogProduct;
-        })
-        .sort((a: any, b: any) => String(a.description || a.name || "").localeCompare(String(b.description || b.name || "")));
+      return dedupeById(
+        data
+          .map((row: any) => {
+            const st = Number(row.current_stock ?? row.currentStock ?? row.estoque_atual ?? row.stock ?? 0);
+            const cost = Number(row.cost_price ?? row.costPrice ?? row.preco_custo ?? row.valor_custo ?? 0);
+            const sale = Number(row.sale_price ?? row.salePrice ?? row.preco_venda ?? row.valor_venda ?? 0);
+            const minSt = Number(row.min_stock ?? row.minStock ?? row.estoque_minimo ?? 0);
+            const pDesc = row.description || row.name || row.nome || row.descricao || "";
+            const pCat = row.categoria || row.category || "Geral";
+            const pUnit = row.unidade || row.unit || "un";
+            const pImages = Array.isArray(row.images) ? row.images : (row.image ? [row.image] : []);
+            return {
+              id: row.id || `prod_${Date.now()}`,
+              name: pDesc,
+              nome: pDesc,
+              description: pDesc,
+              category: pCat,
+              categoria: pCat,
+              costPrice: cost,
+              preco_custo: cost,
+              salePrice: sale,
+              preco_venda: sale,
+              profit: Number(row.profit ?? row.lucro ?? (sale - cost)),
+              stock: st,
+              currentStock: st,
+              estoque_atual: st,
+              minStock: minSt,
+              unit: pUnit,
+              unidade: pUnit,
+              images: pImages,
+              status: row.status || "ativo",
+              is_draft: Boolean(row.is_draft),
+              userId: row.user_id || row.userId || ownerUserId,
+              companyId: row.company_id || row.companyId || companyId
+            } as unknown as CatalogProduct;
+          })
+          .sort((a: any, b: any) => String(a.description || a.name || "").localeCompare(String(b.description || b.name || "")))
+      );
     }
   } catch {}
   return [];
@@ -4024,7 +4029,7 @@ export function getLocalArtQueueCache(companyId?: string): ArtQueueItem[] {
   try {
     const raw = localStorage.getItem(getArtQueueCacheKey(cid));
     const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? dedupeById(parsed) : [];
   } catch {
     return [];
   }
@@ -4033,7 +4038,7 @@ export function getLocalArtQueueCache(companyId?: string): ArtQueueItem[] {
 export function setLocalArtQueueCache(companyId: string, items: ArtQueueItem[]): void {
   if (typeof window === "undefined" || !companyId) return;
   try {
-    localStorage.setItem(getArtQueueCacheKey(companyId), JSON.stringify(Array.isArray(items) ? items : []));
+    localStorage.setItem(getArtQueueCacheKey(companyId), JSON.stringify(Array.isArray(items) ? dedupeById(items) : []));
   } catch {}
 }
 
@@ -4101,7 +4106,7 @@ export async function dbGetArtQueue(userId?: string): Promise<ArtQueueItem[]> {
     }
 
     if (!error && Array.isArray(data)) {
-      const normalized = sortArtQueueItems(data.map((r: any) => normalizeArtQueueRow(r, companyId)));
+      const normalized = dedupeById(sortArtQueueItems(data.map((r: any) => normalizeArtQueueRow(r, companyId))));
       setLocalArtQueueCache(companyId, normalized);
       return normalized;
     }
@@ -4109,7 +4114,7 @@ export async function dbGetArtQueue(userId?: string): Promise<ArtQueueItem[]> {
     console.warn("[dbGetArtQueue] Fallback to local cache:", err);
   }
 
-  return sortArtQueueItems(localCached);
+  return dedupeById(sortArtQueueItems(localCached));
 }
 
 export async function dbSaveArtQueueItem(
@@ -4304,6 +4309,7 @@ export interface DbSavedOrcamento {
   clientName: string;
   clientPhone?: string;
   notes?: string;
+  origin?: "Nova Venda" | "Orçamentos e Medidas" | string;
   createdAt: string;
   items: any[];
   totalAmount: number;
@@ -4340,13 +4346,20 @@ function writeCachedOrcamentoDownPayment(id: string, amount: number): void {
 
 function sanitizeOrcamentoItems(items: any[]): any[] {
   if (!Array.isArray(items)) return [];
-  return items.map((item) => {
+  const seenItemIds = new Set<string>();
+  return items.map((item, idx) => {
     const safeUrl =
       typeof item?.dataUrl === "string" && item.dataUrl.startsWith("data:image/")
         ? item.dataUrl
         : undefined;
+    let safeId = item?.id ? String(item.id) : `orc-item-${idx}`;
+    if (seenItemIds.has(safeId)) {
+      safeId = `${safeId}-${idx}`;
+    }
+    seenItemIds.add(safeId);
     return {
       ...item,
+      id: safeId,
       dataUrl: safeUrl,
     };
   });
@@ -4426,11 +4439,15 @@ export async function dbGetOrcamentos(
             : undefined;
         const resolvedDeposit = dbDeposit !== undefined ? dbDeposit : cachedDeposit;
 
+        const itemOrigin = parsedItems.find((it: any) => it && typeof it.origin === "string" && it.origin.trim())?.origin;
+        const resolvedOrigin = String(row.origin || itemOrigin || "Orçamentos e Medidas");
+
         return {
           id: rowId,
           clientName: String(row.client_name || row.clientName || "Sem identificação"),
           clientPhone: row.client_phone || row.clientPhone || undefined,
           notes: row.notes || undefined,
+          origin: resolvedOrigin,
           createdAt: row.created_at || row.createdAt || new Date().toISOString(),
           items: sanitizeOrcamentoItems(parsedItems),
           totalAmount: Number(row.total_amount ?? row.totalAmount ?? 0) || 0,
@@ -4445,7 +4462,7 @@ export async function dbGetOrcamentos(
           downPayment: resolvedDeposit && resolvedDeposit > 0 ? resolvedDeposit : undefined,
         };
       });
-      return { data: mapped };
+      return { data: dedupeById(mapped) };
     }
     return { data: [] };
   } catch (err: any) {
@@ -4480,6 +4497,13 @@ export async function dbSaveOrcamento(
 
   try {
     const recordId = record.id || `orc-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const resolvedOrigin =
+      record.origin ||
+      (Array.isArray(record.items) && record.items.find((it: any) => it?.origin)?.origin) ||
+      "Orçamentos e Medidas";
+    const sanitizedItems = sanitizeOrcamentoItems(record.items).map((it, idx) =>
+      idx === 0 ? { ...it, origin: resolvedOrigin } : it
+    );
     const payload: Record<string, any> = {
       id: recordId,
       user_id: ownerUserId,
@@ -4488,7 +4512,8 @@ export async function dbSaveOrcamento(
       client_name: cleanClientName,
       client_phone: record.clientPhone ? String(record.clientPhone).trim() : null,
       notes: record.notes ? String(record.notes).trim() : null,
-      items: sanitizeOrcamentoItems(record.items),
+      origin: resolvedOrigin,
+      items: sanitizedItems,
       total_amount: safeTotal,
       card_total: safeCardTotal,
       installments: safeInstallments,
@@ -4506,6 +4531,9 @@ export async function dbSaveOrcamento(
     }
     writeCachedOrcamentoDownPayment(recordId, safeDownPayment);
     broadcastRealtime(companyId, "orcamentos_updated", { id: payload.id });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("orcamentos_updated", { detail: { id: payload.id } }));
+    }
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erro ao salvar orçamento" };
@@ -4522,19 +4550,63 @@ export async function dbDeleteOrcamento(
   if (!companyId) return { success: false, error: "Empresa não identificada" };
 
   try {
-    let { error } = await client
+    let deletedRows: Array<{ id: string }> | null = null;
+    let error: any = null;
+
+    // 1. Tentativa padrão pelo company_id
+    const firstTry = await client
       .from("orcamentos")
       .delete()
       .eq("id", orcamentoId)
-      .eq("company_id", companyId);
+      .eq("company_id", companyId)
+      .select("id");
+    deletedRows = (firstTry.data as Array<{ id: string }> | null) || null;
+    error = firstTry.error;
 
-    if (error && isMissingColumnError(error, "company_id")) {
-      const retry = await client
+    // 2. Fallback por user_id (caso coluna company_id não exista ou registro legado tenha sido salvo apenas com user_id)
+    if (
+      (error && isMissingColumnError(error, "company_id")) ||
+      (!error && (!deletedRows || deletedRows.length === 0))
+    ) {
+      if (ownerUserId) {
+        const retryOwner = await client
+          .from("orcamentos")
+          .delete()
+          .eq("id", orcamentoId)
+          .eq("user_id", ownerUserId)
+          .select("id");
+        if (!retryOwner.error) {
+          deletedRows = (retryOwner.data as Array<{ id: string }> | null) || null;
+          error = null;
+        } else if (!error) {
+          error = retryOwner.error;
+        }
+      }
+    }
+
+    // 3. Fallback extra por owner_id ou companyId como user_id (caso atendente ou registro antigo)
+    if (!error && (!deletedRows || deletedRows.length === 0) && ownerUserId && ownerUserId !== companyId) {
+      const retryCompanyAsUser = await client
         .from("orcamentos")
         .delete()
         .eq("id", orcamentoId)
-        .eq("user_id", ownerUserId);
-      error = retry.error;
+        .eq("user_id", companyId)
+        .select("id");
+      if (!retryCompanyAsUser.error && Array.isArray(retryCompanyAsUser.data) && retryCompanyAsUser.data.length > 0) {
+        deletedRows = retryCompanyAsUser.data as Array<{ id: string }>;
+      }
+    }
+
+    if (!error && (!deletedRows || deletedRows.length === 0) && ownerUserId) {
+      const retryOwnerCol = await client
+        .from("orcamentos")
+        .delete()
+        .eq("id", orcamentoId)
+        .eq("owner_id", ownerUserId)
+        .select("id");
+      if (!retryOwnerCol.error && Array.isArray(retryOwnerCol.data) && retryOwnerCol.data.length > 0) {
+        deletedRows = retryOwnerCol.data as Array<{ id: string }>;
+      }
     }
 
     if (error) {
@@ -4543,7 +4615,36 @@ export async function dbDeleteOrcamento(
         error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao excluir orçamento"),
       };
     }
+
+    // 4. Confirma se o registro realmente deixou de existir caso nenhuma linha tenha sido retornada
+    if (!deletedRows || deletedRows.length === 0) {
+      const checkRemaining = await client
+        .from("orcamentos")
+        .select("id")
+        .eq("id", orcamentoId)
+        .maybeSingle();
+      if (checkRemaining.data?.id) {
+        return {
+          success: false,
+          error: "O SuperDB não autorizou a exclusão deste orçamento (verifique permissão RLS ou vínculo da empresa).",
+        };
+      }
+    }
+
+    try {
+      const cached = readCachedOrcamentoDownPayments();
+      if (orcamentoId in cached) {
+        delete cached[orcamentoId];
+        localStorage.setItem(ORC_DOWN_PAYMENT_CACHE_KEY, JSON.stringify(cached));
+      }
+    } catch {
+      // ignore local cache cleanup error
+    }
+
     broadcastRealtime(companyId, "orcamentos_updated", { id: orcamentoId });
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("orcamentos_updated", { detail: { id: orcamentoId, deleted: true } }));
+    }
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erro ao excluir orçamento" };
@@ -4593,11 +4694,13 @@ export async function dbGetOrcamentoMateriais(
 
     if (Array.isArray(data)) {
       return {
-        data: data.map((row: any) => ({
-          id: String(row.id),
-          name: String(row.name || row.nome || ""),
-          pricePerM2: Number(row.price_per_m2 ?? row.pricePerM2 ?? 0) || 0,
-        })),
+        data: dedupeById(
+          data.map((row: any) => ({
+            id: String(row.id),
+            name: String(row.name || row.nome || ""),
+            pricePerM2: Number(row.price_per_m2 ?? row.pricePerM2 ?? 0) || 0,
+          }))
+        ),
       };
     }
     return { data: [] };
@@ -4987,7 +5090,7 @@ export async function dbGetLembretes(
     }
 
     return {
-      data: Array.isArray(data) ? data.map(mapLembreteRow) : [],
+      data: Array.isArray(data) ? dedupeById(data.map(mapLembreteRow)) : [],
     };
   } catch (err: any) {
     return { data: [], error: err?.message || "Erro ao carregar lembretes" };

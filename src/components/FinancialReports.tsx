@@ -41,6 +41,7 @@ import {
 import { jsPDF } from "jspdf";
 import { AttendantAuditReport } from "./AttendantAuditReport";
 import { FinancialConsultant } from "./FinancialConsultant";
+import { dedupeById } from "../utils/dedupe";
 
 interface FinancialReportsProps {
   sales: Sale[];
@@ -395,37 +396,41 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       }
     });
 
-    return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    return dedupeById(list).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [filteredExpenses, filteredSales]);
 
   // Memo for Profit list (Receitas Pagas - Custos Operacionais)
   const profitList = React.useMemo(() => {
-    return (Array.isArray(filteredSales) ? filteredSales : []).map(sale => {
-      const opCost = getSaleOperationCost(sale) + (sale.useMotoboy ? (Number(sale.motoboyCost) || 0) : 0);
-      const paidValue = Array.isArray(sale.payments) && sale.payments.length > 0
-        ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
-        : (Number(sale.downPayment) || 0);
-      const profit = paidValue - opCost;
-      return {
-        id: sale.id,
-        date: sale.date,
-        clientName: sale.clientName,
-        totalValue: paidValue,
-        opCost,
-        profit
-      };
-    }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    return dedupeById(
+      (Array.isArray(filteredSales) ? filteredSales : []).map(sale => {
+        const opCost = getSaleOperationCost(sale) + (sale.useMotoboy ? (Number(sale.motoboyCost) || 0) : 0);
+        const paidValue = Array.isArray(sale.payments) && sale.payments.length > 0
+          ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
+          : (Number(sale.downPayment) || 0);
+        const profit = paidValue - opCost;
+        return {
+          id: sale.id,
+          date: sale.date,
+          clientName: sale.clientName,
+          totalValue: paidValue,
+          opCost,
+          profit
+        };
+      })
+    ).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [filteredSales]);
 
   // Memo for Sales list
   const salesList = React.useMemo(() => {
-    return (Array.isArray(filteredSales) ? filteredSales : []).map(sale => ({
-      id: sale.id,
-      date: sale.date,
-      clientName: sale.clientName,
-      paymentMethod: sale.paymentMethod || "dinheiro",
-      totalValue: sale.totalValue
-    })).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+    return dedupeById(
+      (Array.isArray(filteredSales) ? filteredSales : []).map(sale => ({
+        id: sale.id,
+        date: sale.date,
+        clientName: sale.clientName,
+        paymentMethod: sale.paymentMethod || "dinheiro",
+        totalValue: sale.totalValue
+      }))
+    ).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [filteredSales]);
 
   // PDF report specific for top selling products
@@ -2372,13 +2377,14 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                 </thead>
                 <tbody className="divide-y divide-slate-900/60 text-xs">
                   {(() => {
-                    const allSessions: CashRegisterSession[] = [];
+                    const rawSessions: CashRegisterSession[] = [];
                     if (cashRegister?.currentSession) {
-                      allSessions.push(cashRegister.currentSession);
+                      rawSessions.push(cashRegister.currentSession);
                     }
                     if (Array.isArray(cashRegister?.history)) {
-                      allSessions.push(...cashRegister.history);
+                      rawSessions.push(...cashRegister.history);
                     }
+                    const allSessions = dedupeById(rawSessions);
                     
                     // Sort by newest opening first
                     allSessions.sort((a, b) => new Date(b.dataAbertura).getTime() - new Date(a.dataAbertura).getTime());

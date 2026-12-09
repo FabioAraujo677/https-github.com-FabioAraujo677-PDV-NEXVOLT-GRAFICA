@@ -48,6 +48,7 @@ import {
   parseJsonResponseSafe,
   sanitizeApiErrorMessage
 } from "../superdb";
+import { dedupeById } from "../utils/dedupe";
 
 interface AttendantsManagerProps {
   currentUser: User;
@@ -103,9 +104,9 @@ export function AttendantsManager({
   const [attendantEndDate, setAttendantEndDate] = useState<string>("");
   const [attendantActionFilter, setAttendantActionFilter] = useState<"todas" | "vendas" | "recebimentos" | "entregas" | "orcamentos" | "exclusoes">("todas");
 
-  const safeSales = useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
-  const safeBudgets = useMemo(() => (Array.isArray(budgets) ? budgets : []), [budgets]);
-  const safeDeletionRecords = useMemo(() => (Array.isArray(deletionRecords) ? deletionRecords : []), [deletionRecords]);
+  const safeSales = useMemo(() => dedupeById(Array.isArray(sales) ? sales : []), [sales]);
+  const safeBudgets = useMemo(() => dedupeById(Array.isArray(budgets) ? budgets : []), [budgets]);
+  const safeDeletionRecords = useMemo(() => dedupeById(Array.isArray(deletionRecords) ? deletionRecords : []), [deletionRecords]);
 
   // Filter only attendants registered under current owner/company
   const ownerId = getAuthenticatedOwnerUserId(currentUser) || currentUser.owner_id || currentUser.id;
@@ -163,7 +164,7 @@ export function AttendantsManager({
       } catch {}
     }
 
-    setAllUsers(Array.isArray(usersList) ? usersList : []);
+    setAllUsers(dedupeById(Array.isArray(usersList) ? usersList : []));
     setLoadingUsers(false);
   };
 

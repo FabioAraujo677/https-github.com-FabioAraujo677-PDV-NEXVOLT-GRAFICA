@@ -29,6 +29,7 @@ import {
   fetchClientSupportMessages,
   isSafeSupportMediaUrl,
 } from "../utils/supportMessagesDb";
+import { dedupeById } from "../utils/dedupe";
 
 interface SupportPanelProps {
   currentUser: User;
@@ -91,7 +92,7 @@ export function SupportPanel({
         companyId,
         userId: currentUser.id,
       });
-      setMessages(res.messages);
+      setMessages(dedupeById(res.messages || []));
       setHistoryError(res.error || null);
       if (!silent) setLoadingHistory(false);
     },

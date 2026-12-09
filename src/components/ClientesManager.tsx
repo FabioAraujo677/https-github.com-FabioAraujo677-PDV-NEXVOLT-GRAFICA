@@ -644,13 +644,25 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
       doc.setFontSize(7.5);
       doc.setTextColor(50, 50, 50);
 
-      if (sale.items && sale.items.length > 0) {
-        sale.items.forEach((item: any) => {
+      const itemsList = sale.items || [];
+      const maxItemsH = 30;
+      const rowH = Math.max(3.5, Math.min(5.0, maxItemsH / Math.max(1, itemsList.length)));
+      const fontSize = Math.max(5.0, Math.min(7.5, 7.5 * (rowH / 5.0)));
+
+      if (itemsList.length > 0) {
+        itemsList.forEach((item: any, idx: number) => {
+          if (idx % 2 === 0) {
+            doc.setFillColor(248, 250, 252);
+            doc.rect(10, itemY - 3, 190, rowH, "F");
+          }
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(fontSize);
+          doc.setTextColor(15, 23, 42);
           doc.text(String(item.description || "Item Sem Descrição").toUpperCase(), 13, itemY);
           doc.text(String(item.quantity || 1), 115, itemY);
           doc.text(formatCurrency(item.unitValue || 0), 138, itemY);
           doc.text(formatCurrency(item.totalValue || 0), 170, itemY);
-          itemY += 4.5;
+          itemY += rowH;
         });
       }
 
@@ -717,10 +729,16 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
     };
 
     drawReceiptCopy(5, "VIA DO CLIENTE");
-    doc.setDrawColor(180, 180, 180);
-    doc.setLineWidth(0.5);
-    doc.line(0, 148, 210, 148);
-    drawReceiptCopy(152, "VIA DA EMPRESA");
+    doc.setDrawColor(148, 163, 184);
+    doc.setLineWidth(0.4);
+    for (let i = 0; i < 210; i += 4) {
+      doc.line(i, 148.5, i + 2, 148.5);
+    }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text("✂ Corte aqui", 105, 149.5, { align: "center" });
+    drawReceiptCopy(153.5, "VIA DA GRÁFICA / PRODUÇÃO");
 
     const docName = `Recibo_${sale.clientName.replace(/\s+/g, "_")}_${sale.id}.pdf`;
     doc.save(docName);

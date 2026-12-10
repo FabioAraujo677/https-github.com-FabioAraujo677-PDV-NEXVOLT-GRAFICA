@@ -771,7 +771,11 @@ export function SalesHistory({
       }
       return String(rawId).padStart(5, "0");
     })();
-    const subtotal = sale.items.reduce((acc, current) => acc + current.totalValue, 0);
+
+    const safeSaleItems = Array.isArray(sale.items) && sale.items.length > 0
+      ? sale.items
+      : [{ id: "def_1", description: sale.deliveryReason || "Serviço / Produto", quantity: 1, unitValue: Number(sale.totalValue) || 0, totalValue: Number(sale.totalValue) || 0 }];
+    const subtotal = safeSaleItems.reduce((acc, current) => acc + (Number(current?.totalValue) || 0), 0);
 
     // Helper to draw a single copy of the receipt at yOffset
     const drawReceiptCopy = (yOffset: number, label: "VIA DO CLIENTE" | "VIA DA EMPRESA") => {
@@ -819,7 +823,7 @@ export function SalesHistory({
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.5);
 
-      const itemsToRender = sale.items;
+      const itemsToRender = safeSaleItems;
       const maxItemsH = 36;
       const rowH = Math.max(3.0, Math.min(5.0, maxItemsH / Math.max(1, itemsToRender.length)));
       const fontSize = Math.max(5.0, Math.min(7.5, 7.5 * (rowH / 5.0)));

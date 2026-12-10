@@ -747,7 +747,7 @@ export interface FullReceiptPdfParams {
   balanceDue: number;
   discount: number;
   paymentMethod?: string;
-  preloadedBase64s: string[];
+  preloadedBase64s?: string[];
 }
 
 function formatReceiptCurrency(val: number): string {
@@ -870,13 +870,45 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
     preloadedBase64s,
   } = params;
 
-  const safeItems = Array.isArray(items) && items.length > 0
-    ? items
-    : [{ description: "Serviço / Produto", quantity: 1, unitValue: finalTotalValue, totalValue: finalTotalValue }];
+  let rawItemsList: any = items;
+  if (typeof rawItemsList === "string") {
+    try {
+      rawItemsList = JSON.parse(rawItemsList);
+    } catch {
+      rawItemsList = [];
+    }
+  }
+  if (!Array.isArray(rawItemsList)) {
+    rawItemsList = [];
+  }
+
+  const safeFinalTotal = Number.isFinite(Number(finalTotalValue)) ? Number(finalTotalValue) : 0;
+  const safeSubtotal = Number.isFinite(Number(subtotal)) ? Number(subtotal) : safeFinalTotal;
+
+  const safeItems: ReceiptPdfItem[] = rawItemsList.length > 0
+    ? rawItemsList.map((it: any, idx: number) => {
+        const desc = it?.description || it?.materialName || it?.nome || it?.name || it?.servico || it?.produto || `Item #${idx + 1}`;
+        const qty = Math.max(1, Number(it?.quantity ?? it?.qtd ?? it?.quantidade) || 1);
+        const tot = Number(it?.totalValue ?? it?.total ?? it?.itemTotal ?? it?.valorTotal) || 0;
+        const unit = Number(it?.unitValue ?? it?.unitPrice ?? it?.precoUnitario ?? it?.valorUnitario) || (qty > 0 && tot > 0 ? tot / qty : tot);
+        return {
+          description: String(desc),
+          quantity: qty,
+          unitValue: Number(unit.toFixed(2)),
+          totalValue: Number((tot > 0 ? tot : (qty * unit)).toFixed(2))
+        };
+      })
+    : [{
+        description: docTitle === "ORÇAMENTO" ? "Orçamento de Serviços / Produtos" : "Serviço / Produto",
+        quantity: 1,
+        unitValue: safeFinalTotal || safeSubtotal || 0,
+        totalValue: safeFinalTotal || safeSubtotal || 0
+      }];
 
   const HALF_BUDGET_H = 142.0; // Top: 3.5..145.5, Bottom: 152.0..294.0
   const HEADER_H = 34.0;
-  const hasImages = preloadedBase64s.length > 0;
+  const safePreloadedBase64s = Array.isArray(preloadedBase64s) ? preloadedBase64s.filter(Boolean) : [];
+  const hasImages = safePreloadedBase64s.length > 0;
 
   const computeBottomHeight = (p: BottomPreset) => {
     const rightTopH = p.topBoxBaseH + (useMotoboy ? p.motoboyRowH : 0);
@@ -1181,7 +1213,7 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
       const imgWidth = p.imgH >= 20 ? 45 : 36;
       const imgHeight = p.imgH;
 
-      preloadedBase64s.slice(0, 2).forEach((base64Data, imgIndex) => {
+      safePreloadedBase64s.slice(0, 2).forEach((base64Data, imgIndex) => {
         const shiftX = imgIndex * (imgWidth + 3);
         const startX = 10 + shiftX;
 

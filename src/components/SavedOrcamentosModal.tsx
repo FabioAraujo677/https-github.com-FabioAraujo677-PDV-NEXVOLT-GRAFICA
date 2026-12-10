@@ -19,7 +19,8 @@ import {
 import {
   SavedOrcamento,
   convertSaleToSavedOrcamento,
-  convertSavedOrcamentoToSale
+  convertSavedOrcamentoToSale,
+  safeExtractItemsArray
 } from "../utils/orcamentoHelpers";
 import { Sale } from "../types";
 import { dbGetOrcamentos, dbDeleteOrcamento, dbDeleteSaleDetailed, isSuperDbConfigured, getSuperdb } from "../superdb";
@@ -120,22 +121,24 @@ export function SavedOrcamentosModal({
         if (!sale || !sale.id) continue;
         seenIds.add(sale.id);
 
-        const items = Array.isArray(sale.items) ? sale.items : [];
-        const itemsSummary = items
-          .map((i) => `${i.quantity}x ${i.description || "Item"}`)
-          .join(" • ") || "Sem itens detalhados";
+        const items = safeExtractItemsArray(sale);
+        const itemsSummary = items.length > 0
+          ? items
+              .map((i: any) => `${i?.quantity || 1}x ${i?.description || i?.materialName || i?.nome || i?.name || "Item"}`)
+              .join(" • ")
+          : (sale?.serviceDescription || sale?.notes || "Orçamento sem itens detalhados");
 
         list.push({
-          id: sale.id,
-          clientName: sale.clientName || "Cliente",
-          clientPhone: sale.clientPhone || "",
-          notes: sale.deliveryReason || "",
+          id: String(sale.id),
+          clientName: String(sale.clientName || (sale as any).client_name || "Cliente"),
+          clientPhone: sale.clientPhone || (sale as any).client_phone || "",
+          notes: sale.deliveryReason || sale.notes || "",
           origin: "Nova Venda",
-          createdAt: sale.date || new Date().toISOString(),
-          itemsCount: items.length,
+          createdAt: sale.date || (sale as any).created_at || (sale as any).createdAt || new Date().toISOString(),
+          itemsCount: Math.max(1, items.length),
           itemsSummary,
-          totalAmount: Number(sale.totalValue) || 0,
-          downPayment: Number(sale.downPayment) || 0,
+          totalAmount: Number(sale.totalValue ?? (sale as any).total_amount ?? (sale as any).totalAmount ?? 0) || 0,
+          downPayment: Number(sale.downPayment ?? (sale as any).down_payment ?? 0) || 0,
           rawType: "sale",
           rawSale: sale,
           rawOrcamento: convertSaleToSavedOrcamento(sale),
@@ -149,22 +152,24 @@ export function SavedOrcamentosModal({
         if (!orc || !orc.id || seenIds.has(orc.id)) continue;
         seenIds.add(orc.id);
 
-        const items = Array.isArray(orc.items) ? orc.items : [];
-        const itemsSummary = items
-          .map((i) => `${i.quantity || 1}x ${i.materialName || (i.isCustomText ? "Item Avulso" : "Produto")}`)
-          .join(" • ") || "Sem itens detalhados";
+        const items = safeExtractItemsArray(orc);
+        const itemsSummary = items.length > 0
+          ? items
+              .map((i: any) => `${i?.quantity || 1}x ${i?.materialName || i?.description || (i?.isCustomText ? "Item Avulso" : "Produto")}`)
+              .join(" • ")
+          : (orc.notes || "Orçamento sem itens detalhados");
 
         list.push({
-          id: orc.id,
-          clientName: orc.clientName || "Cliente",
-          clientPhone: orc.clientPhone || "",
+          id: String(orc.id),
+          clientName: String(orc.clientName || (orc as any).client_name || "Cliente"),
+          clientPhone: orc.clientPhone || (orc as any).client_phone || "",
           notes: orc.notes || "",
           origin: "Orçamentos e Medidas",
-          createdAt: orc.createdAt || new Date().toISOString(),
-          itemsCount: items.length,
+          createdAt: orc.createdAt || (orc as any).created_at || new Date().toISOString(),
+          itemsCount: Math.max(1, items.length),
           itemsSummary,
-          totalAmount: Number(orc.totalAmount) || 0,
-          downPayment: Number(orc.downPayment) || 0,
+          totalAmount: Number(orc.totalAmount ?? (orc as any).total_amount ?? 0) || 0,
+          downPayment: Number(orc.downPayment ?? (orc as any).down_payment ?? 0) || 0,
           rawType: "orcamento",
           rawOrcamento: orc,
           rawSale: convertSavedOrcamentoToSale(orc),
@@ -227,6 +232,7 @@ export function SavedOrcamentosModal({
     try {
       const doc = new jsPDF({ orientation: "portrait", unit: "mm", format: "a4" });
 
+      // 1. Preload company logo safely
       let logoBase64: string | null = null;
       if (company?.logo) {
         try {
@@ -239,14 +245,18 @@ export function SavedOrcamentosModal({
             const img = new Image();
             img.crossOrigin = "anonymous";
             img.onload = () => {
-              const canvas = document.createElement("canvas");
-              canvas.width = img.naturalWidth || img.width;
-              canvas.height = img.naturalHeight || img.height;
-              const ctx = canvas.getContext("2d");
-              if (ctx) {
-                ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL("image/jpeg", 0.8));
-              } else {
+              try {
+                const canvas = document.createElement("canvas");
+                canvas.width = img.naturalWidth || img.width;
+                canvas.height = img.naturalHeight || img.height;
+                const ctx = canvas.getContext("2d");
+                if (ctx) {
+                  ctx.drawImage(img, 0, 0);
+                  resolve(canvas.toDataURL("image/jpeg", 0.8));
+                } else {
+                  resolve("");
+                }
+              } catch {
                 resolve("");
               }
             };
@@ -258,68 +268,143 @@ export function SavedOrcamentosModal({
         }
       }
 
+      // 2. Preload client images safely (drawings/attachments)
+      const preloadedBase64s: string[] = [];
+      const clientImg =
+        entry.rawSale?.clientImage ||
+        (entry.rawOrcamento?.items &&
+          entry.rawOrcamento.items.find((i: any) => Boolean(i?.dataUrl))?.dataUrl);
+      if (clientImg && typeof clientImg === "string" && clientImg.startsWith("data:image/")) {
+        preloadedBase64s.push(clientImg);
+      }
+
+      // 3. Normalizar o array de itens com total tolerância a qualquer formato
+      const targetSource = entry.rawSale || entry.rawOrcamento || entry;
+      const rawItemsList = safeExtractItemsArray(targetSource);
+
+      const safeTotalAmount =
+        Number(
+          entry.totalAmount ??
+            (entry.rawSale as any)?.totalValue ??
+            (entry.rawOrcamento as any)?.totalAmount ??
+            0
+        ) || 0;
+
       let pdfItems: Array<{ description: string; quantity: number; unitValue: number; totalValue: number }> = [];
 
-      if (entry.rawSale?.items) {
-        pdfItems = entry.rawSale.items.map((it) => ({
-          description: it.description || "Produto",
-          quantity: Number(it.quantity) || 1,
-          unitValue: Number(it.unitValue) || 0,
-          totalValue: Number(it.totalValue) || 0,
-        }));
-      } else if (entry.rawOrcamento?.items) {
-        pdfItems = entry.rawOrcamento.items.map((it) => {
-          const qty = Number(it.quantity) || 1;
-          const tot = Number(it.itemTotal) || 0;
-          const uVal = it.isCustomText ? (Number(it.unitPrice) || 0) : (tot / Math.max(1, qty));
-          const desc = [
-            it.materialName || (it.isCustomText ? "Item Avulso" : "Produto"),
+      if (rawItemsList.length > 0) {
+        pdfItems = rawItemsList.map((it: any, idx: number) => {
+          const descParts = [
+            it.description ||
+              it.materialName ||
+              it.nome ||
+              it.name ||
+              it.servico ||
+              it.produto ||
+              (it.isCustomText ? "Item Avulso" : `Item #${idx + 1}`),
             it.width && it.height ? `(${it.width}m x ${it.height}m)` : "",
             it.ilhoses ? `Ilhós: ${it.ilhoses}` : "",
             it.estrutura ? `Estrutura: ${it.estrutura}` : "",
-          ]
-            .filter(Boolean)
-            .join(" • ");
+          ].filter(Boolean);
+
+          const desc = descParts.join(" • ") || "Produto / Serviço";
+          const qty = Math.max(1, Number(it.quantity ?? it.qtd ?? it.quantidade) || 1);
+          const tot = Number(it.totalValue ?? it.total ?? it.itemTotal ?? it.valorTotal) || 0;
+          const uVal =
+            Number(it.unitValue ?? it.unitPrice ?? it.precoUnitario ?? it.valorUnitario) ||
+            (tot > 0 ? tot / qty : (safeTotalAmount > 0 ? safeTotalAmount / qty : 0));
 
           return {
-            description: desc || "Produto / Serviço",
+            description: desc,
             quantity: qty,
             unitValue: Number(uVal.toFixed(2)),
-            totalValue: Number(tot.toFixed(2)),
+            totalValue: Number((tot > 0 ? tot : qty * uVal).toFixed(2)),
           };
         });
       }
 
-      const formattedDocId = entry.id.replace(/\D/g, "").slice(-5) || entry.id.slice(-5);
-      const cleanDate = new Date(entry.createdAt).toLocaleDateString("pt-BR");
+      // Se o array estiver vazio, cria item padrão com a descrição/título e o valor total
+      if (pdfItems.length === 0) {
+        pdfItems = [
+          {
+            description:
+              entry.itemsSummary && entry.itemsSummary !== "Sem itens detalhados"
+                ? entry.itemsSummary
+                : entry.notes || "Serviço / Produto Gráfico",
+            quantity: 1,
+            unitValue: safeTotalAmount,
+            totalValue: safeTotalAmount,
+          },
+        ];
+      }
+
+      // 4. Padronizar todos os campos enviados ao gerador de 2 vias A4
+      const formattedDocId =
+        String(entry.id || "").replace(/\D/g, "").slice(-5) ||
+        String(entry.id || "").slice(-5) ||
+        "00001";
+
+      const cleanDate = (() => {
+        try {
+          const d = entry.createdAt ? new Date(entry.createdAt) : new Date();
+          return isNaN(d.getTime()) ? new Date().toLocaleDateString("pt-BR") : d.toLocaleDateString("pt-BR");
+        } catch {
+          return new Date().toLocaleDateString("pt-BR");
+        }
+      })();
+
+      const safeDownPayment = Math.max(
+        0,
+        Number(
+          entry.downPayment ??
+            (entry.rawSale as any)?.downPayment ??
+            (entry.rawOrcamento as any)?.downPayment ??
+            0
+        ) || 0
+      );
+      const safeBalanceDue = Math.max(0, safeTotalAmount - safeDownPayment);
+      const safeClientName = String(entry.clientName || "Cliente").trim() || "Cliente";
+      const safeClientPhone = entry.clientPhone ? String(entry.clientPhone).trim() : "";
+      const isDelivery = Boolean(
+        entry.rawSale?.useMotoboy ||
+          (entry.rawSale?.motoboyCost && entry.rawSale.motoboyCost > 0) ||
+          (entry.rawSale?.deliveryAddress && entry.rawSale.deliveryAddress.trim().length > 0)
+      );
 
       drawFullReceiptPdf({
         doc,
-        company,
+        company: company || null,
         companyLogoBase64: logoBase64,
         docTitle: "ORÇAMENTO",
         formattedDate: cleanDate,
         formattedDocId,
-        isDelivery: false,
-        clientName: entry.clientName,
-        clientPhone: entry.clientPhone,
+        isDelivery,
+        clientName: safeClientName,
+        clientPhone: safeClientPhone,
+        deliveryAddress: entry.rawSale?.deliveryAddress || "",
+        orderDate:
+          entry.rawSale?.orderDate ||
+          (entry.createdAt ? String(entry.createdAt).split("T")[0] : undefined),
+        deliveryDate: entry.rawSale?.deliveryDate,
         items: pdfItems,
-        subtotal: entry.totalAmount,
-        useMotoboy: false,
-        motoboyCost: 0,
-        finalTotalValue: entry.totalAmount,
-        downPayment: entry.downPayment || 0,
-        balanceDue: Math.max(0, entry.totalAmount - (entry.downPayment || 0)),
-        discount: 0,
+        subtotal: safeTotalAmount,
+        useMotoboy: Boolean(entry.rawSale?.useMotoboy),
+        motoboyCost: Number(entry.rawSale?.motoboyCost) || 0,
+        finalTotalValue: safeTotalAmount,
+        downPayment: safeDownPayment,
+        balanceDue: safeBalanceDue,
+        discount: Number(entry.rawSale?.discount) || 0,
         paymentMethod: "orçamento",
+        preloadedBase64s,
       });
 
-      const fileName = `Orcamento_${entry.clientName.replace(/\s+/g, "_")}_#${formattedDocId}.pdf`;
+      const cleanName = safeClientName.replace(/\s+/g, "_");
+      const fileName = `Orcamento_${cleanName}_#${formattedDocId}.pdf`;
       doc.save(fileName);
       addToast(`PDF do orçamento #${formattedDocId} gerado em 2 vias A4! 📄`, "success");
     } catch (e: any) {
       console.error("PDF generation error:", e);
-      addToast("Erro ao gerar PDF do orçamento.", "error");
+      addToast(`Erro ao gerar PDF do orçamento: ${e?.message || "falha ao processar"}`, "error");
     }
   };
 

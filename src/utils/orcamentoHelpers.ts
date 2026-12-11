@@ -161,11 +161,11 @@ export function convertSavedOrcamentoToSale(saved: SavedOrcamento | any): Sale {
     balanceDue,
     netProfit: totalValue - operationCost,
     clientImage,
-    date: saved?.createdAt || saved?.created_at || new Date().toISOString(),
-    isBudget: true,
+    date: new Date().toISOString(),
+    isBudget: false,
     paymentMethod: "pix",
-    orderDate: saved?.createdAt ? String(saved.createdAt).split("T")[0] : new Date().toISOString().split("T")[0],
-    deliveryReason: saved?.notes || saved?.origin || "Orçamentos e Medidas"
+    orderDate: new Date().toISOString().split("T")[0],
+    deliveryReason: saved?.notes || saved?.origin || "Orçamento Convertido"
   };
 }
 

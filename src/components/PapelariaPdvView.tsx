@@ -33,12 +33,14 @@ import {
   getSaleSequenceNumber,
 } from "../types";
 import {
+  dbDeleteCatalogProduct,
   dbGetCatalogProducts,
   dbSaveCatalogProduct,
   isSuperDbConfigured,
   notifyRealtimeSync,
   resolveCompanyId,
 } from "../superdb";
+import { emitGlobalToast } from "../utils/globalFeedback";
 import {
   getPrinterFormatLabel,
   getSavedPrinterFormat,
@@ -264,6 +266,11 @@ export function PapelariaPdvView({
   const [prodColor, setProdColor] = useState(PDV_TILE_GRADIENTS[0].grad);
   const [addToCartAfterSave, setAddToCartAfterSave] = useState(true);
   const [isSavingProduct, setIsSavingProduct] = useState(false);
+  const [deleteConfirmProduct, setDeleteConfirmProduct] = useState<{
+    id: string;
+    description: string;
+  } | null>(null);
+  const [isDeletingProduct, setIsDeletingProduct] = useState(false);
 
   // Sync latest products when opening the PDV
   useEffect(() => {
@@ -645,6 +652,54 @@ export function PapelariaPdvView({
     }
   };
 
+  const handleConfirmDeleteProduct = async () => {
+    if (!deleteConfirmProduct || isDeletingProduct) return;
+    const { id: targetId, description: targetName } = deleteConfirmProduct;
+    setIsDeletingProduct(true);
+    try {
+      if (isSuperDbConfigured() && companyScopeId && companyScopeId !== "global") {
+        const res = await dbDeleteCatalogProduct(targetId, companyScopeId);
+        if (!res.success) {
+          addToast(
+            `Erro ao excluir produto no SuperDB: ${res.error || "tente novamente"}`,
+            "error"
+          );
+          return;
+        }
+        notifyRealtimeSync(companyScopeId, "products_updated", { deletedId: targetId });
+      }
+
+      setCatalogProducts((prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        const updated = list.filter((p) => String(p.id) !== targetId);
+        try {
+          localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
+
+      if (productMetaMap[targetId]) {
+        const nextMeta = { ...productMetaMap };
+        delete nextMeta[targetId];
+        saveMetaMap(nextMeta);
+      }
+
+      setCart((prev) => prev.filter((c) => c.productId !== targetId));
+      window.dispatchEvent(new CustomEvent("products_updated"));
+
+      setDeleteConfirmProduct(null);
+      if (editingProductId === targetId) {
+        setProductModalOpen(false);
+        setEditingProductId(null);
+      }
+
+      emitGlobalToast(`Produto "${targetName}" excluído do sistema!`, "deleted");
+      setTimeout(() => searchInputRef.current?.focus(), 60);
+    } finally {
+      setIsDeletingProduct(false);
+    }
+  };
+
   // Print Helper (80mm / 58mm Thermal OR A4 2-Copy PDF with Store Header, WhatsApp, PIX Key, Received & Change)
   const handlePrintSaleReceipt = (sale: Sale, format: PrinterFormat) => {
     if (isThermalPrinterFormat(format)) {
@@ -847,12 +902,14 @@ export function PapelariaPdvView({
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
       } else if (e.key === "F10") {
-        if (!productModalOpen && !completedSaleModal) {
+        if (!productModalOpen && !completedSaleModal && !deleteConfirmProduct) {
           e.preventDefault();
           handleFinalizeSale();
         }
       } else if (e.key === "Escape") {
-        if (completedSaleModal) {
+        if (deleteConfirmProduct) {
+          setDeleteConfirmProduct(null);
+        } else if (completedSaleModal) {
           setCompletedSaleModal(null);
           setTimeout(() => searchInputRef.current?.focus(), 60);
         } else if (productModalOpen) {
@@ -1183,7 +1240,7 @@ export function PapelariaPdvView({
                 </button>
               </div>
             ) : (
-              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2">
                 {gridProducts.map((prod, idx) => {
                   const tileGrad =
                     prod.pdvColor ||
@@ -1204,42 +1261,56 @@ export function PapelariaPdvView({
                           handleAddProductToCart(prod, false);
                         }
                       }}
-                      className={`group relative rounded-2xl bg-gradient-to-br ${tileGrad} p-3 text-left shadow-lg hover:brightness-110 hover:-translate-y-0.5 active:scale-95 transition-all duration-150 border border-white/25 cursor-pointer flex flex-col justify-between min-h-[104px] select-none`}
+                      className={`group relative rounded-xl bg-gradient-to-br ${tileGrad} p-2 text-left shadow-md hover:brightness-110 hover:-translate-y-0.5 active:scale-95 transition-all duration-150 border border-white/25 cursor-pointer flex flex-col justify-between min-h-[76px] select-none`}
                     >
-                      {/* Edit Button + In-Cart Counter */}
-                      <div className="flex items-start justify-between gap-1.5">
-                        <span className="text-[10px] font-bold text-white/85 truncate max-w-[75%]">
+                      {/* Category + In-Cart Counter + Edit / Delete Icons */}
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-[9px] font-bold text-white/85 truncate max-w-[60%]">
                           {prod.category || "Geral"}
                         </span>
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center gap-0.5 shrink-0">
                           {inCartQty > 0 && (
-                            <span className="px-1.5 py-0.5 rounded-full bg-slate-950/90 text-emerald-300 font-mono font-black text-[10px] border border-emerald-300/60 tabular-nums">
+                            <span className="px-1 py-0.5 rounded-full bg-slate-950/90 text-emerald-300 font-mono font-black text-[9px] border border-emerald-300/60 tabular-nums leading-none">
                               {inCartQty}x
                             </span>
                           )}
                           <button
                             type="button"
                             onClick={(e) => openEditProductModal(prod, e)}
-                            className="p-1 rounded-lg bg-black/25 hover:bg-black/45 text-white/90 opacity-80 group-hover:opacity-100 cursor-pointer transition"
+                            className="p-1 rounded-md bg-black/25 hover:bg-black/50 text-white/90 opacity-85 group-hover:opacity-100 cursor-pointer transition"
                             title="Editar produto / código de barras / categoria"
                           >
-                            <Pencil className="h-3 w-3" />
+                            <Pencil className="h-2.5 w-2.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setDeleteConfirmProduct({
+                                id: String(prod.id),
+                                description: prod.description || "Produto",
+                              });
+                            }}
+                            className="p-1 rounded-md bg-black/25 hover:bg-rose-600/85 text-white/90 hover:text-white opacity-85 group-hover:opacity-100 cursor-pointer transition"
+                            title="Excluir produto do sistema"
+                          >
+                            <Trash2 className="h-2.5 w-2.5" />
                           </button>
                         </div>
                       </div>
 
-                      <div className="my-1.5">
-                        <h4 className="text-xs font-black text-white leading-tight line-clamp-2 break-words drop-shadow-sm">
+                      <div className="my-0.5">
+                        <h4 className="text-[11px] font-black text-white leading-tight line-clamp-2 break-words drop-shadow-sm">
                           {prod.description}
                         </h4>
                       </div>
 
-                      <div className="flex items-end justify-between gap-1 pt-1 border-t border-white/20">
-                        <span className="text-xs font-mono font-black text-white bg-black/25 px-2 py-0.5 rounded-lg tabular-nums">
+                      <div className="flex items-center justify-between gap-1 pt-1 border-t border-white/20">
+                        <span className="text-[11px] font-mono font-black text-white bg-black/25 px-1.5 py-0.5 rounded-md tabular-nums leading-none">
                           R$ {formatBRL(Number(prod.salePrice || 0))}
                         </span>
                         <span
-                          className={`text-[10px] font-mono font-bold tabular-nums ${
+                          className={`text-[9px] font-mono font-bold tabular-nums leading-none ${
                             stock <= 0 ? "text-rose-200 underline" : "text-white/90"
                           }`}
                         >
@@ -1696,27 +1767,94 @@ export function PapelariaPdvView({
                 </label>
               )}
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => setProductModalOpen(false)}
-                  className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer"
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingProduct}
-                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-slate-950 font-black text-xs cursor-pointer disabled:opacity-50"
-                >
-                  {isSavingProduct
-                    ? "Salvando..."
-                    : editingProductId
-                    ? "Salvar Alterações"
-                    : "Cadastrar no SuperDB"}
-                </button>
+              <div
+                className={`flex items-center gap-2 pt-2 border-t border-slate-800 ${
+                  editingProductId ? "justify-between" : "justify-end"
+                }`}
+              >
+                {editingProductId && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDeleteConfirmProduct({
+                        id: editingProductId,
+                        description: prodDesc.trim() || "Produto",
+                      })
+                    }
+                    className="px-3 py-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 hover:text-rose-300 border border-rose-500/30 font-bold text-xs flex items-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Excluir Produto</span>
+                  </button>
+                )}
+
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setProductModalOpen(false)}
+                    className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold text-xs cursor-pointer"
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSavingProduct}
+                    className="px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 text-slate-950 font-black text-xs cursor-pointer disabled:opacity-50"
+                  >
+                    {isSavingProduct
+                      ? "Salvando..."
+                      : editingProductId
+                      ? "Salvar Alterações"
+                      : "Cadastrar no SuperDB"}
+                  </button>
+                </div>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Confirmação de Exclusão Definitiva no SuperDB */}
+      {deleteConfirmProduct && (
+        <div className="fixed inset-0 z-[150] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#09142b] border border-rose-500/50 rounded-2xl p-5 w-full max-w-sm shadow-[0_0_32px_rgba(244,63,94,0.22)] space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-400 shrink-0">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-black text-white">
+                  Excluir Produto?
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  Deseja excluir definitivamente{" "}
+                  <strong className="text-white break-words">
+                    {deleteConfirmProduct.description}
+                  </strong>{" "}
+                  do banco de dados? Esta ação não pode ser desfeita.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                disabled={isDeletingProduct}
+                onClick={() => setDeleteConfirmProduct(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingProduct}
+                onClick={handleConfirmDeleteProduct}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>{isDeletingProduct ? "Excluindo..." : "Sim, Excluir"}</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

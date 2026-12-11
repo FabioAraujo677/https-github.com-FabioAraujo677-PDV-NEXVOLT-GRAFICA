@@ -17,6 +17,7 @@ export interface ReceiptHeaderParams {
   viaLabel: ReceiptViaLabel;
   isDelivery: boolean;
   badgeOverrideText?: string;
+  showPixInHeader?: boolean;
 }
 
 export interface ReceiptCustomerBlockParams {
@@ -193,6 +194,7 @@ export function drawModernReceiptHeader({
   viaLabel,
   isDelivery,
   badgeOverrideText,
+  showPixInHeader = false,
 }: ReceiptHeaderParams): number {
   const headerH = 34;
 
@@ -342,10 +344,18 @@ export function drawModernReceiptHeader({
   drawClockIcon(doc, startTextX, lineY);
   doc.setFont("helvetica", "bold");
   doc.setTextColor(30, 41, 59);
-  doc.text("Horário:", startTextX + 3.8, lineY);
-  doc.setFont("helvetica", "normal");
-  doc.setTextColor(51, 65, 85);
-  doc.text(`${openingTime} às ${closingTime}`, startTextX + 13.8, lineY);
+  if (showPixInHeader && company?.pixKey) {
+    doc.text("PIX:", startTextX + 3.8, lineY);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(14, 116, 144);
+    const pixFitted = (doc.splitTextToSize(String(company.pixKey), maxTextWidth - 10) as string[])[0] || String(company.pixKey);
+    doc.text(pixFitted, startTextX + 10.5, lineY);
+  } else {
+    doc.text("Horário:", startTextX + 3.8, lineY);
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(51, 65, 85);
+    doc.text(`${openingTime} às ${closingTime}`, startTextX + 13.8, lineY);
+  }
 
   // 4. Right-Side Modern Seal Card
   const sealW = 60;
@@ -748,6 +758,9 @@ export interface FullReceiptPdfParams {
   discount: number;
   paymentMethod?: string;
   preloadedBase64s?: string[];
+  amountReceived?: number;
+  changeAmount?: number;
+  showPixInHeader?: boolean;
 }
 
 function formatReceiptCurrency(val: number): string {
@@ -868,6 +881,9 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
     discount,
     paymentMethod,
     preloadedBase64s,
+    amountReceived,
+    changeAmount,
+    showPixInHeader = false,
   } = params;
 
   let rawItemsList: any = items;
@@ -1157,6 +1173,10 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
     let blockY = calcY + topBoxHeight + p.cardGapTop;
     const textOffset = p.cardH * 0.69;
 
+    const hasReceivedBreakdown = Number(amountReceived || 0) > 0;
+    const safeReceived = Number(amountReceived || 0);
+    const safeChange = Math.max(0, Number(changeAmount ?? (safeReceived - finalTotalValue)));
+
     const cards: Array<{
       bg: [number, number, number];
       border: [number, number, number];
@@ -1171,20 +1191,36 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
         label: "VALOR TOTAL:",
         val: finalTotalValue,
       },
-      {
-        bg: [255, 247, 237],
-        border: [249, 115, 22],
-        text: [194, 65, 12],
-        label: "Sinal Pago:",
-        val: downPayment,
-      },
-      {
-        bg: [239, 246, 255],
-        border: [59, 130, 246],
-        text: [30, 58, 138],
-        label: "Resta:",
-        val: balanceDue,
-      },
+      hasReceivedBreakdown
+        ? {
+            bg: [239, 246, 255],
+            border: [59, 130, 246],
+            text: [30, 58, 138],
+            label: "Valor Recebido:",
+            val: safeReceived,
+          }
+        : {
+            bg: [255, 247, 237],
+            border: [249, 115, 22],
+            text: [194, 65, 12],
+            label: "Sinal Pago:",
+            val: downPayment,
+          },
+      hasReceivedBreakdown
+        ? {
+            bg: [236, 253, 245],
+            border: [16, 185, 129],
+            text: [4, 120, 87],
+            label: "Troco:",
+            val: safeChange,
+          }
+        : {
+            bg: [239, 246, 255],
+            border: [59, 130, 246],
+            text: [30, 58, 138],
+            label: "Resta:",
+            val: balanceDue,
+          },
       {
         bg: [254, 242, 242],
         border: [250, 128, 114],
@@ -1305,6 +1341,7 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
       formattedDocId,
       viaLabel: label,
       isDelivery,
+      showPixInHeader,
     });
 
     const customerBottomY = drawModernCustomerBlock({

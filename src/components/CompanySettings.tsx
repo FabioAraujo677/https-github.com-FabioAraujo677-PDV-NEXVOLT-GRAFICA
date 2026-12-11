@@ -44,7 +44,8 @@ import {
   Package,
   BookOpen,
   Printer,
-  Smartphone
+  Smartphone,
+  Pencil
 } from "lucide-react";
 import { CompanyProfile, PrinterFormat, User, CustomReminder, CashRegisterState, CashRegisterSession, BusinessHours, DailyAutoBackupMode, DailyAutoBackupMeta, DailyLocalBackupSnapshot } from "../types";
 import {
@@ -155,6 +156,10 @@ export function CompanySettings({
   const [cashReminderFeedback, setCashReminderFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [printerFormat, setPrinterFormat] = useState<PrinterFormat>(() => getSavedPrinterFormat(company));
   const [savingPrinterFormat, setSavingPrinterFormat] = useState(false);
+  const [enablePapelaria, setEnablePapelaria] = useState<boolean>(
+    Boolean(company.enablePapelaria ?? company.enable_papelaria ?? false)
+  );
+  const [savingPapelariaToggle, setSavingPapelariaToggle] = useState(false);
   
   const [businessHours, setBusinessHours] = useState<BusinessHours>(() => {
     return company.businessHours || defaultBusinessHours;
@@ -1286,6 +1291,10 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             setPrinterFormat(data.printerFormat);
             savePrinterFormatLocal(data.printerFormat);
           }
+          const resolvedPapelaria = Boolean(
+            data.enablePapelaria ?? data.enable_papelaria ?? false
+          );
+          setEnablePapelaria(resolvedPapelaria);
 
           onSaveCompany({
             ...company,
@@ -1301,6 +1310,8 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             cnpjCpf: resolvedCnpj,
             logo: resolvedLogo,
             pixKey: resolvedPix,
+            enablePapelaria: resolvedPapelaria,
+            enable_papelaria: resolvedPapelaria,
             businessHours: data.businessHours || defaultBusinessHours
           }, true);
         }
@@ -1358,6 +1369,9 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         const resolvedFormat = getSavedPrinterFormat(initialProfile);
         setPrinterFormat(resolvedFormat);
         savePrinterFormatLocal(resolvedFormat);
+        setEnablePapelaria(
+          Boolean(initialProfile.enablePapelaria ?? initialProfile.enable_papelaria ?? false)
+        );
         if (initialProfile.businessHours) {
           setBusinessHours(initialProfile.businessHours);
         } else {
@@ -1559,7 +1573,9 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           cashClosingReminderEnabled,
           cashClosingReminderTime,
           cashClosingReminderMessage,
-          printerFormat
+          printerFormat,
+          enablePapelaria,
+          enable_papelaria: enablePapelaria
         },
         true
       );
@@ -1605,6 +1621,8 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       cashClosingReminderTime: cashClosingReminderTime,
       cashClosingReminderMessage: cashClosingReminderMessage,
       printerFormat: printerFormat,
+      enablePapelaria: enablePapelaria,
+      enable_papelaria: enablePapelaria,
     };
     savePrinterFormatLocal(printerFormat);
 
@@ -1676,6 +1694,8 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         cashClosingReminderTime,
         cashClosingReminderMessage,
         printerFormat,
+        enablePapelaria,
+        enable_papelaria: enablePapelaria,
         ...overrides,
       };
 
@@ -1746,6 +1766,8 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         cashClosingReminderTime,
         cashClosingReminderMessage,
         printerFormat,
+        enablePapelaria,
+        enable_papelaria: enablePapelaria,
         ...overrides,
       };
       const ok = await onSaveCompany(updatedProfile);
@@ -2123,6 +2145,117 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         </div>
       </div>
 
+      {/* ✏️ MÓDULO VENDA PAPELARIA / BALCÃO */}
+      <div className="bg-slate-950/50 border border-cyan-500/30 rounded-2xl p-3.5 md:p-5 shadow-[0_0_24px_rgba(34,211,238,0.08)]">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className={`p-2.5 rounded-xl border shrink-0 transition-colors ${
+              enablePapelaria
+                ? "bg-gradient-to-br from-cyan-500/20 to-fuchsia-500/20 border-cyan-400/45 text-cyan-300"
+                : "bg-slate-900 border-slate-800 text-slate-400"
+            }`}>
+              <Pencil className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <h3 className="text-xs md:text-sm font-extrabold text-white flex flex-wrap items-center gap-2">
+                <span>Trabalha com Venda de Papelaria / Balcão?</span>
+                <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider border ${
+                  enablePapelaria
+                    ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/40"
+                    : "bg-slate-800/80 text-slate-400 border-slate-700"
+                }`}>
+                  {enablePapelaria ? "Ativado" : "Desativado"}
+                </span>
+                {savingPapelariaToggle && (
+                  <span className="text-[10px] font-bold text-cyan-300 animate-pulse">
+                    Salvando...
+                  </span>
+                )}
+              </h3>
+              <p className="text-[11px] text-slate-400 mt-0.5">
+                Quando ativado, exibe o botão <strong className="text-cyan-300">Venda Papelaria (PDV Rápido)</strong> na tela Standby e ao lado de Vendas e Caixa. Quando desativado, mantém apenas o fluxo padrão da gráfica.
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            disabled={savingPapelariaToggle}
+            onClick={async () => {
+              const nextVal = !enablePapelaria;
+              setEnablePapelaria(nextVal);
+              setSavingPapelariaToggle(true);
+              try {
+                const updatedProfile: CompanyProfile = {
+                  ...company,
+                  tradingName: tradingName.trim() || company.tradingName,
+                  phone: phone.trim(),
+                  cep: cep.trim(),
+                  address: address.trim(),
+                  number: number.trim(),
+                  neighborhood: neighborhood.trim(),
+                  city: city.trim(),
+                  state: state.trim(),
+                  cnpjCpf: cnpjCpf.trim(),
+                  logo,
+                  pixKey: pixKey.trim(),
+                  goalsReminderEnabled,
+                  goalsReminderTime,
+                  openingTime,
+                  closingTime,
+                  autoCloseRegisterEnabled,
+                  autoBackupDownloadEnabled,
+                  dailyAutoBackupEnabled,
+                  dailyAutoBackupMode,
+                  dailyAutoBackupTime,
+                  dailyAutoBackupUseClosingTime,
+                  businessHours,
+                  cashClosingReminderEnabled,
+                  cashClosingReminderTime,
+                  cashClosingReminderMessage,
+                  printerFormat,
+                  enablePapelaria: nextVal,
+                  enable_papelaria: nextVal,
+                };
+                const ok = await onSaveCompany(updatedProfile);
+                if (ok === false) {
+                  throw new Error("Não foi possível salvar no SuperDB.");
+                }
+                emitGlobalToast(
+                  nextVal
+                    ? "Módulo Venda Papelaria ATIVADO e salvo!"
+                    : "Módulo Venda Papelaria DESATIVADO e salvo.",
+                  nextVal ? "register" : "info"
+                );
+              } catch (err: any) {
+                setEnablePapelaria(!nextVal);
+                emitGlobalToast(
+                  "Erro ao alterar configuração de Papelaria: " + (err?.message || "tente novamente."),
+                  "error"
+                );
+              } finally {
+                setSavingPapelariaToggle(false);
+              }
+            }}
+            aria-pressed={enablePapelaria}
+            className={`inline-flex items-center justify-center gap-2.5 px-4 py-2.5 rounded-xl font-black text-xs uppercase tracking-wider border transition-all cursor-pointer active:scale-95 disabled:opacity-60 shrink-0 ${
+              enablePapelaria
+                ? "bg-gradient-to-r from-cyan-500 via-sky-500 to-fuchsia-600 text-white border-cyan-300/60 shadow-[0_0_18px_rgba(34,211,238,0.35)]"
+                : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
+            }`}
+          >
+            <span className={`w-9 h-5 rounded-full relative transition-colors flex items-center px-0.5 ${
+              enablePapelaria ? "bg-emerald-400/90" : "bg-slate-700"
+            }`}>
+              <span className={`w-4 h-4 rounded-full bg-white shadow transition-transform ${
+                enablePapelaria ? "translate-x-4" : "translate-x-0"
+              }`} />
+            </span>
+            <span>{enablePapelaria ? "Ativado" : "Desativado"}</span>
+          </button>
+        </div>
+      </div>
+
       {/* 🖨️ CONFIGURAÇÃO DE IMPRESSORA (RECIBOS E COMPROVANTES) */}
       <div className="space-y-4 bg-slate-950/40 border border-slate-850 rounded-2xl p-3.5 md:p-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
@@ -2240,6 +2373,8 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                       cashClosingReminderTime,
                       cashClosingReminderMessage,
                       printerFormat: nextFormat,
+                      enablePapelaria,
+                      enable_papelaria: enablePapelaria,
                     };
                     await onSaveCompany(updatedProfile);
                     emitGlobalToast(

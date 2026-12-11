@@ -38,6 +38,7 @@ const SupportPanel = React.lazy(() => import("./components/SupportPanel").then(m
 const AttendantsManager = React.lazy(() => import("./components/AttendantsManager").then(m => ({ default: m.AttendantsManager })));
 const AdminPanel = React.lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminPanel })));
 const OrcamentoView = React.lazy(() => import("./components/OrcamentoView").then(m => ({ default: m.OrcamentoView })));
+const PapelariaPdvView = React.lazy(() => import("./components/PapelariaPdvView").then(m => ({ default: m.PapelariaPdvView })));
 
 const LazyLoader = () => (
   <div className="flex flex-col items-center justify-center min-h-[400px] w-full p-8 rounded-2xl bg-slate-900/40 border border-slate-850/60 animate-fade-in">
@@ -74,7 +75,7 @@ import {
 } from "./utils/dailyBackup";
 import { AuthScreen } from "./components/AuthScreen";
 import { AdminMensalistas } from "./components/AdminMensalistas";
-import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music } from "lucide-react";
+import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { WeeklyGoalModal } from "./components/WeeklyGoalModal";
 import { TrialCountdown } from "./components/TrialCountdown";
@@ -233,6 +234,8 @@ export const cleanDefaultCompanyProfile: CompanyProfile = {
   goalsReminderEnabled: false,
   goalsReminderTime: "09:00",
   cashClosingReminderEnabled: false,
+  enablePapelaria: false,
+  enable_papelaria: false,
 };
 
 export const getLocalDateFromISO = (isoStr: string): string => {
@@ -619,10 +622,10 @@ export default function App() {
   }, [currentUser?.id, currentUser?.status, currentUser?.status_assinatura]);
 
 
-  const [activeTab, setActiveTab] = useState<"sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento">(() => {
+  const [activeTab, setActiveTab] = useState<"sale" | "papelaria" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento">(() => {
     try {
       const saved = sessionStorage.getItem("NUCLEO_ACTIVE_TAB") || localStorage.getItem("NUCLEO_ACTIVE_TAB");
-      const validTabs = ["sale", "dashboard", "company", "gastos", "usuarios", "relatorios", "produtos", "gastosMeta", "clientes", "suporte", "atendentes", "adminMaster", "orcamento"];
+      const validTabs = ["sale", "papelaria", "dashboard", "company", "gastos", "usuarios", "relatorios", "produtos", "gastosMeta", "clientes", "suporte", "atendentes", "adminMaster", "orcamento"];
       if (saved && validTabs.includes(saved)) {
         return saved as any;
       }
@@ -1350,6 +1353,16 @@ export default function App() {
   const [isSyncing, setIsSyncing] = useState(false);
   const isSyncingRef = useRef<boolean>(false);
   const companyLoadedForUserId = useRef<string | null>(currentUser ? resolveCompanyId(currentUser) : null);
+
+  const isPapelariaEnabled = Boolean(
+    company?.enablePapelaria ?? (company as any)?.enable_papelaria
+  );
+
+  useEffect(() => {
+    if (activeTab === "papelaria" && !isPapelariaEnabled && !isSyncing) {
+      setActiveTab("sale");
+    }
+  }, [activeTab, isPapelariaEnabled, isSyncing]);
 
   // Debounced LocalStorage Persistence to reduce main thread blocking (only when authenticated)
   useEffect(() => {
@@ -4147,6 +4160,12 @@ export default function App() {
               ...((profile.lastPaymentId ?? profile.last_payment_id) !== undefined
                 ? { lastPaymentId: profile.lastPaymentId ?? profile.last_payment_id }
                 : {}),
+              ...((profile.enable_papelaria ?? profile.enablePapelaria) !== undefined
+                ? {
+                    enablePapelaria: Boolean(profile.enable_papelaria ?? profile.enablePapelaria),
+                    enable_papelaria: Boolean(profile.enable_papelaria ?? profile.enablePapelaria),
+                  }
+                : {}),
               businessHours: cleanBusinessHours
             };
             setCompany(mappedProfile);
@@ -6170,7 +6189,9 @@ export default function App() {
         const descMatch = rawDesc.toLowerCase();
 
         const matchedProduct = catalogProducts.find(
-          (p) => String(p.description).trim().toLowerCase() === descMatch
+          (p) =>
+            (item.productId && String(p.id) === String(item.productId)) ||
+            String(p.description).trim().toLowerCase() === descMatch
         );
 
         if (matchedProduct) {
@@ -6605,7 +6626,11 @@ export default function App() {
     } catch {}
   };
 
-  const handleSwitchTab = (tab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento") => {
+  const handleSwitchTab = (tab: "sale" | "papelaria" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento") => {
+    if (tab === "papelaria" && !isPapelariaEnabled) {
+      setActiveTab("sale");
+      return;
+    }
     if (tab === "adminMaster") {
       if (!isMasterUser) {
         addToast("Acesso negado: área exclusiva do Administrador Master.", "error");
@@ -7097,6 +7122,14 @@ export default function App() {
             setIsStandbyActive(false);
             setActiveTab("sale");
           }}
+          onStartPapelariaSale={() => {
+            if (!isRegisterOpenForToday && !isMasterUser) {
+              setShowCashRegisterModal(true);
+              return;
+            }
+            setIsStandbyActive(false);
+            setActiveTab("papelaria");
+          }}
           onOpenOrcamentos={() => {
             setIsStandbyActive(false);
             setActiveTab("orcamento");
@@ -7161,6 +7194,7 @@ export default function App() {
           todaySalesTotal={todayFinancialSummary.revenue}
           todayNetProfit={todayNetProfitLive}
           hideMetaValues={hideMetaValues}
+          enablePapelaria={isPapelariaEnabled}
         />
 
         {/* Synchronized Cash Register Session Opener/Closer Dialog Modal on Standby */}
@@ -7440,54 +7474,104 @@ export default function App() {
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 md:gap-3 p-2.5 md:p-3 bg-slate-900/60 backdrop-blur-md rounded-xl border border-slate-800 shadow-md">
           {/* Left Block: Active Screen Badge & Action Controls Inline */}
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="flex items-center gap-2 px-2.5 py-1 bg-slate-950 rounded-lg border border-slate-850 shrink-0">
-              {activeTab === "adminMaster" ? (
-                <>
-                  <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
-                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Painel Master Admin</span>
-                </>
-              ) : activeTab === "company" ? (
-                <>
-                  <Building2 className="h-3.5 w-3.5 text-brand-magenta" />
-                  <span className="text-[11px] font-black text-rose-100 uppercase tracking-wider">Empresa</span>
-                </>
-              ) : activeTab === "usuarios" ? (
-                <>
-                  <Sparkles className="h-3.5 w-3.5 text-brand-cyan" />
-                  <span className="text-[11px] font-black text-cyan-100 uppercase tracking-wider">Usuários</span>
-                </>
-              ) : activeTab === "produtos" ? (
-                <>
-                  <Sparkles className="h-3.5 w-3.5 text-emerald-450" />
-                  <span className="text-[11px] font-black text-emerald-100 uppercase tracking-wider">Produtos</span>
-                </>
-              ) : activeTab === "atendentes" ? (
-                <>
-                  <UserCheck className="h-3.5 w-3.5 text-cyan-400" />
-                  <span className="text-[11px] font-black text-cyan-200 uppercase tracking-wider">Atendentes & Auditoria</span>
-                </>
-              ) : activeTab === "orcamento" ? (
-                <>
-                  <Ruler className="h-3.5 w-3.5 text-amber-400" />
-                  <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Módulo de Orçamento</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles className="h-3.5 w-3.5 text-brand-magenta animate-pulse" />
-                  <span className="text-[11px] font-black text-slate-100 uppercase tracking-wider">
-                    {activeTab === "sale" 
-                      ? activeEditingSale 
-                        ? "Editar Venda"
-                        : "Vendas e Caixa"
-                      : activeTab === "relatorios"
-                        ? "DRE Financeira"
-                        : activeTab === "gastosMeta"
-                          ? "Gastos / Metas"
-                          : "Resultados"}
+            {activeTab === "sale" || activeTab === "papelaria" ? (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => handleSwitchTab("sale")}
+                  className={`flex items-center gap-2 px-2.5 py-1 rounded-lg border transition-all cursor-pointer shrink-0 ${
+                    activeTab === "sale"
+                      ? "bg-slate-950 border-brand-magenta/50 text-slate-100 shadow-[0_0_12px_rgba(236,72,153,0.22)]"
+                      : "bg-slate-950/70 hover:bg-slate-900 border-slate-800 text-slate-300 hover:text-white"
+                  }`}
+                  title="Ir para Vendas e Caixa"
+                >
+                  <Sparkles className="h-3.5 w-3.5 text-brand-magenta" />
+                  <span className="text-[11px] font-black uppercase tracking-wider">
+                    {activeEditingSale ? "Editar Venda" : "Vendas e Caixa"}
                   </span>
-                </>
-              )}
-            </div>
+                </button>
+
+                {isPapelariaEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab("papelaria")}
+                    className={`flex items-center gap-1.5 px-3 py-1 rounded-lg border transition-all cursor-pointer active:scale-95 shrink-0 ${
+                      activeTab === "papelaria"
+                        ? "bg-gradient-to-r from-cyan-500 via-sky-500 to-fuchsia-600 text-white border-cyan-200/80 shadow-[0_0_18px_rgba(34,211,238,0.5)]"
+                        : "bg-gradient-to-r from-cyan-950/85 via-slate-900 to-fuchsia-950/75 hover:from-cyan-900/90 hover:to-fuchsia-900/85 text-cyan-200 hover:text-white border-cyan-400/55 shadow-[0_0_14px_rgba(34,211,238,0.24)]"
+                    }`}
+                    title="Abrir Venda Papelaria (PDV Rápido com Código de Barras e Troco)"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+                    <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
+                      Venda Papelaria
+                    </span>
+                  </button>
+                )}
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <div className="flex items-center gap-2 px-2.5 py-1 bg-slate-950 rounded-lg border border-slate-850 shrink-0">
+                  {activeTab === "adminMaster" ? (
+                    <>
+                      <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
+                      <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Painel Master Admin</span>
+                    </>
+                  ) : activeTab === "company" ? (
+                    <>
+                      <Building2 className="h-3.5 w-3.5 text-brand-magenta" />
+                      <span className="text-[11px] font-black text-rose-100 uppercase tracking-wider">Empresa</span>
+                    </>
+                  ) : activeTab === "usuarios" ? (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5 text-brand-cyan" />
+                      <span className="text-[11px] font-black text-cyan-100 uppercase tracking-wider">Usuários</span>
+                    </>
+                  ) : activeTab === "produtos" ? (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5 text-emerald-450" />
+                      <span className="text-[11px] font-black text-emerald-100 uppercase tracking-wider">Produtos</span>
+                    </>
+                  ) : activeTab === "atendentes" ? (
+                    <>
+                      <UserCheck className="h-3.5 w-3.5 text-cyan-400" />
+                      <span className="text-[11px] font-black text-cyan-200 uppercase tracking-wider">Atendentes & Auditoria</span>
+                    </>
+                  ) : activeTab === "orcamento" ? (
+                    <>
+                      <Ruler className="h-3.5 w-3.5 text-amber-400" />
+                      <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Módulo de Orçamento</span>
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="h-3.5 w-3.5 text-brand-magenta animate-pulse" />
+                      <span className="text-[11px] font-black text-slate-100 uppercase tracking-wider">
+                        {activeTab === "relatorios"
+                          ? "DRE Financeira"
+                          : activeTab === "gastosMeta"
+                            ? "Gastos / Metas"
+                            : "Resultados"}
+                      </span>
+                    </>
+                  )}
+                </div>
+
+                {activeTab !== "adminMaster" && isPapelariaEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab("papelaria")}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border bg-gradient-to-r from-cyan-950/80 to-fuchsia-950/70 hover:from-cyan-900/85 hover:to-fuchsia-900/80 text-cyan-200 hover:text-white border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.2)] transition-all cursor-pointer active:scale-95 shrink-0"
+                    title="Ir para Venda Papelaria (PDV Rápido)"
+                  >
+                    <Pencil className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+                    <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
+                      Venda Papelaria
+                    </span>
+                  </button>
+                )}
+              </div>
+            )}
 
             {/* In-Line Title Details */}
             {activeTab === "sale" && activeEditingSale && (
@@ -7744,6 +7828,21 @@ export default function App() {
                     />
                   </div>
                 </div>
+              ) : activeTab === "papelaria" ? (
+                <React.Suspense fallback={<LazyLoader />}>
+                  <PapelariaPdvView
+                    catalogProducts={catalogProducts}
+                    setCatalogProducts={setCatalogProducts}
+                    company={company}
+                    currentUser={currentUser}
+                    existingSales={sales}
+                    isGlobalRegisterOpen={isRegisterOpenForToday}
+                    onRequestOpenRegister={() => setShowCashRegisterModal(true)}
+                    onSaleSaved={handleSaleSaved}
+                    onBackToSales={() => setActiveTab("sale")}
+                    addToast={addToast}
+                  />
+                </React.Suspense>
               ) : activeTab === "gastos" ? (
                 /* Dedicated standalone expense registration & reports dashboard */
                 <React.Suspense fallback={<LazyLoader />}>

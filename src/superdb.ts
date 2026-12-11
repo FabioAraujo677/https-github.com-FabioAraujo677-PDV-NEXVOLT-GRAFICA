@@ -1781,7 +1781,7 @@ async function upsertWithSchemaFallback(
   initialPayload: Record<string, any>
 ): Promise<{ error: any }> {
   const payload: Record<string, any> = { ...initialPayload };
-  for (let attempt = 0; attempt < 8; attempt++) {
+  for (let attempt = 0; attempt < 14; attempt++) {
     const { error } = await client.from(table).upsert(payload, { onConflict: "id" });
     if (!error) return { error: null };
     const missingCol = extractMissingColumnFromPayload(error, payload);
@@ -1960,6 +1960,8 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
             const pDesc = row.description || row.name || row.nome || row.descricao || "";
             const pCat = row.categoria || row.category || "Geral";
             const pUnit = row.unidade || row.unit || "un";
+            const pBarcode = String(row.codigo_barras || row.barcode || row.ean || "").trim();
+            const pColor = row.pdv_color || row.cor || undefined;
             const pImages = Array.isArray(row.images) ? row.images : (row.image ? [row.image] : []);
             return {
               id: row.id || `prod_${Date.now()}`,
@@ -1968,6 +1970,9 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
               description: pDesc,
               category: pCat,
               categoria: pCat,
+              barcode: pBarcode,
+              codigo_barras: pBarcode,
+              pdvColor: pColor,
               costPrice: cost,
               preco_custo: cost,
               salePrice: sale,
@@ -2023,6 +2028,8 @@ export async function dbSaveCatalogProduct(
     const profit = Number(product.profit ?? product.lucro ?? (sale - cost));
     const pCat = String(product.categoria || product.category || "Geral");
     const pUnit = String(product.unidade || product.unit || "un");
+    const pBarcode = String(product.codigo_barras || product.barcode || "").trim();
+    const pColor = product.pdvColor || product.pdv_color || undefined;
 
     const payload: Record<string, any> = {
       id: product.id || `prod_${Date.now()}`,
@@ -2047,6 +2054,9 @@ export async function dbSaveCatalogProduct(
       estoque_atual: st,
       unidade: pUnit,
       categoria: pCat,
+      category: pCat,
+      ...(pBarcode ? { codigo_barras: pBarcode, barcode: pBarcode } : {}),
+      ...(pColor ? { pdv_color: pColor } : {}),
       status: product.status || "ativo",
       is_draft: Boolean(product.is_draft),
       updated_at: new Date().toISOString()
@@ -2127,6 +2137,13 @@ const normalizeDirectCompanyProfileRow = (data: any, companyId: string): Company
     data.logo ||
     null;
 
+  const resolvedEnablePapelaria =
+    data.enable_papelaria !== undefined && data.enable_papelaria !== null
+      ? Boolean(data.enable_papelaria)
+      : data.enablePapelaria !== undefined && data.enablePapelaria !== null
+        ? Boolean(data.enablePapelaria)
+        : Boolean(sys.enablePapelaria ?? false);
+
   return {
     id: data.id || companyId,
     company_id: data.company_id || companyId,
@@ -2159,6 +2176,8 @@ const normalizeDirectCompanyProfileRow = (data: any, companyId: string): Company
     enableMotoboyDelivery: sys.enableMotoboyDelivery,
     defaultMotoboyFee: sys.defaultMotoboyFee,
     enableAutoPrintOnSave: sys.enableAutoPrintOnSave,
+    enablePapelaria: resolvedEnablePapelaria,
+    enable_papelaria: resolvedEnablePapelaria,
     businessHours: cleanBusinessHours,
     subscriptionStatus: data.subscription_status ?? data.subscriptionStatus ?? null,
     trialEndsAt: data.trial_ends_at ?? data.trialEndsAt ?? null,
@@ -2475,6 +2494,7 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
       cash_closing_reminder_enabled: Boolean(profile.cashClosingReminderEnabled),
       cash_closing_reminder_time: profile.cashClosingReminderTime ? String(profile.cashClosingReminderTime).trim() : null,
       cash_closing_reminder_message: profile.cashClosingReminderMessage ? String(profile.cashClosingReminderMessage).trim() : null,
+      enable_papelaria: Boolean(profile.enablePapelaria ?? profile.enable_papelaria),
       // Preserva status de assinatura já existente; em empresa nova sem registro, inicia trial de 15 dias
       ...(existingRow
         ? {
@@ -3293,6 +3313,8 @@ export async function dbImportAllData(
         enableMotoboyDelivery: rawProfile.enableMotoboyDelivery,
         defaultMotoboyFee: rawProfile.defaultMotoboyFee,
         enableAutoPrintOnSave: rawProfile.enableAutoPrintOnSave,
+        enablePapelaria: Boolean(rawProfile.enablePapelaria ?? rawProfile.enable_papelaria),
+        enable_papelaria: Boolean(rawProfile.enablePapelaria ?? rawProfile.enable_papelaria),
       };
       const okProf = await dbSaveCompanyProfile(companyId, cleanProfile);
       if (okProf) counts.profile = 1;

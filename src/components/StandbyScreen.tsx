@@ -32,6 +32,7 @@ import {
   ImagePlus,
   RotateCcw,
   Layers,
+  Pencil,
 } from "lucide-react";
 import { CompanyProfile, User } from "../types";
 import { dbGetOrcamentos, getSuperdb } from "../superdb";
@@ -51,6 +52,7 @@ interface StandbyScreenProps {
   companyProfile: CompanyProfile;
   currentUser: User | null;
   onStartNewSale: () => void;
+  onStartPapelariaSale?: () => void;
   onOpenOrcamentos?: () => void;
   onOpenPendingSales?: () => void;
   onOpenDeliveries?: () => void;
@@ -66,6 +68,7 @@ interface StandbyScreenProps {
   todaySalesTotal?: number;
   todayNetProfit?: number;
   hideMetaValues?: boolean;
+  enablePapelaria?: boolean;
 }
 
 interface WeatherData {
@@ -155,6 +158,7 @@ export function StandbyScreen({
   companyProfile,
   currentUser,
   onStartNewSale,
+  onStartPapelariaSale,
   onOpenOrcamentos,
   onOpenPendingSales,
   onOpenDeliveries,
@@ -170,6 +174,7 @@ export function StandbyScreen({
   todaySalesTotal = 0,
   todayNetProfit,
   hideMetaValues = false,
+  enablePapelaria,
 }: StandbyScreenProps) {
   const [time, setTime] = useState(() => new Date());
   const [isFullscreen, setIsFullscreen] = useState(
@@ -522,7 +527,10 @@ export function StandbyScreen({
   const nameParts = companyName.split(/\s+/);
   const firstWord = nameParts[0] || companyName;
   const restWords = nameParts.slice(1).join(" ");
-  const logoUrl = companyProfile?.logo || (companyProfile as any)?.logo_url || null;
+  const logoUrl = (companyProfile as any)?.logo_url || companyProfile?.logo || null;
+  const isPapelariaEnabled = Boolean(
+    enablePapelaria ?? (companyProfile as any)?.enable_papelaria ?? companyProfile?.enablePapelaria
+  );
 
   // Daily Goal progress math (real SuperDB metrics)
   const safeGoal = Number((Math.max(0, Number(dailyGoalValue) || 0)).toFixed(2));
@@ -566,7 +574,7 @@ export function StandbyScreen({
   };
 
   return (
-    <div className="relative min-h-[100dvh] lg:h-[100dvh] w-full max-w-[100vw] bg-[#040814] text-slate-100 flex flex-col justify-between font-sans overflow-y-auto overflow-x-hidden lg:overflow-hidden select-none">
+    <div className="relative min-h-[100dvh] lg:min-h-[100dvh] w-full max-w-[100vw] bg-[#040814] text-slate-100 flex flex-col justify-between font-sans overflow-y-auto overflow-x-hidden select-none">
       {/* Hidden input for configurable custom background */}
       <input
         ref={bgInputRef}
@@ -923,7 +931,7 @@ export function StandbyScreen({
         </section>
 
         {/* ROW 2: FLOATING COMPANY LOGO OVER THE LUMINOUS PEDESTAL (NO DARK BOX) */}
-        <section className="relative flex-1 min-h-[200px] flex flex-col items-center justify-center py-0.5">
+        <section className="relative flex-1 min-h-[240px] flex flex-col items-center justify-center py-1">
           <motion.div
             initial={{ opacity: 0, scale: 0.92, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -933,7 +941,7 @@ export function StandbyScreen({
             {/* Subtle luminous halo behind logo to guarantee pop without a dark box */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[300px] sm:w-[440px] h-[190px] sm:h-[260px] rounded-full bg-cyan-400/20 blur-[60px]"
+              className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[340px] sm:w-[480px] h-[220px] sm:h-[300px] rounded-full bg-cyan-400/20 blur-[64px]"
             />
 
             {logoUrl ? (
@@ -943,16 +951,16 @@ export function StandbyScreen({
                 referrerPolicy="no-referrer"
                 animate={{ y: [0, -6, 0] }}
                 transition={{ duration: 4.6, repeat: Infinity, ease: "easeInOut" }}
-                className="relative z-10 h-52 md:h-64 xl:h-72 max-h-[42vh] w-auto max-w-[90vw] sm:max-w-[460px] md:max-w-[540px] object-contain drop-shadow-[0_16px_38px_rgba(0,0,0,0.85)]"
+                className="relative z-10 h-64 md:h-72 lg:h-80 w-auto max-w-[min(92vw,520px)] object-contain drop-shadow-[0_18px_42px_rgba(0,0,0,0.88)]"
               />
             ) : (
               <motion.div
                 animate={{ y: [0, -6, 0] }}
                 transition={{ duration: 4.6, repeat: Infinity, ease: "easeInOut" }}
-                className="relative z-10 flex flex-col items-center gap-3"
+                className="relative z-10 flex flex-col items-center gap-3.5"
               >
-                <div className="w-28 h-28 sm:w-36 sm:h-36 rounded-3xl bg-gradient-to-br from-cyan-500/25 via-slate-900/50 to-fuchsia-500/25 border border-cyan-300/45 backdrop-blur-md flex items-center justify-center shadow-[0_0_40px_rgba(34,211,238,0.4)]">
-                  <Building2 className="h-14 w-14 sm:h-16 sm:w-16 text-cyan-200" />
+                <div className="w-32 h-32 sm:w-40 sm:h-40 rounded-3xl bg-gradient-to-br from-cyan-500/25 via-slate-900/50 to-fuchsia-500/25 border border-cyan-300/45 backdrop-blur-md flex items-center justify-center shadow-[0_0_40px_rgba(34,211,238,0.4)]">
+                  <Building2 className="h-16 w-16 sm:h-20 sm:w-20 text-cyan-200" />
                 </div>
                 <h1 className="text-3xl sm:text-5xl md:text-6xl font-black uppercase tracking-tight drop-shadow-[0_6px_24px_rgba(0,0,0,0.85)]">
                   <span className="text-white">{firstWord}</span>
@@ -969,20 +977,25 @@ export function StandbyScreen({
             {/* Luminous horizontal reflection ring anchoring logo above the pedestal */}
             <div
               aria-hidden="true"
-              className="pointer-events-none -mt-1 w-64 sm:w-88 md:w-[420px] h-3 rounded-full bg-gradient-to-r from-transparent via-cyan-300/80 to-transparent blur-[6px]"
+              className="pointer-events-none -mt-1 w-72 sm:w-96 md:w-[460px] h-3 rounded-full bg-gradient-to-r from-transparent via-cyan-300/80 to-transparent blur-[6px]"
             />
           </motion.div>
         </section>
 
-        {/* ROW 3: PRIMARY NEON GREEN CTA + 4 STATUS CARDS */}
-        <section className="relative z-10 w-full flex flex-col items-center gap-3 shrink-0 pb-1">
-          {/* Primary CTA Button */}
+        {/* ROW 3: SIDE-BY-SIDE PRIMARY CTAs ALIGNED TO THE 4 STATUS CARDS */}
+        <section className="relative z-10 w-full max-w-[920px] mx-auto flex flex-col items-stretch gap-3 shrink-0 pb-1">
+          {/* Primary CTA Buttons Row */}
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4, delay: 0.14 }}
-            className="w-full max-w-[540px]"
+            className={
+              isPapelariaEnabled
+                ? "grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3.5 w-full"
+                : "w-full max-w-[540px] mx-auto"
+            }
           >
+            {/* LEFT / SOLO CTA: INICIAR NOVA VENDA (Emerald Neon) */}
             <button
               type="button"
               id="exit-standby-button"
@@ -990,21 +1003,61 @@ export function StandbyScreen({
               disabled={isExiting}
               onClick={handleExitStandby}
               aria-label="Sair do Standby e Iniciar Nova Venda"
-              className="group relative w-full rounded-full p-[2px] bg-gradient-to-r from-emerald-300 via-lime-200 to-emerald-400 shadow-[0_0_32px_rgba(16,185,129,0.7),0_8px_24px_rgba(0,0,0,0.55)] hover:shadow-[0_0_44px_rgba(52,211,153,0.92),0_10px_28px_rgba(0,0,0,0.6)] hover:scale-[1.018] active:scale-[0.985] transition-all cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+              className="group relative w-full rounded-full p-[2px] bg-gradient-to-r from-emerald-300 via-lime-200 to-emerald-400 shadow-[0_0_32px_rgba(16,185,129,0.7),0_8px_24px_rgba(0,0,0,0.55)] hover:shadow-[0_0_44px_rgba(52,211,153,0.92),0_10px_28px_rgba(0,0,0,0.6)] hover:scale-[1.015] active:scale-[0.985] transition-all cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
             >
-              <div className="w-full rounded-full bg-gradient-to-b from-emerald-400 via-emerald-500 to-green-600 group-hover:from-emerald-300 group-hover:via-emerald-400 group-hover:to-green-500 px-6 sm:px-8 py-3 sm:py-3.5 flex items-center justify-between gap-4 transition-all">
+              <div className={`w-full h-full rounded-full bg-gradient-to-b from-emerald-400 via-emerald-500 to-green-600 group-hover:from-emerald-300 group-hover:via-emerald-400 group-hover:to-green-500 py-3 sm:py-3.5 flex items-center justify-between gap-3 transition-all ${
+                isPapelariaEnabled ? "px-5 sm:px-6" : "px-6 sm:px-8 gap-4"
+              }`}>
                 <ShoppingCart className="h-6 w-6 sm:h-7 sm:w-7 text-white shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] group-hover:scale-110 transition-transform" />
                 <div className="text-center flex-1 min-w-0">
-                  <span className="text-base sm:text-xl font-black uppercase tracking-wider text-white block leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] truncate">
+                  <span className={`font-black uppercase tracking-wider text-white block leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] truncate ${
+                    isPapelariaEnabled ? "text-sm sm:text-base lg:text-lg" : "text-base sm:text-xl"
+                  }`}>
                     INICIAR NOVA VENDA
                   </span>
-                  <span className="text-[10px] sm:text-[11px] font-bold uppercase tracking-widest text-emerald-50/95 block mt-1 truncate">
+                  <span className={`font-bold uppercase tracking-widest text-emerald-50/95 block mt-1 truncate ${
+                    isPapelariaEnabled ? "text-[9px] sm:text-[10px]" : "text-[10px] sm:text-[11px]"
+                  }`}>
                     CLIQUE AQUI OU PRESSIONE ENTER
                   </span>
                 </div>
-                <ChevronsRight className="h-6 w-6 text-white/95 shrink-0 group-hover:translate-x-1 transition-transform" />
+                <ChevronsRight className="h-5 w-5 sm:h-6 sm:w-6 text-white/95 shrink-0 group-hover:translate-x-1 transition-transform" />
               </div>
             </button>
+
+            {/* RIGHT CTA: VENDA PAPELARIA (Only when enable_papelaria is enabled) */}
+            {isPapelariaEnabled && (
+              <button
+                type="button"
+                id="standby-papelaria-button"
+                data-testid="standby-papelaria-button"
+                disabled={isExiting}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (onStartPapelariaSale) {
+                    onStartPapelariaSale();
+                  } else {
+                    handleExitStandby(e);
+                  }
+                }}
+                aria-label="Abrir Venda Papelaria (PDV Rápido)"
+                className="group relative w-full rounded-full p-[2px] bg-gradient-to-r from-cyan-300 via-indigo-400 to-fuchsia-400 shadow-[0_0_32px_rgba(34,211,238,0.58),0_0_24px_rgba(168,85,247,0.45),0_8px_24px_rgba(0,0,0,0.55)] hover:shadow-[0_0_44px_rgba(34,211,238,0.88),0_0_34px_rgba(192,38,211,0.72),0_10px_28px_rgba(0,0,0,0.6)] hover:scale-[1.015] active:scale-[0.985] transition-all cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+              >
+                <div className="w-full h-full rounded-full bg-gradient-to-r from-cyan-500 via-indigo-600 to-purple-600 group-hover:from-cyan-400 group-hover:via-indigo-500 group-hover:to-fuchsia-500 px-5 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between gap-3 transition-all">
+                  <Pencil className="h-5 w-5 sm:h-6 sm:w-6 text-white shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] group-hover:scale-110 transition-transform" />
+                  <div className="text-center flex-1 min-w-0">
+                    <span className="text-sm sm:text-base lg:text-lg font-black uppercase tracking-wider text-white block leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] truncate">
+                      VENDA PAPELARIA
+                    </span>
+                    <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-widest text-cyan-50/95 block mt-1 truncate">
+                      PDV RÁPIDO • BALCÃO &amp; TROCO
+                    </span>
+                  </div>
+                  <ChevronsRight className="h-5 w-5 sm:h-6 sm:w-6 text-white/95 shrink-0 group-hover:translate-x-1 transition-transform" />
+                </div>
+              </button>
+            )}
           </motion.div>
 
           {/* 4 Neon Status Cards */}
@@ -1012,7 +1065,7 @@ export function StandbyScreen({
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.45, delay: 0.18 }}
-            className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 w-full max-w-[920px]"
+            className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3.5 w-full"
           >
             {/* 1. CAIXA */}
             <button

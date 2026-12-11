@@ -9,8 +9,8 @@ import { CalculatorModal } from "./CalculatorModal";
 import { emitGlobalToast } from "../utils/globalFeedback";
 
 interface HeaderProps {
-  activeTab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento";
-  setActiveTab: (tab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento") => void;
+  activeTab: "sale" | "papelaria" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento";
+  setActiveTab: (tab: "sale" | "papelaria" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento") => void;
   companyName: string;
   companyLogo?: string | null;
   currentUser?: User | null;

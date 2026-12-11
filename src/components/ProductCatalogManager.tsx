@@ -421,7 +421,9 @@ export function ProductCatalogManager({
     }
 
     const targetId = editingId || generateProductUUID();
+    const existingProd = editingId ? catalogProducts.find(p => p.id === editingId) : undefined;
     const updatedProd: CatalogProduct = {
+      ...(existingProd || {}),
       id: targetId,
       description: description.trim(),
       costPrice: cost,

@@ -20,6 +20,7 @@ export interface ThermalReceiptData {
   companyCnpjCpf?: string;
   companyPhone?: string;
   companyAddress?: string;
+  companyPixKey?: string;
   documentTitle?: string;
   orderNumberLabel?: string;
   dateTimeLabel?: string;
@@ -35,6 +36,8 @@ export interface ThermalReceiptData {
   totalAmount: number;
   downPayment?: number;
   balanceDue?: number;
+  amountReceived?: number;
+  changeAmount?: number;
   paymentMethod?: string;
   cardTotal?: number;
   cardInstallments?: number;
@@ -179,6 +182,7 @@ function buildThermalHtml(
   const companyCnpj = data.companyCnpjCpf ? escapeHtml(data.companyCnpjCpf) : "";
   const companyPhone = data.companyPhone ? escapeHtml(data.companyPhone) : "";
   const companyAddr = data.companyAddress ? escapeHtml(data.companyAddress) : "";
+  const companyPixKey = data.companyPixKey ? escapeHtml(data.companyPixKey) : "";
   const docTitle = escapeHtml(data.documentTitle || "COMPROVANTE NÃO FISCAL");
   const orderLabel = escapeHtml(data.orderNumberLabel || "#NOVO");
   const nowStr =
@@ -200,6 +204,8 @@ function buildThermalHtml(
   const discount = Math.max(0, Number(data.discount || 0));
   const totalAmount = Math.max(0, Number(data.totalAmount || 0));
   const downPayment = Math.max(0, Number(data.downPayment || 0));
+  const amountReceived = Math.max(0, Number(data.amountReceived || 0));
+  const changeAmount = Math.max(0, Number(data.changeAmount || 0));
   const balanceDue =
     typeof data.balanceDue === "number"
       ? Math.max(0, data.balanceDue)
@@ -484,6 +490,7 @@ function buildThermalHtml(
       ${companyCnpj ? `<div class="small">CNPJ/CPF: ${companyCnpj}</div>` : ""}
       ${companyPhone ? `<div class="small">Tel/Whats: ${companyPhone}</div>` : ""}
       ${companyAddr ? `<div class="small">${companyAddr}</div>` : ""}
+      ${companyPixKey ? `<div class="small bold" style="margin-top:2px;">PIX: ${companyPixKey}</div>` : ""}
     </div>
 
     <div class="sep-dash"></div>
@@ -533,7 +540,17 @@ function buildThermalHtml(
     </div>
 
     ${
-      downPayment > 0
+      amountReceived > 0
+        ? `<div class="row"><span>Valor Recebido:</span><span class="bold">${formatBRL(amountReceived)}</span></div>`
+        : ""
+    }
+    ${
+      amountReceived > 0 && (changeAmount > 0 || amountReceived >= totalAmount)
+        ? `<div class="balance-row"><span>TROCO:</span><span>${formatBRL(changeAmount)}</span></div>`
+        : ""
+    }
+    ${
+      downPayment > 0 && amountReceived <= 0
         ? `<div class="row"><span>Sinal Pago:</span><span class="bold">${formatBRL(downPayment)}</span></div>`
         : ""
     }
@@ -787,6 +804,7 @@ export function printThermalSaleReceipt(
       companyCnpjCpf: company?.cnpjCpf,
       companyPhone: company?.phone,
       companyAddress: formatCompanyAddress(company),
+      companyPixKey: company?.pixKey,
       documentTitle: sale.isBudget ? "ORÇAMENTO NÃO FISCAL" : "COMPROVANTE NÃO FISCAL",
       orderNumberLabel,
       dateTimeLabel,
@@ -801,6 +819,8 @@ export function printThermalSaleReceipt(
       totalAmount,
       downPayment,
       balanceDue,
+      amountReceived: Number((sale as any).amountReceived || 0) || undefined,
+      changeAmount: Number((sale as any).changeAmount || 0) || undefined,
       paymentMethod: sale.paymentMethod || "PIX",
       notes: sale.deliveryReason || undefined,
       footerMessage: "Obrigado pela preferência! Volte sempre.",

@@ -66,12 +66,15 @@ export interface CompanyProfile {
   paidUntil?: string | null;
   lastPaymentId?: string | null;
   printerFormat?: PrinterFormat;
+  enablePapelaria?: boolean;
+  enable_papelaria?: boolean;
 }
 
 export type PrinterFormat = "a4" | "thermal_80mm" | "thermal_58mm";
 
 export interface ProductSaleItem {
   id: string;
+  productId?: string;
   description: string;
   quantity: number;
   unitValue: number;
@@ -155,6 +158,8 @@ export interface Sale {
   deliveredRole?: 'atendente' | 'administrador'; // Papel de quem entregou
   auditLog?: SaleAuditEntry[]; // Histórico detalhado de ações e alterações
   orderNumber?: number; // Número sequencial universal formatado (ex: 1, 2, ..., 668)
+  amountReceived?: number; // Valor recebido em dinheiro/balcão para cálculo de troco
+  changeAmount?: number; // Valor do troco devolvido ao cliente
 }
 
 /**
@@ -283,6 +288,13 @@ export interface CatalogProduct {
   currentStock: number;
   status?: string;
   is_draft?: boolean;
+  category?: string;
+  categoria?: string;
+  barcode?: string;
+  codigo_barras?: string;
+  unit?: string;
+  unidade?: string;
+  pdvColor?: string;
 }
 
 export const getSaleOrderDate = (sale: Sale): string => {
@@ -445,6 +457,11 @@ export function isQuickSaleClient(clientName?: string): boolean {
     name === "venda rapida" ||
     name === "balcão" ||
     name === "balcao" ||
+    name === "venda balcão" ||
+    name === "venda balcao" ||
+    name === "venda papelaria" ||
+    name === "balcão papelaria" ||
+    name === "balcao papelaria" ||
     name === "consumidor" ||
     name === "cliente não identificado" ||
     name === "cliente nao identificado"

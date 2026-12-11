@@ -92,96 +92,105 @@ function registerApiRoutes(app: express.Express) {
     });
   };
 
-  // API to analyze receipts
+  // API to analyze receipts / invoices and extract all purchased products for batch registration
   app.post("/api/analyze-receipt", async (req, res) => {
     try {
-      const { imageBase64, mimeType } = req.body;
+      const { imageBase64, mimeType } = req.body || {};
       if (!imageBase64) {
         return res.status(400).json({ error: "Nenhuma imagem foi recebida." });
       }
 
       const activeApiKey = process.env.GEMINI_API_KEY;
       if (!activeApiKey) {
-        return res.status(500).json({ error: "A chave GEMINI_API_KEY não está configurada no servidor. Cadastre-a nas Configurações de Segredos para ativar." });
+        return res.status(500).json({
+          error:
+            "A chave GEMINI_API_KEY não está configurada no servidor. Cadastre-a nas Configurações de Segredos para ativar.",
+        });
       }
+
+      const rawStr = String(imageBase64).trim();
+      const cleanedBase64 = rawStr.includes(",") ? rawStr.split(",")[1] : rawStr;
+      const detectedMime =
+        mimeType ||
+        (rawStr.startsWith("data:")
+          ? rawStr.slice(5, rawStr.indexOf(";")) || "image/jpeg"
+          : "image/jpeg");
 
       const ai = getAiInstance();
-      const modelsToTry = ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.1-flash-lite"];
-      let response: any = null;
-      let lastErr: any = null;
-
-      for (const m of modelsToTry) {
-        try {
-          response = await ai.models.generateContent({
-            model: m,
-            contents: [
-              {
-                inlineData: {
-                  data: imageBase64,
-                  mimeType: mimeType || "image/jpeg",
-                },
-              },
-              {
-                text: "Analise esta imagem, que é uma nota fiscal, cupom fiscal, recibo ou lista de produtos. Extraia até no máximo 10 produtos ou itens descritos no texto da imagem. Para cada item identificado, você deve obrigatoriamente preencher:\n" +
-                      "1. 'nome': Nome ou descrição curta do produto/item.\n" +
-                      "2. 'preco_custo': O preço unitário pago/custo em Reais (R$). Se não encontrar, use 0.\n" +
-                      "3. 'preco_venda': Preço de venda sugerido em Reais (R$). Se houver preço de custo, aplique uma margem saudável de mercado como custo * 1.5 a 1.8, ou use o valor comercial sugerido. Se for impossível estimar, use 0.\n" +
-                      "4. 'estoque_atual': A quantidade comprada ou identificada na nota. Caso não haja quantidade explícita na imagem, defina obrigatoriamente o valor padrão como 5.\n\n" +
-                      "Retorne exatamente a lista de objetos no JSON sob o campo 'items'.",
-              },
-            ],
-            config: {
-              responseMimeType: "application/json",
-              responseSchema: {
-                type: Type.OBJECT,
-                properties: {
-                  items: {
-                    type: Type.ARRAY,
-                    description: "List of up to 10 products extracted from the image.",
-                    items: {
-                      type: Type.OBJECT,
-                      properties: {
-                        nome: {
-                          type: Type.STRING,
-                          description: "Name or short description of the item.",
-                        },
-                        preco_custo: {
-                          type: Type.NUMBER,
-                          description: "Unit cost price of the item. Returns 0 if not present.",
-                        },
-                        preco_venda: {
-                          type: Type.NUMBER,
-                          description: "Suggested sale price. Use standard markup (e.g. cost * 1.5) or suggested sales price.",
-                        },
-                        estoque_atual: {
-                          type: Type.INTEGER,
-                          description: "Quantity purchased or identified. Defaults to 5 if not explicitly mentioned.",
-                        },
-                      },
-                      required: ["nome", "preco_custo", "preco_venda", "estoque_atual"],
+      const response = await ai.models.generateContent({
+        model: "gemini-4-hydrogen",
+        contents: [
+          {
+            inlineData: {
+              data: cleanedBase64,
+              mimeType: detectedMime,
+            },
+          },
+          {
+            text:
+              "Analise esta foto de nota fiscal, cupom fiscal, pedido ou recibo de compra. " +
+              "Extraia TODOS os produtos/itens comprados visíveis na imagem (não pule nenhum item, mesmo que tenha 15, 20 ou mais itens). " +
+              "Para cada item, preencha obrigatoriamente:\n" +
+              "1. 'nome': Nome/descrição clara e legível do produto (expanda abreviações óbvias quando ajudar, mantendo especificações como tamanho/matérias/cor/unidade).\n" +
+              "2. 'quantidade': Quantidade numérica comprada (se não estiver explícita ou ilegível, use 1).\n" +
+              "3. 'valor_unitario_custo': Preço de custo UNITÁRIO pago em Reais (R$). Se a nota mostrar apenas o valor total da linha dividido pela quantidade, calcule o valor unitário; se ilegível, use 0.\n" +
+              "Ignore linhas de subtotal, total geral, troco, impostos ou formas de pagamento. Retorne apenas a lista de produtos no campo 'items'.",
+          },
+        ],
+        config: {
+          responseMimeType: "application/json",
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              items: {
+                type: Type.ARRAY,
+                description: "Complete list of all purchased products extracted from the receipt image.",
+                items: {
+                  type: Type.OBJECT,
+                  properties: {
+                    nome: {
+                      type: Type.STRING,
+                      description: "Clear product name or description.",
+                    },
+                    quantidade: {
+                      type: Type.NUMBER,
+                      description: "Numeric quantity purchased (defaults to 1 if unreadable).",
+                    },
+                    valor_unitario_custo: {
+                      type: Type.NUMBER,
+                      description: "Unit cost price in BRL (defaults to 0 if unreadable).",
                     },
                   },
+                  required: ["nome", "quantidade", "valor_unitario_custo"],
                 },
-                required: ["items"],
               },
             },
-          });
-          if (response) break;
-        } catch (e: any) {
-          lastErr = e;
-        }
-      }
+            required: ["items"],
+          },
+        },
+      });
 
-      if (!response) {
-        throw lastErr || new Error("Falha ao analisar imagem da nota fiscal.");
-      }
+      const responseText = response?.text || "{}";
+      const parsed = JSON.parse(responseText.trim());
+      const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
+      const normalizedItems = rawItems
+        .filter((it: any) => String(it?.nome || "").trim().length > 0)
+        .map((it: any) => {
+          const qty = Math.max(1, Math.round(Number(it.quantidade) || 1));
+          const unitCost = Math.max(0, Number(Number(it.valor_unitario_custo || 0).toFixed(2)));
+          return {
+            nome: String(it.nome).trim(),
+            quantidade: qty,
+            valor_unitario_custo: unitCost,
+            preco_custo: unitCost,
+            estoque_atual: qty,
+          };
+        });
 
-      const responseText = response.text || "{}";
-      const data = JSON.parse(responseText.trim());
-      return res.json(data);
+      return res.json({ items: normalizedItems });
     } catch (error: any) {
       console.error("Gemini analysis error:", error);
-      return res.status(500).json({ error: error.message || "Erro interno no servidor de IA." });
+      return res.status(500).json({ error: error?.message || "Erro interno no servidor de IA." });
     }
   });
 

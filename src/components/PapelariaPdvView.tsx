@@ -3,11 +3,14 @@ import {
   ArrowLeft,
   Banknote,
   Barcode,
+  Camera,
   Check,
   CheckCircle2,
   CreditCard,
   FileDown,
   FolderPlus,
+  Image as ImageIcon,
+  Loader2,
   Lock,
   Minus,
   PackagePlus,
@@ -48,6 +51,24 @@ import {
   printThermalSaleReceipt,
 } from "../utils/thermalPrint";
 import { drawFullReceiptPdf } from "../utils/receiptPdfHelper";
+import {
+  PapelariaProductMeta,
+  buildAvailableCategories,
+  deleteCategoryAndReassignProducts,
+  loadCustomCategories,
+  loadProductMetaMap,
+  normalizeCategoryKey,
+  saveCustomCategories,
+  saveProductMetaMap,
+} from "../utils/productCategories";
+import {
+  ExtractedReceiptItem,
+  analyzeReceiptImageFile,
+} from "../utils/receiptPhotoReader";
+import {
+  BatchConfirmedProduct,
+  ReceiptBatchImportModal,
+} from "./ReceiptBatchImportModal";
 
 interface PapelariaPdvViewProps {
   catalogProducts: CatalogProduct[];
@@ -74,12 +95,6 @@ interface CartItem {
   stockAvailable: number;
   barcode?: string;
   category?: string;
-}
-
-interface PapelariaProductMeta {
-  barcode?: string;
-  category?: string;
-  pdvColor?: string;
 }
 
 const PDV_TILE_GRADIENTS = [
@@ -151,54 +166,47 @@ export function PapelariaPdvView({
     currentUser?.id ||
     "global";
 
-  const metaStorageKey = `NUCLEO_PAPELARIA_META_${companyScopeId}`;
-  const categoriesStorageKey = `NUCLEO_PAPELARIA_CATEGORIES_${companyScopeId}`;
-
   // Local mirror for barcode / category / quick button color so they persist even if remote SQL omits optional columns
   const [productMetaMap, setProductMetaMap] = useState<
     Record<string, PapelariaProductMeta>
-  >(() => {
-    try {
-      const saved = localStorage.getItem(metaStorageKey);
-      const parsed = saved ? JSON.parse(saved) : {};
-      return parsed && typeof parsed === "object" ? parsed : {};
-    } catch {
-      return {};
-    }
-  });
+  >(() => loadProductMetaMap(companyScopeId));
 
-  const [customCategories, setCustomCategories] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem(categoriesStorageKey);
-      const parsed = saved ? JSON.parse(saved) : [];
-      return Array.isArray(parsed) ? parsed : [];
-    } catch {
-      return [];
-    }
-  });
+  const [customCategories, setCustomCategories] = useState<string[]>(() =>
+    loadCustomCategories(companyScopeId)
+  );
 
   const saveMetaMap = (next: Record<string, PapelariaProductMeta>) => {
     setProductMetaMap(next);
-    try {
-      localStorage.setItem(metaStorageKey, JSON.stringify(next));
-    } catch {}
+    saveProductMetaMap(companyScopeId, next);
   };
 
   const saveCustomCategoriesList = (next: string[]) => {
-    setCustomCategories(next);
-    try {
-      localStorage.setItem(categoriesStorageKey, JSON.stringify(next));
-    } catch {}
+    const deduped = saveCustomCategories(companyScopeId, next);
+    setCustomCategories(deduped);
   };
+
+  // Sync categories & meta when updated from Produtos tab
+  useEffect(() => {
+    const syncCategoriesAndMeta = () => {
+      setCustomCategories(loadCustomCategories(companyScopeId));
+      setProductMetaMap(loadProductMetaMap(companyScopeId));
+    };
+    window.addEventListener("categories_updated", syncCategoriesAndMeta);
+    window.addEventListener("products_updated", syncCategoriesAndMeta);
+    return () => {
+      window.removeEventListener("categories_updated", syncCategoriesAndMeta);
+      window.removeEventListener("products_updated", syncCategoriesAndMeta);
+    };
+  }, [companyScopeId]);
 
   // Merge catalog products with local meta fallback
   const enrichedProducts = useMemo(() => {
     const list = Array.isArray(catalogProducts) ? catalogProducts : [];
     return list.map((p) => {
       const meta = productMetaMap[String(p.id)] || {};
-      const resolvedCat = String(
-        meta.category || p.categoria || p.category || "Geral"
-      ).trim() || "Geral";
+      const resolvedCat =
+        String(meta.category || p.categoria || p.category || "Geral").trim() ||
+        "Geral";
       const resolvedBarcode = String(
         p.codigo_barras || p.barcode || meta.barcode || ""
       ).trim();
@@ -215,19 +223,10 @@ export function PapelariaPdvView({
   }, [catalogProducts, productMetaMap]);
 
   // Dynamic categories extracted from products + user-created categories
-  const availableCategories = useMemo(() => {
-    const seen = new Map<string, string>();
-    const addCat = (raw?: string) => {
-      const clean = String(raw || "").trim();
-      if (!clean) return;
-      const key = normalizeSearchText(clean);
-      if (key === "todas" || key === "todos") return;
-      if (!seen.has(key)) seen.set(key, clean);
-    };
-    enrichedProducts.forEach((p) => addCat(p.category || p.categoria));
-    customCategories.forEach((c) => addCat(c));
-    return ["Todas", ...Array.from(seen.values()).sort((a, b) => a.localeCompare(b, "pt-BR"))];
-  }, [enrichedProducts, customCategories]);
+  const availableCategories = useMemo(
+    () => buildAvailableCategories(enrichedProducts, customCategories, productMetaMap),
+    [enrichedProducts, customCategories, productMetaMap]
+  );
 
   // Search, Barcode, and Category Filter State
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -271,6 +270,23 @@ export function PapelariaPdvView({
     description: string;
   } | null>(null);
   const [isDeletingProduct, setIsDeletingProduct] = useState(false);
+
+  // Category creation inside modal + Category deletion confirmation
+  const [showModalNewCategory, setShowModalNewCategory] = useState(false);
+  const [modalNewCategoryName, setModalNewCategoryName] = useState("");
+  const [deleteConfirmCategory, setDeleteConfirmCategory] = useState<string | null>(
+    null
+  );
+  const [isDeletingCategory, setIsDeletingCategory] = useState(false);
+
+  // Receipt Photo Batch Importer states
+  const receiptGalleryInputRef = useRef<HTMLInputElement>(null);
+  const receiptCameraInputRef = useRef<HTMLInputElement>(null);
+  const [isAnalyzingReceipt, setIsAnalyzingReceipt] = useState(false);
+  const [batchExtractedItems, setBatchExtractedItems] = useState<
+    ExtractedReceiptItem[]
+  >([]);
+  const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
 
   // Sync latest products when opening the PDV
   useEffect(() => {
@@ -497,20 +513,204 @@ export function PapelariaPdvView({
     }
   };
 
-  const handleCreateCustomCategory = (e: React.FormEvent) => {
-    e.preventDefault();
-    const clean = newCategoryName.trim();
-    if (!clean) return;
+  const ensureCategoryExists = (rawName: string): string => {
+    const clean = rawName.trim();
+    if (!clean) return "Geral";
     const exists = availableCategories.some(
-      (c) => normalizeSearchText(c) === normalizeSearchText(clean)
+      (c) => normalizeCategoryKey(c) === normalizeCategoryKey(clean)
     );
     if (!exists) {
       saveCustomCategoriesList([...customCategories, clean]);
     }
+    return clean;
+  };
+
+  const handleCreateCustomCategory = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = newCategoryName.trim();
+    if (!clean) return;
+    ensureCategoryExists(clean);
     setSelectedCategory(clean);
     setNewCategoryName("");
     setShowNewCategoryInput(false);
     addToast(`Categoria "${clean}" pronta para uso!`, "success");
+  };
+
+  const handleCreateModalCategory = () => {
+    const clean = modalNewCategoryName.trim();
+    if (!clean) return;
+    ensureCategoryExists(clean);
+    setProdCategory(clean);
+    setModalNewCategoryName("");
+    setShowModalNewCategory(false);
+    addToast(`Categoria "${clean}" criada e selecionada!`, "success");
+  };
+
+  const handleConfirmDeleteCategory = async () => {
+    if (!deleteConfirmCategory || isDeletingCategory) return;
+    setIsDeletingCategory(true);
+    try {
+      const catTarget = deleteConfirmCategory;
+      const res = await deleteCategoryAndReassignProducts({
+        categoryToDelete: catTarget,
+        companyScopeId,
+        catalogProducts,
+        customCategories,
+        metaMap: productMetaMap,
+        setCatalogProducts,
+        onCategoriesChange: setCustomCategories,
+        onMetaMapChange: setProductMetaMap,
+      });
+
+      if (!res.success) {
+        addToast(res.error || "Erro ao excluir categoria.", "error");
+        return;
+      }
+
+      if (normalizeCategoryKey(selectedCategory) === normalizeCategoryKey(catTarget)) {
+        setSelectedCategory("Todas");
+      }
+      if (normalizeCategoryKey(prodCategory) === normalizeCategoryKey(catTarget)) {
+        setProdCategory("Geral");
+      }
+
+      setDeleteConfirmCategory(null);
+      emitGlobalToast(
+        res.movedCount > 0
+          ? `Categoria "${catTarget}" excluída! ${res.movedCount} produto(s) movido(s) para Geral.`
+          : `Categoria "${catTarget}" excluída com sucesso!`,
+        "deleted"
+      );
+    } finally {
+      setIsDeletingCategory(false);
+    }
+  };
+
+  const handleReceiptPhotoChange = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    setIsAnalyzingReceipt(true);
+    addToast(
+      "Lendo itens da foto da notinha com Inteligência Artificial...",
+      "info"
+    );
+
+    try {
+      const items = await analyzeReceiptImageFile(file);
+      setBatchExtractedItems(items);
+      setProductModalOpen(false);
+      setIsBatchModalOpen(true);
+      addToast(
+        `${items.length} item(ns) extraído(s) da notinha! Revise categorias e preços de venda.`,
+        "success"
+      );
+    } catch (err: any) {
+      addToast(
+        err?.message || "Erro ao ler a foto da notinha. Tente outra imagem.",
+        "error"
+      );
+    } finally {
+      setIsAnalyzingReceipt(false);
+      if (receiptGalleryInputRef.current) receiptGalleryInputRef.current.value = "";
+      if (receiptCameraInputRef.current) receiptCameraInputRef.current.value = "";
+    }
+  };
+
+  const handleSaveBatchImportedProducts = async (
+    itemsToSave: BatchConfirmedProduct[]
+  ): Promise<boolean> => {
+    const createdProducts: CatalogProduct[] = [];
+    const nextMeta: Record<string, PapelariaProductMeta> = {
+      ...productMetaMap,
+    };
+    const nextCustomCats = [...customCategories];
+
+    for (let i = 0; i < itemsToSave.length; i++) {
+      const it = itemsToSave[i];
+      const newId = generateProductUUID();
+      const cat = ensureCategoryExists(it.category || "Geral");
+      if (
+        cat &&
+        normalizeCategoryKey(cat) !== "geral" &&
+        !nextCustomCats.some(
+          (c) => normalizeCategoryKey(c) === normalizeCategoryKey(cat)
+        )
+      ) {
+        nextCustomCats.push(cat);
+      }
+
+      const pdvColor =
+        PDV_TILE_GRADIENTS[
+          (enrichedProducts.length + i) % PDV_TILE_GRADIENTS.length
+        ].grad;
+
+      const productPayload: CatalogProduct = {
+        id: newId,
+        description: it.description,
+        costPrice: Number(it.costPrice.toFixed(2)),
+        salePrice: Number(it.salePrice.toFixed(2)),
+        profit: Number((it.salePrice - it.costPrice).toFixed(2)),
+        minStock: 2,
+        currentStock: it.quantity,
+        category: cat,
+        categoria: cat,
+        pdvColor,
+        status: "ativo",
+        is_draft: false,
+      };
+
+      if (isSuperDbConfigured() && companyScopeId && companyScopeId !== "global") {
+        const res = await dbSaveCatalogProduct(productPayload, companyScopeId);
+        if (!res.success) {
+          addToast(
+            `Erro ao salvar "${it.description}" no SuperDB: ${
+              res.error || "tente novamente"
+            }`,
+            "error"
+          );
+          return false;
+        }
+      }
+
+      nextMeta[newId] = {
+        category: cat,
+        pdvColor,
+      };
+      createdProducts.push(productPayload);
+    }
+
+    if (
+      createdProducts.length > 0 &&
+      isSuperDbConfigured() &&
+      companyScopeId &&
+      companyScopeId !== "global"
+    ) {
+      notifyRealtimeSync(companyScopeId, "products_updated", {
+        count: createdProducts.length,
+      });
+    }
+
+    saveMetaMap(nextMeta);
+    saveCustomCategoriesList(nextCustomCats);
+
+    setCatalogProducts((prev) => {
+      const list = Array.isArray(prev) ? prev : [];
+      const updated = [...createdProducts, ...list];
+      try {
+        localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
+      } catch {}
+      return updated;
+    });
+    window.dispatchEvent(new CustomEvent("products_updated"));
+
+    emitGlobalToast(
+      `${createdProducts.length} produto(s) cadastrado(s) em lote no SuperDB!`,
+      "success"
+    );
+    return true;
   };
 
   const openNewProductModal = () => {
@@ -518,6 +718,8 @@ export function PapelariaPdvView({
     setProdDesc(searchTerm.trim());
     setProdBarcode("");
     setProdCategory(selectedCategory !== "Todas" ? selectedCategory : "Geral");
+    setShowModalNewCategory(false);
+    setModalNewCategoryName("");
     setProdCost("");
     setProdSalePrice("");
     setProdStock("10");
@@ -538,6 +740,8 @@ export function PapelariaPdvView({
     setProdDesc(prod.description || "");
     setProdBarcode(prod.barcode || prod.codigo_barras || "");
     setProdCategory(prod.category || prod.categoria || "Geral");
+    setShowModalNewCategory(false);
+    setModalNewCategoryName("");
     setProdCost(String(prod.costPrice || 0));
     setProdSalePrice(String(prod.salePrice || 0));
     setProdStock(String(prod.currentStock ?? 0));
@@ -1142,28 +1346,64 @@ export function PapelariaPdvView({
             )}
           </div>
 
-          {/* Dynamic Categories Bar + "+ Novo Produto" */}
+          {/* Dynamic Categories Bar + Delete Category + "+ Novo Produto" */}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <div className="flex items-center gap-1.5 flex-wrap flex-1 min-w-0">
               {availableCategories.map((cat) => {
                 const active =
                   normalizeSearchText(selectedCategory) === normalizeSearchText(cat);
+                const isRemovable =
+                  normalizeCategoryKey(cat) !== "todas" &&
+                  normalizeCategoryKey(cat) !== "geral";
                 return (
-                  <button
-                    key={cat}
-                    type="button"
-                    onClick={() => setSelectedCategory(cat)}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-                      active
-                        ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-[0_0_14px_rgba(34,211,238,0.4)] border border-cyan-300/60"
-                        : "bg-slate-900/90 hover:bg-slate-800 text-slate-300 border border-slate-800"
-                    }`}
-                  >
-                    <Tag className="h-3 w-3 shrink-0" />
-                    <span>{cat}</span>
-                  </button>
+                  <div key={cat} className="inline-flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedCategory(cat)}
+                      className={`px-3 py-1.5 text-xs font-extrabold transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                        isRemovable ? "rounded-l-xl" : "rounded-xl"
+                      } ${
+                        active
+                          ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white shadow-[0_0_14px_rgba(34,211,238,0.4)] border border-cyan-300/60"
+                          : "bg-slate-900/90 hover:bg-slate-800 text-slate-300 border border-slate-800"
+                      }`}
+                    >
+                      <Tag className="h-3 w-3 shrink-0" />
+                      <span>{cat}</span>
+                    </button>
+                    {isRemovable && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setDeleteConfirmCategory(cat);
+                        }}
+                        className={`px-1.5 py-1.5 rounded-r-xl border-y border-r text-xs transition cursor-pointer ${
+                          active
+                            ? "bg-blue-700/90 hover:bg-rose-600 text-white border-cyan-300/60"
+                            : "bg-slate-900/90 hover:bg-rose-600/80 text-slate-400 hover:text-white border-slate-800"
+                        }`}
+                        title={`Excluir categoria "${cat}"`}
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
+
+              {normalizeCategoryKey(selectedCategory) !== "todas" &&
+                normalizeCategoryKey(selectedCategory) !== "geral" && (
+                  <button
+                    type="button"
+                    onClick={() => setDeleteConfirmCategory(selectedCategory)}
+                    className="px-2.5 py-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/35 text-xs font-bold flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                    title={`Excluir categoria ativa "${selectedCategory}" e mover produtos para Geral`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Excluir Categoria</span>
+                  </button>
+                )}
 
               {showNewCategoryInput ? (
                 <form
@@ -1601,8 +1841,8 @@ export function PapelariaPdvView({
 
       {/* Modal: Cadastrar / Editar Produto direto no PDV */}
       {productModalOpen && (
-        <div className="fixed inset-0 z-[130] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#09142b] border border-cyan-400/50 rounded-2xl p-5 w-full max-w-md shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-[130] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
+          <div className="bg-[#09142b] border border-cyan-400/50 rounded-2xl p-5 w-full max-w-md shadow-2xl space-y-3.5 my-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
               <h3 className="text-sm font-black text-white flex items-center gap-2">
                 <PackagePlus className="h-4 w-4 text-emerald-400" />
@@ -1618,6 +1858,55 @@ export function PapelariaPdvView({
                 <X className="h-4 w-4" />
               </button>
             </div>
+
+            {!editingProductId && (
+              <div className="space-y-1.5">
+                <div className="flex items-stretch gap-1.5">
+                  <button
+                    type="button"
+                    disabled={isAnalyzingReceipt}
+                    onClick={() => receiptGalleryInputRef.current?.click()}
+                    className="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-cyan-500 via-sky-500 to-purple-600 hover:brightness-110 text-white font-black text-xs flex items-center justify-center gap-2 shadow-[0_0_20px_rgba(34,211,238,0.3)] border border-cyan-300/50 cursor-pointer transition active:scale-95 disabled:opacity-60 disabled:cursor-wait"
+                  >
+                    {isAnalyzingReceipt ? (
+                      <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                    ) : (
+                      <ImageIcon className="h-4 w-4 shrink-0" />
+                    )}
+                    <span>
+                      {isAnalyzingReceipt
+                        ? "Lendo notinha com IA..."
+                        : "Importar Produtos por Foto da Notinha"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    disabled={isAnalyzingReceipt}
+                    onClick={() => receiptCameraInputRef.current?.click()}
+                    className="px-3 py-2.5 rounded-xl bg-purple-600/80 hover:bg-purple-500 text-white font-bold text-xs flex items-center justify-center gap-1 border border-purple-300/40 cursor-pointer transition active:scale-95 disabled:opacity-60 shrink-0"
+                    title="Abrir câmera do celular para fotografar a notinha"
+                  >
+                    <Camera className="h-4 w-4" />
+                    <span className="hidden sm:inline">Câmera</span>
+                  </button>
+                </div>
+                <input
+                  ref={receiptGalleryInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleReceiptPhotoChange}
+                  className="hidden"
+                />
+                <input
+                  ref={receiptCameraInputRef}
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  onChange={handleReceiptPhotoChange}
+                  className="hidden"
+                />
+              </div>
+            )}
 
             <form onSubmit={handleSaveProductModal} className="space-y-3">
               <div className="space-y-1">
@@ -1635,7 +1924,7 @@ export function PapelariaPdvView({
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <div className="space-y-1">
                   <label className="text-xs font-bold text-slate-300 block">
                     Código de Barras
@@ -1653,21 +1942,55 @@ export function PapelariaPdvView({
                   <label className="text-xs font-bold text-slate-300 block">
                     Categoria
                   </label>
-                  <input
-                    type="text"
-                    list="pdv-categories-datalist"
-                    value={prodCategory}
-                    onChange={(e) => setProdCategory(e.target.value)}
-                    placeholder="Ex: Cadernos"
-                    className="w-full bg-slate-950 border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs text-white outline-none"
-                  />
-                  <datalist id="pdv-categories-datalist">
-                    {availableCategories
-                      .filter((c) => c !== "Todas")
-                      .map((c) => (
-                        <option key={c} value={c} />
-                      ))}
-                  </datalist>
+                  <div className="flex items-center gap-1">
+                    <select
+                      value={prodCategory}
+                      onChange={(e) => setProdCategory(e.target.value)}
+                      className="flex-1 min-w-0 bg-slate-950 border border-slate-700 focus:border-cyan-400 rounded-xl px-2.5 py-2 text-xs text-white font-semibold outline-none cursor-pointer"
+                    >
+                      {availableCategories
+                        .filter((c) => normalizeCategoryKey(c) !== "todas")
+                        .map((c) => (
+                          <option key={c} value={c} className="bg-slate-950">
+                            {c}
+                          </option>
+                        ))}
+                    </select>
+                    <button
+                      type="button"
+                      onClick={() => setShowModalNewCategory((v) => !v)}
+                      className="px-2.5 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-300 text-[11px] font-extrabold shrink-0 cursor-pointer"
+                      title="Criar nova categoria"
+                    >
+                      + Nova
+                    </button>
+                  </div>
+                  {showModalNewCategory && (
+                    <div className="flex items-center gap-1 pt-1">
+                      <input
+                        type="text"
+                        value={modalNewCategoryName}
+                        onChange={(e) => setModalNewCategoryName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleCreateModalCategory();
+                          }
+                        }}
+                        placeholder="Nome da nova categoria..."
+                        className="flex-1 min-w-0 bg-slate-950 border border-cyan-400 rounded-lg px-2 py-1 text-xs text-white outline-none"
+                        autoFocus
+                      />
+                      <button
+                        type="button"
+                        onClick={handleCreateModalCategory}
+                        className="p-1.5 rounded-lg bg-emerald-500 text-slate-950 cursor-pointer"
+                        title="Confirmar categoria"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1858,6 +2181,68 @@ export function PapelariaPdvView({
           </div>
         </div>
       )}
+
+      {/* Modal: Confirmação de Exclusão de Categoria (Move Produtos para Geral) */}
+      {deleteConfirmCategory && (
+        <div className="fixed inset-0 z-[155] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#09142b] border border-rose-500/50 rounded-2xl p-5 w-full max-w-sm shadow-[0_0_32px_rgba(244,63,94,0.22)] space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-400 shrink-0">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-black text-white">
+                  Excluir Categoria?
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  Deseja remover a categoria{" "}
+                  <strong className="text-white break-words">
+                    {deleteConfirmCategory}
+                  </strong>
+                  ? Todos os produtos dela serão movidos automaticamente para{" "}
+                  <strong className="text-cyan-300">Geral</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                disabled={isDeletingCategory}
+                onClick={() => setDeleteConfirmCategory(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingCategory}
+                onClick={handleConfirmDeleteCategory}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>
+                  {isDeletingCategory ? "Excluindo..." : "Sim, Excluir Categoria"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Pré-Cadastro em Lote por Foto da Notinha */}
+      <ReceiptBatchImportModal
+        isOpen={isBatchModalOpen}
+        onClose={() => setIsBatchModalOpen(false)}
+        extractedItems={batchExtractedItems}
+        availableCategories={availableCategories}
+        defaultCategory={selectedCategory !== "Todas" ? selectedCategory : "Geral"}
+        onCreateCategory={(newCat) => {
+          ensureCategoryExists(newCat);
+        }}
+        onSaveSelected={handleSaveBatchImportedProducts}
+        addToast={addToast}
+      />
 
       {/* Modal: Venda Registrada + Impressão de Cupom (80mm / 58mm / A4) */}
       {completedSaleModal && (

@@ -15,12 +15,35 @@ import {
   Camera,
   Loader2,
   Plus,
-  Minus
+  Minus,
+  FolderPlus,
+  Image as ImageIcon,
+  Tag
 } from "lucide-react";
 import { CatalogProduct, DeletionAuditRecord, User } from "../types";
 import { getSuperdb, isSuperDbConfigured, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput, resolveCompanyId } from "../superdb";
 import { saveLocalDeletionAuditRecord } from "../utils/deletionAudit";
 import { dedupeById } from "../utils/dedupe";
+import { emitGlobalToast } from "../utils/globalFeedback";
+import {
+  PapelariaProductMeta,
+  buildAvailableCategories,
+  deleteCategoryAndReassignProducts,
+  loadCustomCategories,
+  loadProductMetaMap,
+  normalizeCategoryKey,
+  resolveProductCategory,
+  saveCustomCategories,
+  saveProductMetaMap,
+} from "../utils/productCategories";
+import {
+  ExtractedReceiptItem,
+  analyzeReceiptImageFile,
+} from "../utils/receiptPhotoReader";
+import {
+  BatchConfirmedProduct,
+  ReceiptBatchImportModal,
+} from "./ReceiptBatchImportModal";
 
 // Helper to generate a valid RFC4122 v4 UUID
 const generateProductUUID = (): string => {
@@ -31,63 +54,6 @@ const generateProductUUID = (): string => {
     const r = (Math.random() * 16) | 0;
     const v = c === "x" ? r : (r & 0x3) | 0x8;
     return v.toString(16);
-  });
-};
-
-// Robust helper to read File, compress/resize it, and convert safely to base64 string
-const fileToBase64 = (file: File, maxWidth = 1200, maxHeight = 1200): Promise<string> => {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.readAsDataURL(file);
-    reader.onload = (event) => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement("canvas");
-        let width = img.width;
-        let height = img.height;
-
-        if (width > height) {
-          if (width > maxWidth) {
-            height = Math.round((height * maxWidth) / width);
-            width = maxWidth;
-          }
-        } else {
-          if (height > maxHeight) {
-            width = Math.round((width * maxHeight) / height);
-            height = maxHeight;
-          }
-        }
-
-        canvas.width = width;
-        canvas.height = height;
-
-        const ctx = canvas.getContext("2d");
-        if (!ctx) {
-          const resultStr = event.target?.result as string;
-          const parts = resultStr.split(",");
-          resolve(parts[1] || "");
-          return;
-        }
-
-        ctx.drawImage(img, 0, 0, width, height);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
-        const parts = dataUrl.split(",");
-        if (parts.length > 1) {
-          resolve(parts[1]);
-        } else {
-          const resultStr = event.target?.result as string;
-          const fallbackParts = resultStr.split(",");
-          resolve(fallbackParts[1] || "");
-        }
-      };
-      img.onerror = () => {
-        const resultStr = event.target?.result as string;
-        const parts = resultStr.split(",");
-        resolve(parts[1] || "");
-      };
-      img.src = event.target?.result as string;
-    };
-    reader.onerror = () => reject(reader.error || new Error("Falha ao ler o arquivo de imagem."));
   });
 };
 
@@ -104,14 +70,31 @@ export function ProductCatalogManager({
   addToast,
   currentUser
 }: ProductCatalogManagerProps) {
+  const companyOwnerId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
+  const categoryScopeId = companyOwnerId || "global";
+
   // Form Fields State
   const [editingId, setEditingId] = useState<string | null>(null);
   const [description, setDescription] = useState("");
+  const [productCategory, setProductCategory] = useState("Geral");
   const [costPrice, setCostPrice] = useState("");
   const [salePrice, setSalePrice] = useState("");
   const [minStock, setMinStock] = useState("");
   const [currentStock, setCurrentStock] = useState("");
-  
+
+  // Categories & Meta state synced with Papelaria PDV
+  const [customCategories, setCustomCategories] = useState<string[]>(() =>
+    loadCustomCategories(categoryScopeId)
+  );
+  const [productMetaMap, setProductMetaMap] = useState<
+    Record<string, PapelariaProductMeta>
+  >(() => loadProductMetaMap(categoryScopeId));
+  const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("Todas");
+  const [showInlineNewCat, setShowInlineNewCat] = useState(false);
+  const [inlineNewCatName, setInlineNewCatName] = useState("");
+  const [deleteConfirmCategory, setDeleteConfirmCategory] = useState<string | null>(null);
+  const [isDeletingCategory, setIsDeletingCategory] = useState(false);
+
   // Filtering and Success States
   const [searchTerm, setSearchTerm] = useState("");
   const [stockFilter, setStockFilter] = useState<"all" | "low" | "out" | "profitable">("all");
@@ -130,17 +113,12 @@ export function ProductCatalogManager({
   });
   const [showDeletedLog, setShowDeletedLog] = useState(false);
 
-  // Auto fill by receipt camera picture states
+  // Receipt Photo Batch Importer states (gallery + mobile camera capture="environment")
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const cameraInputRef = useRef<HTMLInputElement>(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [importedItems, setImportedItems] = useState<Array<{
-    id: string;
-    description: string;
-    costPrice: string;
-    salePrice: string;
-    minStock: string;
-    currentStock: string;
-  }>>([]);
+  const [batchExtractedItems, setBatchExtractedItems] = useState<ExtractedReceiptItem[]>([]);
+  const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
 
   // Safe currency visual formatter that never crashes on string/number conversion anomalies
   const formatBRL = (val: any) => {
@@ -162,12 +140,42 @@ export function ProductCatalogManager({
     }
   };
 
-  const companyOwnerId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
-
   const syncLocalCatalogCache = (items: CatalogProduct[]) => {
     try {
       localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(items));
     } catch {}
+  };
+
+  useEffect(() => {
+    const syncCatsAndMeta = () => {
+      setCustomCategories(loadCustomCategories(categoryScopeId));
+      setProductMetaMap(loadProductMetaMap(categoryScopeId));
+    };
+    syncCatsAndMeta();
+    window.addEventListener("categories_updated", syncCatsAndMeta);
+    window.addEventListener("products_updated", syncCatsAndMeta);
+    return () => {
+      window.removeEventListener("categories_updated", syncCatsAndMeta);
+      window.removeEventListener("products_updated", syncCatsAndMeta);
+    };
+  }, [categoryScopeId]);
+
+  const availableCategories = React.useMemo(
+    () => buildAvailableCategories(catalogProducts, customCategories, productMetaMap),
+    [catalogProducts, customCategories, productMetaMap]
+  );
+
+  const ensureCategoryExists = (rawName: string): string => {
+    const clean = rawName.trim();
+    if (!clean) return "Geral";
+    const exists = availableCategories.some(
+      (c) => normalizeCategoryKey(c) === normalizeCategoryKey(clean)
+    );
+    if (!exists) {
+      const saved = saveCustomCategories(categoryScopeId, [...customCategories, clean]);
+      setCustomCategories(saved);
+    }
+    return clean;
   };
 
   const loadProducts = async () => {
@@ -247,150 +255,153 @@ export function ProductCatalogManager({
     addToast("Estoque ajustado rapidamente! 📦⚡", "success");
   };
 
-  // Process image locally, send to the Gemini extraction API, and populate draft session for user review
+  // Process receipt / invoice photo, send to Gemini API, and open full batch review modal
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    let file = e.target.files?.[0];
+    const file = e.target.files?.[0];
     if (!file) return;
 
     setIsAnalyzing(true);
-    addToast("Processando imagem da nota/cupom com inteligência artificial... 📸", "info");
+    addToast("Lendo itens da foto da notinha com Inteligência Artificial...", "info");
 
     try {
-      // 1. Convert file to Base64 asynchronously and ensure the prefix metadata is stripped cleanly
-      let base64String = "";
-      try {
-        base64String = await fileToBase64(file);
-      } catch (err: any) {
-        throw new Error(`Falha ao converter ou limpar imagem: ${err.message}`);
-      }
-
-      // 2. Perform analytical API request to the backend with clean Base64 payload
-      const res = await fetch("/api/analyze-receipt", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          imageBase64: base64String,
-          mimeType: file.type || "image/jpeg",
-        }),
-      });
-
-      let data;
-      const resText = await res.text();
-      try {
-        data = JSON.parse(resText);
-      } catch (parseErr) {
-        throw new Error(
-          `Não foi possível decodificar a resposta do servidor: ${resText.slice(0, 100)}... (Status: ${res.status}). Certifique-se de que o servidor está online e configurado nas Configurações > Secrets.`
-        );
-      }
-
-      if (!res.ok) {
-        throw new Error(data.error || `Erro na análise da imagem (Código: ${res.status}).`);
-      }
-      let rawItems = [];
-
-      if (data && data.items && Array.isArray(data.items)) {
-        rawItems = data.items;
-      } else if (data && (data.nome || data.description)) {
-        rawItems = [data];
-      } else {
-        throw new Error("Não foi possível extrair produtos válidos da foto.");
-      }
-
-      if (rawItems.length === 0) {
-        throw new Error("Nenhum item identificável ou produto foi retornado pela IA.");
-      }
-
-      // Limit batch list to up to 10 products as requested
-      const limitedItems = rawItems.slice(0, 10);
-
-      // Map to the draft importedItems state, leaving only sale price (Preço de Venda) for the user to preencher/fill out
-      const draftItems = (Array.isArray(limitedItems) ? limitedItems : []).map((item: any) => {
-        const id = generateProductUUID();
-        const nome = (item.nome || item.description || "Sem descrição").trim();
-        const costPrice = String(item.preco_custo || item.costPrice || "0.00");
-        const salePrice = String(item.preco_venda || item.salePrice || "0.00");
-        const currentStock = String(item.estoque_atual || item.currentStock || "50");
-
-        return {
-          id,
-          description: nome,
-          costPrice,
-          salePrice,
-          minStock: "5",
-          currentStock,
-        };
-      });
-
-      setImportedItems(draftItems);
-      addToast(`${draftItems.length} itens detectados na foto! Defina os preços de venda para finalizar. 📸✨`, "success");
-
+      const items = await analyzeReceiptImageFile(file);
+      setBatchExtractedItems(items);
+      setIsBatchModalOpen(true);
+      addToast(
+        `${items.length} item(ns) detectado(s) na notinha! Revise categorias e preços de venda.`,
+        "success"
+      );
     } catch (err: any) {
-      console.error("Erro na requisição ou gravação da imagem:", err);
-      addToast(err.message || "Erro no processamento da imagem da foto/cupom.", "error");
+      console.error("Erro ao analisar imagem da notinha:", err);
+      addToast(err?.message || "Erro ao analisar a imagem da notinha.", "error");
     } finally {
       setIsAnalyzing(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
-      file = undefined;
+      if (cameraInputRef.current) cameraInputRef.current.value = "";
     }
   };
 
-  const handleSaveAllImported = async () => {
-    const safeImported = Array.isArray(importedItems) ? importedItems : [];
-    const invalidItem = safeImported.find(p => !p.salePrice || parsePriceInput(p.salePrice) <= 0);
-    if (invalidItem) {
-      addToast("Por favor, defina um preço de venda válido para todos os itens da nota fiscal.", "warning");
-      return;
-    }
+  const handleSaveBatchImportedProducts = async (
+    itemsToSave: BatchConfirmedProduct[]
+  ): Promise<boolean> => {
+    const newProducts: CatalogProduct[] = [];
+    const nextMeta: Record<string, PapelariaProductMeta> = { ...productMetaMap };
+    const nextCats = [...customCategories];
 
-    const newProducts: CatalogProduct[] = safeImported.map(item => {
-      const cost = parsePriceInput(item.costPrice);
-      const sale = parsePriceInput(item.salePrice);
-      const minS = parseInt(item.minStock) || 5;
-      const curS = parseInt(item.currentStock) || 50;
-      const profit = sale - cost;
-
-      return {
-        id: item.id || generateProductUUID(),
+    for (const item of itemsToSave) {
+      const id = item.id || generateProductUUID();
+      const cat = ensureCategoryExists(item.category || "Geral");
+      if (
+        cat &&
+        normalizeCategoryKey(cat) !== "geral" &&
+        !nextCats.some((c) => normalizeCategoryKey(c) === normalizeCategoryKey(cat))
+      ) {
+        nextCats.push(cat);
+      }
+      const prod: CatalogProduct = {
+        id,
         description: item.description.trim(),
-        costPrice: cost,
-        salePrice: sale,
-        profit: profit,
-        minStock: minS,
-        currentStock: curS
+        costPrice: Number(item.costPrice.toFixed(2)),
+        salePrice: Number(item.salePrice.toFixed(2)),
+        profit: Number((item.salePrice - item.costPrice).toFixed(2)),
+        minStock: 2,
+        currentStock: item.quantity,
+        category: cat,
+        categoria: cat,
+        status: "ativo",
+        is_draft: false,
       };
-    });
 
-    // Save imported products to SuperDB first
-    if (newProducts.length > 0) {
-      for (const prod of newProducts) {
-        const saveRes = await dbSaveCatalogProduct(prod, companyOwnerId);
-        if (!saveRes.success) {
-          const errText = saveRes.error || `Falha ao salvar produto "${prod.description}" no SuperDB.`;
-          setErrorMessage(errText);
-          addToast(errText, "error");
-          return;
-        }
+      const saveRes = await dbSaveCatalogProduct(prod, companyOwnerId);
+      if (!saveRes.success) {
+        const errText =
+          saveRes.error || `Falha ao salvar produto "${prod.description}" no SuperDB.`;
+        setErrorMessage(errText);
+        addToast(errText, "error");
+        return false;
       }
-      if (companyOwnerId) {
-        notifyRealtimeSync(companyOwnerId, "products_updated", { count: newProducts.length });
-      }
+
+      nextMeta[id] = {
+        ...(nextMeta[id] || {}),
+        category: cat,
+      };
+      newProducts.push(prod);
     }
 
-    setCatalogProducts(prev => {
+    if (newProducts.length > 0 && companyOwnerId) {
+      notifyRealtimeSync(companyOwnerId, "products_updated", { count: newProducts.length });
+    }
+
+    saveProductMetaMap(categoryScopeId, nextMeta);
+    setProductMetaMap(nextMeta);
+    const savedCats = saveCustomCategories(categoryScopeId, nextCats);
+    setCustomCategories(savedCats);
+
+    setCatalogProducts((prev) => {
       const next = dedupeById([...newProducts, ...(Array.isArray(prev) ? prev : [])]);
       syncLocalCatalogCache(next);
       return next;
     });
-    addToast(`${newProducts.length} produtos importados e cadastrados! 🛍️🚀`, "success");
-    setImportedItems([]);
+    window.dispatchEvent(new CustomEvent("products_updated"));
+    emitGlobalToast(`${newProducts.length} produtos importados e cadastrados no SuperDB!`, "success");
+    return true;
+  };
+
+  const handleCreateInlineCategory = () => {
+    const clean = inlineNewCatName.trim();
+    if (!clean) return;
+    ensureCategoryExists(clean);
+    setProductCategory(clean);
+    setInlineNewCatName("");
+    setShowInlineNewCat(false);
+    addToast(`Categoria "${clean}" criada e selecionada!`, "success");
+  };
+
+  const handleConfirmDeleteCategory = async () => {
+    if (!deleteConfirmCategory || isDeletingCategory) return;
+    setIsDeletingCategory(true);
+    try {
+      const targetCat = deleteConfirmCategory;
+      const res = await deleteCategoryAndReassignProducts({
+        categoryToDelete: targetCat,
+        companyScopeId: categoryScopeId,
+        catalogProducts,
+        customCategories,
+        metaMap: productMetaMap,
+        setCatalogProducts,
+        onCategoriesChange: setCustomCategories,
+        onMetaMapChange: setProductMetaMap,
+      });
+
+      if (!res.success) {
+        addToast(res.error || "Erro ao excluir categoria.", "error");
+        return;
+      }
+
+      if (normalizeCategoryKey(selectedCategoryFilter) === normalizeCategoryKey(targetCat)) {
+        setSelectedCategoryFilter("Todas");
+      }
+      if (normalizeCategoryKey(productCategory) === normalizeCategoryKey(targetCat)) {
+        setProductCategory("Geral");
+      }
+      setDeleteConfirmCategory(null);
+      emitGlobalToast(
+        res.movedCount > 0
+          ? `Categoria "${targetCat}" excluída! ${res.movedCount} produto(s) movido(s) para Geral.`
+          : `Categoria "${targetCat}" excluída!`,
+        "deleted"
+      );
+    } finally {
+      setIsDeletingCategory(false);
+    }
   };
 
   const resetForm = () => {
     setEditingId(null);
     setDescription("");
+    setProductCategory("Geral");
+    setShowInlineNewCat(false);
+    setInlineNewCatName("");
     setCostPrice("");
     setSalePrice("");
     setMinStock("");
@@ -412,6 +423,7 @@ export function ProductCatalogManager({
     const minS = parseInt(minStock) || 0;
     const curS = parseInt(currentStock) || 0;
     const profit = sale - cost;
+    const cleanCat = ensureCategoryExists(productCategory || "Geral");
 
     if (sale <= 0) {
       const msg = "O preço de venda precisa ser maior que zero.";
@@ -430,7 +442,9 @@ export function ProductCatalogManager({
       salePrice: sale,
       profit: profit,
       minStock: minS,
-      currentStock: curS
+      currentStock: curS,
+      category: cleanCat,
+      categoria: cleanCat,
     };
 
     // 1. Save to SuperDB FIRST
@@ -444,6 +458,16 @@ export function ProductCatalogManager({
     if (companyOwnerId) {
       notifyRealtimeSync(companyOwnerId, "products_updated", { id: targetId });
     }
+
+    const nextMeta = {
+      ...productMetaMap,
+      [targetId]: {
+        ...(productMetaMap[targetId] || {}),
+        category: cleanCat,
+      },
+    };
+    saveProductMetaMap(categoryScopeId, nextMeta);
+    setProductMetaMap(nextMeta);
 
     // 2. Update React state only after remote save succeeds without error
     if (editingId) {
@@ -477,6 +501,7 @@ export function ProductCatalogManager({
       });
       addToast("Novo produto registrado no catálogo! 🚀", "success");
     }
+    window.dispatchEvent(new CustomEvent("products_updated"));
 
     resetForm();
   };
@@ -510,6 +535,9 @@ export function ProductCatalogManager({
   const handleEditProduct = (prod: CatalogProduct) => {
     setEditingId(prod.id);
     setDescription(prod.description);
+    setProductCategory(resolveProductCategory(prod, productMetaMap));
+    setShowInlineNewCat(false);
+    setInlineNewCatName("");
     setCostPrice(String(prod.costPrice));
     setSalePrice(String(prod.salePrice));
     setMinStock(String(prod.minStock));
@@ -527,9 +555,15 @@ export function ProductCatalogManager({
   const criticalItemsCount = safeCatalogProducts.filter(p => p.currentStock <= p.minStock).length;
 
   // Filter Catalog Items
-  const filteredProductsBySearch = safeCatalogProducts.filter(p =>
-    (p.description || "").toLowerCase().includes(searchTerm.toLowerCase())
-  );
+  const filteredProductsBySearch = safeCatalogProducts.filter(p => {
+    const matchesSearch = (p.description || "").toLowerCase().includes(searchTerm.toLowerCase());
+    if (!matchesSearch) return false;
+    if (normalizeCategoryKey(selectedCategoryFilter) !== "todas") {
+      const cat = resolveProductCategory(p, productMetaMap);
+      return normalizeCategoryKey(cat) === normalizeCategoryKey(selectedCategoryFilter);
+    }
+    return true;
+  });
 
   const filteredProducts = filteredProductsBySearch.filter(p => {
     if (stockFilter === "low") {
@@ -637,152 +671,38 @@ export function ProductCatalogManager({
               </div>
             )}
 
-            {importedItems.length > 0 ? (
-              <div className="space-y-4">
-                <div className="bg-slate-950/40 p-3 rounded-xl border border-slate-850 text-xs text-slate-400 flex justify-between items-center">
-                  <span className="flex items-center gap-1 text-slate-300">
-                    <Sparkles className="h-3.5 w-3.5 text-brand-magenta animate-pulse shrink-0" />
-                    Itens detectados na nota
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setImportedItems([])}
-                    className="text-red-400 font-bold hover:underline cursor-pointer flex items-center gap-1"
-                  >
-                    <X className="h-4 w-4" /> Cancelar
-                  </button>
-                </div>
-
-                <div className="space-y-3 max-h-[350px] overflow-y-auto pr-1">
-                  {(Array.isArray(importedItems) ? importedItems : []).map((item, idx) => {
-                    const priceValue = parseFloat(item.salePrice) || 0;
-                    const isPriceMissing = priceValue <= 0;
-                    return (
-                      <div key={item.id} className="p-3.5 bg-slate-900 border border-slate-805 rounded-xl space-y-2.5 relative">
-                        <div className="flex justify-between items-start gap-2">
-                          <span className="text-[10px] font-bold text-slate-350 font-mono tracking-tight bg-slate-950 py-0.5 px-2 rounded border border-slate-850 shrink-0">
-                            Item {idx + 1} de {importedItems.length}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setImportedItems(prev => (Array.isArray(prev) ? prev : []).filter(p => p.id !== item.id));
-                            }}
-                            className="text-slate-500 hover:text-red-400 p-0.5 rounded hover:bg-slate-850 cursor-pointer"
-                            title="Remover esta item da lista"
-                          >
-                            <X className="h-4 w-4" />
-                          </button>
-                        </div>
-
-                        {/* Name Input */}
-                        <div>
-                          <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1 tracking-wider">
-                            Nome / Descrição
-                          </label>
-                          <input
-                            type="text"
-                            value={item.description}
-                            onChange={(e) => {
-                              const v = e.target.value;
-                              setImportedItems(prev => (Array.isArray(prev) ? prev : []).map(p => p.id === item.id ? { ...p, description: v } : p));
-                            }}
-                            className="w-full bg-slate-950 border border-slate-850 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-600 focus:outline-none focus:border-brand-magenta transition-all"
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
-                          {/* Cost Price */}
-                          <div className="min-w-0">
-                            <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1 tracking-wider">
-                              Custo Unitário (R$)
-                            </label>
-                            <div className="relative">
-                              <span className="absolute left-3 top-2 text-[10.5px] font-mono text-slate-500">R$</span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                value={item.costPrice}
-                                onChange={(e) => {
-                                  const v = e.target.value;
-                                  setImportedItems(prev => (Array.isArray(prev) ? prev : []).map(p => p.id === item.id ? { ...p, costPrice: v } : p));
-                                }}
-                                className="w-full bg-slate-950 border border-slate-855 rounded-xl py-1.5 pl-8 pr-1 text-xs font-mono text-white focus:outline-none focus:border-brand-magenta"
-                              />
-                            </div>
-                          </div>
-
-                          {/* Sale Price (with validation feedback and background changing) */}
-                          <div>
-                            <label className="block text-[10px] uppercase font-bold text-slate-550 mb-1 tracking-wider">
-                              Preço de Venda <span className="text-brand-magenta font-black">*</span>
-                            </label>
-                            <div className="relative">
-                              <span className="absolute left-3 top-2 text-[10.5px] font-mono text-slate-500">R$</span>
-                              <input
-                                type="number"
-                                step="0.01"
-                                placeholder="0.00"
-                                value={item.salePrice}
-                                onChange={(e) => {
-                                  const v = e.target.value;
-                                  setImportedItems(prev => (Array.isArray(prev) ? prev : []).map(p => p.id === item.id ? { ...p, salePrice: v } : p));
-                                }}
-                                className={`w-full border rounded-xl py-1.5 pl-8 pr-1 text-xs font-mono transition-all outline-none ${
-                                  isPriceMissing
-                                    ? "bg-amber-950/40 border-amber-500/50 text-amber-200 placeholder-amber-700/50 focus:border-amber-400 shadow-[0_0_10px_rgba(245,158,11,0.15)]"
-                                    : "bg-slate-950 border-slate-855 text-white placeholder-slate-600 focus:border-brand-magenta"
-                                }`}
-                              />
-                            </div>
-                          </div>
-                        </div>
-
-                        {/* Hidden variables: Estoque Mínimo e estoque Atual fixos para visualização */}
-                        <div className="flex gap-4 text-[9px] font-mono text-slate-500/80 bg-slate-950/40 py-1.5 px-2.5 rounded-lg border border-slate-950">
-                          <span>Estoque Mínimo: <strong className="text-slate-400 font-bold">5</strong> (Fixo)</span>
-                          <span>Estoque Atual: <strong className="text-slate-400 font-bold font-mono">50</strong> (Fixo)</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-
-                {/* Save All Button (CADASTRAR ITENS DA NOTA) */}
-                <div className="pt-2">
-                  <button
-                    type="button"
-                    onClick={handleSaveAllImported}
-                    disabled={importedItems.length === 0 || importedItems.some(p => !p.salePrice || parseFloat(p.salePrice) <= 0)}
-                    className={`w-full py-2.5 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-lg select-none ${
-                      importedItems.length === 0 || importedItems.some(p => !p.salePrice || parseFloat(p.salePrice) <= 0)
-                        ? "bg-slate-800 border border-slate-850 text-slate-500 cursor-not-allowed opacity-60 shadow-none"
-                        : "bg-brand-magenta hover:bg-brand-magenta/90 active:scale-[0.98] text-white cursor-pointer shadow-brand-magenta/20"
-                    }`}
-                    title={importedItems.some(p => !p.salePrice || parseFloat(p.salePrice) <= 0) ? "Preencha o preço de venda de todos os itens" : ""}
-                  >
-                    <Save className="h-4 w-4" />
-                    CADASTRAR ITENS DA NOTA
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <form onSubmit={handleSaveProduct} className="space-y-4">
-                {/* Preencher por Foto/Cupom Button */}
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    disabled={isAnalyzing}
-                    className="w-full flex items-center justify-center gap-2 py-2.5 px-4 bg-slate-950/70 hover:bg-brand-magenta/10 text-xs text-brand-magenta font-black uppercase tracking-wider rounded-xl border border-brand-magenta/30 hover:border-brand-magenta transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed mb-2.5"
-                  >
-                    {isAnalyzing ? (
-                      <Loader2 className="h-4 w-4 shrink-0 text-brand-magenta animate-spin" />
-                    ) : (
-                      <Camera className="h-4 w-4 shrink-0 text-brand-magenta" />
-                    )}
-                    <span>{isAnalyzing ? "Analisando Cupom..." : "Preencher por Foto/Cupom"}</span>
-                  </button>
+            <form onSubmit={handleSaveProduct} className="space-y-4">
+              {/* Importar Produtos por Foto da Notinha Button (Cyan/Purple Gradient) */}
+              {!editingId && (
+                <div className="space-y-1.5">
+                  <div className="flex items-stretch gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => fileInputRef.current?.click()}
+                      disabled={isAnalyzing}
+                      className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3.5 bg-gradient-to-r from-cyan-500 via-sky-500 to-purple-600 hover:brightness-110 text-xs text-white font-black uppercase tracking-wider rounded-xl border border-cyan-300/50 shadow-[0_0_20px_rgba(34,211,238,0.28)] transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-[0.98]"
+                    >
+                      {isAnalyzing ? (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      ) : (
+                        <ImageIcon className="h-4 w-4 shrink-0" />
+                      )}
+                      <span>
+                        {isAnalyzing
+                          ? "Lendo Notinha com IA..."
+                          : "Importar Produtos por Foto da Notinha"}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => cameraInputRef.current?.click()}
+                      disabled={isAnalyzing}
+                      className="px-3 py-2.5 rounded-xl bg-purple-600/80 hover:bg-purple-500 text-white font-bold text-xs flex items-center justify-center gap-1 border border-purple-300/40 cursor-pointer transition active:scale-95 disabled:opacity-50 shrink-0"
+                      title="Abrir câmera para fotografar notinha"
+                    >
+                      <Camera className="h-4 w-4 shrink-0" />
+                    </button>
+                  </div>
                   <input
                     type="file"
                     ref={fileInputRef}
@@ -790,21 +710,93 @@ export function ProductCatalogManager({
                     accept="image/*"
                     className="hidden"
                   />
-                </div>
-
-                <div>
-                  <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1.5 tracking-wider">
-                    Nome / Descrição do Item <span className="text-brand-magenta">*</span>
-                  </label>
                   <input
-                    type="text"
-                    required
-                    placeholder="Ex: Impressão Banner Lona 440g 1x1m"
-                    value={description}
-                    onChange={(e) => setDescription(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-850 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-brand-magenta transition-all"
+                    type="file"
+                    ref={cameraInputRef}
+                    onChange={handleImageUpload}
+                    accept="image/*"
+                    capture="environment"
+                    className="hidden"
                   />
                 </div>
+              )}
+
+              <div>
+                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1.5 tracking-wider">
+                  Nome / Descrição do Item <span className="text-brand-magenta">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Impressão Banner Lona 440g 1x1m"
+                  value={description}
+                  onChange={(e) => setDescription(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-850 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-brand-magenta transition-all"
+                />
+              </div>
+
+              {/* Categoria Select + "+ Nova" inline creator */}
+              <div>
+                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1.5 tracking-wider">
+                  Categoria
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={productCategory}
+                    onChange={(e) => setProductCategory(e.target.value)}
+                    className="flex-1 min-w-0 bg-slate-950 border border-slate-850 rounded-xl py-2 px-3 text-xs font-semibold text-white focus:outline-none focus:border-brand-cyan transition-all cursor-pointer"
+                  >
+                    {availableCategories
+                      .filter((c) => normalizeCategoryKey(c) !== "todas")
+                      .map((c) => (
+                        <option key={c} value={c} className="bg-slate-950">
+                          {c}
+                        </option>
+                      ))}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => setShowInlineNewCat((v) => !v)}
+                    className="px-3 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-400/40 text-cyan-300 text-xs font-extrabold flex items-center gap-1 shrink-0 cursor-pointer"
+                    title="Criar nova categoria"
+                  >
+                    <FolderPlus className="h-3.5 w-3.5" />
+                    <span>+ Nova</span>
+                  </button>
+                </div>
+                {showInlineNewCat && (
+                  <div className="flex items-center gap-1.5 mt-2">
+                    <input
+                      type="text"
+                      value={inlineNewCatName}
+                      onChange={(e) => setInlineNewCatName(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") {
+                          e.preventDefault();
+                          handleCreateInlineCategory();
+                        }
+                      }}
+                      placeholder="Nome da nova categoria..."
+                      className="flex-1 min-w-0 bg-slate-950 border border-cyan-400/60 rounded-xl py-1.5 px-3 text-xs text-white outline-none"
+                      autoFocus
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCreateInlineCategory}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs cursor-pointer"
+                    >
+                      Criar
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowInlineNewCat(false)}
+                      className="p-1.5 rounded-xl bg-slate-800 text-slate-300 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-4">
                   <div className="min-w-0">
@@ -929,7 +921,6 @@ export function ProductCatalogManager({
                   </button>
                 </div>
               </form>
-            )}
           </div>
         </div>
 
@@ -999,6 +990,64 @@ export function ProductCatalogManager({
                 Lucros
               </button>
             </div>
+          </div>
+
+          {/* Category Filter Pills + Excluir Categoria */}
+          <div className="flex flex-wrap items-center gap-1.5 px-0.5">
+            {availableCategories.map((cat) => {
+              const active =
+                normalizeCategoryKey(selectedCategoryFilter) === normalizeCategoryKey(cat);
+              const isRemovable =
+                normalizeCategoryKey(cat) !== "todas" &&
+                normalizeCategoryKey(cat) !== "geral";
+              return (
+                <div key={cat} className="inline-flex items-center">
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCategoryFilter(cat)}
+                    className={`px-2.5 py-1 text-[11px] font-bold transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                      isRemovable ? "rounded-l-xl" : "rounded-xl"
+                    } ${
+                      active
+                        ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white border border-cyan-300/60 shadow-[0_0_12px_rgba(34,211,238,0.3)]"
+                        : "bg-slate-900/90 hover:bg-slate-800 text-slate-300 border border-slate-800"
+                    }`}
+                  >
+                    <Tag className="h-3 w-3 shrink-0" />
+                    <span>{cat}</span>
+                  </button>
+                  {isRemovable && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setDeleteConfirmCategory(cat);
+                      }}
+                      className={`px-1.5 py-1 rounded-r-xl border-y border-r text-[11px] transition cursor-pointer ${
+                        active
+                          ? "bg-blue-700/90 hover:bg-rose-600 text-white border-cyan-300/60"
+                          : "bg-slate-900/90 hover:bg-rose-600/80 text-slate-400 hover:text-white border-slate-800"
+                      }`}
+                      title={`Excluir categoria "${cat}" e mover produtos para Geral`}
+                    >
+                      <Trash2 className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+            {normalizeCategoryKey(selectedCategoryFilter) !== "todas" &&
+              normalizeCategoryKey(selectedCategoryFilter) !== "geral" && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirmCategory(selectedCategoryFilter)}
+                  className="px-2.5 py-1 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/35 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
+                  title="Excluir categoria selecionada e mover produtos para Geral"
+                >
+                  <Trash2 className="h-3 w-3" />
+                  <span>Excluir Categoria</span>
+                </button>
+              )}
           </div>
 
           {/* Active vs Deleted Toggle Bar */}
@@ -1122,7 +1171,11 @@ export function ProductCatalogManager({
                               : ""
                         }`}>
                           <td className="py-2.5 px-2.5 md:py-4 md:px-4 text-slate-200 font-medium font-sans">
-                            {p.description}
+                            <div>{p.description}</div>
+                            <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[9.5px] font-mono text-cyan-300/90">
+                              <Tag className="h-2.5 w-2.5" />
+                              {resolveProductCategory(p, productMetaMap)}
+                            </span>
                           </td>
                           <td className="py-2.5 px-2.5 md:py-4 md:px-4 font-mono">
                             <div className="text-[10px] text-slate-500 font-medium">Custo: R$ {formatBRL(p.costPrice)}</div>
@@ -1290,6 +1343,70 @@ export function ProductCatalogManager({
           </div>
         </div>
       </div>
+
+      {/* Modal: Confirmação de Exclusão de Categoria (Move Produtos para Geral) */}
+      {deleteConfirmCategory && (
+        <div className="fixed inset-0 z-[155] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#09142b] border border-rose-500/50 rounded-2xl p-5 w-full max-w-sm shadow-[0_0_32px_rgba(244,63,94,0.22)] space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-400 shrink-0">
+                <Trash2 className="h-5 w-5" />
+              </div>
+              <div className="min-w-0">
+                <h3 className="text-sm font-black text-white">
+                  Excluir Categoria?
+                </h3>
+                <p className="text-xs text-slate-300 mt-1 leading-relaxed">
+                  Deseja remover a categoria{" "}
+                  <strong className="text-white break-words">
+                    {deleteConfirmCategory}
+                  </strong>
+                  ? Todos os produtos dela serão movidos automaticamente para{" "}
+                  <strong className="text-cyan-300">Geral</strong>.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                disabled={isDeletingCategory}
+                onClick={() => setDeleteConfirmCategory(null)}
+                className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={isDeletingCategory}
+                onClick={handleConfirmDeleteCategory}
+                className="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                <span>
+                  {isDeletingCategory ? "Excluindo..." : "Sim, Excluir Categoria"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Pré-Cadastro em Lote por Foto da Notinha */}
+      <ReceiptBatchImportModal
+        isOpen={isBatchModalOpen}
+        onClose={() => setIsBatchModalOpen(false)}
+        extractedItems={batchExtractedItems}
+        availableCategories={availableCategories}
+        defaultCategory={
+          selectedCategoryFilter !== "Todas" ? selectedCategoryFilter : "Geral"
+        }
+        onCreateCategory={(newCat) => {
+          ensureCategoryExists(newCat);
+        }}
+        onSaveSelected={handleSaveBatchImportedProducts}
+        addToast={addToast}
+      />
     </div>
   );
 }

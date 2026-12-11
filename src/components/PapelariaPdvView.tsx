@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ArrowLeft,
   Banknote,
   Barcode,
+  BellRing,
   Camera,
   Check,
   CheckCircle2,
@@ -13,6 +15,7 @@ import {
   Loader2,
   Lock,
   Minus,
+  PackageCheck,
   PackagePlus,
   Pencil,
   Plus,
@@ -43,7 +46,7 @@ import {
   notifyRealtimeSync,
   resolveCompanyId,
 } from "../superdb";
-import { emitGlobalToast } from "../utils/globalFeedback";
+import { emitGlobalToast, isSoundEffectsEnabled } from "../utils/globalFeedback";
 import {
   getPrinterFormatLabel,
   getSavedPrinterFormat,
@@ -146,6 +149,51 @@ const generateProductUUID = (): string => {
     const v = c === "x" ? r : (r & 0x3) | 0x8;
     return v.toString(16);
   });
+};
+
+// Short attentive Web Audio API tone when a product hits minStock or zero after a sale
+const playLowStockAttentionSound = (): void => {
+  if (typeof window === "undefined" || !isSoundEffectsEnabled()) return;
+  try {
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!Ctx) return;
+    const ctx = new Ctx();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+
+    const playNote = (freq: number, startOffset: number, duration: number, gainPeak: number) => {
+      const start = ctx.currentTime + startOffset;
+      const end = start + duration;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.setValueAtTime(freq, start);
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.linearRampToValueAtTime(gainPeak, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, end);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(start);
+      osc.stop(end + 0.02);
+    };
+
+    // Crisp 3-pulse attention chime (distinct from sale register sound)
+    playNote(880, 0, 0.11, 0.14); // A5
+    playNote(659.25, 0.12, 0.12, 0.13); // E5
+    playNote(987.77, 0.25, 0.2, 0.15); // B5
+
+    setTimeout(() => {
+      try {
+        void ctx.close();
+      } catch {}
+    }, 900);
+  } catch {
+    // Ignore Web Audio restrictions safely
+  }
 };
 
 export function PapelariaPdvView({
@@ -287,6 +335,36 @@ export function PapelariaPdvView({
     ExtractedReceiptItem[]
   >([]);
   const [isBatchModalOpen, setIsBatchModalOpen] = useState(false);
+
+  // Low / Zero Stock Alert & Quick Replenishment states
+  const [isStockAlertModalOpen, setIsStockAlertModalOpen] = useState(false);
+  const [restockQtyInputs, setRestockQtyInputs] = useState<Record<string, string>>({});
+  const [savingRestockId, setSavingRestockId] = useState<string | null>(null);
+  const [saleLowStockPopup, setSaleLowStockPopup] = useState<
+    Array<{ id: string; description: string; remaining: number; isZero: boolean }>
+  >([]);
+
+  // Monitor all SuperDB products across every category for zero or low stock
+  const criticalStockSummary = useMemo(() => {
+    const zeroed: typeof enrichedProducts = [];
+    const low: typeof enrichedProducts = [];
+
+    enrichedProducts.forEach((p) => {
+      const cur = Number(p.currentStock ?? 0);
+      const min = Number(p.minStock ?? 0);
+      if (cur <= 0) {
+        zeroed.push(p);
+      } else if (cur <= min) {
+        low.push(p);
+      }
+    });
+
+    return {
+      zeroed,
+      low,
+      totalCount: zeroed.length + low.length,
+    };
+  }, [enrichedProducts]);
 
   // Sync latest products when opening the PDV
   useEffect(() => {
@@ -904,6 +982,75 @@ export function PapelariaPdvView({
     }
   };
 
+  const handleQuickRestock = async (
+    prod: (typeof enrichedProducts)[number],
+    explicitAdd?: number
+  ) => {
+    const prodId = String(prod.id);
+    if (savingRestockId) return;
+
+    const rawVal = restockQtyInputs[prodId] ?? "";
+    const qtyToAdd =
+      typeof explicitAdd === "number"
+        ? explicitAdd
+        : Math.max(0, parseInt(rawVal || "0", 10) || 0);
+
+    if (qtyToAdd <= 0) {
+      addToast("Informe uma quantidade válida (+ Repor) maior que zero.", "warning");
+      return;
+    }
+
+    const currentQty = Math.max(0, Number(prod.currentStock ?? 0));
+    const nextStock = currentQty + qtyToAdd;
+
+    setSavingRestockId(prodId);
+    try {
+      const updatedProd: CatalogProduct = {
+        ...prod,
+        currentStock: nextStock,
+        estoque_atual: nextStock,
+        stock: nextStock,
+      };
+
+      if (isSuperDbConfigured() && companyScopeId && companyScopeId !== "global") {
+        const res = await dbSaveCatalogProduct(updatedProd, companyScopeId);
+        if (!res.success) {
+          addToast(
+            `Erro ao salvar reposição no SuperDB: ${res.error || "tente novamente"}`,
+            "error"
+          );
+          return;
+        }
+        notifyRealtimeSync(companyScopeId, "products_updated", { id: prodId });
+      }
+
+      setCatalogProducts((prev) => {
+        const list = Array.isArray(prev) ? prev : [];
+        const updated = list.map((p) =>
+          String(p.id) === prodId ? { ...p, currentStock: nextStock } : p
+        );
+        try {
+          localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
+        } catch {}
+        return updated;
+      });
+      window.dispatchEvent(new CustomEvent("products_updated"));
+
+      setRestockQtyInputs((prev) => {
+        const next = { ...prev };
+        delete next[prodId];
+        return next;
+      });
+
+      emitGlobalToast(
+        `Reposição salva: "${prod.description}" (+${qtyToAdd} un → Estoque: ${nextStock})`,
+        "success"
+      );
+    } finally {
+      setSavingRestockId(null);
+    }
+  };
+
   // Print Helper (80mm / 58mm Thermal OR A4 2-Copy PDF with Store Header, WhatsApp, PIX Key, Received & Change)
   const handlePrintSaleReceipt = (sale: Sale, format: PrinterFormat) => {
     if (isThermalPrinterFormat(format)) {
@@ -1084,6 +1231,32 @@ export function PapelariaPdvView({
         ],
       };
 
+      // Pre-compute any sold items whose post-sale stock reaches minStock or zero
+      const newlyTriggeredAlerts: Array<{
+        id: string;
+        description: string;
+        remaining: number;
+        isZero: boolean;
+      }> = [];
+
+      cart.forEach((cartItem) => {
+        const matched = enrichedProducts.find(
+          (p) => String(p.id) === String(cartItem.productId)
+        );
+        if (!matched) return;
+        const preStock = Number(matched.currentStock ?? 0);
+        const minSt = Number(matched.minStock ?? 0);
+        const remaining = Math.max(0, preStock - cartItem.quantity);
+        if (remaining <= 0 || remaining <= minSt) {
+          newlyTriggeredAlerts.push({
+            id: String(matched.id),
+            description: matched.description,
+            remaining,
+            isZero: remaining <= 0,
+          });
+        }
+      });
+
       const savedOk = await onSaleSaved(newSale);
       if (!savedOk) return;
 
@@ -1093,6 +1266,29 @@ export function PapelariaPdvView({
       setClientNameInput("");
       setDiscountInput("");
       setAmountReceivedInput("");
+
+      if (newlyTriggeredAlerts.length > 0) {
+        setSaleLowStockPopup(newlyTriggeredAlerts);
+        setTimeout(() => {
+          playLowStockAttentionSound();
+        }, 260);
+        const firstAlert = newlyTriggeredAlerts[0];
+        const summaryMsg =
+          newlyTriggeredAlerts.length === 1
+            ? `⚠️ Atenção: ${firstAlert.description} atingiu ${
+                firstAlert.isZero
+                  ? "estoque ZERADO!"
+                  : `estoque baixo (${firstAlert.remaining} un)!`
+              }`
+            : `⚠️ Atenção: ${firstAlert.description} e mais ${
+                newlyTriggeredAlerts.length - 1
+              } produto(s) atingiram estoque baixo!`;
+        emitGlobalToast(summaryMsg, "warning", {
+          title: "Alerta de Estoque Baixo",
+          duration: 6500,
+          silent: true,
+        });
+      }
     } finally {
       setIsFinalizing(false);
     }
@@ -1106,12 +1302,19 @@ export function PapelariaPdvView({
         searchInputRef.current?.focus();
         searchInputRef.current?.select();
       } else if (e.key === "F10") {
-        if (!productModalOpen && !completedSaleModal && !deleteConfirmProduct) {
+        if (
+          !productModalOpen &&
+          !completedSaleModal &&
+          !deleteConfirmProduct &&
+          !isStockAlertModalOpen
+        ) {
           e.preventDefault();
           handleFinalizeSale();
         }
       } else if (e.key === "Escape") {
-        if (deleteConfirmProduct) {
+        if (isStockAlertModalOpen) {
+          setIsStockAlertModalOpen(false);
+        } else if (deleteConfirmProduct) {
           setDeleteConfirmProduct(null);
         } else if (completedSaleModal) {
           setCompletedSaleModal(null);
@@ -1214,8 +1417,69 @@ export function PapelariaPdvView({
               </option>
             </select>
           </div>
+
+          {criticalStockSummary.totalCount > 0 && (
+            <button
+              type="button"
+              onClick={() => setIsStockAlertModalOpen(true)}
+              className="animate-pulse px-3 py-1.5 rounded-xl bg-gradient-to-r from-rose-600 via-red-500 to-amber-500 hover:brightness-110 text-white border border-amber-300/80 text-xs font-black flex items-center gap-1.5 shadow-[0_0_20px_rgba(245,158,11,0.5)] cursor-pointer transition active:scale-95 whitespace-nowrap"
+              title="Ver produtos zerados ou com estoque baixo e fazer reposição rápida"
+            >
+              <BellRing className="h-3.5 w-3.5 shrink-0" />
+              <span>⚠️ Estoque Baixo ({criticalStockSummary.totalCount})</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {/* Post-Sale Low Stock Floating Alert Pop-up */}
+      {saleLowStockPopup.length > 0 && (
+        <div className="fixed bottom-4 right-4 z-[170] w-[calc(100vw-2rem)] max-w-sm bg-[#160b14]/95 border-2 border-amber-400/80 rounded-2xl p-3.5 shadow-[0_0_32px_rgba(245,158,11,0.4)] backdrop-blur-md space-y-2.5 animate-fade-in">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div className="p-2 rounded-xl bg-amber-500/20 border border-amber-400/60 text-amber-300 shrink-0 animate-pulse">
+                <AlertTriangle className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <h4 className="text-xs font-black text-amber-200 uppercase tracking-wide">
+                  Alerta de Estoque após Venda
+                </h4>
+                <div className="mt-1 space-y-1 max-h-28 overflow-y-auto pr-1 custom-scrollbar">
+                  {saleLowStockPopup.map((al) => (
+                    <p key={al.id} className="text-xs text-white leading-snug">
+                      ⚠️ Atenção: <strong className="text-amber-300">{al.description}</strong>{" "}
+                      {al.isZero
+                        ? "zerou o estoque!"
+                        : `atingiu estoque baixo (${al.remaining} un)!`}
+                    </p>
+                  ))}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSaleLowStockPopup([])}
+              className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer shrink-0"
+              title="Fechar alerta"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+          <div className="flex items-center justify-end gap-2 pt-1 border-t border-amber-500/25">
+            <button
+              type="button"
+              onClick={() => {
+                setSaleLowStockPopup([]);
+                setIsStockAlertModalOpen(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] flex items-center gap-1 cursor-pointer transition active:scale-95"
+            >
+              <PackagePlus className="h-3.5 w-3.5" />
+              <span>Repor Estoque Agora</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Main 2-Column PDV Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-stretch">
@@ -2356,6 +2620,248 @@ export function PapelariaPdvView({
             >
               Nova Venda (Continuar no PDV)
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Painel de Alerta e Reposição Rápida de Estoque */}
+      {isStockAlertModalOpen && (
+        <div className="fixed inset-0 z-[165] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4">
+          <div className="bg-[#081227] border-2 border-amber-400/60 rounded-2xl w-full max-w-3xl max-h-[88vh] flex flex-col shadow-[0_0_45px_rgba(245,158,11,0.22)] overflow-hidden">
+            {/* Modal Header */}
+            <div className="px-4 py-3.5 bg-gradient-to-r from-rose-950/80 via-slate-900 to-amber-950/75 border-b border-amber-500/35 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-rose-500 to-amber-500 flex items-center justify-center text-white shrink-0 shadow-[0_0_16px_rgba(245,158,11,0.45)]">
+                  <AlertTriangle className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm sm:text-base font-black text-white truncate">
+                    Alerta de Estoque Baixo e Zerado ({criticalStockSummary.totalCount})
+                  </h3>
+                  <p className="text-[11px] text-amber-200/85 truncate">
+                    Monitorando todo o catálogo do SuperDB · Digite a quantidade que chegou e clique em + Repor Estoque.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsStockAlertModalOpen(false)}
+                className="p-1.5 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-700 cursor-pointer shrink-0"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Summary Badges */}
+            <div className="px-4 py-2.5 bg-slate-950/80 border-b border-slate-800 flex flex-wrap items-center gap-2 text-xs shrink-0">
+              <span className="px-2.5 py-1 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 font-extrabold">
+                Zerados: {criticalStockSummary.zeroed.length}
+              </span>
+              <span className="px-2.5 py-1 rounded-lg bg-amber-500/15 border border-amber-400/40 text-amber-300 font-extrabold">
+                Estoque Baixo: {criticalStockSummary.low.length}
+              </span>
+              <span className="text-[11px] text-slate-400 ml-auto">
+                Todas as categorias exibidas
+              </span>
+            </div>
+
+            {/* Critical Items List */}
+            <div className="flex-1 overflow-y-auto p-3.5 sm:p-4 space-y-4 custom-scrollbar">
+              {criticalStockSummary.totalCount === 0 ? (
+                <div className="py-12 text-center space-y-2.5">
+                  <PackageCheck className="h-12 w-12 text-emerald-400 mx-auto" />
+                  <p className="text-sm font-black text-emerald-300">
+                    Todo o estoque está abastecido!
+                  </p>
+                  <p className="text-xs text-slate-400">
+                    Nenhum produto está zerado ou abaixo do estoque mínimo.
+                  </p>
+                </div>
+              ) : (
+                <>
+                  {/* Section 1: Zerados (Vermelho) */}
+                  {criticalStockSummary.zeroed.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-rose-400 flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-rose-500 animate-ping" />
+                        <span>Produtos Zerados ({criticalStockSummary.zeroed.length})</span>
+                      </h4>
+                      <div className="space-y-2">
+                        {criticalStockSummary.zeroed.map((prod) => {
+                          const pId = String(prod.id);
+                          const isSavingThis = savingRestockId === pId;
+                          return (
+                            <div
+                              key={pId}
+                              className="p-3 rounded-xl bg-rose-950/30 border border-rose-500/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs sm:text-sm font-black text-white break-words">
+                                    {prod.description}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-700 text-[10px] font-bold text-cyan-300">
+                                    {prod.category || "Geral"}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-3 mt-1 text-[11px] font-mono">
+                                  <span className="text-rose-300 font-black">
+                                    Estoque Atual: {Number(prod.currentStock ?? 0)} un (ZERADO)
+                                  </span>
+                                  <span className="text-slate-400">
+                                    Mínimo: {Number(prod.minStock ?? 0)} un
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(savingRestockId)}
+                                  onClick={() => handleQuickRestock(prod, 10)}
+                                  className="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono font-bold text-emerald-300 cursor-pointer disabled:opacity-50"
+                                  title="Somar +10 rápido"
+                                >
+                                  +10
+                                </button>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  value={restockQtyInputs[pId] ?? ""}
+                                  onChange={(e) =>
+                                    setRestockQtyInputs((prev) => ({
+                                      ...prev,
+                                      [pId]: e.target.value,
+                                    }))
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      handleQuickRestock(prod);
+                                    }
+                                  }}
+                                  placeholder="Qtd..."
+                                  className="w-20 bg-slate-950 border border-rose-400/60 focus:border-emerald-400 rounded-lg px-2 py-1.5 text-center font-mono font-bold text-xs text-white outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={Boolean(savingRestockId)}
+                                  onClick={() => handleQuickRestock(prod)}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1 cursor-pointer transition active:scale-95 disabled:opacity-50"
+                                >
+                                  {isSavingThis ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <Plus className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>Repor Estoque</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Section 2: Estoque Baixo (Amarelo) */}
+                  {criticalStockSummary.low.length > 0 && (
+                    <div className="space-y-2">
+                      <h4 className="text-xs font-black uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                        <span className="h-2 w-2 rounded-full bg-amber-400" />
+                        <span>Estoque Baixo ({criticalStockSummary.low.length})</span>
+                      </h4>
+                      <div className="space-y-2">
+                        {criticalStockSummary.low.map((prod) => {
+                          const pId = String(prod.id);
+                          const isSavingThis = savingRestockId === pId;
+                          return (
+                            <div
+                              key={pId}
+                              className="p-3 rounded-xl bg-amber-950/25 border border-amber-400/50 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="text-xs sm:text-sm font-black text-white break-words">
+                                    {prod.description}
+                                  </span>
+                                  <span className="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-700 text-[10px] font-bold text-cyan-300">
+                                    {prod.category || "Geral"}
+                                  </span>
+                                </div>
+                                <div className="flex items-center gap-3 mt-1 text-[11px] font-mono">
+                                  <span className="text-amber-300 font-black">
+                                    Estoque Atual: {Number(prod.currentStock ?? 0)} un
+                                  </span>
+                                  <span className="text-slate-400">
+                                    Mínimo: {Number(prod.minStock ?? 0)} un
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={Boolean(savingRestockId)}
+                                  onClick={() => handleQuickRestock(prod, 10)}
+                                  className="px-2 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-[11px] font-mono font-bold text-emerald-300 cursor-pointer disabled:opacity-50"
+                                  title="Somar +10 rápido"
+                                >
+                                  +10
+                                </button>
+                                <input
+                                  type="number"
+                                  min="1"
+                                  value={restockQtyInputs[pId] ?? ""}
+                                  onChange={(e) =>
+                                    setRestockQtyInputs((prev) => ({
+                                      ...prev,
+                                      [pId]: e.target.value,
+                                    }))
+                                  }
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter") {
+                                      e.preventDefault();
+                                      handleQuickRestock(prod);
+                                    }
+                                  }}
+                                  placeholder="Qtd..."
+                                  className="w-20 bg-slate-950 border border-amber-400/60 focus:border-emerald-400 rounded-lg px-2 py-1.5 text-center font-mono font-bold text-xs text-white outline-none"
+                                />
+                                <button
+                                  type="button"
+                                  disabled={Boolean(savingRestockId)}
+                                  onClick={() => handleQuickRestock(prod)}
+                                  className="px-3 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-1 cursor-pointer transition active:scale-95 disabled:opacity-50"
+                                >
+                                  {isSavingThis ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                  ) : (
+                                    <Plus className="h-3.5 w-3.5" />
+                                  )}
+                                  <span>Repor Estoque</span>
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+
+            {/* Footer */}
+            <div className="px-4 py-3 bg-slate-950/90 border-t border-slate-800 flex justify-end shrink-0">
+              <button
+                type="button"
+                onClick={() => setIsStockAlertModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs cursor-pointer"
+              >
+                Fechar Painel
+              </button>
+            </div>
           </div>
         </div>
       )}

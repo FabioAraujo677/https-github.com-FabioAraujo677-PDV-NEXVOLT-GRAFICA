@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from "react";
+import { createPortal } from "react-dom";
 import confetti from "canvas-confetti";
 import ReactMarkdown from "react-markdown";
 import { Header } from "./components/Header";
@@ -1935,6 +1936,11 @@ export default function App() {
   const [showWeeklyGoalModal, setShowWeeklyGoalModal] = useState<boolean>(false);
   const [showCashRegisterModal, setShowCashRegisterModal] = useState<boolean>(false);
   const [isQuickAreaCalcOpen, setIsQuickAreaCalcOpen] = useState<boolean>(false);
+  const [mounted, setMounted] = useState<boolean>(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   // Global keyboard shortcut F4 for Quick Area Calculator
   useEffect(() => {

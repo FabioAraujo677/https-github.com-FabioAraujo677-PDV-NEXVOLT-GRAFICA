@@ -16,6 +16,8 @@ interface CashRegisterModalProps {
   adminUnlocked?: boolean;
   isCashRegisterOpen?: boolean;
   onRefreshRegister?: () => void;
+  exitFlowActive?: boolean;
+  onShiftSwitchLogout?: () => void;
 }
 
 const getLocalDateFromISO = (isoStr: string): string => {
@@ -55,7 +57,9 @@ export function CashRegisterModal({
   currentUser,
   adminUnlocked,
   isCashRegisterOpen,
-  onRefreshRegister
+  onRefreshRegister,
+  exitFlowActive = false,
+  onShiftSwitchLogout
 }: CashRegisterModalProps) {
   const safeSales = useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
   const safeExpenses = useMemo(() => (Array.isArray(expenses) ? expenses : []), [expenses]);
@@ -205,7 +209,7 @@ export function CashRegisterModal({
       return null;
     }
 
-    if (caixaDbStatus === "ABERTO" && isCashRegisterOpen) {
+    if ((caixaDbStatus === "ABERTO" || (exitFlowActive && caixaDbStatus !== "FECHADO")) && isCashRegisterOpen) {
       return {
         id: "session_active_" + Date.now(),
         status: "aberto",
@@ -216,7 +220,7 @@ export function CashRegisterModal({
     }
 
     return null;
-  }, [cashRegister.currentSession, isCashRegisterOpen, activeOperatorName, caixaDbStatus]);
+  }, [cashRegister.currentSession, isCashRegisterOpen, activeOperatorName, caixaDbStatus, exitFlowActive]);
 
   const isClosed = !activeSession;
 
@@ -655,6 +659,9 @@ export function CashRegisterModal({
       } catch (e) {}
 
       await onCloseRegister(observed, notesInput);
+      if (exitFlowActive) {
+        return;
+      }
       setClosedSessionSummary(summaryData);
       // Reset inputs
       setObservedCashInput("");
@@ -1197,6 +1204,15 @@ export function CashRegisterModal({
           // CLOSE CASHIER FORM
           <form onSubmit={handleCloseSubmit} className="flex flex-col flex-grow overflow-hidden">
             <div className="flex-grow overflow-y-auto p-3 space-y-3">
+              {exitFlowActive && (
+                <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/60 shadow-[0_0_20px_rgba(245,158,11,0.2)] flex items-start gap-2.5">
+                  <ShieldAlert className="h-5 w-5 text-amber-300 shrink-0 mt-0.5" />
+                  <p className="text-xs font-extrabold text-amber-200 leading-snug">
+                    ⚠️ Atenção: Seu caixa ainda está aberto! Confira os valores e feche o caixa antes de sair.
+                  </p>
+                </div>
+              )}
+
               {/* Operator details information indicator */}
               <div className="p-2.5 bg-emerald-950/20 border border-emerald-800/30 rounded-xl text-xs text-emerald-200 flex items-start gap-2">
                 <CheckCircle className="h-4.5 w-4.5 shrink-0 mt-0.5 text-emerald-400" />
@@ -1442,13 +1458,25 @@ export function CashRegisterModal({
                 {isSubmitting ? (
                   <>
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Fechando Caixa...</span>
+                    <span>{exitFlowActive ? "Fechando e Saindo..." : "Fechando Caixa..."}</span>
                   </>
                 ) : (
-                  "Fechar Caixa 🔒"
+                  exitFlowActive ? "Fechar Caixa e Sair 🔒" : "Fechar Caixa 🔒"
                 )}
               </button>
             </div>
+            {exitFlowActive && onShiftSwitchLogout && (
+              <div className="px-3 pb-3 pt-1 bg-slate-905 border-t border-slate-900/70 text-center shrink-0">
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={onShiftSwitchLogout}
+                  className="text-[11px] font-medium text-slate-400 hover:text-cyan-300 underline underline-offset-2 cursor-pointer transition disabled:opacity-50"
+                >
+                  Apenas troca de turno (Sair mantendo caixa aberto)
+                </button>
+              </div>
+            )}
           </form>
         )}
       </div>

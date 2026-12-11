@@ -5,6 +5,7 @@ import {
   Trophy,
   Target,
   Coins,
+  Flame,
   TrendingUp,
   ArrowRight,
   BarChart3,
@@ -124,12 +125,14 @@ export function GoalCelebrationModal({
 }: GoalCelebrationModalProps) {
   const safeGoal = Math.max(0, Number(goalValue) || 0);
   const safeAchieved = Math.max(0, Number(achievedValue) || 0);
+  const safeExceeded = Math.max(0, safeAchieved - safeGoal);
   const targetPercent =
     safeGoal > 0 ? Math.round((safeAchieved / safeGoal) * 100) : 100;
   const displayBarWidth = Math.min(100, Math.max(8, targetPercent));
 
   const [animatedProfit, setAnimatedProfit] = useState(0);
   const [animatedPercent, setAnimatedPercent] = useState(0);
+  const animatedExceeded = Math.max(0, animatedProfit - safeGoal);
   const fanfarePlayedRef = useRef(false);
 
   // Count-up animation for Lucro Líquido Real & Performance %
@@ -357,7 +360,7 @@ export function GoalCelebrationModal({
         animate={{ scale: 1, opacity: 1, y: 0 }}
         exit={{ scale: 0.9, opacity: 0, y: 12 }}
         transition={{ type: "spring", stiffness: 220, damping: 20 }}
-        className="relative z-10 w-full max-w-[660px] mx-auto my-auto"
+        className="relative z-10 w-full max-w-[740px] mx-auto my-auto mt-12"
       >
         {/* Outer double neon aura */}
         <div
@@ -669,11 +672,11 @@ export function GoalCelebrationModal({
               </p>
             </div>
 
-            {/* INNER METRICS GLASS BOX (2 COLUMNS + PROGRESS BAR) */}
+            {/* INNER METRICS GLASS BOX (3 COLUMNS + PROGRESS BAR) */}
             <div className="mt-4 sm:mt-6 [@media(orientation:landscape)_and_(max-height:540px)]:mt-2.5 rounded-2xl bg-[#050e20]/80 border border-cyan-400/45 shadow-[inset_0_0_24px_rgba(34,211,238,0.08)] p-4 sm:p-5 [@media(orientation:landscape)_and_(max-height:540px)]:p-3 space-y-4 [@media(orientation:landscape)_and_(max-height:540px)]:space-y-2">
-              <div className="grid grid-cols-2 divide-x divide-white/15 items-center">
-                {/* Left Column: ALVO ESCOLHIDO */}
-                <div className="pr-3 sm:pr-5 text-left sm:pl-2 min-w-0">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-0 sm:divide-x divide-white/15 items-center">
+                {/* Column 1: ALVO ESCOLHIDO */}
+                <div className="sm:pr-5 text-left sm:pl-1 min-w-0">
                   <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-300">
                     <Target className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-fuchsia-400 shrink-0" />
                     <span className="truncate">Alvo Escolhido</span>
@@ -683,14 +686,28 @@ export function GoalCelebrationModal({
                   </strong>
                 </div>
 
-                {/* Right Column: LUCRO LÍQUIDO REAL (animated count-up) */}
-                <div className="pl-3 sm:pl-6 text-left min-w-0">
+                {/* Column 2: LUCRO LÍQUIDO REAL (animated count-up) */}
+                <div className="pt-3 sm:pt-0 sm:px-5 border-t sm:border-t-0 border-white/10 text-left min-w-0">
                   <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-slate-300">
                     <Coins className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-emerald-400 shrink-0" />
                     <span className="truncate">Lucro Líquido Real</span>
                   </div>
                   <strong className="block mt-1 text-lg sm:text-2xl [@media(orientation:landscape)_and_(max-height:540px)]:text-base font-black text-emerald-400 drop-shadow-[0_0_14px_rgba(52,211,153,0.55)] tabular-nums tracking-tight truncate">
                     {formatBRL(animatedProfit)}
+                  </strong>
+                </div>
+
+                {/* Column 3: PASSOU DA META */}
+                <div
+                  className="pt-3 sm:pt-0 sm:pl-5 border-t sm:border-t-0 border-white/10 text-left min-w-0"
+                  title={`Excedente além da meta: + ${formatBRL(safeExceeded)}`}
+                >
+                  <div className="flex items-center gap-1.5 text-[10px] sm:text-xs font-bold uppercase tracking-wider text-amber-200/95">
+                    <Flame className="h-3.5 w-3.5 sm:h-4 sm:w-4 text-amber-400 shrink-0" />
+                    <span className="truncate">Passou da Meta</span>
+                  </div>
+                  <strong className="block mt-1 text-lg sm:text-2xl [@media(orientation:landscape)_and_(max-height:540px)]:text-base font-black bg-gradient-to-r from-amber-300 via-yellow-300 to-cyan-300 bg-clip-text text-transparent drop-shadow-[0_0_14px_rgba(251,191,36,0.5)] tabular-nums tracking-tight truncate">
+                    + {formatBRL(animatedExceeded)}
                   </strong>
                 </div>
               </div>

@@ -1140,7 +1140,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   }, [reportPeriod, reportDate, reportMonth, reportStart, reportEnd]);
 
   return (
-    <div className="space-y-3.5 md:space-y-6 max-w-full overflow-x-hidden">
+    <div className="space-y-3.5 md:space-y-6 w-full max-w-full overflow-visible p-2 sm:p-3 box-border">
       
       {/* 1. Header */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 md:gap-4">
@@ -1171,11 +1171,11 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
       {/* 2. Top-level inline stats overview config (Owner/Admin only) */}
       {!isAttendant && (
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-2.5 md:gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3 md:gap-4 p-2 overflow-visible box-border w-full">
         {/* Total cadastrado (Standalone/Manuais) */}
         <div 
           onClick={() => setActiveCardFilter("standalone")}
-          className={`bg-slate-900 p-4 rounded-2xl flex items-center justify-between transition-all duration-300 cursor-pointer select-none border group ${
+          className={`box-border w-full min-w-0 bg-slate-900 p-4 rounded-2xl flex items-center justify-between gap-2 transition-all duration-300 cursor-pointer select-none border group ${
             activeCardFilter === "standalone"
               ? "border-brand-magenta ring-1 ring-brand-magenta/30 shadow-xl shadow-brand-magenta/10 scale-[1.01]"
               : "border-slate-800 hover:border-slate-700 hover:bg-slate-900/60"
@@ -1211,7 +1211,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         {/* Total de Gastos de Vendas */}
         <div 
           onClick={() => setActiveCardFilter("sales")}
-          className={`bg-slate-900 p-4 rounded-2xl flex items-center justify-between transition-all duration-300 cursor-pointer select-none border group ${
+          className={`box-border w-full min-w-0 bg-slate-900 p-4 rounded-2xl flex items-center justify-between gap-2 transition-all duration-300 cursor-pointer select-none border group ${
             activeCardFilter === "sales"
               ? "border-amber-500 ring-1 ring-amber-500/30 shadow-xl shadow-amber-500/10 scale-[1.01]"
               : "border-slate-800 hover:border-slate-700 hover:bg-slate-900/60"
@@ -1247,7 +1247,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         {/* CLICKABLE SPOT: Despesas da Meta Diária / Fixa */}
         <div 
           onClick={() => setActiveCardFilter("bills")}
-          className={`bg-slate-900 p-4 rounded-2xl flex items-center justify-between transition-all duration-300 cursor-pointer select-none border group ${
+          className={`box-border w-full min-w-0 bg-slate-900 p-4 rounded-2xl flex items-center justify-between gap-2 transition-all duration-300 cursor-pointer select-none border group ${
             activeCardFilter === "bills"
               ? "border-sky-500 ring-1 ring-sky-500/30 shadow-xl shadow-sky-500/10 scale-[1.01]"
               : "border-slate-800 hover:border-slate-700 hover:bg-slate-900/60"
@@ -1290,7 +1290,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         {/* Despesa Geral Consolidada */}
         <div 
           onClick={() => setActiveCardFilter("consolidated")}
-          className={`bg-slate-900 p-4 rounded-2xl flex items-center justify-between transition-all duration-300 cursor-pointer select-none border group ${
+          className={`box-border w-full min-w-0 bg-slate-900 p-4 rounded-2xl flex items-center justify-between gap-2 transition-all duration-300 cursor-pointer select-none border group ${
             activeCardFilter === "consolidated"
               ? "border-red-500 ring-1 ring-red-500/30 shadow-xl shadow-red-500/10 scale-[1.01]"
               : "border-slate-800 hover:border-slate-700 hover:bg-slate-900/60"
@@ -1326,7 +1326,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         {/* Gasto Geral + Metas (Total) */}
         <div 
           onClick={() => setActiveCardFilter("bills")}
-          className={`bg-slate-900 p-4 rounded-2xl flex flex-col justify-between transition-all duration-300 cursor-pointer select-none border group ${
+          className={`box-border w-full min-w-0 bg-slate-900 p-4 rounded-2xl flex flex-col justify-between transition-all duration-300 cursor-pointer select-none border group ${
             activeCardFilter === "bills"
               ? "border-emerald-500 ring-1 ring-emerald-500/30 shadow-xl shadow-emerald-950/10 scale-[1.01]"
               : "border-slate-800 hover:border-slate-700 hover:bg-slate-900/60"
@@ -1357,7 +1357,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             {/* Sales Profit Coverage calculation details */}
             <div className="mt-2.5 pt-2 border-t border-slate-800/80 space-y-1">
               <div className="flex items-center justify-between text-[9px] text-slate-400">
-                <span>Cobrado por Lucro:</span>
+                <span>Coberto por Lucro:</span>
                 <span className="font-bold text-slate-100">{formatBRL(periodSalesNetProfit)}</span>
               </div>
               <div className="flex items-center justify-between text-[9px]">

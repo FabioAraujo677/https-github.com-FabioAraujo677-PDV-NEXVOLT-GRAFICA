@@ -68,6 +68,15 @@ export interface CompanyProfile {
   printerFormat?: PrinterFormat;
   enablePapelaria?: boolean;
   enable_papelaria?: boolean;
+  customPdvColors?: CustomPdvGradient[];
+}
+
+export interface CustomPdvGradient {
+  id: string;
+  name?: string;
+  color1: string;
+  color2: string;
+  value: string;
 }
 
 export type PrinterFormat = "a4" | "thermal_80mm" | "thermal_58mm";

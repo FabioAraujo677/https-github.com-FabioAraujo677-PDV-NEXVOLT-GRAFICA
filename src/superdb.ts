@@ -2178,6 +2178,7 @@ const normalizeDirectCompanyProfileRow = (data: any, companyId: string): Company
     enableAutoPrintOnSave: sys.enableAutoPrintOnSave,
     enablePapelaria: resolvedEnablePapelaria,
     enable_papelaria: resolvedEnablePapelaria,
+    customPdvColors: Array.isArray(sys.customPdvColors) ? sys.customPdvColors : undefined,
     businessHours: cleanBusinessHours,
     subscriptionStatus: data.subscription_status ?? data.subscriptionStatus ?? null,
     trialEndsAt: data.trial_ends_at ?? data.trialEndsAt ?? null,

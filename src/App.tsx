@@ -1933,9 +1933,51 @@ export default function App() {
 
   const [showWeeklyGoalModal, setShowWeeklyGoalModal] = useState<boolean>(false);
   const [showCashRegisterModal, setShowCashRegisterModal] = useState<boolean>(false);
+  const [isExitCashCheckActive, setIsExitCashCheckActive] = useState<boolean>(false);
+  const isExitCashCheckActiveRef = useRef<boolean>(false);
+  const setExitCashCheckMode = (active: boolean) => {
+    isExitCashCheckActiveRef.current = active;
+    setIsExitCashCheckActive(active);
+  };
   const [showAutoClosePrompt, setShowAutoClosePrompt] = useState<boolean>(false);
   const [isTestingAutoClose, setIsTestingAutoClose] = useState<boolean>(false);
   const [testAutoClosePreview, setTestAutoClosePreview] = useState<{ message?: string; time?: string } | null>(null);
+
+  const playExitCashAlertSound = () => {
+    if (!soundEnabled) return;
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const audioCtx = new AudioCtx();
+      if (audioCtx.state === "suspended") {
+        void audioCtx.resume().catch(() => {});
+      }
+      const now = audioCtx.currentTime + 0.02;
+      const playTone = (freq: number, start: number, duration: number, volume = 0.2) => {
+        const osc = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+        osc.type = "triangle";
+        osc.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        osc.frequency.setValueAtTime(freq, start);
+        gainNode.gain.setValueAtTime(0.0001, start);
+        gainNode.gain.linearRampToValueAtTime(volume, start + 0.015);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, start + duration);
+        osc.start(start);
+        osc.stop(start + duration + 0.02);
+      };
+      // Aviso sonoro curto de atenção (2 toques)
+      playTone(880, now, 0.13, 0.2);
+      playTone(698.46, now + 0.15, 0.22, 0.22);
+      setTimeout(() => {
+        try {
+          void audioCtx.close();
+        } catch {}
+      }, 700);
+    } catch (e) {
+      console.error("Audio exit cash alert failed:", e);
+    }
+  };
 
   const playCloseRegisterSound = () => {
     if (!soundEnabled) return;
@@ -5828,14 +5870,24 @@ export default function App() {
       localStorage.setItem("NUCLEO_LAST_CASH_REGISTER_SYNCED_DATE", closedSession.dataFechamento);
       localStorage.removeItem("NUCLEO_CASH_REGISTER_ACTIVE");
     } catch (e) {}
+    const closingFromExitFlow = isExitCashCheckActiveRef.current || isExitCashCheckActive;
     setIsGlobalRegisterOpen(false);
-    setShowCashRegisterModal(false);
+    if (!closingFromExitFlow) {
+      setShowCashRegisterModal(false);
+    }
 
     // Play closing sound
     playCloseRegisterSound();
 
     const companyId = resolveCompanyId(currentUser);
-    if (!companyId) return;
+    if (!companyId) {
+      if (closingFromExitFlow) {
+        setShowCashRegisterModal(false);
+        setExitCashCheckMode(false);
+        executeActualLogout();
+      }
+      return;
+    }
 
     // Direct SuperDB persistence (caixa_status with onConflict: 'user_id', sessoes_caixa, historico_caixas, sales mirror)
     if (isSuperDbConfigured()) {
@@ -5853,6 +5905,12 @@ export default function App() {
 
     addToast("🔒 Caixa fechado com sucesso e históricos de turnos registrados!", "success");
     setShowCashRegisterModal(false);
+
+    if (closingFromExitFlow) {
+      setExitCashCheckMode(false);
+      executeActualLogout();
+      return;
+    }
 
     // If Daily Auto Backup is enabled and hasn't been executed today yet, run/notify on register close
     if (currentUser && company?.dailyAutoBackupEnabled === true) {
@@ -6761,10 +6819,12 @@ export default function App() {
   }
 
   const handleLogout = () => {
+    setExitCashCheckMode(false);
     setShowExitBackupModal(true);
   };
 
   const executeActualLogout = () => {
+    setExitCashCheckMode(false);
     // 1. Purge ALL tenant data from localStorage, sessionStorage, and IndexedDB on logout
     clearAllTenantBrowserCache({ keepAuthSession: false });
 
@@ -6802,6 +6862,26 @@ export default function App() {
     window.location.replace("/");
   };
 
+  const proceedAfterExitBackup = () => {
+    setShowExitBackupModal(false);
+
+    const isMasterLogoutBypass =
+      currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" ||
+      isMasterUser;
+    const hasOpenRegister =
+      isRegisterOpenForToday || cashRegister?.currentSession?.status === "aberto";
+
+    if (!hasOpenRegister || isMasterLogoutBypass) {
+      executeActualLogout();
+      return;
+    }
+
+    // Etapa 2: Caixa ABERTO -> bloqueia logout, toca aviso sonoro curto e abre Modal de Fechamento
+    playExitCashAlertSound();
+    setExitCashCheckMode(true);
+    setShowCashRegisterModal(true);
+  };
+
   const handleBackupAndLogout = async () => {
     setExportingOnExit(true);
     try {
@@ -6813,8 +6893,7 @@ export default function App() {
       console.error("Backup on exit error:", err);
     } finally {
       setExportingOnExit(false);
-      setShowExitBackupModal(false);
-      executeActualLogout();
+      proceedAfterExitBackup();
     }
   };
 
@@ -7051,6 +7130,11 @@ export default function App() {
 
   const renderExitBackupModal = () => {
     if (!showExitBackupModal) return null;
+    const willCheckOpenCashAfterBackup =
+      (isRegisterOpenForToday || cashRegister?.currentSession?.status === "aberto") &&
+      !isMasterUser &&
+      currentUser?.email?.toLowerCase().trim() !== "vendas.impactodigital2@gmail.com";
+
     return (
       <div className="fixed inset-0 z-[100000] flex items-center justify-center p-3 md:p-4 bg-slate-950/85 backdrop-blur-md animate-fade-in font-sans">
         <motion.div
@@ -7067,7 +7151,7 @@ export default function App() {
               Deseja realizar o backup completo do sistema antes de fechar?
             </h3>
             <p className="text-xs text-slate-300 leading-relaxed">
-              Ao confirmar, o sistema baixará automaticamente o arquivo único consolidado <strong className="text-white font-mono">.json</strong> com todos os clientes, produtos, vendas, despesas, caixa e logotipo antes de encerrar a sessão.
+              Ao confirmar, o sistema baixará automaticamente o arquivo único consolidado <strong className="text-white font-mono">.json</strong> com todos os clientes, produtos, vendas, despesas, caixa e logotipo antes de continuar.
             </p>
           </div>
 
@@ -7079,24 +7163,30 @@ export default function App() {
               className="w-full py-4 px-5 rounded-2xl font-black text-xs uppercase tracking-wider text-slate-950 bg-gradient-to-r from-cyan-400 via-teal-400 to-brand-cyan hover:brightness-110 shadow-xl shadow-cyan-500/25 cursor-pointer transition-all flex items-center justify-center gap-2.5 active:scale-95 disabled:opacity-50"
             >
               {exportingOnExit ? <RefreshCw className="h-4 w-4 animate-spin" /> : <Download className="h-4 w-4 stroke-[2.5]" />}
-              <span>Sim, Baixar Backup Único e Sair</span>
+              <span>
+                {willCheckOpenCashAfterBackup
+                  ? "Fazer Backup e Continuar"
+                  : "Sim, Baixar Backup Único e Sair"}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={proceedAfterExitBackup}
+              disabled={exportingOnExit}
+              className="w-full py-3 px-4 rounded-xl font-bold text-xs uppercase tracking-wider text-slate-300 bg-slate-800 hover:bg-slate-750 border border-slate-700 cursor-pointer transition-all active:scale-95"
+            >
+              {willCheckOpenCashAfterBackup
+                ? "Continuar sem Backup"
+                : "Sair Sem Fazer Backup"}
             </button>
 
             <button
               type="button"
               onClick={() => {
                 setShowExitBackupModal(false);
-                executeActualLogout();
+                setExitCashCheckMode(false);
               }}
-              disabled={exportingOnExit}
-              className="w-full py-3 px-4 rounded-xl font-bold text-xs uppercase tracking-wider text-slate-300 bg-slate-800 hover:bg-slate-750 border border-slate-700 cursor-pointer transition-all active:scale-95"
-            >
-              Sair Sem Fazer Backup
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowExitBackupModal(false)}
               disabled={exportingOnExit}
               className="w-full py-2.5 px-4 rounded-xl font-semibold text-xs text-slate-500 hover:text-slate-300 cursor-pointer transition-all"
             >
@@ -7200,7 +7290,10 @@ export default function App() {
         {/* Synchronized Cash Register Session Opener/Closer Dialog Modal on Standby */}
         <CashRegisterModal
           isOpen={showCashRegisterModal}
-          onClose={() => setShowCashRegisterModal(false)}
+          onClose={() => {
+            setShowCashRegisterModal(false);
+            setExitCashCheckMode(false);
+          }}
           cashRegister={cashRegister}
           sales={sales}
           expenses={expenses}
@@ -7216,6 +7309,12 @@ export default function App() {
           isCashRegisterOpen={isRegisterOpenForToday}
           onRefreshRegister={() => {
             checkGlobalRegisterStatus();
+          }}
+          exitFlowActive={isExitCashCheckActive}
+          onShiftSwitchLogout={() => {
+            setShowCashRegisterModal(false);
+            setExitCashCheckMode(false);
+            executeActualLogout();
           }}
         />
 
@@ -7682,7 +7781,7 @@ export default function App() {
         </div>
 
         {/* METRICS VIEW PORT TABS */}
-        <div className="space-y-6 overflow-hidden">
+        <div className="space-y-6 overflow-visible">
           <AnimatePresence mode="wait">
             <motion.div
               key={activeTab}
@@ -7834,6 +7933,15 @@ export default function App() {
                     catalogProducts={catalogProducts}
                     setCatalogProducts={setCatalogProducts}
                     company={company}
+                    onCompanyUpdate={(updatedProfile) => {
+                      setCompany(updatedProfile);
+                      try {
+                        localStorage.setItem(
+                          "NUCLEO_COMPANY_PROFILE",
+                          JSON.stringify(updatedProfile)
+                        );
+                      } catch {}
+                    }}
                     currentUser={currentUser}
                     existingSales={sales}
                     isGlobalRegisterOpen={isRegisterOpenForToday}
@@ -9329,7 +9437,10 @@ export default function App() {
       {/* Synchronized Cash Register Session Opener/Closer Dialog Modal */}
       <CashRegisterModal
         isOpen={showCashRegisterModal}
-        onClose={() => setShowCashRegisterModal(false)}
+        onClose={() => {
+          setShowCashRegisterModal(false);
+          setExitCashCheckMode(false);
+        }}
         cashRegister={cashRegister}
         sales={sales}
         expenses={expenses}
@@ -9341,6 +9452,12 @@ export default function App() {
         isCashRegisterOpen={isRegisterOpenForToday}
         onRefreshRegister={() => {
           checkGlobalRegisterStatus();
+        }}
+        exitFlowActive={isExitCashCheckActive}
+        onShiftSwitchLogout={() => {
+          setShowCashRegisterModal(false);
+          setExitCashCheckMode(false);
+          executeActualLogout();
         }}
       />
 

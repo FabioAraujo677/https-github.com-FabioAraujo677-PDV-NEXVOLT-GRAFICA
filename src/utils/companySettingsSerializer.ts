@@ -87,6 +87,16 @@ export function extractSettingsFromBusinessHours(rawBusinessHours: any): {
     extractedSettings.enablePapelaria = val;
     extractedSettings.enable_papelaria = val;
   }
+  const rawCustomPdvColors = sys.customPdvColors ?? rawBusinessHours.customPdvColors;
+  if (Array.isArray(rawCustomPdvColors)) {
+    extractedSettings.customPdvColors = rawCustomPdvColors.filter(
+      (c: any) =>
+        c &&
+        typeof c.value === "string" &&
+        typeof c.color1 === "string" &&
+        typeof c.color2 === "string"
+    );
+  }
 
   const hasDayKeys = WEEKDAY_KEYS.some((k) => rawBusinessHours[k] !== undefined);
   if (!hasDayKeys) {
@@ -134,6 +144,7 @@ export function packBusinessHoursWithSettings(profile: CompanyProfile): Record<s
     closingTime: profile.closingTime || "18:00",
     printerFormat: profile.printerFormat || "a4",
     enablePapelaria: Boolean(profile.enablePapelaria ?? profile.enable_papelaria),
+    customPdvColors: Array.isArray(profile.customPdvColors) ? profile.customPdvColors : [],
   };
 
   return baseHours;

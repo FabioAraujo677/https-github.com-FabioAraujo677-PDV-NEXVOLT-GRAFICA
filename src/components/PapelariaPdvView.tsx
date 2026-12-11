@@ -17,6 +17,7 @@ import {
   Minus,
   PackageCheck,
   PackagePlus,
+  Palette,
   Pencil,
   Plus,
   Printer,
@@ -32,6 +33,7 @@ import { jsPDF } from "jspdf";
 import {
   CatalogProduct,
   CompanyProfile,
+  CustomPdvGradient,
   PrinterFormat,
   ProductSaleItem,
   Sale,
@@ -42,6 +44,7 @@ import {
   dbDeleteCatalogProduct,
   dbGetCatalogProducts,
   dbSaveCatalogProduct,
+  dbSaveCompanyProfile,
   isSuperDbConfigured,
   notifyRealtimeSync,
   resolveCompanyId,
@@ -77,6 +80,7 @@ interface PapelariaPdvViewProps {
   catalogProducts: CatalogProduct[];
   setCatalogProducts: React.Dispatch<React.SetStateAction<CatalogProduct[]>>;
   company: CompanyProfile | null;
+  onCompanyUpdate?: (updated: CompanyProfile) => void;
   currentUser: User | null;
   existingSales: Sale[];
   isGlobalRegisterOpen: boolean;
@@ -107,9 +111,105 @@ const PDV_TILE_GRADIENTS = [
   { name: "Rosa Neon", grad: "from-pink-500 via-fuchsia-600 to-purple-700" },
   { name: "Índigo Elétrico", grad: "from-blue-500 via-indigo-600 to-violet-700" },
   { name: "Rubi Vibrante", grad: "from-rose-500 via-pink-600 to-red-700" },
-  { name: "Menta Turquesa", grad: "from-teal-400 via-emerald-500 to-cyan-600" },
-  { name: "Violeta Real", grad: "from-violet-500 via-purple-600 to-fuchsia-700" },
+  { name: "Dourado / Ouro", grad: "from-yellow-400 via-amber-500 to-yellow-600" },
+  { name: "Turquesa / Menta", grad: "from-teal-400 via-emerald-500 to-cyan-600" },
+  { name: "Azul Royal / Índigo", grad: "from-blue-600 via-indigo-700 to-blue-900" },
+  { name: "Coral / Salmão", grad: "from-orange-400 via-rose-500 to-pink-600" },
+  { name: "Roxo Profundo / Rosa", grad: "from-purple-700 via-fuchsia-600 to-pink-500" },
+  { name: "Cinza Grafite / Prata", grad: "from-slate-500 via-zinc-600 to-slate-800" },
 ];
+
+const parseCustomGradientValue = (
+  raw?: string
+): { color1: string; color2: string } | null => {
+  if (!raw || !raw.startsWith("custom:")) return null;
+  const parts = raw.split(":");
+  if (parts.length < 3) return null;
+  const c1 = parts[1]?.trim();
+  const c2 = parts[2]?.trim();
+  if (!/^#[0-9a-fA-F]{3,8}$/.test(c1) || !/^#[0-9a-fA-F]{3,8}$/.test(c2)) {
+    return null;
+  }
+  return { color1: c1, color2: c2 };
+};
+
+const getTileGradientVisual = (
+  colorValue?: string,
+  fallbackIdx = 0
+): { className: string; style?: React.CSSProperties } => {
+  const custom = parseCustomGradientValue(colorValue);
+  if (custom) {
+    return {
+      className: "",
+      style: {
+        backgroundImage: `linear-gradient(135deg, ${custom.color1}, ${custom.color2})`,
+      },
+    };
+  }
+  const gradClass =
+    colorValue && colorValue.trim()
+      ? colorValue.trim()
+      : PDV_TILE_GRADIENTS[fallbackIdx % PDV_TILE_GRADIENTS.length].grad;
+  return {
+    className: `bg-gradient-to-br ${gradClass}`,
+  };
+};
+
+const CUSTOM_PDV_COLORS_STORAGE_PREFIX = "NUCLEO_PDV_CUSTOM_COLORS_";
+
+const mergeCustomPdvColors = (
+  localList: CustomPdvGradient[],
+  remoteList: CustomPdvGradient[]
+): CustomPdvGradient[] => {
+  const seen = new Set<string>();
+  const merged: CustomPdvGradient[] = [];
+  for (const item of [...remoteList, ...localList]) {
+    if (
+      item &&
+      typeof item.value === "string" &&
+      typeof item.color1 === "string" &&
+      typeof item.color2 === "string" &&
+      !seen.has(item.value.toLowerCase())
+    ) {
+      seen.add(item.value.toLowerCase());
+      merged.push(item);
+    }
+  }
+  return merged;
+};
+
+const loadStoredCustomPdvColors = (scopeId: string): CustomPdvGradient[] => {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = localStorage.getItem(`${CUSTOM_PDV_COLORS_STORAGE_PREFIX}${scopeId}`);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter(
+          (c) =>
+            c &&
+            typeof c.value === "string" &&
+            typeof c.color1 === "string" &&
+            typeof c.color2 === "string"
+        )
+      : [];
+  } catch {
+    return [];
+  }
+};
+
+const saveStoredCustomPdvColors = (
+  scopeId: string,
+  colors: CustomPdvGradient[]
+): void => {
+  if (typeof window === "undefined") return;
+  try {
+    localStorage.setItem(
+      `${CUSTOM_PDV_COLORS_STORAGE_PREFIX}${scopeId}`,
+      JSON.stringify(colors)
+    );
+  } catch {}
+};
 
 const normalizeSearchText = (val: string): string =>
   String(val || "")
@@ -200,6 +300,7 @@ export function PapelariaPdvView({
   catalogProducts,
   setCatalogProducts,
   company,
+  onCompanyUpdate,
   currentUser,
   existingSales,
   isGlobalRegisterOpen,
@@ -326,6 +427,27 @@ export function PapelariaPdvView({
     null
   );
   const [isDeletingCategory, setIsDeletingCategory] = useState(false);
+
+  // Saved Custom PDV Gradient Colors (localStorage + company_profile in SuperDB)
+  const [customPdvColors, setCustomPdvColors] = useState<CustomPdvGradient[]>(() =>
+    mergeCustomPdvColors(
+      loadStoredCustomPdvColors(companyScopeId),
+      Array.isArray(company?.customPdvColors) ? company.customPdvColors : []
+    )
+  );
+  const [showCustomColorCreator, setShowCustomColorCreator] = useState(false);
+  const [customColor1, setCustomColor1] = useState("#06b6d4");
+  const [customColor2, setCustomColor2] = useState("#8b5cf6");
+  const [isSavingCustomColor, setIsSavingCustomColor] = useState(false);
+
+  useEffect(() => {
+    const merged = mergeCustomPdvColors(
+      loadStoredCustomPdvColors(companyScopeId),
+      Array.isArray(company?.customPdvColors) ? company.customPdvColors : []
+    );
+    setCustomPdvColors(merged);
+    saveStoredCustomPdvColors(companyScopeId, merged);
+  }, [companyScopeId, company?.customPdvColors]);
 
   // Receipt Photo Batch Importer states
   const receiptGalleryInputRef = useRef<HTMLInputElement>(null);
@@ -805,6 +927,7 @@ export function PapelariaPdvView({
     setProdColor(
       PDV_TILE_GRADIENTS[enrichedProducts.length % PDV_TILE_GRADIENTS.length].grad
     );
+    setShowCustomColorCreator(false);
     setAddToCartAfterSave(true);
     setProductModalOpen(true);
   };
@@ -825,8 +948,79 @@ export function PapelariaPdvView({
     setProdStock(String(prod.currentStock ?? 0));
     setProdMinStock(String(prod.minStock ?? 2));
     setProdColor(prod.pdvColor || PDV_TILE_GRADIENTS[0].grad);
+    setShowCustomColorCreator(false);
     setAddToCartAfterSave(false);
     setProductModalOpen(true);
+  };
+
+  const persistCustomPdvColorsList = async (nextColors: CustomPdvGradient[]) => {
+    setCustomPdvColors(nextColors);
+    saveStoredCustomPdvColors(companyScopeId, nextColors);
+
+    if (company) {
+      const updatedProfile: CompanyProfile = {
+        ...company,
+        customPdvColors: nextColors,
+      };
+      onCompanyUpdate?.(updatedProfile);
+      try {
+        localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(updatedProfile));
+      } catch {}
+
+      if (isSuperDbConfigured() && companyScopeId && companyScopeId !== "global") {
+        await dbSaveCompanyProfile(companyScopeId, updatedProfile);
+      }
+    }
+  };
+
+  const handleRegisterCustomColor = async () => {
+    if (isSavingCustomColor) return;
+    const c1 = customColor1.toLowerCase();
+    const c2 = customColor2.toLowerCase();
+    const gradValue = `custom:${c1}:${c2}`;
+
+    const existing = customPdvColors.find(
+      (c) => c.value.toLowerCase() === gradValue
+    );
+    if (existing) {
+      setProdColor(existing.value);
+      setShowCustomColorCreator(false);
+      addToast("Essa combinação de gradiente já está na paleta e foi selecionada!", "info");
+      return;
+    }
+
+    setIsSavingCustomColor(true);
+    try {
+      const newColor: CustomPdvGradient = {
+        id: generateProductUUID(),
+        name: `Personalizada (${c1.toUpperCase()} → ${c2.toUpperCase()})`,
+        color1: c1,
+        color2: c2,
+        value: gradValue,
+      };
+      const nextColors = [...customPdvColors, newColor];
+      await persistCustomPdvColorsList(nextColors);
+      setProdColor(newColor.value);
+      setShowCustomColorCreator(false);
+      addToast("Cor personalizada salva na paleta permanente!", "success");
+    } finally {
+      setIsSavingCustomColor(false);
+    }
+  };
+
+  const handleRemoveCustomColor = async (
+    colorValue: string,
+    e: React.MouseEvent
+  ) => {
+    e.stopPropagation();
+    const nextColors = customPdvColors.filter(
+      (c) => c.value.toLowerCase() !== colorValue.toLowerCase()
+    );
+    await persistCustomPdvColorsList(nextColors);
+    if (prodColor.toLowerCase() === colorValue.toLowerCase()) {
+      setProdColor(PDV_TILE_GRADIENTS[0].grad);
+    }
+    addToast("Cor personalizada removida da paleta.", "info");
   };
 
   const handleSaveProductModal = async (e: React.FormEvent) => {
@@ -1746,9 +1940,7 @@ export function PapelariaPdvView({
             ) : (
               <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5 gap-2">
                 {gridProducts.map((prod, idx) => {
-                  const tileGrad =
-                    prod.pdvColor ||
-                    PDV_TILE_GRADIENTS[idx % PDV_TILE_GRADIENTS.length].grad;
+                  const visual = getTileGradientVisual(prod.pdvColor, idx);
                   const stock = Number(prod.currentStock || 0);
                   const inCartQty =
                     cart.find((c) => c.productId === String(prod.id))?.quantity || 0;
@@ -1765,7 +1957,8 @@ export function PapelariaPdvView({
                           handleAddProductToCart(prod, false);
                         }
                       }}
-                      className={`group relative rounded-xl bg-gradient-to-br ${tileGrad} p-2 text-left shadow-md hover:brightness-110 hover:-translate-y-0.5 active:scale-95 transition-all duration-150 border border-white/25 cursor-pointer flex flex-col justify-between min-h-[76px] select-none`}
+                      style={visual.style}
+                      className={`group relative rounded-xl ${visual.className} p-2 text-left shadow-md hover:brightness-110 hover:-translate-y-0.5 active:scale-95 transition-all duration-150 border border-white/25 cursor-pointer flex flex-col justify-between min-h-[76px] select-none`}
                     >
                       {/* Category + In-Cart Counter + Edit / Delete Icons */}
                       <div className="flex items-center justify-between gap-1">
@@ -2106,7 +2299,7 @@ export function PapelariaPdvView({
       {/* Modal: Cadastrar / Editar Produto direto no PDV */}
       {productModalOpen && (
         <div className="fixed inset-0 z-[130] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto">
-          <div className="bg-[#09142b] border border-cyan-400/50 rounded-2xl p-5 w-full max-w-md shadow-2xl space-y-3.5 my-auto">
+          <div className="bg-[#09142b] border border-cyan-400/50 rounded-2xl p-5 w-full max-w-lg shadow-2xl space-y-3.5 my-auto">
             <div className="flex items-center justify-between border-b border-slate-800 pb-2.5">
               <h3 className="text-sm font-black text-white flex items-center gap-2">
                 <PackagePlus className="h-4 w-4 text-emerald-400" />
@@ -2317,28 +2510,162 @@ export function PapelariaPdvView({
                 </div>
               </div>
 
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold text-slate-300 block">
-                  Cor do Botão Rápido
-                </label>
-                <div className="grid grid-cols-4 gap-2">
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
+                    <Palette className="h-3.5 w-3.5 text-cyan-400" />
+                    <span>Cor do Botão Rápido</span>
+                  </label>
+                  {customPdvColors.length > 0 && (
+                    <span className="text-[10px] font-bold text-cyan-300/80">
+                      12 padrões + {customPdvColors.length} personalizada(s)
+                    </span>
+                  )}
+                </div>
+
+                {/* 12 Ready Neon Gradients + Saved Custom Gradients */}
+                <div className="grid grid-cols-6 gap-2">
                   {PDV_TILE_GRADIENTS.map((c) => (
                     <button
                       key={c.grad}
                       type="button"
                       onClick={() => setProdColor(c.grad)}
-                      className={`h-8 rounded-lg bg-gradient-to-r ${c.grad} flex items-center justify-center cursor-pointer border ${
+                      className={`h-8 rounded-lg bg-gradient-to-br ${c.grad} flex items-center justify-center cursor-pointer border transition hover:brightness-110 ${
                         prodColor === c.grad
-                          ? "border-white ring-2 ring-cyan-300"
-                          : "border-transparent"
+                          ? "border-white ring-2 ring-cyan-300 scale-[1.03]"
+                          : "border-white/15"
                       }`}
                       title={c.name}
                     >
                       {prodColor === c.grad && (
-                        <Check className="h-4 w-4 text-white" />
+                        <Check className="h-4 w-4 text-white drop-shadow" />
                       )}
                     </button>
                   ))}
+
+                  {customPdvColors.map((custom) => {
+                    const isSelected =
+                      prodColor.toLowerCase() === custom.value.toLowerCase();
+                    return (
+                      <div key={custom.id || custom.value} className="relative group">
+                        <button
+                          type="button"
+                          onClick={() => setProdColor(custom.value)}
+                          style={{
+                            backgroundImage: `linear-gradient(135deg, ${custom.color1}, ${custom.color2})`,
+                          }}
+                          className={`w-full h-8 rounded-lg flex items-center justify-center cursor-pointer border transition hover:brightness-110 ${
+                            isSelected
+                              ? "border-white ring-2 ring-cyan-300 scale-[1.03]"
+                              : "border-white/20"
+                          }`}
+                          title={
+                            custom.name ||
+                            `Personalizada (${custom.color1} → ${custom.color2})`
+                          }
+                        >
+                          {isSelected && (
+                            <Check className="h-4 w-4 text-white drop-shadow" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => handleRemoveCustomColor(custom.value, e)}
+                          className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-slate-950 border border-rose-400/70 text-rose-300 hover:bg-rose-600 hover:text-white flex items-center justify-center opacity-0 group-hover:opacity-100 transition cursor-pointer shadow"
+                          title="Remover cor personalizada"
+                        >
+                          <X className="h-2.5 w-2.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Custom Gradient Creator Toggle & Panel */}
+                <div className="pt-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setShowCustomColorCreator((v) => !v)}
+                    className="w-full py-1.5 px-3 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-dashed border-cyan-400/45 text-cyan-300 text-xs font-extrabold flex items-center justify-center gap-1.5 cursor-pointer transition"
+                  >
+                    <Palette className="h-3.5 w-3.5" />
+                    <span>
+                      {showCustomColorCreator
+                        ? "Fechar Criador de Cor"
+                        : "+ Criar Cor (Gradiente Personalizado)"}
+                    </span>
+                  </button>
+
+                  {showCustomColorCreator && (
+                    <div className="mt-2 p-3 rounded-xl bg-slate-950/90 border border-cyan-500/35 space-y-2.5 shadow-inner">
+                      <div className="grid grid-cols-2 gap-2.5">
+                        <label className="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-700 rounded-xl px-2.5 py-1.5 cursor-pointer">
+                          <div>
+                            <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Cor 1
+                            </span>
+                            <span className="text-[11px] font-mono font-bold text-slate-200 uppercase">
+                              {customColor1}
+                            </span>
+                          </div>
+                          <input
+                            type="color"
+                            value={customColor1}
+                            onChange={(e) => setCustomColor1(e.target.value)}
+                            className="w-8 h-7 rounded-md bg-transparent border-0 cursor-pointer p-0"
+                            aria-label="Cor 1 do gradiente"
+                          />
+                        </label>
+
+                        <label className="flex items-center justify-between gap-2 bg-slate-900/90 border border-slate-700 rounded-xl px-2.5 py-1.5 cursor-pointer">
+                          <div>
+                            <span className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                              Cor 2
+                            </span>
+                            <span className="text-[11px] font-mono font-bold text-slate-200 uppercase">
+                              {customColor2}
+                            </span>
+                          </div>
+                          <input
+                            type="color"
+                            value={customColor2}
+                            onChange={(e) => setCustomColor2(e.target.value)}
+                            className="w-8 h-7 rounded-md bg-transparent border-0 cursor-pointer p-0"
+                            aria-label="Cor 2 do gradiente"
+                          />
+                        </label>
+                      </div>
+
+                      {/* Live Gradient Preview */}
+                      <div
+                        style={{
+                          backgroundImage: `linear-gradient(135deg, ${customColor1}, ${customColor2})`,
+                        }}
+                        className="h-10 rounded-xl border border-white/25 shadow-md flex items-center justify-between px-3"
+                      >
+                        <span className="text-[11px] font-black text-white drop-shadow">
+                          Preview ao Vivo do Degradê
+                        </span>
+                        <span className="text-[10px] font-mono font-bold text-white/95 bg-black/25 px-2 py-0.5 rounded-md">
+                          {customColor1.toUpperCase()} → {customColor2.toUpperCase()}
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={isSavingCustomColor}
+                        onClick={handleRegisterCustomColor}
+                        className="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-cyan-500 to-purple-600 hover:brightness-110 text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-[0_0_16px_rgba(34,211,238,0.3)] border border-cyan-300/40 cursor-pointer transition disabled:opacity-60"
+                      >
+                        {isSavingCustomColor ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Plus className="h-3.5 w-3.5" />
+                        )}
+                        <span>+ Registrar Cor na Paleta</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
               </div>
 

@@ -209,10 +209,13 @@ export function Header({
     localStorage.setItem("NUCLEO_THEME", theme);
   }, [theme]);
 
-  const targetMissingValue = Math.max(0, dailyMetaGoal - todayNetProfitLive);
-  const progressPercent = dailyMetaGoal > 0 ? (todayNetProfitLive / dailyMetaGoal) * 100 : 0;
-  const isGoalReached = dailyMetaGoal > 0 && todayNetProfitLive >= dailyMetaGoal;
-  const isNearGoal = dailyMetaGoal > 0 && !isGoalReached && progressPercent >= 90;
+  const safeDailyGoal = Number((Number(dailyMetaGoal) || 0).toFixed(2));
+  const safeTodayProfit = Number((Number(todayNetProfitLive) || 0).toFixed(2));
+  const targetMissingValue = Number(Math.max(0, safeDailyGoal - safeTodayProfit).toFixed(2));
+  const progressPercent = safeDailyGoal > 0 ? (Math.max(0, safeTodayProfit) / safeDailyGoal) * 100 : 0;
+  const isGoalReached = safeDailyGoal > 0 && safeTodayProfit >= safeDailyGoal;
+  const exceededMetaAmount = isGoalReached ? Number((safeTodayProfit - safeDailyGoal).toFixed(2)) : 0;
+  const isNearGoal = safeDailyGoal > 0 && !isGoalReached && progressPercent >= 90;
 
   const isMasterUser =
     currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
@@ -454,7 +457,7 @@ export function Header({
                   Receitas Hoje
                 </span>
                 <span className="text-xs xl:text-sm font-mono font-black text-white tabular-nums whitespace-nowrap">
-                  {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayRevenue.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
+                  {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayRevenue.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
@@ -469,7 +472,7 @@ export function Header({
                   Despesas Hoje
                 </span>
                 <span className="text-xs xl:text-sm font-mono font-black text-white tabular-nums whitespace-nowrap">
-                  {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayExpense.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
+                  {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayExpense.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
@@ -484,31 +487,54 @@ export function Header({
                   Lucro Hoje
                 </span>
                 <span className={`text-xs xl:text-sm font-mono font-black tabular-nums whitespace-nowrap ${todayNetProfitLive >= 0 ? "text-white" : "text-rose-400"}`}>
-                  {hideMetaValues ? "R$ ••••••" : `R$ ${todayNetProfitLive.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
+                  {hideMetaValues ? "R$ ••••••" : `R$ ${todayNetProfitLive.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
 
-            {/* Card 4 (Roxo Neon): Meta do Dia */}
-            <div className="flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-violet-500/50 rounded-2xl shadow-[0_0_18px_rgba(139,92,246,0.2)] hover:border-violet-400/80 transition-colors min-w-0">
-              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-violet-500/20 border border-violet-400/45 flex items-center justify-center text-violet-300 shadow-[0_0_10px_rgba(139,92,246,0.25)] shrink-0">
+            {/* Card 4 (Roxo Neon / Verde & Dourado ao Superar): Meta do Dia */}
+            <div className={`flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl transition-colors min-w-0 ${
+              isGoalReached
+                ? "border-emerald-400/70 shadow-[0_0_20px_rgba(52,211,153,0.28)] hover:border-amber-300/80"
+                : "border-violet-500/50 shadow-[0_0_18px_rgba(139,92,246,0.2)] hover:border-violet-400/80"
+            }`}>
+              <div className={`h-7 w-7 xl:h-8 xl:w-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                isGoalReached
+                  ? "bg-emerald-500/20 border-emerald-400/50 text-amber-300 shadow-[0_0_10px_rgba(52,211,153,0.3)]"
+                  : "bg-violet-500/20 border-violet-400/45 text-violet-300 shadow-[0_0_10px_rgba(139,92,246,0.25)]"
+              }`}>
                 <Trophy className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-1">
-                  <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-violet-300/90 whitespace-nowrap truncate">
+                  <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider whitespace-nowrap truncate ${
+                    isGoalReached ? "text-emerald-300" : "text-violet-300/90"
+                  }`}>
                     Meta do Dia
                   </span>
-                  <span className="text-[8.5px] xl:text-[9.5px] font-mono font-black text-violet-300 tabular-nums">
-                    {Math.min(100, Math.round(progressPercent))}%
+                  <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-black tabular-nums ${
+                    isGoalReached
+                      ? "text-amber-300 drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
+                      : "text-violet-300"
+                  }`}>
+                    {Math.max(0, Math.round(progressPercent))}%
                   </span>
                 </div>
                 <span className="text-xs xl:text-sm font-mono font-black text-white tabular-nums block whitespace-nowrap">
-                  {hideMetaValues ? "R$ ••••••" : `R$ ${dailyMetaGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`}
+                  {hideMetaValues ? "R$ ••••••" : `R$ ${safeDailyGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
+                {isGoalReached && !hideMetaValues && (
+                  <span className="text-[9px] xl:text-[10px] font-mono font-extrabold text-emerald-300 drop-shadow-[0_0_6px_rgba(52,211,153,0.55)] block whitespace-nowrap mt-0.5 tabular-nums">
+                    🔥 +R$ {exceededMetaAmount.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} além da meta!
+                  </span>
+                )}
                 <div className="w-full bg-slate-800/90 rounded-full h-1 mt-0.5 overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all duration-500 ${isGoalReached ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]" : "bg-gradient-to-r from-cyan-400 via-violet-400 to-pink-400"}`}
+                    className={`h-full rounded-full transition-all duration-500 ${
+                      isGoalReached
+                        ? "bg-gradient-to-r from-emerald-400 via-lime-300 to-amber-300 shadow-[0_0_10px_rgba(52,211,153,0.85)]"
+                        : "bg-gradient-to-r from-cyan-400 via-violet-400 to-pink-400"
+                    }`}
                     style={{ width: `${Math.min(100, Math.max(0, progressPercent))}%` }}
                   />
                 </div>

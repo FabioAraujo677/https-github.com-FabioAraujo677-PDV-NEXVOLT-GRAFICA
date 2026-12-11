@@ -29,7 +29,7 @@ import {
   LineChart,
   Line
 } from "recharts";
-import { Sale, Expense, getSaleOrderDate, getSaleOperationCost } from "../types";
+import { Sale, Expense, getSaleOrderDate, getSaleOperationCost, calculateSaleRealProfitOnDate } from "../types";
 
 interface WeeklyGoalModalProps {
   isOpen: boolean;
@@ -278,50 +278,23 @@ export function WeeklyGoalModal({
   const handleDayClick = (dateStr: string) => {
     const daySalesList: any[] = [];
     let realPaymentsReceived = 0;
+    let daySalesProportionalCost = 0;
     
     safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      
-      let paidOnThisDay = 0;
-      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-        sale.payments.forEach(payment => {
-          if (getLocalDateFromISO(payment.date) === dateStr) {
-            paidOnThisDay += payment.amount;
-          }
-        });
-      } else {
-        if (sale.downPayment > 0 && getLocalDateFromISO(sale.date) === dateStr) {
-          paidOnThisDay += sale.downPayment;
-        }
-      }
-      
-      const orderDate = getSaleOrderDate(sale);
-      const isOrderToday = getLocalDateFromISO(orderDate) === dateStr;
-      
-      if (paidOnThisDay > 0 || isOrderToday) {
-        realPaymentsReceived += paidOnThisDay;
+      const { receivedToday, proportionalCost, realProfitToday, totalSaleCost } = calculateSaleRealProfitOnDate(sale, dateStr);
+      if (receivedToday > 0) {
+        realPaymentsReceived += receivedToday;
+        daySalesProportionalCost += proportionalCost;
         daySalesList.push({
           id: sale.id,
           clientName: sale.clientName,
           totalValue: sale.totalValue,
-          paidAmount: paidOnThisDay,
-          cost: isOrderToday ? (getSaleOperationCost(sale) + (sale.useMotoboy ? (sale.motoboyCost || 0) : 0)) : 0,
-          isOrderToday,
-          useMotoboy: sale.useMotoboy && isOrderToday,
-          motoboyCost: sale.useMotoboy && isOrderToday ? (sale.motoboyCost || 0) : 0
+          paidAmount: receivedToday,
+          cost: proportionalCost,
+          totalCost: totalSaleCost,
+          realProfit: realProfitToday
         });
-      }
-    });
-
-    let daySaleOperationCost = 0;
-    let dayMotoboyCost = 0;
-    safeSales.forEach(sale => {
-      if (sale.isBudget) return;
-      if (getLocalDateFromISO(getSaleOrderDate(sale)) === dateStr) {
-        daySaleOperationCost += getSaleOperationCost(sale);
-        if (sale.useMotoboy) {
-          dayMotoboyCost += sale.motoboyCost || 0;
-        }
       }
     });
 
@@ -330,15 +303,15 @@ export function WeeklyGoalModal({
       const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
       return isTargetDate && !isWithdrawal;
     });
-    const dayExpensesValue = dayExpensesList.reduce((sum, e) => sum + e.value, 0);
+    const dayExpensesValue = dayExpensesList.reduce((sum, e) => sum + (Number(e.value) || 0), 0);
 
-    const netProfit = realPaymentsReceived - (daySaleOperationCost + dayExpensesValue + dayMotoboyCost);
+    const netProfit = Number((realPaymentsReceived - daySalesProportionalCost - dayExpensesValue).toFixed(2));
 
     setSelectedDayDetails({
       dateStr,
       realPaymentsReceived,
-      daySaleOperationCost,
-      dayMotoboyCost,
+      daySaleOperationCost: daySalesProportionalCost,
+      dayMotoboyCost: 0,
       dayExpenses: dayExpensesValue,
       netProfit,
       salesList: daySalesList,
@@ -462,35 +435,23 @@ export function WeeklyGoalModal({
       const dateStr = `${year}-${month}-${day}`;
 
       let realPaymentsReceived = 0;
-      safeSales.forEach(sale => {
-        if (sale.isBudget) return;
-        if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-          sale.payments.forEach(payment => {
-            if (getLocalDateFromISO(payment.date) === dateStr) {
-              realPaymentsReceived += payment.amount;
-            }
-          });
-        } else {
-          if (sale.downPayment > 0 && getLocalDateFromISO(sale.date) === dateStr) {
-            realPaymentsReceived += sale.downPayment;
-          }
-        }
-      });
-
       let daySaleOperationCost = 0;
-      let dayMotoboyCost = 0;
+      let daySalesRealProfit = 0;
       let faturamento = 0;
       let salesCount = 0;
       
       safeSales.forEach((sale) => {
         if (sale.isBudget) return;
+        const { receivedToday, proportionalCost, realProfitToday } = calculateSaleRealProfitOnDate(sale, dateStr);
+        if (receivedToday > 0) {
+          realPaymentsReceived += receivedToday;
+          daySaleOperationCost += proportionalCost;
+          daySalesRealProfit += realProfitToday;
+        }
+
         const oDate = getSaleOrderDate(sale);
         const lDate = getLocalDateFromISO(oDate);
         if (lDate === dateStr) {
-          daySaleOperationCost += getSaleOperationCost(sale);
-          if (sale.useMotoboy) {
-            dayMotoboyCost += sale.motoboyCost || 0;
-          }
           faturamento += sale.totalValue;
           salesCount++;
         }
@@ -502,9 +463,9 @@ export function WeeklyGoalModal({
           const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
           return isTargetDate && !isWithdrawal;
         })
-        .reduce((sum, e) => sum + e.value, 0);
+        .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
 
-      const netProfit = realPaymentsReceived - (daySaleOperationCost + dayExpenses + dayMotoboyCost);
+      const netProfit = Number((daySalesRealProfit - dayExpenses).toFixed(2));
       const dayOfWeek = dateObj.getDay();
       const weekdayGoal = activeWeekdayGoals[dayOfWeek] !== undefined ? activeWeekdayGoals[dayOfWeek] : dailyMetaGoal;
       const isMet = netProfit >= weekdayGoal;
@@ -565,35 +526,23 @@ export function WeeklyGoalModal({
       const dateStr = `${year}-${month}-${dayStr}`;
 
       let realPaymentsReceived = 0;
-      safeSales.forEach(sale => {
-        if (sale.isBudget) return;
-        if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-          sale.payments.forEach(payment => {
-            if (getLocalDateFromISO(payment.date) === dateStr) {
-              realPaymentsReceived += payment.amount;
-            }
-          });
-        } else {
-          if (sale.downPayment > 0 && getLocalDateFromISO(sale.date) === dateStr) {
-            realPaymentsReceived += sale.downPayment;
-          }
-        }
-      });
-
       let daySaleOperationCost = 0;
-      let dayMotoboyCost = 0;
+      let daySalesRealProfit = 0;
       let faturamento = 0;
       let salesCount = 0;
       
       safeSales.forEach((sale) => {
         if (sale.isBudget) return;
+        const { receivedToday, proportionalCost, realProfitToday } = calculateSaleRealProfitOnDate(sale, dateStr);
+        if (receivedToday > 0) {
+          realPaymentsReceived += receivedToday;
+          daySaleOperationCost += proportionalCost;
+          daySalesRealProfit += realProfitToday;
+        }
+
         const oDate = getSaleOrderDate(sale);
         const lDate = getLocalDateFromISO(oDate);
         if (lDate === dateStr) {
-          daySaleOperationCost += getSaleOperationCost(sale);
-          if (sale.useMotoboy) {
-            dayMotoboyCost += sale.motoboyCost || 0;
-          }
           faturamento += sale.totalValue;
           salesCount++;
         }
@@ -605,9 +554,9 @@ export function WeeklyGoalModal({
           const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
           return isTargetDate && !isWithdrawal;
         })
-        .reduce((sum, e) => sum + e.value, 0);
+        .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
 
-      const netProfit = realPaymentsReceived - (daySaleOperationCost + dayExpenses + dayMotoboyCost);
+      const netProfit = Number((daySalesRealProfit - dayExpenses).toFixed(2));
       const dayOfWeek = nextDay.getDay();
       const weekdayGoal = activeWeekdayGoals[dayOfWeek] !== undefined ? activeWeekdayGoals[dayOfWeek] : dailyMetaGoal;
       const isMet = weekdayGoal > 0 && netProfit >= weekdayGoal;
@@ -717,7 +666,7 @@ export function WeeklyGoalModal({
             </div>
             <div className="flex justify-between gap-4 border-t border-slate-850 pt-1.5 mt-1.5 text-slate-400 text-[10px]">
               <span>Meta Diária:</span>
-              <span>R$ {(data.dailyMetaGoal ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</span>
+              <span>R$ {(data.dailyMetaGoal ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
             </div>
             <div className="flex justify-between gap-4 text-[10px] pt-1">
               <span>Rendimento:</span>
@@ -1129,7 +1078,7 @@ export function WeeklyGoalModal({
                       <span className="w-2 h-2 rounded bg-emerald-400/80 block shrink-0" /> Lucro Líquido
                     </span>
                     <span className="flex items-center gap-1.5 text-rose-500 font-bold">
-                      <span className="w-2.5 h-0.5 bg-rose-500 block border-dashed shrink-0" /> Meta Diária (R$ {dailyMetaGoal.toLocaleString("pt-BR")})
+                      <span className="w-2.5 h-0.5 bg-rose-500 block border-dashed shrink-0" /> Meta Diária (R$ {dailyMetaGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })})
                     </span>
                     <span className="text-slate-500 hidden sm:inline">• {reportData.length} dias</span>
                   </div>
@@ -1263,7 +1212,7 @@ export function WeeklyGoalModal({
                             </div>
                             
                             <div className="text-[9.5px] text-slate-450 mt-0.5 flex items-center gap-2 flex-wrap leading-none">
-                              <span>Meta: <strong className="text-slate-350 font-mono">R$ {d.dailyMetaGoal.toLocaleString("pt-BR", { minimumFractionDigits: 1 })}</strong></span>
+                              <span>Meta: <strong className="text-slate-350 font-mono">R$ {d.dailyMetaGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</strong></span>
                               <span className="text-slate-700 font-mono">•</span>
                               <span>Faturamento: <strong className="text-slate-350 font-mono">R$ {d.faturamento.toLocaleString("pt-BR", { minimumFractionDigits: 1 })}</strong></span>
                               <span className="text-slate-700 font-mono">•</span>

@@ -263,7 +263,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
 
   // --- Calculations ---
   const totalExpenses = bills.reduce((sum, b) => sum + b.value, 0);
-  const dailyGoal = daysWorked > 0 ? totalExpenses / daysWorked : 0;
+  const dailyGoal = daysWorked > 0 ? Number((totalExpenses / daysWorked).toFixed(2)) : 0;
   const progressProfit = Math.max(0, todayNetProfit);
   const isGoalBeaten = dailyGoal > 0 && progressProfit >= dailyGoal;
   const goalProgressPercent = dailyGoal > 0 ? Math.min(100, (progressProfit / dailyGoal) * 100) : 0;

@@ -294,11 +294,95 @@ export const getSaleOrderDate = (sale: Sale): string => {
 };
 
 export const getSaleOperationCost = (sale: Sale): number => {
-  if (sale.isBudget) return 0;
-  if (sale.costItems && sale.costItems.length > 0) {
-    return sale.costItems.reduce((sum, item) => sum + item.value, 0);
+  if (!sale || sale.isBudget) return 0;
+  const costItemsTotal = Array.isArray(sale.costItems) && sale.costItems.length > 0
+    ? sale.costItems.reduce((sum, item) => sum + (Number(item?.value) || 0), 0)
+    : 0;
+  const directOperationCost = Number(sale.operationCost) || 0;
+  const itemsCostTotal = Array.isArray(sale.items) && sale.items.length > 0
+    ? sale.items.reduce((sum, it) => sum + ((Number(it?.unitCost) || 0) * (Number(it?.quantity) || 1)), 0)
+    : 0;
+  return Number(Math.max(costItemsTotal, directOperationCost, itemsCostTotal).toFixed(2));
+};
+
+export const getSaleTotalCost = (sale: Sale): number => {
+  if (!sale || sale.isBudget) return 0;
+  const baseCost = getSaleOperationCost(sale);
+  const motoboyCost = sale.useMotoboy ? (Number(sale.motoboyCost) || 0) : 0;
+  return Number((baseCost + motoboyCost).toFixed(2));
+};
+
+export const parseLocalDateStr = (isoStr: string): string => {
+  if (!isoStr) return "";
+  const clean = String(isoStr).replace(/['"]/g, "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+    return clean;
   }
-  return sale.operationCost || 0;
+  try {
+    const d = new Date(clean);
+    if (isNaN(d.getTime())) return clean.substring(0, 10);
+    const year = d.getFullYear();
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  } catch {
+    return clean.substring(0, 10);
+  }
+};
+
+export const getSaleRevenueOnDate = (sale: Sale, targetDateStr: string): number => {
+  if (!sale || sale.isBudget) return 0;
+  let received = 0;
+  if (Array.isArray(sale.payments) && sale.payments.length > 0) {
+    sale.payments.forEach(payment => {
+      if (payment && payment.date && parseLocalDateStr(payment.date) === targetDateStr) {
+        received += (Number(payment.amount) || 0);
+      }
+    });
+  }
+  if (received <= 0) {
+    const isCreatedOnDate = (sale.date && parseLocalDateStr(sale.date) === targetDateStr) ||
+                            (sale.orderDate && parseLocalDateStr(sale.orderDate) === targetDateStr);
+    if (isCreatedOnDate && (Number(sale.downPayment) || 0) > 0) {
+      received = Number(sale.downPayment) || 0;
+    }
+  }
+  return Number(received.toFixed(2));
+};
+
+export const calculateSaleRealProfitOnDate = (sale: Sale, targetDateStr: string): {
+  receivedToday: number;
+  proportionalCost: number;
+  realProfitToday: number;
+  totalSaleCost: number;
+} => {
+  if (!sale || sale.isBudget) {
+    return { receivedToday: 0, proportionalCost: 0, realProfitToday: 0, totalSaleCost: 0 };
+  }
+
+  const receivedToday = getSaleRevenueOnDate(sale, targetDateStr);
+  if (receivedToday <= 0) {
+    return { receivedToday: 0, proportionalCost: 0, realProfitToday: 0, totalSaleCost: 0 };
+  }
+
+  const totalSaleCost = getSaleTotalCost(sale);
+  const totalSaleValue = Number(sale.totalValue) || receivedToday || 0;
+
+  let proportionalCost = 0;
+  if (totalSaleValue <= 0 || receivedToday >= totalSaleValue) {
+    proportionalCost = totalSaleCost;
+  } else {
+    const ratio = Math.min(1, Math.max(0, receivedToday / totalSaleValue));
+    proportionalCost = Number((totalSaleCost * ratio).toFixed(2));
+  }
+
+  const realProfitToday = Number((receivedToday - proportionalCost).toFixed(2));
+  return {
+    receivedToday,
+    proportionalCost,
+    realProfitToday,
+    totalSaleCost
+  };
 };
 
 export interface CustomReminder {

@@ -13,7 +13,7 @@ import {
   CheckCircle2
 } from "lucide-react";
 import React, { useState } from "react";
-import { Sale, getSaleOrderDate, getSaleOperationCost, isQuickSaleClient } from "../types";
+import { Sale, getSaleOrderDate, getSaleOperationCost, calculateSaleRealProfitOnDate, isQuickSaleClient } from "../types";
 import { dedupeById } from "../utils/dedupe";
 import {
   LineChart,
@@ -303,40 +303,24 @@ export function DashboardCharts({
   // Calculate today's real net profit of sales: payments received today minus direct costs of sales created today
   let todayRevenueReceived = 0;
   let todaySalesCosts = 0;
+  let todaySalesNetProfit = 0;
 
   safeSales.forEach(sale => {
     if (sale.isBudget) return;
-    
-    // 1. Sum payments received today
-    if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-      sale.payments.forEach(payment => {
-        if (getLocalDateFromISO(payment.date) === todayStr) {
-          todayRevenueReceived += payment.amount;
-        }
-      });
-    } else {
-      if (sale.downPayment > 0 && getLocalDateFromISO(sale.date) === todayStr) {
-        todayRevenueReceived += sale.downPayment;
-      }
-    }
-
-    // 2. Sum costs of sales ordered today
-    const orderDate = getSaleOrderDate(sale);
-    if (getLocalDateFromISO(orderDate) === todayStr) {
-      const saleCost = getSaleOperationCost(sale);
-      const motoboyCost = sale.useMotoboy ? (sale.motoboyCost || 0) : 0;
-      todaySalesCosts += (saleCost + motoboyCost);
+    const { receivedToday, proportionalCost, realProfitToday } = calculateSaleRealProfitOnDate(sale, todayStr);
+    if (receivedToday > 0) {
+      todayRevenueReceived += receivedToday;
+      todaySalesCosts += proportionalCost;
+      todaySalesNetProfit += realProfitToday;
     }
   });
-
-  const todaySalesNetProfit = todayRevenueReceived - todaySalesCosts;
 
   // Calculate today's general/standalone expenses excluding withdrawals/sangrias
   const todayExpensesValue = safeExpenses
     .filter(e => e.date && getLocalDateFromISO(e.date) === todayStr && !(e.description && /retirada|sangria/i.test(e.description)))
-    .reduce((sum, e) => sum + e.value, 0);
+    .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
 
-  const todayNetProfit = todaySalesNetProfit - todayExpensesValue;
+  const todayNetProfit = Number((todaySalesNetProfit - todayExpensesValue).toFixed(2));
 
   // Calculate raw sales all-time total net profit (Competence / Accrual basis)
   let totalSalesNetProfit = 0;

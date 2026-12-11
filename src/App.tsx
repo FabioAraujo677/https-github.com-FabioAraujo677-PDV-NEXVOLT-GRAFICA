@@ -50,7 +50,7 @@ const LazyLoader = () => (
     </p>
   </div>
 );
-import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
+import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
 import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSuperDB } from "./utils/deletionAudit";
 import { writeToSalesWal, updateSalesWalEntryStatus, flushSalesWalQueue, getPendingWalCount, removeSalesWalEntry } from "./utils/salesWal";
 import {
@@ -4606,46 +4606,31 @@ export default function App() {
     const safeSales = Array.isArray(sales) ? sales : [];
     const safeExpenses = Array.isArray(expenses) ? expenses : [];
 
-    // 1. Total payments received today (cash basis)
+    // Sum proportional real profit of sales with revenue received today
+    let todaySalesRealProfit = 0;
     let todayRevenueReceived = 0;
-    safeSales.forEach(sale => {
-      if (sale.isBudget) return;
-      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-        sale.payments.forEach(payment => {
-          if (getLocalDateFromISO(payment.date) === todayStr) {
-            todayRevenueReceived += payment.amount;
-          }
-        });
-      } else {
-        if (sale.downPayment > 0 && getLocalDateFromISO(sale.date) === todayStr) {
-          todayRevenueReceived += sale.downPayment;
-        }
-      }
-    });
+    let todaySalesProportionalCosts = 0;
 
-    // 2. Direct costs of sales created today
-    let todaySalesCosts = 0;
     safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      if (getLocalDateFromISO(getSaleOrderDate(sale)) === todayStr) {
-        const saleCost = getSaleOperationCost(sale);
-        const motoboyCost = sale.useMotoboy ? (sale.motoboyCost || 0) : 0;
-        todaySalesCosts += (saleCost + motoboyCost);
-        
+      const { receivedToday, proportionalCost, realProfitToday, totalSaleCost } = calculateSaleRealProfitOnDate(sale, todayStr);
+      if (receivedToday > 0) {
+        todayRevenueReceived += receivedToday;
+        todaySalesProportionalCosts += proportionalCost;
+        todaySalesRealProfit += realProfitToday;
+
         auditSaleEntries.push({
           id: sale.id,
           cliente: sale.clientName,
-          dataPedido: todayStr,
-          valorTotal: sale.totalValue,
-          sinal: sale.downPayment,
-          custoOperacional: saleCost,
-          custoMotoboy: motoboyCost,
-          observacoes: "Custo de venda registrado hoje."
+          dataHoje: todayStr,
+          recebidoHoje: receivedToday,
+          valorTotalVenda: sale.totalValue,
+          custoTotalVenda: totalSaleCost,
+          custoProporcionalHoje: proportionalCost,
+          lucroRealHoje: realProfitToday
         });
       }
     });
-
-    let todaySalesNetProfit = todayRevenueReceived - todaySalesCosts;
 
     // Standalone expenses of today, excluding withdrawals/sangrias (description contains "retirada" or "sangria")
     const auditExpensesEntries: any[] = [];
@@ -4658,23 +4643,25 @@ export default function App() {
           auditExpensesEntries.push({
             id: e.id,
             descricao: e.description,
-            valor: e.value,
+            valor: Number(e.value) || 0,
             data: getLocalDateFromISO(e.date),
             isWithdrawal: !!isWithdrawal
           });
         }
         return isToday && !isWithdrawal;
       })
-      .reduce((sum, e) => sum + e.value, 0);
+      .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
 
-    const netProfitToday = todaySalesNetProfit - todayExpenses;
+    const netProfitToday = Number((todaySalesRealProfit - todayExpenses).toFixed(2));
 
-    console.group(`📊 [AUDITORIA] LUCRO LÍQUIDO DIÁRIO (COMPETÊNCIA DE VENDAS) - DATA: ${todayStr}`);
-    console.log("Lucro Total das Vendas de Hoje (todaySalesNetProfit):", todaySalesNetProfit);
-    console.log("Vendas consideradas hoje (por data de pedido):", auditSaleEntries);
-    console.log("Despesas Standalone de Hoje (todayExpenses):", todayExpenses);
-    console.log(`Detalhamento das despesas de hoje:`, auditExpensesEntries);
-    console.log(`Cálculo exato: Lucro das Vendas (${todaySalesNetProfit}) - Despesas Gerais (${todayExpenses}) = Lucro Líquido Real de Hoje: R$ ${netProfitToday}`);
+    console.group(`📊 [AUDITORIA] LUCRO LÍQUIDO REAL DE HOJE - DATA: ${todayStr}`);
+    console.log("Receita Recebida Hoje:", Number(todayRevenueReceived.toFixed(2)));
+    console.log("Custos Proporcionais de Hoje:", Number(todaySalesProportionalCosts.toFixed(2)));
+    console.log("Lucro Real das Vendas de Hoje (todaySalesRealProfit):", Number(todaySalesRealProfit.toFixed(2)));
+    console.log("Vendas consideradas hoje:", auditSaleEntries);
+    console.log("Despesas Avulsas de Hoje (todayExpenses):", Number(todayExpenses.toFixed(2)));
+    console.log("Detalhamento das despesas de hoje:", auditExpensesEntries);
+    console.log(`Cálculo exato: Lucro das Vendas (${todaySalesRealProfit.toFixed(2)}) - Despesas Avulsas (${todayExpenses.toFixed(2)}) = Lucro Líquido Real de Hoje: R$ ${netProfitToday.toFixed(2)}`);
     console.groupEnd();
 
     return netProfitToday;
@@ -4693,17 +4680,7 @@ export default function App() {
     let revenue = 0;
     safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-        sale.payments.forEach(payment => {
-          if (getLocalDateFromISO(payment.date) === todayStr) {
-            revenue += (Number(payment.amount) || 0);
-          }
-        });
-      } else {
-        if (sale.downPayment > 0 && getLocalDateFromISO(sale.date) === todayStr) {
-          revenue += (Number(sale.downPayment) || 0);
-        }
-      }
+      revenue += getSaleRevenueOnDate(sale, todayStr);
     });
 
     const expense = safeExpenses
@@ -4715,8 +4692,8 @@ export default function App() {
       .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
 
     return {
-      revenue,
-      expense
+      revenue: Number(revenue.toFixed(2)),
+      expense: Number(expense.toFixed(2))
     };
   }, [sales, expenses]);
 
@@ -4733,11 +4710,10 @@ export default function App() {
       const paidForSale = Array.isArray(sale.payments) && sale.payments.length > 0
         ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
         : (Number(sale.downPayment) || 0);
-      const saleCost = getSaleOperationCost(sale);
-      const motoboyCost = sale.useMotoboy ? (Number(sale.motoboyCost) || 0) : 0;
+      const saleCost = getSaleTotalCost(sale);
 
       totalRevenuePaid += paidForSale;
-      totalSalesCosts += saleCost + motoboyCost;
+      totalSalesCosts += saleCost;
 
       auditSalesTotal.push({
         id: sale.id,
@@ -4745,15 +4721,14 @@ export default function App() {
         valorTotal: sale.totalValue,
         recebido: paidForSale,
         custoOperacionalTotal: saleCost,
-        custoMotoboy: motoboyCost,
-        lucroRealVenda: paidForSale - saleCost - motoboyCost
+        lucroRealVenda: paidForSale - saleCost
       });
     });
 
     const totalExpensesValue = safeExpenses
       .filter(e => !(e.description && /retirada|sangria/i.test(e.description)))
       .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
-    const accumulatedNetProfit = totalRevenuePaid - totalSalesCosts - totalExpensesValue;
+    const accumulatedNetProfit = Number((totalRevenuePaid - totalSalesCosts - totalExpensesValue).toFixed(2));
 
     console.group("📊 [AUDITORIA] LUCRO LÍQUIDO HISTÓRICO ACUMULADO (RECEITAS PAGAS - CUSTOS - DESPESAS)");
     console.log("Receitas Pagas Totais (totalRevenuePaid):", totalRevenuePaid);
@@ -4788,20 +4763,20 @@ export default function App() {
   }, [customWeekdayGoals]);
 
   const dailyMetaGoal = React.useMemo(() => {
-    return daysWorked > 0 ? totalBillsValue / daysWorked : 0;
+    return daysWorked > 0 ? Number((totalBillsValue / daysWorked).toFixed(2)) : 0;
   }, [totalBillsValue, daysWorked]);
 
   const todayEffectiveGoal = React.useMemo(() => {
     const dayOfWeek = new Date().getDay(); // 0 to 6
     if (customWeekdayGoals[dayOfWeek] !== undefined) {
-      return customWeekdayGoals[dayOfWeek];
+      return Number(Number(customWeekdayGoals[dayOfWeek]).toFixed(2));
     }
     return dailyMetaGoal;
   }, [customWeekdayGoals, dailyMetaGoal]);
 
   const targetMissingValue = React.useMemo(() => {
     const profit = Math.max(0, todayNetProfitLive);
-    return Math.max(0, todayEffectiveGoal - profit);
+    return Number(Math.max(0, todayEffectiveGoal - profit).toFixed(2));
   }, [todayEffectiveGoal, todayNetProfitLive]);
 
   const progressPercent = React.useMemo(() => {
@@ -7182,8 +7157,9 @@ export default function App() {
           pendingSalesCount={sales.filter(isPendingRetiradaOrBaixa).length}
           todaysDeliveriesCount={todaysDeliveries.length}
           artQueueCount={artQueuePendingCount}
-          dailyGoalValue={goalType === "daily" && goalValue > 0 ? goalValue : todayEffectiveGoal}
+          dailyGoalValue={todayEffectiveGoal > 0 ? todayEffectiveGoal : (goalType === "daily" ? goalValue : 0)}
           todaySalesTotal={todayFinancialSummary.revenue}
+          todayNetProfit={todayNetProfitLive}
           hideMetaValues={hideMetaValues}
         />
 

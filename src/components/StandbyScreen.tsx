@@ -64,6 +64,7 @@ interface StandbyScreenProps {
   artQueueCount?: number;
   dailyGoalValue?: number;
   todaySalesTotal?: number;
+  todayNetProfit?: number;
   hideMetaValues?: boolean;
 }
 
@@ -167,6 +168,7 @@ export function StandbyScreen({
   artQueueCount = 0,
   dailyGoalValue = 0,
   todaySalesTotal = 0,
+  todayNetProfit,
   hideMetaValues = false,
 }: StandbyScreenProps) {
   const [time, setTime] = useState(() => new Date());
@@ -523,9 +525,12 @@ export function StandbyScreen({
   const logoUrl = companyProfile?.logo || (companyProfile as any)?.logo_url || null;
 
   // Daily Goal progress math (real SuperDB metrics)
-  const safeGoal = Math.max(0, Number(dailyGoalValue) || 0);
-  const safeSold = Math.max(0, Number(todaySalesTotal) || 0);
-  const rawPercent = safeGoal > 0 ? Math.round((safeSold / safeGoal) * 100) : 0;
+  const safeGoal = Number((Math.max(0, Number(dailyGoalValue) || 0)).toFixed(2));
+  const safeSold = Number((Math.max(0, Number(todaySalesTotal) || 0)).toFixed(2));
+  const currentProfitForGoal = Number((todayNetProfit !== undefined ? (Number(todayNetProfit) || 0) : safeSold).toFixed(2));
+  const rawPercent = safeGoal > 0 ? Math.max(0, Math.round((Math.max(0, currentProfitForGoal) / safeGoal) * 100)) : 0;
+  const isGoalReached = safeGoal > 0 && currentProfitForGoal >= safeGoal;
+  const exceededAmount = isGoalReached ? Number((currentProfitForGoal - safeGoal).toFixed(2)) : 0;
   const ringPercent = Math.min(100, Math.max(0, rawPercent));
   const ringRadius = 29;
   const ringCircumference = 2 * Math.PI * ringRadius;
@@ -811,7 +816,11 @@ export function StandbyScreen({
             initial={{ opacity: 0, x: 12 }}
             animate={{ opacity: 1, x: 0 }}
             transition={{ duration: 0.35, delay: 0.08 }}
-            className="md:col-span-4 lg:col-span-3 order-3 relative rounded-2xl p-[1.5px] bg-gradient-to-r from-fuchsia-500/75 via-purple-400/75 to-cyan-400/75 shadow-[0_0_24px_rgba(192,38,211,0.24)]"
+            className={`md:col-span-4 lg:col-span-3 order-3 relative rounded-2xl p-[1.5px] bg-gradient-to-r ${
+              isGoalReached
+                ? "from-emerald-400/85 via-lime-300/80 to-amber-300/85 shadow-[0_0_26px_rgba(52,211,153,0.35)]"
+                : "from-fuchsia-500/75 via-purple-400/75 to-cyan-400/75 shadow-[0_0_24px_rgba(192,38,211,0.24)]"
+            }`}
           >
             <button
               type="button"
@@ -825,8 +834,12 @@ export function StandbyScreen({
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
-                  <Target className="h-4 w-4 text-fuchsia-400 shrink-0 drop-shadow-[0_0_8px_rgba(232,121,249,0.75)]" />
-                  <span className="text-[11px] font-bold text-slate-200 truncate">
+                  <Target className={`h-4 w-4 shrink-0 ${
+                    isGoalReached
+                      ? "text-emerald-400 drop-shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+                      : "text-fuchsia-400 drop-shadow-[0_0_8px_rgba(232,121,249,0.75)]"
+                  }`} />
+                  <span className={`text-[11px] font-bold truncate ${isGoalReached ? "text-emerald-300" : "text-slate-200"}`}>
                     Meta do Dia
                   </span>
                 </div>
@@ -837,11 +850,18 @@ export function StandbyScreen({
                     ? formatBRL(safeGoal)
                     : "Não definida"}
                 </div>
+                {isGoalReached && !hideMetaValues && (
+                  <div className="mt-0.5 text-[10px] lg:text-[11px] font-extrabold text-emerald-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.6)] truncate tabular-nums">
+                    🔥 +{formatBRL(exceededAmount)} além da meta!
+                  </div>
+                )}
                 <div className="flex items-center gap-1 mt-1 text-[10px] lg:text-[11px] font-bold text-emerald-400 truncate">
                   <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
                   <span className="tabular-nums truncate">
                     {hideMetaValues
-                      ? "•••• em vendas"
+                      ? "•••• hoje"
+                      : todayNetProfit !== undefined
+                      ? `${formatBRL(currentProfitForGoal)} lucro hoje`
                       : `${formatBRL(safeSold)} em vendas`}
                   </span>
                 </div>
@@ -871,7 +891,7 @@ export function StandbyScreen({
                     cy="36"
                     r={ringRadius}
                     fill="none"
-                    stroke="url(#standbyGoalGradient)"
+                    stroke={isGoalReached ? "url(#standbyGoalReachedGradient)" : "url(#standbyGoalGradient)"}
                     strokeWidth="6.5"
                     strokeLinecap="round"
                     strokeDasharray={ringCircumference}
@@ -883,9 +903,18 @@ export function StandbyScreen({
                       <stop offset="0%" stopColor="#34d399" />
                       <stop offset="100%" stopColor="#22d3ee" />
                     </linearGradient>
+                    <linearGradient id="standbyGoalReachedGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+                      <stop offset="0%" stopColor="#34d399" />
+                      <stop offset="50%" stopColor="#bef264" />
+                      <stop offset="100%" stopColor="#fbbf24" />
+                    </linearGradient>
                   </defs>
                 </svg>
-                <span className="absolute inset-0 flex items-center justify-center text-xs font-black text-white tabular-nums drop-shadow-[0_0_8px_rgba(52,211,153,0.5)]">
+                <span className={`absolute inset-0 flex items-center justify-center text-xs font-black tabular-nums ${
+                  isGoalReached
+                    ? "text-amber-300 drop-shadow-[0_0_8px_rgba(52,211,153,0.85)]"
+                    : "text-white drop-shadow-[0_0_8px_rgba(52,211,153,0.5)]"
+                }`}>
                   {hideMetaValues ? "••%" : `${rawPercent}%`}
                 </span>
               </div>

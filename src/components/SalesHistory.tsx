@@ -40,7 +40,7 @@ import {
   Truck
 } from "lucide-react";
 import React, { useState, useMemo } from "react";
-import { Sale, CompanyProfile, getSaleOrderDate, isQuickSaleClient, isPendingRetiradaOrBaixa, User } from "../types";
+import { Sale, CompanyProfile, getSaleOrderDate, getSaleTotalCost, isQuickSaleClient, isPendingRetiradaOrBaixa, User } from "../types";
 import { jsPDF } from "jspdf";
 import { motion, AnimatePresence } from "motion/react";
 import { parseClientImages, parsePriceInput } from "../superdb";
@@ -1512,7 +1512,11 @@ export function SalesHistory({
               <tbody className="divide-y divide-slate-850/60 bg-slate-950/20 font-medium">
                 <AnimatePresence mode="popLayout">
                   {(Array.isArray(filteredSales) ? filteredSales : []).map((sale, index) => {
-                    const realProfit = sale.downPayment - sale.operationCost;
+                    const saleTotalCost = getSaleTotalCost(sale);
+                    const totalPaid = Array.isArray(sale.payments) && sale.payments.length > 0
+                      ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
+                      : (Number(sale.downPayment) || 0);
+                    const realProfit = Number((totalPaid - saleTotalCost).toFixed(2));
                     const isProfitable = sale.netProfit > 0;
                     
                     return (
@@ -1643,7 +1647,7 @@ export function SalesHistory({
 
                       {/* Operatinal cost ("Gasto") */}
                       <td className="p-4 text-right text-red-450 font-mono">
-                        {formatBRL(sale.operationCost)}
+                        {formatBRL(saleTotalCost)}
                       </td>
 
                       {/* Sum items total */}

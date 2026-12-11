@@ -7847,6 +7847,21 @@ export default function App() {
                     addToast={addToast} 
                     company={company}
                     catalogProducts={catalogProducts}
+                    onCatalogProductAdded={(newProduct) => {
+                      setCatalogProducts((prev) => {
+                        const exists = prev.some(
+                          (p) =>
+                            String(p.id) === String(newProduct.id) ||
+                            p.description.trim().toLowerCase() === newProduct.description.trim().toLowerCase()
+                        );
+                        if (exists) return prev;
+                        const updated = [newProduct, ...prev];
+                        try {
+                          localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
+                        } catch {}
+                        return updated;
+                      });
+                    }}
                     currentUser={currentUser}
                     adminUnlocked={adminUnlocked}
                     onRequestAdminUnlock={requestAdminUnlock}

@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Ruler, Plus, Minus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings, Type, Move, Maximize2, Minimize2, LayoutGrid, Palette } from "lucide-react";
+import { Ruler, Plus, Minus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings, Type, Move, Maximize2, Minimize2, LayoutGrid, Palette, Package } from "lucide-react";
 import { jsPDF } from "jspdf";
 import {
   dbGetOrcamentos,
@@ -10,9 +10,12 @@ import {
   dbDeleteOrcamentoMaterial,
   dbReplaceOrcamentoMateriais,
   dbMigrateLegacyOrcamentosFromBrowser,
+  dbGetCatalogProducts,
+  dbSaveCatalogProduct,
+  isSuperDbConfigured,
   resolveCompanyId,
 } from "../superdb";
-import { CompanyProfile, User as AppUser } from "../types";
+import { CatalogProduct, CompanyProfile, User as AppUser } from "../types";
 import {
   enqueueOfflineSync,
   isBrowserOnline,
@@ -59,9 +62,21 @@ interface BudgetItem {
   structureCost?: number;
   quantity: number;
   unitPrice?: number;
+  unitCost?: number;
   itemTotal: number;
   isCustomText?: boolean;
+  isInlineProduct?: boolean;
+  fromCatalog?: boolean;
   dataUrl?: string;
+}
+
+interface InlineServiceLine {
+  id: string;
+  description: string;
+  quantity: string;
+  unitCost: string;
+  unitPrice: string;
+  fromCatalog?: boolean;
 }
 
 export interface SavedOrcamento {
@@ -108,12 +123,32 @@ interface OrcamentoViewProps {
   ) => void;
   onClose?: () => void;
   company?: CompanyProfile;
+  catalogProducts?: CatalogProduct[];
+  onCatalogProductAdded?: (product: CatalogProduct) => void;
   currentUser?: AppUser | null;
+  adminUnlocked?: boolean;
+  onRequestAdminUnlock?: (callback: () => void, message?: string) => void;
   userId?: string;
   initialOpenSavedList?: boolean;
+  initialEditOrcamento?: SavedOrcamento | null;
+  onInitialEditConsumed?: () => void;
+  onOrcamentosCountChange?: (count: number) => void;
 }
 
-export function OrcamentoView({ addToast, onSendToSale, onClose, company, currentUser, userId, initialOpenSavedList = false }: OrcamentoViewProps) {
+export function OrcamentoView({
+  addToast,
+  onSendToSale,
+  onClose,
+  company,
+  catalogProducts = [],
+  onCatalogProductAdded,
+  currentUser,
+  userId,
+  initialOpenSavedList = false,
+  initialEditOrcamento = null,
+  onInitialEditConsumed,
+  onOrcamentosCountChange,
+}: OrcamentoViewProps) {
   const tenantRef = currentUser || userId;
   const companyScopeId =
     resolveCompanyId(currentUser) ||
@@ -176,6 +211,56 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
   // Budget Items List
   const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
+
+  // Inline compact "Itens e Serviços Adicionados" inside Column 2
+  const createEmptyInlineLine = (): InlineServiceLine => ({
+    id: `inline-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    description: "",
+    quantity: "1",
+    unitCost: "",
+    unitPrice: "",
+  });
+
+  const [inlineLines, setInlineLines] = useState<InlineServiceLine[]>([
+    {
+      id: "inline-initial-1",
+      description: "",
+      quantity: "1",
+      unitCost: "",
+      unitPrice: "",
+    },
+  ]);
+
+  // Catalog Products synced from App / SuperDB table "produtos"
+  const [dbCatalogProducts, setDbCatalogProducts] = useState<CatalogProduct[]>(() =>
+    Array.isArray(catalogProducts) ? catalogProducts : []
+  );
+
+  useEffect(() => {
+    if (Array.isArray(catalogProducts) && catalogProducts.length > 0) {
+      setDbCatalogProducts((prev) => {
+        const mergedMap = new Map<string, CatalogProduct>();
+        [...catalogProducts, ...prev].forEach((p) => {
+          if (p && p.description) {
+            const key = String(p.id || p.description.trim().toLowerCase());
+            if (!mergedMap.has(key)) mergedMap.set(key, p);
+          }
+        });
+        return Array.from(mergedMap.values());
+      });
+    }
+  }, [catalogProducts]);
+
+  const loadCatalogProductsFromDb = async () => {
+    if (!isSuperDbConfigured()) return;
+    try {
+      const targetId = companyScopeId !== "global" ? companyScopeId : undefined;
+      const list = await dbGetCatalogProducts(targetId || (currentUser?.id as string));
+      if (Array.isArray(list) && list.length > 0) {
+        setDbCatalogProducts(list);
+      }
+    } catch {}
+  };
 
   // Saved Budgets synced directly with SuperDB SQL
   const [savedOrcamentos, setSavedOrcamentos] = useState<SavedOrcamento[]>([]);
@@ -249,7 +334,11 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
         }
       } catch {}
       if (!cancelled) {
-        await Promise.all([loadOrcamentosFromDb(true), loadMaterialsFromDb(true)]);
+        await Promise.all([
+          loadOrcamentosFromDb(true),
+          loadMaterialsFromDb(true),
+          loadCatalogProductsFromDb(),
+        ]);
       }
     };
     syncFromCloud();
@@ -257,13 +346,20 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     const handleRemoteSync = () => {
       loadOrcamentosFromDb(true);
       loadMaterialsFromDb(true);
+      loadCatalogProductsFromDb();
     };
     window.addEventListener("app_remote_sync", handleRemoteSync);
+    window.addEventListener("products_updated", loadCatalogProductsFromDb);
     return () => {
       cancelled = true;
       window.removeEventListener("app_remote_sync", handleRemoteSync);
+      window.removeEventListener("products_updated", loadCatalogProductsFromDb);
     };
   }, [tenantKey]);
+
+  useEffect(() => {
+    onOrcamentosCountChange?.(savedOrcamentos.length);
+  }, [savedOrcamentos.length]);
 
   // Currently active/loaded budget client metadata
   const [activeBudgetClient, setActiveBudgetClient] = useState<{ id?: string; name: string; phone?: string } | null>(null);
@@ -731,7 +827,176 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
   const structNum = estrutura === "Sim" ? (parseFloat(structureCost) || 0) : 0;
   const totalItemPrice = (itemSubtotal + structNum) * Math.max(1, qtyNum);
 
-  // Adicionar ao Orçamento (m²)
+  // Compute pending valid items from the compact inline block ("Itens e Serviços Adicionados")
+  const pendingInlineBudgetItems: BudgetItem[] = inlineLines
+    .map((row) => {
+      const desc = (row.description || "").trim();
+      const qty = Math.max(1, parseInt(row.quantity) || 1);
+      const uPrice = Math.max(0, parseFloat(String(row.unitPrice || "").replace(",", ".")) || 0);
+      const uCost = Math.max(0, parseFloat(String(row.unitCost || "").replace(",", ".")) || 0);
+      if (!desc || uPrice <= 0) return null;
+      return {
+        id: `inline-${row.id}`,
+        materialName: desc,
+        quantity: qty,
+        unitPrice: uPrice,
+        unitCost: uCost,
+        itemTotal: Number((qty * uPrice).toFixed(2)),
+        isCustomText: true,
+        isInlineProduct: true,
+        fromCatalog: Boolean(row.fromCatalog),
+      } as BudgetItem;
+    })
+    .filter((item): item is BudgetItem => Boolean(item));
+
+  const inlineSubtotal = Number(
+    pendingInlineBudgetItems.reduce((sum, item) => sum + item.itemTotal, 0).toFixed(2)
+  );
+
+  // Unified items list combining already added items + active valid inline lines
+  const effectiveBudgetItems: BudgetItem[] = [...budgetItems, ...pendingInlineBudgetItems];
+
+  const handleAddInlineLine = () => {
+    setInlineLines((prev) => [...prev, createEmptyInlineLine()]);
+  };
+
+  const handleUpdateInlineLine = (
+    id: string,
+    field: "description" | "quantity" | "unitCost" | "unitPrice",
+    value: string
+  ) => {
+    setInlineLines((prev) =>
+      prev.map((row) =>
+        row.id === id
+          ? {
+              ...row,
+              [field]: value,
+              ...(field === "description" ? { fromCatalog: false } : {}),
+            }
+          : row
+      )
+    );
+  };
+
+  const handleRemoveInlineLine = (id: string) => {
+    setInlineLines((prev) => {
+      const filtered = prev.filter((row) => row.id !== id);
+      return filtered.length > 0 ? filtered : [createEmptyInlineLine()];
+    });
+  };
+
+  const handleSelectCatalogProductForInline = (productId: string) => {
+    if (!productId) return;
+    const prod = dbCatalogProducts.find((p) => String(p.id) === String(productId));
+    if (!prod) return;
+
+    const newRow: InlineServiceLine = {
+      id: `inline-cat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+      description: prod.description || "",
+      quantity: "1",
+      unitCost: String(Number(prod.costPrice || 0)),
+      unitPrice: String(Number(prod.salePrice || 0)),
+      fromCatalog: true,
+    };
+
+    setInlineLines((prev) => {
+      const emptyIdx = prev.findIndex(
+        (r) => !r.description.trim() && (!r.unitPrice || parseFloat(r.unitPrice) === 0)
+      );
+      if (emptyIdx >= 0) {
+        const next = [...prev];
+        next[emptyIdx] = newRow;
+        return next;
+      }
+      return [...prev, newRow];
+    });
+    addToast(`Produto "${prod.description}" adicionado nas linhas!`, "success");
+  };
+
+  const handlePushInlineLinesOnly = () => {
+    if (pendingInlineBudgetItems.length === 0) {
+      addToast("Preencha ao menos 1 linha com Descrição e Preço de Venda válido.", "info");
+      return;
+    }
+    const dataUrl = hasSketchContent ? exportCompositeSketch() : undefined;
+    const stamped = pendingInlineBudgetItems.map((it, idx) => ({
+      ...it,
+      id: `inline-added-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+      ...(idx === 0 && dataUrl ? { dataUrl } : {}),
+    }));
+    setBudgetItems((prev) => [...prev, ...stamped]);
+    setInlineLines([createEmptyInlineLine()]);
+    if (dataUrl) clearCanvas();
+    addToast(`${stamped.length} item(ns) lançado(s) no orçamento!`, "success");
+  };
+
+  // Auto-register any new inline/custom items into SuperDB table "produtos" with initial stock 10
+  const autoRegisterNewInlineProducts = async (itemsList: BudgetItem[]) => {
+    if (!Array.isArray(itemsList) || itemsList.length === 0) return;
+
+    const existingNames = new Set(
+      dbCatalogProducts
+        .map((p) => String(p.description || "").trim().toLowerCase())
+        .filter(Boolean)
+    );
+
+    const newProductsCreated: CatalogProduct[] = [];
+    const targetCompanyScope =
+      companyScopeId !== "global" ? companyScopeId : (currentUser?.id as string) || "";
+
+    for (const item of itemsList) {
+      if (!(item.isInlineProduct || item.isCustomText)) continue;
+      const rawName = String(item.materialName || "").trim();
+      if (!rawName) continue;
+      const normalized = rawName.toLowerCase();
+      if (existingNames.has(normalized)) continue;
+      existingNames.add(normalized);
+
+      const unitSale = Number(
+        (item.unitPrice ?? (item.itemTotal / Math.max(1, Number(item.quantity) || 1))) || 0
+      );
+      const unitCost = Number(item.unitCost || 0);
+
+      const newProd: CatalogProduct = {
+        id: `prod-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
+        description: rawName,
+        costPrice: Number(unitCost.toFixed(2)),
+        salePrice: Number(unitSale.toFixed(2)),
+        profit: Number((unitSale - unitCost).toFixed(2)),
+        minStock: 2,
+        currentStock: 10,
+        status: "ativo",
+        is_draft: false,
+      };
+
+      if (isSuperDbConfigured() && targetCompanyScope) {
+        try {
+          await dbSaveCatalogProduct(newProd, targetCompanyScope);
+        } catch (err) {
+          console.error(`Erro ao auto-cadastrar "${rawName}" em produtos:`, err);
+        }
+      }
+      newProductsCreated.push(newProd);
+      onCatalogProductAdded?.(newProd);
+    }
+
+    if (newProductsCreated.length > 0) {
+      setDbCatalogProducts((prev) => {
+        const next = [...newProductsCreated, ...prev];
+        try {
+          localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(next));
+        } catch {}
+        return next;
+      });
+      window.dispatchEvent(new CustomEvent("products_updated"));
+      addToast(
+        `${newProductsCreated.length} novo(s) produto(s) salvo(s) automaticamente em "Produtos" (estoque inicial: 10)!`,
+        "success"
+      );
+    }
+  };
+
+  // Adicionar ao Orçamento (m² + linhas inline caso preenchidas)
   const handleAddBudgetItem = () => {
     if (wNum <= 0 || hNum <= 0) {
       addToast("Informe largura e altura válidas.", "error");
@@ -750,13 +1015,27 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       estrutura,
       structureCost: structNum,
       quantity: Math.max(1, qtyNum),
+      unitCost: 0,
       itemTotal: totalItemPrice,
       isCustomText: false,
       dataUrl,
     };
 
-    setBudgetItems(prev => [...prev, newItem]);
-    addToast(`Item (${newItem.materialName}) adicionado ao orçamento!`, "success");
+    const stampedInline = pendingInlineBudgetItems.map((it, idx) => ({
+      ...it,
+      id: `inline-added-${Date.now()}-${idx}-${Math.random().toString(36).slice(2, 5)}`,
+    }));
+
+    setBudgetItems((prev) => [...prev, newItem, ...stampedInline]);
+    if (stampedInline.length > 0) {
+      setInlineLines([createEmptyInlineLine()]);
+      addToast(
+        `Item (${newItem.materialName}) + ${stampedInline.length} item(ns) adicionado(s) ao orçamento!`,
+        "success"
+      );
+    } else {
+      addToast(`Item (${newItem.materialName}) adicionado ao orçamento!`, "success");
+    }
 
     // Limpar campos e canvas para o próximo item
     clearCanvas();
@@ -802,6 +1081,11 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
   };
 
   const handleRemoveBudgetItem = (id: string) => {
+    if (id.startsWith("inline-")) {
+      handleRemoveInlineLine(id.replace(/^inline-/, ""));
+      addToast("Item removido do orçamento.", "info");
+      return;
+    }
     setBudgetItems(prev => prev.filter(item => item.id !== id));
     addToast("Item removido do orçamento.", "info");
   };
@@ -813,7 +1097,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     });
 
   // Soma Total
-  const grandTotal = budgetItems.reduce((acc, curr) => acc + curr.itemTotal, 0);
+  const grandTotal = effectiveBudgetItems.reduce((acc, curr) => acc + curr.itemTotal, 0);
   const parsedDownPaymentRaw = parseFloat(String(downPaymentInput || "").replace(",", "."));
   const downPaymentValue =
     Number.isFinite(parsedDownPaymentRaw) && parsedDownPaymentRaw > 0
@@ -827,17 +1111,19 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
   const effectiveCardBase = typedCardTotal;
   const installmentValue = effectiveCardBase / Math.max(1, installments);
 
-  // Enviar para Venda com Itens Estruturados e Desenhos Anexados
-  const handleSendToSale = (
+  // Enviar para Venda com Itens Estruturados (incluindo Custo Unit) e Desenhos Anexados
+  const handleSendToSale = async (
     targetItems?: BudgetItem[],
     clientInfo?: { name: string; phone?: string },
     downPaymentParam?: number
   ) => {
-    const itemsToSend = targetItems || budgetItems;
+    const itemsToSend = targetItems || effectiveBudgetItems;
     if (itemsToSend.length === 0) {
       addToast("Adicione pelo menos um item ao orçamento antes de enviar para a venda.", "error");
       return;
     }
+
+    await autoRegisterNewInlineProducts(itemsToSend);
 
     const total = itemsToSend.reduce((acc, curr) => acc + curr.itemTotal, 0);
     const deposit =
@@ -848,7 +1134,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
     const descriptionLines = itemsToSend.map((item, idx) => {
       if (item.isCustomText) {
-        return `${idx + 1}. ${item.materialName} - Qtd: ${item.quantity} un. x R$ ${item.unitPrice?.toFixed(2)} = R$ ${item.itemTotal.toFixed(2)}`;
+        return `${idx + 1}. ${item.materialName} - Qtd: ${item.quantity} un. x R$ ${(item.unitPrice || 0).toFixed(2)} = R$ ${item.itemTotal.toFixed(2)}`;
       }
       return `${idx + 1}. ${item.materialName} - ${item.width?.toFixed(2)}m x ${item.height?.toFixed(2)}m (${item.area?.toFixed(2)} m²) | Qtd: ${item.quantity} | Ilhós: ${item.ilhoses} | Estrutura: ${item.estrutura} ${item.estrutura === "Sim" ? `(R$ ${item.structureCost?.toFixed(2)})` : ""} - R$ ${item.itemTotal.toFixed(2)}`;
     });
@@ -879,12 +1165,14 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
         unitVal = (item.itemTotal / Math.max(1, item.quantity)).toFixed(2);
       }
 
+      const unitCostVal = Number(item.unitCost || 0);
+
       return {
         description: desc,
         quantity: String(item.quantity || 1),
         unitValue: unitVal,
         totalValue: item.itemTotal,
-        unitCost: "0",
+        unitCost: unitCostVal > 0 ? unitCostVal.toFixed(2) : "0",
       };
     });
 
@@ -917,7 +1205,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
   // Abrir modal de Guardar Orçamento
   const handleOpenSaveModal = () => {
-    if (budgetItems.length === 0) {
+    if (effectiveBudgetItems.length === 0) {
       addToast("Adicione pelo menos um item ao orçamento antes de guardar.", "error");
       return;
     }
@@ -940,13 +1228,15 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
       return;
     }
 
+    const itemsToPersist = [...effectiveBudgetItems];
+
     const newRecord: SavedOrcamento = {
       id: activeBudgetClient?.id || `orc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       clientName: clientNameStr,
       clientPhone: (saveClientPhone || "").trim() || undefined,
       notes: (saveNotes || "").trim() || undefined,
       createdAt: new Date().toISOString(),
-      items: Array.isArray(budgetItems) ? [...budgetItems] : [],
+      items: itemsToPersist,
       totalAmount: grandTotal,
       cardTotal: parseFloat(customCardTotal) > 0 ? parseFloat(customCardTotal) : grandTotal,
       installments: installments || 1,
@@ -955,6 +1245,8 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
     setIsSavingOrcamento(true);
     try {
+      await autoRegisterNewInlineProducts(itemsToPersist);
+
       let savedSuccessfully = false;
       let savedOffline = false;
       let errorMsg = "";
@@ -1056,11 +1348,19 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     } else {
       setDownPaymentInput("");
     }
+    setInlineLines([createEmptyInlineLine()]);
     setIsSavedListOpen(false);
     setViewingSavedOrcamento(null);
     clearCanvas();
     addToast(`Orçamento de "${saved.clientName}" carregado na tela!`, "success");
   };
+
+  useEffect(() => {
+    if (initialEditOrcamento) {
+      handleLoadSavedOrcamento(initialEditOrcamento);
+      onInitialEditConsumed?.();
+    }
+  }, [initialEditOrcamento]);
 
   // Excluir orçamento guardado do SuperDB SQL
   const handleDeleteSavedOrcamento = async (id: string, clientName: string, e?: React.MouseEvent) => {
@@ -1090,7 +1390,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
     installmentsParam?: number,
     downPaymentParam?: number
   ) => {
-    const items = targetItems || budgetItems;
+    const items = targetItems || effectiveBudgetItems;
     if (items.length === 0) {
       addToast("Adicione pelo menos um item ao orçamento para baixar o PDF.", "error");
       return;
@@ -1536,8 +1836,8 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
   };
 
   const generateQuoteText = () => {
-    const lines = budgetItems.length > 0 ? budgetItems.map((item, i) => `${i+1}. ${item.materialName} - R$ ${item.itemTotal.toFixed(2)}`).join("\n") : `1. ${selectedMaterial.name} - R$ ${totalItemPrice.toFixed(2)}`;
-    const totalVal = budgetItems.length > 0 ? grandTotal : totalItemPrice;
+    const lines = effectiveBudgetItems.length > 0 ? effectiveBudgetItems.map((item, i) => `${i+1}. ${item.materialName} - R$ ${item.itemTotal.toFixed(2)}`).join("\n") : `1. ${selectedMaterial.name} - R$ ${totalItemPrice.toFixed(2)}`;
+    const totalVal = effectiveBudgetItems.length > 0 ? grandTotal : totalItemPrice;
     const remVal = Math.max(0, totalVal - downPaymentValue);
     const companyTitle = (pdfConfig.companyName || company?.tradingName || "ORÇAMENTO").toUpperCase();
     const totalsBlock =
@@ -1698,7 +1998,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                   window.print();
                   return;
                 }
-                if (budgetItems.length === 0) {
+                if (effectiveBudgetItems.length === 0) {
                   addToast("Adicione ao menos um item ao orçamento antes de imprimir.", "error");
                   return;
                 }
@@ -1718,7 +2018,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                     isDelivery: false,
                     clientName: activeBudgetClient?.name || saveClientName.trim() || "Cliente",
                     clientPhone: activeBudgetClient?.phone || saveClientPhone.trim() || undefined,
-                    items: budgetItems.map((it) => {
+                    items: effectiveBudgetItems.map((it) => {
                       const measuresParts: string[] = [];
                       if (it.width && it.height) {
                         measuresParts.push(
@@ -1782,7 +2082,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
             { id: null as null | "drawing" | "measures" | "items", label: "3 Telas", icon: LayoutGrid },
             { id: "drawing" as const, label: "Desenho", icon: Palette },
             { id: "measures" as const, label: "Medidas", icon: Ruler },
-            { id: "items" as const, label: `Itens (${budgetItems.length})`, icon: ShoppingCart },
+            { id: "items" as const, label: `Itens (${effectiveBudgetItems.length})`, icon: ShoppingCart },
           ].map((pill) => {
             const Icon = pill.icon;
             const active = expandedPanel === pill.id;
@@ -2302,7 +2602,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
         >
           {calcMode === "m2" ? (
             /* Formulário do Modo por m² */
-            <div className={`space-y-3 overflow-y-auto pr-0.5 custom-scrollbar ${expandedPanel === "measures" ? "max-w-3xl w-full mx-auto" : ""}`}>
+            <div className={`flex-1 min-h-0 space-y-2.5 overflow-y-auto pr-0.5 custom-scrollbar ${expandedPanel === "measures" ? "max-w-3xl w-full mx-auto" : ""}`}>
               <div className="flex items-center justify-between gap-2 border-b border-cyan-400/25 pb-2">
                 <span className="text-[11px] font-black text-white uppercase tracking-wider flex items-center gap-1.5 truncate">
                   <Ruler className="h-3.5 w-3.5 text-cyan-300 shrink-0 drop-shadow-[0_0_8px_rgba(34,211,238,0.75)]" />
@@ -2479,19 +2779,166 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
               )}
 
               {/* Botão Item Avulso posicionado abaixo de Estrutura */}
-              <div className="pt-2.5 border-t border-cyan-400/20 space-y-1.5">
+              <div className="pt-2 border-t border-cyan-400/20 space-y-2">
                 <button
                   type="button"
                   onClick={() => {
                     setCalcMode("avulso");
                     setTimeout(() => avulsoDescInputRef.current?.focus(), 60);
                   }}
-                  className="w-full py-2.5 px-3 bg-gradient-to-r from-purple-900/80 via-fuchsia-800/70 to-purple-900/80 hover:from-purple-700 hover:via-fuchsia-600 hover:to-purple-700 text-white font-extrabold rounded-full text-xs flex items-center justify-center gap-2 border border-fuchsia-400/70 shadow-[0_0_18px_rgba(192,38,211,0.32)] cursor-pointer transition active:scale-95 group"
+                  className="w-full py-2 px-3 bg-gradient-to-r from-purple-900/80 via-fuchsia-800/70 to-purple-900/80 hover:from-purple-700 hover:via-fuchsia-600 hover:to-purple-700 text-white font-extrabold rounded-full text-xs flex items-center justify-center gap-2 border border-fuchsia-400/70 shadow-[0_0_18px_rgba(192,38,211,0.32)] cursor-pointer transition active:scale-95 group"
                   title="Cadastrar produto ou serviço sem medidas por m² (digitar descrição, valor e quantidade)"
                 >
                   <FileText className="h-4 w-4 text-fuchsia-200 group-hover:scale-110 transition shrink-0" />
                   <span className="font-extrabold tracking-wide">Item Avulso (Descrição, Valor e Qtd)</span>
                 </button>
+
+                {/* Bloco Compacto: Itens e Serviços Adicionados */}
+                <div className="bg-slate-950/85 border border-cyan-400/35 rounded-xl p-2 space-y-1.5 shadow-[0_0_16px_rgba(34,211,238,0.12)]">
+                  <div className="flex items-center justify-between gap-1.5">
+                    <span className="text-[10px] font-black text-cyan-200 flex items-center gap-1 truncate">
+                      <Package className="h-3 w-3 text-cyan-400 shrink-0" />
+                      <span className="truncate">Itens e Serviços Adicionados</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAddInlineLine}
+                      className="px-2 py-0.5 rounded-full bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 border border-cyan-400/50 text-[10px] font-extrabold flex items-center gap-1 shrink-0 cursor-pointer transition active:scale-95"
+                      title="Adicionar nova linha de produto ou serviço"
+                    >
+                      <Plus className="h-2.5 w-2.5" />
+                      <span>Adicionar Linha</span>
+                    </button>
+                  </div>
+
+                  {/* Lista compacta com rolagem interna suave */}
+                  <div className="max-h-36 overflow-y-auto space-y-1.5 pr-0.5 custom-scrollbar">
+                    {inlineLines.map((row) => {
+                      const rowQty = Math.max(1, parseInt(row.quantity) || 1);
+                      const rowPrice = Math.max(0, parseFloat(String(row.unitPrice || "").replace(",", ".")) || 0);
+                      const rowTotal = rowQty * rowPrice;
+                      return (
+                        <div
+                          key={row.id}
+                          className="bg-[#071126]/95 border border-slate-800 hover:border-cyan-500/40 rounded-lg p-1.5 space-y-1 transition-colors"
+                        >
+                          <div className="flex items-center gap-1">
+                            <input
+                              type="text"
+                              value={row.description}
+                              onChange={(e) => handleUpdateInlineLine(row.id, "description", e.target.value)}
+                              className="flex-1 min-w-0 bg-slate-950 border border-slate-800 focus:border-cyan-400 rounded-md px-2 py-1 text-[10px] text-white font-medium outline-none"
+                              placeholder="Descrição do produto/serviço..."
+                            />
+                            <span
+                              className="px-1.5 py-1 rounded-md bg-emerald-950/50 border border-emerald-500/35 text-[10px] font-mono font-black text-emerald-300 shrink-0 tabular-nums"
+                              title="Total da linha"
+                            >
+                              R$ {formatBRL(rowTotal)}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveInlineLine(row.id)}
+                              className="p-1 rounded-md text-slate-400 hover:text-rose-400 hover:bg-rose-500/15 shrink-0 cursor-pointer transition"
+                              title="Remover linha"
+                            >
+                              <Trash2 className="h-3 w-3" />
+                            </button>
+                          </div>
+
+                          <div className="grid grid-cols-3 gap-1">
+                            <div className="relative">
+                              <input
+                                type="number"
+                                min="1"
+                                value={row.quantity}
+                                onChange={(e) => handleUpdateInlineLine(row.id, "quantity", e.target.value)}
+                                className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-400 rounded-md pl-7 pr-1.5 py-0.5 text-[10px] font-mono font-bold text-cyan-300 outline-none text-right"
+                                placeholder="1"
+                                title="Quantidade"
+                              />
+                              <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[8px] font-mono text-slate-500 uppercase pointer-events-none">
+                                Qtd
+                              </span>
+                            </div>
+
+                            <div className="relative">
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={row.unitCost}
+                                onChange={(e) => handleUpdateInlineLine(row.id, "unitCost", e.target.value)}
+                                className="w-full bg-slate-950 border border-slate-800 focus:border-rose-400 rounded-md pl-8 pr-1.5 py-0.5 text-[10px] font-mono font-bold text-rose-300 outline-none text-right"
+                                placeholder="0.00"
+                                title="Custo Unitário (R$)"
+                              />
+                              <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[8px] font-mono text-slate-500 uppercase pointer-events-none">
+                                Custo
+                              </span>
+                            </div>
+
+                            <div className="relative">
+                              <input
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                value={row.unitPrice}
+                                onChange={(e) => handleUpdateInlineLine(row.id, "unitPrice", e.target.value)}
+                                className="w-full bg-slate-950 border border-slate-800 focus:border-amber-400 rounded-md pl-8 pr-1.5 py-0.5 text-[10px] font-mono font-bold text-amber-300 outline-none text-right"
+                                placeholder="0.00"
+                                title="Preço de Venda Unitário (R$)"
+                              />
+                              <span className="absolute left-1.5 top-1/2 -translate-y-1/2 text-[8px] font-mono text-slate-500 uppercase pointer-events-none">
+                                Venda
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Seletor de Produto Já Cadastrado no SuperDB */}
+                  <div className="pt-1 border-t border-slate-800/80 space-y-1">
+                    <label className="text-[9px] font-black uppercase tracking-wider text-cyan-300/90 flex items-center gap-1">
+                      <Plus className="h-2.5 w-2.5 text-cyan-400" />
+                      <span>Adicionar Produto Já Cadastrado:</span>
+                    </label>
+                    <select
+                      value=""
+                      onChange={(e) => handleSelectCatalogProductForInline(e.target.value)}
+                      className="w-full bg-[#060d1f] border border-cyan-500/40 focus:border-cyan-300 rounded-lg px-2 py-1 text-[10px] text-slate-200 font-medium outline-none cursor-pointer"
+                    >
+                      <option value="">-- Selecione do catálogo de produtos cadastrado --</option>
+                      {dbCatalogProducts.map((prod) => (
+                        <option key={prod.id} value={prod.id}>
+                          {prod.description} — Venda: R$ {formatBRL(Number(prod.salePrice || 0))} (Custo: R$ {formatBRL(Number(prod.costPrice || 0))})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Soma Parcial dos Itens + Atalho opcional para lançar só os itens */}
+                  <div className="pt-1 border-t border-slate-800/80 flex items-center justify-between gap-2 text-[10px]">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-slate-400 font-bold truncate">Soma Parcial dos Itens:</span>
+                      {pendingInlineBudgetItems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={handlePushInlineLinesOnly}
+                          className="px-1.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/50 text-emerald-300 font-extrabold text-[9px] cursor-pointer transition shrink-0"
+                          title="Inserir apenas os itens digitados na lista sem adicionar a medida em m²"
+                        >
+                          + Inserir só itens
+                        </button>
+                      )}
+                    </div>
+                    <span className="font-mono font-black text-emerald-300 shrink-0 tabular-nums">
+                      R$ {formatBRL(inlineSubtotal)}
+                    </span>
+                  </div>
+                </div>
               </div>
             </div>
           ) : (
@@ -2619,8 +3066,13 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                 PREVISÃO DE VALOR DO ITEM
               </span>
               <span className="font-mono font-black text-2xl md:text-3xl text-amber-300 tracking-tight drop-shadow-[0_0_16px_rgba(251,191,36,0.85)] tabular-nums">
-                R$ {(calcMode === "m2" ? totalItemPrice : (parseFloat(avulsoUnitPrice || "0") * parseInt(avulsoQty || "1"))).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                R$ {(calcMode === "m2" ? totalItemPrice + inlineSubtotal : (parseFloat(avulsoUnitPrice || "0") * parseInt(avulsoQty || "1"))).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
               </span>
+              {calcMode === "m2" && inlineSubtotal > 0 && (
+                <span className="block text-[9px] font-mono font-bold text-cyan-300 mt-0.5">
+                  m²: R$ {formatBRL(totalItemPrice)} + Itens: R$ {formatBRL(inlineSubtotal)}
+                </span>
+              )}
             </div>
 
             <button
@@ -2652,14 +3104,17 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
               <ShoppingCart className="h-4 w-4 text-amber-400 shrink-0" />
               <h3 className="text-xs font-black text-white uppercase tracking-wider truncate">Itens no Orçamento</h3>
               <span className="px-2 py-0.2 rounded-full bg-amber-400/90 text-slate-950 font-mono text-[11px] font-black shadow-[0_0_10px_rgba(245,158,11,0.5)]">
-                {budgetItems.length}
+                {effectiveBudgetItems.length}
               </span>
             </div>
             <div className="flex items-center gap-2 shrink-0">
-              {budgetItems.length > 0 && (
+              {effectiveBudgetItems.length > 0 && (
                 <button
                   type="button"
-                  onClick={() => setBudgetItems([])}
+                  onClick={() => {
+                    setBudgetItems([]);
+                    setInlineLines([createEmptyInlineLine()]);
+                  }}
                   className="text-[10px] font-bold text-rose-400 hover:underline cursor-pointer"
                 >
                   Limpar Todos
@@ -2692,7 +3147,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
 
           {/* Lista de Itens com Rolagem Interna Limpa */}
           <div className="flex-1 min-h-[140px] lg:min-h-0 overflow-y-auto space-y-2 py-2 pr-1 custom-scrollbar">
-            {budgetItems.length === 0 ? (
+            {effectiveBudgetItems.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-slate-300 text-xs p-4 text-center gap-1.5">
                 <div className="p-3 rounded-2xl bg-gradient-to-br from-cyan-500/15 to-fuchsia-500/20 border border-fuchsia-400/35 shadow-[0_0_24px_rgba(192,38,211,0.28)] mb-1">
                   <ShoppingCart className="h-7 w-7 text-cyan-300 drop-shadow-[0_0_12px_rgba(232,121,249,0.75)]" />
@@ -2703,10 +3158,14 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                 </span>
               </div>
             ) : (
-              budgetItems.map((item, idx) => (
+              effectiveBudgetItems.map((item, idx) => (
                 <div
                   key={item.id}
-                  className="bg-slate-950 p-2.5 rounded-xl border border-slate-800 flex items-center justify-between gap-2.5 shadow-sm hover:border-amber-500/30 transition-colors"
+                  className={`bg-slate-950 p-2.5 rounded-xl border flex items-center justify-between gap-2.5 shadow-sm transition-colors ${
+                    item.id.startsWith("inline-")
+                      ? "border-cyan-500/40 hover:border-cyan-400/70"
+                      : "border-slate-800 hover:border-amber-500/30"
+                  }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="w-5 h-5 rounded bg-amber-500/15 text-amber-400 font-mono font-black text-[10px] flex items-center justify-center shrink-0">
@@ -2732,7 +3191,12 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                       </h4>
                       <p className="text-[10px] text-slate-400 font-mono truncate">
                         {item.isCustomText ? (
-                          <>Qtd: {item.quantity} un. × R$ {item.unitPrice?.toFixed(2)}</>
+                          <>
+                            Qtd: {item.quantity} un. × R$ {item.unitPrice?.toFixed(2)}
+                            {Number(item.unitCost || 0) > 0 && (
+                              <span className="text-rose-300/90"> | Custo: R$ {Number(item.unitCost).toFixed(2)}</span>
+                            )}
+                          </>
                         ) : (
                           <>{item.width?.toFixed(2)}m × {item.height?.toFixed(2)}m ({item.area?.toFixed(2)}m²) | Qtd: {item.quantity} | Ilhós: {item.ilhoses} | Est.: {item.estrutura}</>
                         )}
@@ -2896,7 +3360,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
               <button
                 type="button"
                 onClick={handleOpenSaveModal}
-                disabled={budgetItems.length === 0}
+                disabled={effectiveBudgetItems.length === 0}
                 className="py-2.5 bg-gradient-to-r from-amber-500/30 to-yellow-600/30 hover:from-amber-500/45 hover:to-yellow-500/45 disabled:opacity-40 disabled:cursor-not-allowed text-amber-200 font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 border border-amber-400/70 shadow-[0_0_16px_rgba(245,158,11,0.28)] cursor-pointer transition active:scale-95 uppercase tracking-wide"
                 title="Salvar este orçamento completo para recuperar mais tarde"
               >
@@ -2908,7 +3372,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
                 <button
                   type="button"
                   onClick={() => handleDownloadPdf()}
-                  disabled={budgetItems.length === 0}
+                  disabled={effectiveBudgetItems.length === 0}
                   className="flex-1 py-2.5 bg-gradient-to-r from-purple-700/80 via-fuchsia-600/75 to-indigo-600/80 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white font-extrabold rounded-xl text-xs flex items-center justify-center gap-1.5 border border-fuchsia-300/65 shadow-[0_0_16px_rgba(192,38,211,0.34)] cursor-pointer transition active:scale-95 uppercase tracking-wide"
                   title="Baixar PDF comercial moderno com croquis e condições de pagamento"
                 >
@@ -2931,7 +3395,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
               <button
                 type="button"
                 onClick={() => handleSendToSale()}
-                disabled={budgetItems.length === 0}
+                disabled={effectiveBudgetItems.length === 0}
                 className="py-2.5 bg-gradient-to-r from-emerald-500 via-green-500 to-teal-500 hover:brightness-110 disabled:opacity-40 disabled:cursor-not-allowed text-white font-black rounded-xl text-xs flex items-center justify-center gap-1.5 border border-emerald-200/70 shadow-[0_0_20px_rgba(16,185,129,0.5)] cursor-pointer transition active:scale-95 uppercase tracking-wide"
                 title="Transferir todos os itens e croquis para a tela de Nova Venda"
               >
@@ -3104,7 +3568,7 @@ export function OrcamentoView({ addToast, onSendToSale, onClose, company, curren
             </div>
 
             <div className="p-3 bg-slate-950/80 rounded-xl border border-slate-800 flex items-center justify-between">
-              <span className="text-xs text-slate-400 font-mono">Itens: <strong className="text-white">{budgetItems.length}</strong></span>
+              <span className="text-xs text-slate-400 font-mono">Itens: <strong className="text-white">{effectiveBudgetItems.length}</strong></span>
               <span className="text-xs text-amber-300 font-mono font-bold">Total: R$ {grandTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}</span>
             </div>
 

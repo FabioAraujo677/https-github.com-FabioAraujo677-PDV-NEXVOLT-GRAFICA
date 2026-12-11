@@ -15,6 +15,7 @@ import { ArtQueueModal, playArtReminderChime } from "./components/ArtQueueModal"
 import { GoalCelebrationModal } from "./components/GoalCelebrationModal";
 import { MonthlyBill } from "./components/MonthlyExpensesMeta";
 import { FloatingCalculatorWidget } from "./components/CalculatorModal";
+import { QuickAreaCalculatorModal } from "./components/QuickAreaCalculatorModal";
 import { GlobalToastContainer } from "./components/GlobalToastContainer";
 import {
   emitGlobalToast,
@@ -1933,6 +1934,19 @@ export default function App() {
 
   const [showWeeklyGoalModal, setShowWeeklyGoalModal] = useState<boolean>(false);
   const [showCashRegisterModal, setShowCashRegisterModal] = useState<boolean>(false);
+  const [isQuickAreaCalcOpen, setIsQuickAreaCalcOpen] = useState<boolean>(false);
+
+  // Global keyboard shortcut F4 for Quick Area Calculator
+  useEffect(() => {
+    const handleGlobalF4 = (e: KeyboardEvent) => {
+      if (e.key === "F4") {
+        e.preventDefault();
+        setIsQuickAreaCalcOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("keydown", handleGlobalF4);
+    return () => window.removeEventListener("keydown", handleGlobalF4);
+  }, []);
   const [isExitCashCheckActive, setIsExitCashCheckActive] = useState<boolean>(false);
   const isExitCashCheckActiveRef = useRef<boolean>(false);
   const setExitCashCheckMode = (active: boolean) => {
@@ -9660,6 +9674,50 @@ export default function App() {
 
       {/* Botão flutuante permanente da Calculadora arrastável (F2 ou Alt+C) */}
       <FloatingCalculatorWidget />
+
+      {/* Botão flutuante permanente da Calculadora Rápida de m² (F4) ao lado esquerdo do botão padrão */}
+      {mounted &&
+        createPortal(
+          <div className="fixed bottom-4 right-16 z-[140] flex items-center gap-2 print:hidden">
+            <button
+              type="button"
+              onClick={() => setIsQuickAreaCalcOpen(true)}
+              title="Calculadora Rápida de m² (Atalho F4)"
+              aria-label="Abrir Calculadora Rápida de m²"
+              className="h-10 px-3 rounded-full bg-[#07142b]/85 hover:bg-[#0b2144]/95 text-cyan-300 hover:text-white border border-cyan-400/50 hover:border-cyan-300 shadow-[0_8px_24px_rgba(0,0,0,0.55),0_0_14px_rgba(6,182,212,0.28)] flex items-center gap-1.5 text-xs font-black backdrop-blur-md transition-all cursor-pointer active:scale-95"
+            >
+              <span className="text-base leading-none">📐</span>
+              <span className="hidden sm:inline">Calc m² (F4)</span>
+            </button>
+          </div>,
+          document.body
+        )}
+
+      {/* Modal da Calculadora Rápida de m² */}
+      <QuickAreaCalculatorModal
+        isOpen={isQuickAreaCalcOpen}
+        onClose={() => setIsQuickAreaCalcOpen(false)}
+        catalogProducts={catalogProducts}
+        onSendToSale={(item) => {
+          setPreselectedClient((prev) => ({
+            name: prev?.name || "",
+            phone: prev?.phone || "",
+            serviceDescription: prev?.serviceDescription || "",
+            items: [
+              ...(prev?.items || []),
+              {
+                description: item.description,
+                quantity: String(item.quantity),
+                unitValue: String(item.unitPrice),
+                totalValue: item.totalValue,
+                unitCost: String(item.unitCost),
+              },
+            ],
+          }));
+          setActiveTab("sale");
+        }}
+        addToast={addToast}
+      />
     </div>
   );
 }

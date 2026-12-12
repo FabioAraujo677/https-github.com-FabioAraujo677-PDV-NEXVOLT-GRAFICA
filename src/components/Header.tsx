@@ -477,17 +477,31 @@ export function Header({
               </div>
             </div>
 
-            {/* Card 3 (Ciano Neon): Lucro Hoje */}
-            <div className="flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-cyan-400/50 rounded-2xl shadow-[0_0_18px_rgba(6,182,212,0.2)] hover:border-cyan-300/80 transition-colors min-w-0">
-              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-cyan-500/20 border border-cyan-400/45 flex items-center justify-center text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.25)] shrink-0">
+            {/* Card 3 (Ciano Neon / Vermelho quando negativo): Lucro Hoje */}
+            <div className={`flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl transition-colors min-w-0 ${
+              todayNetProfitLive < 0
+                ? "border-rose-500/60 shadow-[0_0_18px_rgba(244,63,94,0.25)] hover:border-rose-400/80"
+                : "border-cyan-400/50 shadow-[0_0_18px_rgba(6,182,212,0.2)] hover:border-cyan-300/80"
+            }`}>
+              <div className={`h-7 w-7 xl:h-8 xl:w-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                todayNetProfitLive < 0
+                  ? "bg-rose-500/20 border-rose-400/45 text-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.25)]"
+                  : "bg-cyan-500/20 border-cyan-400/45 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.25)]"
+              }`}>
                 <Wallet className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
-                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-cyan-300/90 block whitespace-nowrap truncate">
+                <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider block whitespace-nowrap truncate ${
+                  todayNetProfitLive < 0 ? "text-rose-400" : "text-cyan-300/90"
+                }`}>
                   Lucro Hoje
                 </span>
                 <span className={`text-xs xl:text-sm font-mono font-black tabular-nums whitespace-nowrap ${todayNetProfitLive >= 0 ? "text-white" : "text-rose-400"}`}>
-                  {hideMetaValues ? "R$ ••••••" : `R$ ${todayNetProfitLive.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  {hideMetaValues
+                    ? "R$ ••••••"
+                    : todayNetProfitLive < 0
+                      ? `- R$ ${Math.abs(todayNetProfitLive).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : `R$ ${todayNetProfitLive.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>

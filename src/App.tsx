@@ -54,7 +54,7 @@ const LazyLoader = () => (
     </p>
   </div>
 );
-import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, resolveCompanyModules, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
+import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
 import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSuperDB } from "./utils/deletionAudit";
 import { writeToSalesWal, updateSalesWalEntryStatus, flushSalesWalQueue, getPendingWalCount, removeSalesWalEntry } from "./utils/salesWal";
 import {
@@ -4763,7 +4763,7 @@ export default function App() {
     const totalSaleOperationCost = safeSales
       .filter((s) => !s.isBudget)
       .reduce((sum, sale) => {
-        if (doesSaleMatchPeriod(sale, isDateInPeriod)) {
+        if (doesSaleCostMatchPeriod(sale, isDateInPeriod)) {
           return sum + getSaleTotalCost(sale);
         }
         return sum;
@@ -4785,17 +4785,17 @@ export default function App() {
     const safeSales = Array.isArray(sales) ? sales : [];
     const safeExpenses = Array.isArray(expenses) ? expenses : [];
 
-    // Sum proportional real profit of sales with revenue received today
+    // Real Cash Basis: Valor efetivamente recebido hoje - 100% do Custo Total das vendas de hoje - Despesas Avulsas de hoje
     let todaySalesRealProfit = 0;
     let todayRevenueReceived = 0;
-    let todaySalesProportionalCosts = 0;
+    let todaySalesFullCosts = 0;
 
     safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      const { receivedToday, proportionalCost, realProfitToday, totalSaleCost } = calculateSaleRealProfitOnDate(sale, todayStr);
-      if (receivedToday > 0) {
+      const { receivedToday, proportionalCost: costToday, realProfitToday, totalSaleCost } = calculateSaleRealProfitOnDate(sale, todayStr);
+      if (receivedToday > 0 || costToday > 0) {
         todayRevenueReceived += receivedToday;
-        todaySalesProportionalCosts += proportionalCost;
+        todaySalesFullCosts += costToday;
         todaySalesRealProfit += realProfitToday;
 
         auditSaleEntries.push({
@@ -4805,7 +4805,7 @@ export default function App() {
           recebidoHoje: receivedToday,
           valorTotalVenda: sale.totalValue,
           custoTotalVenda: totalSaleCost,
-          custoProporcionalHoje: proportionalCost,
+          custoIntegralAbatidoHoje: costToday,
           lucroRealHoje: realProfitToday
         });
       }
@@ -4833,9 +4833,9 @@ export default function App() {
 
     const netProfitToday = Number((todaySalesRealProfit - todayExpenses).toFixed(2));
 
-    console.group(`📊 [AUDITORIA] LUCRO LÍQUIDO REAL DE HOJE - DATA: ${todayStr}`);
+    console.group(`📊 [AUDITORIA] LUCRO LÍQUIDO REAL DE HOJE (CAIXA REAL) - DATA: ${todayStr}`);
     console.log("Receita Recebida Hoje:", Number(todayRevenueReceived.toFixed(2)));
-    console.log("Custos Proporcionais de Hoje:", Number(todaySalesProportionalCosts.toFixed(2)));
+    console.log("Custos Operacionais Integrais de Hoje:", Number(todaySalesFullCosts.toFixed(2)));
     console.log("Lucro Real das Vendas de Hoje (todaySalesRealProfit):", Number(todaySalesRealProfit.toFixed(2)));
     console.log("Vendas consideradas hoje:", auditSaleEntries);
     console.log("Despesas Avulsas de Hoje (todayExpenses):", Number(todayExpenses.toFixed(2)));
@@ -4954,8 +4954,7 @@ export default function App() {
   }, [customWeekdayGoals, dailyMetaGoal]);
 
   const targetMissingValue = React.useMemo(() => {
-    const profit = Math.max(0, todayNetProfitLive);
-    return Number(Math.max(0, todayEffectiveGoal - profit).toFixed(2));
+    return Number(Math.max(0, todayEffectiveGoal - todayNetProfitLive).toFixed(2));
   }, [todayEffectiveGoal, todayNetProfitLive]);
 
   const progressPercent = React.useMemo(() => {
@@ -8593,8 +8592,10 @@ export default function App() {
               {/* Status info showing current live net profit */}
               <div className="p-4 bg-slate-950/80 rounded-2xl border border-slate-850 flex items-center justify-between font-mono text-xs text-slate-400">
                 <span className="text-slate-300">Lucro Líquido Atual:</span>
-                <strong className={`font-bold transition-colors ${todayNetProfitLive > 0 ? 'text-emerald-400' : 'text-slate-300'}`}>
-                  R$ {todayNetProfitLive.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                <strong className={`font-bold transition-colors ${todayNetProfitLive > 0 ? 'text-emerald-400' : todayNetProfitLive < 0 ? 'text-rose-400' : 'text-slate-300'}`}>
+                  {todayNetProfitLive < 0
+                    ? `- R$ ${Math.abs(todayNetProfitLive).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                    : `R$ ${todayNetProfitLive.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </strong>
               </div>
 

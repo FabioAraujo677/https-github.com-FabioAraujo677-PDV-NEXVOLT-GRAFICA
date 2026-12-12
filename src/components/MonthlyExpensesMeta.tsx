@@ -265,9 +265,9 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
   const totalExpenses = bills.reduce((sum, b) => sum + b.value, 0);
   const dailyGoal = daysWorked > 0 ? Number((totalExpenses / daysWorked).toFixed(2)) : 0;
   const progressProfit = Math.max(0, todayNetProfit);
-  const isGoalBeaten = dailyGoal > 0 && progressProfit >= dailyGoal;
+  const isGoalBeaten = dailyGoal > 0 && todayNetProfit >= dailyGoal;
   const goalProgressPercent = dailyGoal > 0 ? Math.min(100, (progressProfit / dailyGoal) * 100) : 0;
-  const remainingToGoal = Math.max(0, dailyGoal - progressProfit);
+  const remainingToGoal = Math.max(0, Number((dailyGoal - todayNetProfit).toFixed(2)));
 
   // --- Form Handling ---
   const openAddForm = () => {
@@ -621,12 +621,16 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
         <div className="bg-slate-900/80 border border-slate-800/80 rounded-2xl p-5 shadow-lg relative overflow-hidden flex flex-col justify-between">
           <div className="flex justify-between items-start">
             <span className="text-[10px] font-black tracking-wider text-slate-450 uppercase">Seu Lucro Real (Hoje)</span>
-            <div className="h-7 w-7 rounded-lg bg-emerald-500/10 border border-emerald-500/15 flex items-center justify-center">
-              <CheckCircle className="h-4 w-4 text-emerald-400" />
+            <div className={`h-7 w-7 rounded-lg border flex items-center justify-center ${
+              todayNetProfit < 0
+                ? "bg-rose-500/10 border-rose-500/20"
+                : "bg-emerald-500/10 border-emerald-500/15"
+            }`}>
+              <CheckCircle className={`h-4 w-4 ${todayNetProfit < 0 ? "text-rose-400" : "text-emerald-400"}`} />
             </div>
           </div>
           <div className="mt-4">
-            <span className="text-2xl font-black text-emerald-400 font-mono block leading-none">
+            <span className={`text-2xl font-black font-mono block leading-none ${todayNetProfit < 0 ? "text-rose-400" : "text-emerald-400"}`}>
               {formatBRL(todayNetProfit)}
             </span>
             <span className="text-[10.5px] text-slate-400 mt-1.5 block">

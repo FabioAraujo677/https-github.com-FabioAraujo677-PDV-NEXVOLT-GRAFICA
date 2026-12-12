@@ -1667,8 +1667,9 @@ export function SaleForm({
       netProfit: netProfitValue,
       clientImage: uploadedClientImage,
       date: new Date().toISOString(), // Update date to time of execution
+      created_at: new Date().toISOString(),
       isBudget: false, // Convert to Sale!
-      orderDate: orderDate || undefined,
+      orderDate: getLocalDateString(),
       deliveryDate: deliveryDate || undefined,
       payments: downPayment > 0 
         ? [{

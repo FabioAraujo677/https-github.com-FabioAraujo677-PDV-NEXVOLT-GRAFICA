@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Sale, Expense, CompanyProfile, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, doesSaleMatchPeriod, CashRegisterState, CashRegisterSession, isQuickSaleClient } from "../types";
+import { Sale, Expense, CompanyProfile, getSaleOrderDate, getSaleCostDate, getSaleOperationCost, getSaleTotalCost, doesSaleMatchPeriod, doesSaleCostMatchPeriod, CashRegisterState, CashRegisterSession, isQuickSaleClient } from "../types";
 import {
   Calendar,
   FileDown,
@@ -169,7 +169,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
           }
         });
       } else {
-        if ((Number(sale.downPayment) || 0) > 0 && doesSaleMatchPeriod(sale, isWithinRange)) {
+        if ((Number(sale.downPayment) || 0) > 0 && doesSaleCostMatchPeriod(sale, isWithinRange)) {
           totalInflow += Number(sale.downPayment) || 0;
         }
       }
@@ -188,10 +188,12 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     return filteredSales.reduce((acc, s) => acc + (Number(s.discount) || 0), 0);
   }, [filteredSales]);
 
-  // Saídas (Costs/Outflows)
+  // Saídas (Costs/Outflows - 100% Real Cash Basis on sale order/cost date)
   const totalCustosOp = React.useMemo(() => {
-    return filteredSales.reduce((acc, s) => acc + getSaleTotalCost(s), 0);
-  }, [filteredSales]);
+    return safeSales
+      .filter((s) => !s.isBudget && doesSaleCostMatchPeriod(s, isWithinRange))
+      .reduce((acc, s) => acc + getSaleTotalCost(s), 0);
+  }, [safeSales, startDate, endDate]);
 
   const totalDespesasGerais = (Array.isArray(filteredExpenses) ? filteredExpenses : []).reduce((acc, e) => acc + (Number(e.value) || 0), 0);
   const totalSaidasGeral = totalCustosOp + totalDespesasGerais;
@@ -383,15 +385,15 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     return dedupeById(list).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [filteredExpenses, filteredSales]);
 
-  // Memo for Profit list (Receitas Pagas - Custos Operacionais)
+  // Memo for Profit list (Receitas Pagas - 100% Custos Operacionais)
   const profitList = React.useMemo(() => {
     return dedupeById(
       (Array.isArray(filteredSales) ? filteredSales : []).map(sale => {
-        const opCost = getSaleOperationCost(sale) + (sale.useMotoboy ? (Number(sale.motoboyCost) || 0) : 0);
+        const opCost = getSaleTotalCost(sale);
         const paidValue = Array.isArray(sale.payments) && sale.payments.length > 0
           ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
           : (Number(sale.downPayment) || 0);
-        const profit = paidValue - opCost;
+        const profit = Number((paidValue - opCost).toFixed(2));
         return {
           id: sale.id,
           date: sale.date,
@@ -701,9 +703,8 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     const pdfTotalCustosOp = safeSales
       .filter((s) => !s.isBudget)
       .reduce((acc, s) => {
-        const orderDate = getSaleOrderDate(s);
-        if (isWithinCustomRange(orderDate)) {
-          return acc + getSaleOperationCost(s) + (s.useMotoboy ? (Number(s.motoboyCost) || 0) : 0);
+        if (doesSaleCostMatchPeriod(s, isWithinCustomRange)) {
+          return acc + getSaleTotalCost(s);
         }
         return acc;
       }, 0);
@@ -840,20 +841,20 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.setFont("helvetica", "normal");
     doc.text(`${pdfProporcaoGastos.toFixed(1)}% das Receitas Pagas`, 79, y + 15);
 
-    // Block 3: O Que Sobrou (Amarelo)
-    doc.setFillColor(254, 252, 232);
+    // Block 3: Resultado Líquido (Amarelo / Vermelho se negativo)
+    doc.setFillColor(pdfLucroLiquidoReal < 0 ? 254 : 254, pdfLucroLiquidoReal < 0 ? 242 : 252, pdfLucroLiquidoReal < 0 ? 242 : 232);
     doc.rect(138, y, 58, 18, "F");
-    doc.setDrawColor(245, 158, 11);
+    doc.setDrawColor(pdfLucroLiquidoReal < 0 ? 239 : 245, pdfLucroLiquidoReal < 0 ? 68 : 158, pdfLucroLiquidoReal < 0 ? 68 : 11);
     doc.rect(138, y, 58, 18, "S");
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.5);
-    doc.setTextColor(113, 63, 18);
-    doc.text("O QUE SOBROU (AMARELO)", 141, y + 5);
+    doc.setTextColor(pdfLucroLiquidoReal < 0 ? 153 : 113, pdfLucroLiquidoReal < 0 ? 27 : 63, pdfLucroLiquidoReal < 0 ? 27 : 18);
+    doc.text(pdfLucroLiquidoReal < 0 ? "DÉFICIT NO CAIXA" : "O QUE SOBROU (AMARELO)", 141, y + 5);
     doc.setFontSize(9);
-    doc.text(formatBRL(Math.max(0, pdfLucroLiquidoReal)), 141, y + 11);
+    doc.text(formatBRL(pdfLucroLiquidoReal), 141, y + 11);
     doc.setFontSize(6.5);
     doc.setFont("helvetica", "normal");
-    doc.text(`${pdfProporcaoLucro.toFixed(1)}% Sobra Líquida`, 141, y + 15);
+    doc.text(pdfLucroLiquidoReal < 0 ? "Custos > Entradas" : `${pdfProporcaoLucro.toFixed(1)}% Sobra Líquida`, 141, y + 15);
 
     y += 24;
 
@@ -1592,8 +1593,8 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                 </span>
               </div>
               <div className="bg-slate-950/70 p-3 rounded-xl border border-slate-850">
-                <span className="text-[9px] text-slate-400 block uppercase font-sans">Sobra Líquida (Amarelo)</span>
-                <span className="text-sm font-black text-yellow-400">{formatBRL(Math.max(0, lucroLiquidoReal))}</span>
+                <span className="text-[9px] text-slate-400 block uppercase font-sans">{lucroLiquidoReal < 0 ? "Déficit Líquido" : "Sobra Líquida (Amarelo)"}</span>
+                <span className={`text-sm font-black ${lucroLiquidoReal < 0 ? "text-rose-400" : "text-yellow-400"}`}>{formatBRL(lucroLiquidoReal)}</span>
               </div>
             </div>
 
@@ -1860,10 +1861,10 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                   <span className="text-xs font-black text-white block mt-0.5">{formatBRL(totalSaidasGeral)}</span>
                   <span className="text-[8px] text-rose-300 font-bold block mt-0.5">{proporcaoGastosVendas.toFixed(1)}% do total</span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25">
-                  <span className="text-[9px] font-extrabold text-yellow-400 block uppercase font-sans">O Que Sobrou</span>
-                  <span className="text-xs font-black text-white block mt-0.5">{formatBRL(Math.max(0, lucroLiquidoReal))}</span>
-                  <span className="text-[8px] text-yellow-300 font-bold block mt-0.5">{proporcaoLucroVendas.toFixed(1)}% sobra</span>
+                <div className={`p-2.5 rounded-xl border ${lucroLiquidoReal < 0 ? "bg-rose-500/10 border-rose-500/25" : "bg-amber-500/10 border-amber-500/25"}`}>
+                  <span className={`text-[9px] font-extrabold block uppercase font-sans ${lucroLiquidoReal < 0 ? "text-rose-400" : "text-yellow-400"}`}>{lucroLiquidoReal < 0 ? "Déficit Real" : "O Que Sobrou"}</span>
+                  <span className={`text-xs font-black block mt-0.5 ${lucroLiquidoReal < 0 ? "text-rose-400" : "text-white"}`}>{formatBRL(lucroLiquidoReal)}</span>
+                  <span className={`text-[8px] font-bold block mt-0.5 ${lucroLiquidoReal < 0 ? "text-rose-300" : "text-yellow-300"}`}>{lucroLiquidoReal < 0 ? "Custos > Entradas" : `${proporcaoLucroVendas.toFixed(1)}% sobra`}</span>
                 </div>
               </div>
             </div>

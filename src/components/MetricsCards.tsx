@@ -1,7 +1,7 @@
 import { DollarSign, ShieldAlert, BadgePercent, TrendingUp, HandCoins, Truck, LayoutDashboard, Trophy, Sparkles, PartyPopper, Wallet } from "lucide-react";
 import React, { useEffect, useRef } from "react";
 import confetti from "canvas-confetti";
-import { Sale, Expense, doesSaleMatchPeriod, getSaleOperationCost, isQuickSaleClient } from "../types";
+import { Sale, Expense, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleOperationCost, isQuickSaleClient } from "../types";
 
 interface MetricsCardsProps {
   sales: Sale[];
@@ -107,7 +107,7 @@ export function MetricsCards({
       });
     } else {
       // Legacy fallback
-      if ((Number(sale.downPayment) || 0) > 0 && doesSaleMatchPeriod(sale, isDateInPeriod)) {
+      if ((Number(sale.downPayment) || 0) > 0 && doesSaleCostMatchPeriod(sale, isDateInPeriod)) {
         totalRevenuePaid += Number(sale.downPayment) || 0;
       }
     }
@@ -115,6 +115,7 @@ export function MetricsCards({
 
   // 1. Faturamento Total (Soma de todos os serviços/vendas fechados na data/período selecionada - Bruto Gerado)
   const salesInPeriod = safeSalesList.filter((s) => !s.isBudget && doesSaleMatchPeriod(s, isDateInPeriod));
+  const salesWithCostInPeriod = safeSalesList.filter((s) => !s.isBudget && doesSaleCostMatchPeriod(s, isDateInPeriod));
   const totalSalesValue = salesInPeriod.reduce((sum, s) => sum + (Number(s.totalValue) || 0), 0);
 
   // 3. Pendentes de Caixa (Saldo devedor total acumulado geral de clientes identificados - Backlog)
@@ -122,22 +123,22 @@ export function MetricsCards({
   const totalPending = pendingSalesList.reduce((sum, sale) => sum + (Number(sale.balanceDue) || 0), 0);
   const activePendingCount = pendingSalesList.length;
 
-  // Extra indicators (Discounts and motoboy costs matching effective sale period)
-  const totalMotoboy = salesInPeriod.reduce((sum, sale) => {
+  // Extra indicators (Discounts and motoboy costs matching sale origin/cost period)
+  const totalMotoboy = salesWithCostInPeriod.reduce((sum, sale) => {
     if (sale.useMotoboy) {
       return sum + (Number(sale.motoboyCost ?? (sale as any).motoboy_cost) || 0);
     }
     return sum;
   }, 0);
 
-  // 4. Custos Operacionais do período (Despesas + Custos dos Produtos/Vendas + Motoboy)
+  // 4. Custos Operacionais do período (Despesas + 100% Custos dos Produtos/Vendas + Motoboy na data da venda)
   const expensesInPeriod = safeExpensesList.filter((e) => {
     const isInPeriod = isDateInPeriod(e.date);
     const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
     return isInPeriod && !isWithdrawal;
   });
   const totalStandaloneExpenses = expensesInPeriod.reduce((sum, exp) => sum + (Number(exp.value) || 0), 0);
-  const totalSaleOperationCost = salesInPeriod.reduce((sum, sale) => {
+  const totalSaleOperationCost = salesWithCostInPeriod.reduce((sum, sale) => {
     return sum + getSaleOperationCost(sale);
   }, 0);
   const totalProductAndDeliveryCost = Number((totalSaleOperationCost + totalMotoboy).toFixed(2));
@@ -333,7 +334,9 @@ export function MetricsCards({
         className={`relative text-left group overflow-hidden rounded-2xl p-3.5 md:p-5 lg:col-span-1 cursor-pointer select-none active:scale-[0.99] transition-all duration-500 ${
           effectiveIsDailyGoalAchieved
             ? "bg-gradient-to-br from-emerald-950/70 via-slate-900 to-teal-950/60 border-2 border-emerald-400 shadow-xl shadow-emerald-500/20 ring-2 ring-emerald-400/40 hover:border-emerald-300 hover:shadow-2xl hover:shadow-emerald-500/30"
-            : "bg-gradient-to-br from-brand-card to-slate-900 border-2 border-brand-cyan/30 shadow-lg shadow-brand-cyan/5 hover:border-brand-cyan/60 hover:bg-slate-900/90"
+            : totalNetProfit < 0
+              ? "bg-gradient-to-br from-rose-950/40 via-slate-900 to-slate-900 border-2 border-rose-500/50 shadow-lg shadow-rose-500/10 hover:border-rose-400/70 hover:bg-slate-900/90"
+              : "bg-gradient-to-br from-brand-card to-slate-900 border-2 border-brand-cyan/30 shadow-lg shadow-brand-cyan/5 hover:border-brand-cyan/60 hover:bg-slate-900/90"
         }`}
       >
         {effectiveIsDailyGoalAchieved ? (
@@ -347,14 +350,16 @@ export function MetricsCards({
         <div className="flex items-start justify-between gap-2">
           <div className="space-y-0.5 md:space-y-1 min-w-0 flex-1">
             <p className="text-[9px] md:text-[10px] font-bold uppercase tracking-wider flex flex-wrap items-center gap-1.5 leading-none">
-              <span className={effectiveIsDailyGoalAchieved ? "text-emerald-300 font-black flex items-center gap-1" : "text-brand-cyan"}>
+              <span className={effectiveIsDailyGoalAchieved ? "text-emerald-300 font-black flex items-center gap-1" : totalNetProfit < 0 ? "text-rose-400 font-black" : "text-brand-cyan"}>
                 {effectiveIsDailyGoalAchieved && <Sparkles className="h-3 w-3 text-yellow-300 animate-bounce" />}
                 ✨ LUCRO REAL DO PERÍODO
               </span>
               <span className={`text-[7.5px] md:text-[8px] px-1 py-0.2 rounded border font-mono lowercase tracking-normal whitespace-nowrap ${
                 effectiveIsDailyGoalAchieved
                   ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/30"
-                  : "bg-brand-cyan/10 text-brand-cyan border-brand-cyan/20"
+                  : totalNetProfit < 0
+                    ? "bg-rose-500/15 text-rose-300 border-rose-400/30"
+                    : "bg-brand-cyan/10 text-brand-cyan border-brand-cyan/20"
               }`}>
                 {periodLabelStr}
               </span>
@@ -368,14 +373,22 @@ export function MetricsCards({
             <h3 className={`text-lg md:text-2xl font-extrabold font-mono tracking-tight truncate ${
               effectiveIsDailyGoalAchieved
                 ? "text-emerald-300 drop-shadow-[0_0_12px_rgba(52,211,153,0.5)]"
-                : "text-transparent bg-clip-text bg-gradient-to-r from-brand-cyan via-emerald-400 to-brand-magenta"
+                : totalNetProfit < 0
+                  ? "text-rose-400"
+                  : "text-transparent bg-clip-text bg-gradient-to-r from-brand-cyan via-emerald-400 to-brand-magenta"
             }`}>
-              {formatBRL(totalNetProfit)}
+              {totalNetProfit < 0
+                ? `- R$ ${Math.abs(totalNetProfit).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                : formatBRL(totalNetProfit)}
             </h3>
             <p className={`text-[10px] md:text-[11px] leading-normal truncate ${
-              effectiveIsDailyGoalAchieved ? "text-emerald-200/90 font-medium" : "text-slate-300"
+              effectiveIsDailyGoalAchieved ? "text-emerald-200/90 font-medium" : totalNetProfit < 0 ? "text-rose-300/90 font-medium" : "text-slate-300"
             }`}>
-              {effectiveIsDailyGoalAchieved ? "🎉 Parabéns! O alvo diário foi superado hoje!" : "Recebimentos reais - Custos operacionais do período"}
+              {effectiveIsDailyGoalAchieved
+                ? "🎉 Parabéns! O alvo diário foi superado hoje!"
+                : totalNetProfit < 0
+                  ? "Caixa negativo: custos superam o valor já recebido"
+                  : "Recebimentos reais - Custos operacionais do período"}
             </p>
           </div>
           <div className={`rounded-xl text-white shadow-xl transition-all duration-300 shrink-0 ${

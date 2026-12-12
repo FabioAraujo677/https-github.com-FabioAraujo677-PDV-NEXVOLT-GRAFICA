@@ -885,8 +885,12 @@ export function StandbyScreen({
                     🔥 +{formatBRL(exceededAmount)} além da meta!
                   </div>
                 )}
-                <div className="flex items-center gap-1 mt-1 text-[10px] lg:text-[11px] font-bold text-emerald-400 truncate">
-                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                <div className={`flex items-center gap-1 mt-1 text-[10px] lg:text-[11px] font-bold truncate ${
+                  todayNetProfit !== undefined && currentProfitForGoal < 0 ? "text-rose-400" : "text-emerald-400"
+                }`}>
+                  <CheckCircle2 className={`h-3.5 w-3.5 shrink-0 ${
+                    todayNetProfit !== undefined && currentProfitForGoal < 0 ? "text-rose-400" : "text-emerald-400"
+                  }`} />
                   <span className="tabular-nums truncate">
                     {hideMetaValues
                       ? "•••• hoje"

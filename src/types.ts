@@ -416,6 +416,32 @@ export const getSaleEffectiveDateCandidates = (sale: Sale): string[] => {
     .filter((c) => c.length > 0);
 };
 
+export const getSaleCostDate = (sale: Sale): string => {
+  if (!sale) return "";
+  const anySale = sale as any;
+  if (sale.orderDate && String(sale.orderDate).trim()) return String(sale.orderDate).trim();
+  if (anySale.order_date && String(anySale.order_date).trim()) return String(anySale.order_date).trim();
+  if (sale.date && String(sale.date).trim()) return String(sale.date).trim();
+  if (anySale.created_at && String(anySale.created_at).trim()) return String(anySale.created_at).trim();
+  if (Array.isArray(sale.payments) && sale.payments.length > 0 && sale.payments[0]?.date) {
+    return String(sale.payments[0].date).trim();
+  }
+  return sale.deliveryDate ? String(sale.deliveryDate).trim() : "";
+};
+
+export const doesSaleCostMatchPeriod = (
+  sale: Sale,
+  isDateInPeriod: (dateStr: string) => boolean
+): boolean => {
+  if (!sale || sale.isBudget) return false;
+  const costDate = getSaleCostDate(sale);
+  if (costDate && isDateInPeriod(costDate)) return true;
+  if (!costDate) {
+    return doesSaleMatchPeriod(sale, isDateInPeriod);
+  }
+  return false;
+};
+
 export const doesSaleMatchPeriod = (
   sale: Sale,
   isDateInPeriod: (dateStr: string) => boolean
@@ -481,18 +507,19 @@ export const parseLocalDateStr = (isoStr: string): string => {
 export const getSaleRevenueOnDate = (sale: Sale, targetDateStr: string): number => {
   if (!sale || sale.isBudget) return 0;
   let received = 0;
-  if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-    sale.payments.forEach(payment => {
+  const hasPaymentsArray = Array.isArray(sale.payments) && sale.payments.length > 0;
+  if (hasPaymentsArray) {
+    sale.payments!.forEach(payment => {
       if (payment && payment.date && parseLocalDateStr(payment.date) === targetDateStr) {
         received += (Number(payment.amount) || 0);
       }
     });
-  }
-  if (received <= 0) {
-    const isCreatedOnDate = getSaleEffectiveDateCandidates(sale).some(
-      (d) => parseLocalDateStr(d) === targetDateStr
-    );
-    if (isCreatedOnDate && (Number(sale.downPayment) || 0) > 0) {
+  } else if ((Number(sale.downPayment) || 0) > 0) {
+    const costDate = getSaleCostDate(sale);
+    const isCreatedOnDate = costDate
+      ? parseLocalDateStr(costDate) === targetDateStr
+      : getSaleEffectiveDateCandidates(sale).some((d) => parseLocalDateStr(d) === targetDateStr);
+    if (isCreatedOnDate) {
       received = Number(sale.downPayment) || 0;
     }
   }
@@ -510,25 +537,25 @@ export const calculateSaleRealProfitOnDate = (sale: Sale, targetDateStr: string)
   }
 
   const receivedToday = getSaleRevenueOnDate(sale, targetDateStr);
-  if (receivedToday <= 0) {
-    return { receivedToday: 0, proportionalCost: 0, realProfitToday: 0, totalSaleCost: 0 };
-  }
-
   const totalSaleCost = getSaleTotalCost(sale);
-  const totalSaleValue = Number(sale.totalValue) || receivedToday || 0;
+  const costDateRaw = getSaleCostDate(sale);
+  const costDateStr = costDateRaw ? parseLocalDateStr(costDateRaw) : "";
+  const isCostOnTargetDate = costDateStr
+    ? costDateStr === targetDateStr
+    : receivedToday > 0;
 
-  let proportionalCost = 0;
-  if (totalSaleValue <= 0 || receivedToday >= totalSaleValue) {
-    proportionalCost = totalSaleCost;
-  } else {
-    const ratio = Math.min(1, Math.max(0, receivedToday / totalSaleValue));
-    proportionalCost = Number((totalSaleCost * ratio).toFixed(2));
+  // Regime de Caixa Real: 100% do Custo Operacional é abatido integralmente no dia do fechamento/lançamento da venda,
+  // sem ratear proporcionalmente pelo sinal. Recebimentos em dias posteriores entram como lucro sem re-cobrar o custo.
+  const costToday = isCostOnTargetDate ? totalSaleCost : 0;
+
+  if (receivedToday <= 0 && costToday <= 0) {
+    return { receivedToday: 0, proportionalCost: 0, realProfitToday: 0, totalSaleCost };
   }
 
-  const realProfitToday = Number((receivedToday - proportionalCost).toFixed(2));
+  const realProfitToday = Number((receivedToday - costToday).toFixed(2));
   return {
     receivedToday,
-    proportionalCost,
+    proportionalCost: costToday,
     realProfitToday,
     totalSaleCost
   };

@@ -282,16 +282,16 @@ export function WeeklyGoalModal({
     
     safeSales.forEach(sale => {
       if (sale.isBudget) return;
-      const { receivedToday, proportionalCost, realProfitToday, totalSaleCost } = calculateSaleRealProfitOnDate(sale, dateStr);
-      if (receivedToday > 0) {
+      const { receivedToday, proportionalCost: costToday, realProfitToday, totalSaleCost } = calculateSaleRealProfitOnDate(sale, dateStr);
+      if (receivedToday > 0 || costToday > 0) {
         realPaymentsReceived += receivedToday;
-        daySalesProportionalCost += proportionalCost;
+        daySalesProportionalCost += costToday;
         daySalesList.push({
           id: sale.id,
           clientName: sale.clientName,
           totalValue: sale.totalValue,
           paidAmount: receivedToday,
-          cost: proportionalCost,
+          cost: costToday,
           totalCost: totalSaleCost,
           realProfit: realProfitToday
         });
@@ -442,10 +442,10 @@ export function WeeklyGoalModal({
       
       safeSales.forEach((sale) => {
         if (sale.isBudget) return;
-        const { receivedToday, proportionalCost, realProfitToday } = calculateSaleRealProfitOnDate(sale, dateStr);
-        if (receivedToday > 0) {
+        const { receivedToday, proportionalCost: costToday, realProfitToday } = calculateSaleRealProfitOnDate(sale, dateStr);
+        if (receivedToday > 0 || costToday > 0) {
           realPaymentsReceived += receivedToday;
-          daySaleOperationCost += proportionalCost;
+          daySaleOperationCost += costToday;
           daySalesRealProfit += realProfitToday;
         }
 
@@ -533,10 +533,10 @@ export function WeeklyGoalModal({
       
       safeSales.forEach((sale) => {
         if (sale.isBudget) return;
-        const { receivedToday, proportionalCost, realProfitToday } = calculateSaleRealProfitOnDate(sale, dateStr);
-        if (receivedToday > 0) {
+        const { receivedToday, proportionalCost: costToday, realProfitToday } = calculateSaleRealProfitOnDate(sale, dateStr);
+        if (receivedToday > 0 || costToday > 0) {
           realPaymentsReceived += receivedToday;
-          daySaleOperationCost += proportionalCost;
+          daySaleOperationCost += costToday;
           daySalesRealProfit += realProfitToday;
         }
 

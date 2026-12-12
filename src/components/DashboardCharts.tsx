@@ -13,7 +13,7 @@ import {
   CheckCircle2
 } from "lucide-react";
 import React, { useState } from "react";
-import { Sale, doesSaleMatchPeriod, getSaleTotalCost, calculateSaleRealProfitOnDate } from "../types";
+import { Sale, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleCostDate, getSaleTotalCost, calculateSaleRealProfitOnDate } from "../types";
 import { dedupeById } from "../utils/dedupe";
 import {
   LineChart,
@@ -91,8 +91,8 @@ export function DashboardCharts({
     safeSales.forEach((sale) => {
       if (sale.isBudget) return;
       
-      // First, operation costs are deducted from the month of the sale date
-      const costDateStr = sale.date || sale.orderDate || (sale as any).created_at;
+      // First, 100% of operation costs are deducted from the month of the sale cost/order date
+      const costDateStr = getSaleCostDate(sale);
       if (costDateStr) {
         const d = new Date(costDateStr);
         if (!isNaN(d.getTime())) {
@@ -237,13 +237,16 @@ export function DashboardCharts({
         }
       });
     } else {
-      if ((Number(sale.downPayment) || 0) > 0 && doesSaleMatchPeriod(sale, isDateInSelectedPeriod)) {
+      if ((Number(sale.downPayment) || 0) > 0 && doesSaleCostMatchPeriod(sale, isDateInSelectedPeriod)) {
         totalSales += Number(sale.downPayment) || 0;
       }
     }
   });
 
-  const totalSaleCosts = activeSales.reduce((sum, s) => {
+  const salesWithCostInPeriod = safeSales.filter(
+    (sale) => !sale.isBudget && doesSaleCostMatchPeriod(sale, isDateInSelectedPeriod)
+  );
+  const totalSaleCosts = salesWithCostInPeriod.reduce((sum, s) => {
     return sum + getSaleTotalCost(s);
   }, 0);
   const totalStandaloneExpenses = safeExpenses
@@ -266,17 +269,17 @@ export function DashboardCharts({
   const localDate = new Date();
   const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
   
-  // Calculate today's real net profit of sales: payments received today minus direct costs of sales created today
+  // Real Cash Basis today's profit: payments received today minus 100% of direct costs of sales closed today
   let todayRevenueReceived = 0;
   let todaySalesCosts = 0;
   let todaySalesNetProfit = 0;
 
   safeSales.forEach(sale => {
     if (sale.isBudget) return;
-    const { receivedToday, proportionalCost, realProfitToday } = calculateSaleRealProfitOnDate(sale, todayStr);
-    if (receivedToday > 0) {
+    const { receivedToday, proportionalCost: costToday, realProfitToday } = calculateSaleRealProfitOnDate(sale, todayStr);
+    if (receivedToday > 0 || costToday > 0) {
       todayRevenueReceived += receivedToday;
-      todaySalesCosts += proportionalCost;
+      todaySalesCosts += costToday;
       todaySalesNetProfit += realProfitToday;
     }
   });

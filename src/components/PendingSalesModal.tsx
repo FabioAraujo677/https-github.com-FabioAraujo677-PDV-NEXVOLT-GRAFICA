@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { X, Search, DollarSign, HandCoins, Printer, MessageCircle, AlertCircle, Calendar, Clock, Check, Coins, Phone, Edit2, Trash2, MapPin, Navigation, ExternalLink } from "lucide-react";
-import { Sale, CompanyProfile, isQuickSaleClient, isPendingRetiradaOrBaixa } from "../types";
+import { Sale, CompanyProfile, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale } from "../types";
 import { jsPDF } from "jspdf";
 import { parseClientImages, parsePriceInput } from "../superdb";
 import {
@@ -15,6 +15,10 @@ import {
   isThermalPrinterFormat,
   printThermalSaleReceipt,
 } from "../utils/thermalPrint";
+import {
+  generateCelularOsPdf,
+  printThermalCelularOsReceipt,
+} from "../utils/celularOsPdfHelper";
 
 interface PendingSalesModalProps {
   isOpen: boolean;
@@ -340,6 +344,10 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
   // Generate PDF Recibo identical to the required double-way ticket
   const generateUpdatedPDF = async (sale: Sale) => {
+    if (isCelularOsSale(sale)) {
+      await generateCelularOsPdf(sale, company, sales);
+      return;
+    }
     // Preload company logo if it exists
     const companyLogoBase64 = await (async () => {
       if (!company?.logo) return "";
@@ -1456,7 +1464,11 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                             onClick={() => {
                               const fmt = getSavedPrinterFormat(company);
                               if (isThermalPrinterFormat(fmt)) {
-                                printThermalSaleReceipt(sale, company, fmt, sales);
+                                if (isCelularOsSale(sale)) {
+                                  printThermalCelularOsReceipt(sale, company, fmt, sales);
+                                } else {
+                                  printThermalSaleReceipt(sale, company, fmt, sales);
+                                }
                               } else {
                                 generateUpdatedPDF(sale);
                               }
@@ -1498,7 +1510,11 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                             onClick={() => {
                               const fmt = getSavedPrinterFormat(company);
                               if (isThermalPrinterFormat(fmt)) {
-                                printThermalSaleReceipt(sale, company, fmt, sales);
+                                if (isCelularOsSale(sale)) {
+                                  printThermalCelularOsReceipt(sale, company, fmt, sales);
+                                } else {
+                                  printThermalSaleReceipt(sale, company, fmt, sales);
+                                }
                               } else {
                                 generateUpdatedPDF(sale);
                               }

@@ -1334,7 +1334,7 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
         );
 
         const rawItems = parseSafeArr(row.items).map((it: any) => {
-          const qty = toSafeNum(it?.quantity ?? it?.qty, 1);
+          const qty = toSafeNum(it?.quantity ?? it?.quantidade ?? it?.qty, 1);
           const unitVal = toSafeNum(it?.unitValue ?? it?.unit_value ?? it?.price, 0);
           const totVal = toSafeNum(it?.totalValue ?? it?.total_value ?? it?.total, qty * unitVal);
           return {
@@ -1342,10 +1342,14 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
             description: String(it?.description || it?.name || "Item"),
             quantity: qty,
             unitValue: unitVal,
-            unitCost: toSafeNum(it?.unitCost ?? it?.unit_cost, 0),
+            unitCost: toSafeNum(it?.unitCost ?? it?.unit_cost ?? it?.custo ?? it?.costPrice ?? it?.cost_price, 0),
             totalValue: totVal
           };
         });
+
+        const parsedCostItems = parseSafeArr(row.cost_items ?? row.costItems);
+        const costItemsSum = parsedCostItems.reduce((acc: number, ci: any) => acc + toSafeNum(ci?.value ?? ci?.valor, 0), 0);
+        const itemsCostSum = rawItems.reduce((acc: number, it: any) => acc + (toSafeNum(it?.unitCost, 0) * toSafeNum(it?.quantity, 1)), 0);
 
         const totalValue = toSafeNum(row.total_value ?? row.totalValue ?? row.total, 0);
         const downPayment = toSafeNum(row.down_payment ?? row.downPayment ?? row.amount_paid ?? row.amountPaid, 0);
@@ -1353,7 +1357,11 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
         const balanceDue = rawBalance !== undefined && rawBalance !== null
           ? toSafeNum(rawBalance, Math.max(0, totalValue - downPayment))
           : Math.max(0, Number((totalValue - downPayment).toFixed(2)));
-        const operationCost = toSafeNum(row.operation_cost ?? row.operationCost, 0);
+        const directOpCost = toSafeNum(
+          row.operation_cost ?? row.operationCost ?? row.gasto_operacional ?? row.custo_operacional ?? row.cost_total ?? row.custo_total,
+          0
+        );
+        const operationCost = Number(Math.max(directOpCost, costItemsSum, itemsCostSum).toFixed(2));
         const motoboyCost = toSafeNum(row.motoboy_cost ?? row.motoboyCost ?? metaObj?.motoboyCost, 0);
         const netProfit = row.net_profit !== undefined && row.net_profit !== null
           ? toSafeNum(row.net_profit, totalValue - operationCost)
@@ -1383,7 +1391,7 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
           discount: toSafeNum(row.discount, 0),
           downPayment,
           operationCost,
-          costItems: parseSafeArr(row.cost_items ?? row.costItems),
+          costItems: parsedCostItems,
           totalValue,
           balanceDue,
           netProfit,
@@ -1405,6 +1413,7 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
           deliveredRole: metaObj?.deliveredRole || undefined,
           auditLog: Array.isArray(metaObj?.auditLog) ? metaObj.auditLog : [],
           orderNumber: row.order_number ?? metaObj?.orderNumber ?? undefined,
+          ...(metaObj?.celularOsData ? { celularOsData: metaObj.celularOsData } : {}),
           userId: row.user_id || row.userId || userId,
           companyId: row.company_id || row.companyId || companyId
         } as Sale;
@@ -1465,7 +1474,8 @@ export async function dbSaveSale(arg1: Sale | string, arg2?: string | Sale): Pro
       deliveredAt: sale.deliveredAt || "",
       deliveredRole: sale.deliveredRole || "",
       auditLog: Array.isArray(sale.auditLog) ? sale.auditLog : [],
-      orderNumber: sale.orderNumber
+      orderNumber: sale.orderNumber,
+      ...(sale.celularOsData ? { celularOsData: sale.celularOsData } : {}),
     });
     const clientPhoneWithMeta = `${cleanPhone}::${metaStr}`;
 
@@ -2144,6 +2154,26 @@ const normalizeDirectCompanyProfileRow = (data: any, companyId: string): Company
         ? Boolean(data.enablePapelaria)
         : Boolean(sys.enablePapelaria ?? false);
 
+  const resolvedEnableCelular =
+    data.enable_celular !== undefined && data.enable_celular !== null
+      ? Boolean(data.enable_celular)
+      : data.enableCelular !== undefined && data.enableCelular !== null
+        ? Boolean(data.enableCelular)
+        : Boolean(sys.enableCelular ?? false);
+
+  let resolvedEnableGrafica =
+    data.enable_grafica !== undefined && data.enable_grafica !== null
+      ? Boolean(data.enable_grafica)
+      : data.enableGrafica !== undefined && data.enableGrafica !== null
+        ? Boolean(data.enableGrafica)
+        : sys.enableGrafica !== undefined && sys.enableGrafica !== null
+          ? Boolean(sys.enableGrafica)
+          : true;
+
+  if (!resolvedEnableGrafica && !resolvedEnablePapelaria && !resolvedEnableCelular) {
+    resolvedEnableGrafica = true;
+  }
+
   return {
     id: data.id || companyId,
     company_id: data.company_id || companyId,
@@ -2176,14 +2206,34 @@ const normalizeDirectCompanyProfileRow = (data: any, companyId: string): Company
     enableMotoboyDelivery: sys.enableMotoboyDelivery,
     defaultMotoboyFee: sys.defaultMotoboyFee,
     enableAutoPrintOnSave: sys.enableAutoPrintOnSave,
+    enableGrafica: resolvedEnableGrafica,
+    enable_grafica: resolvedEnableGrafica,
     enablePapelaria: resolvedEnablePapelaria,
     enable_papelaria: resolvedEnablePapelaria,
+    enableCelular: resolvedEnableCelular,
+    enable_celular: resolvedEnableCelular,
     customPdvColors: Array.isArray(sys.customPdvColors) ? sys.customPdvColors : undefined,
     businessHours: cleanBusinessHours,
     subscriptionStatus: data.subscription_status ?? data.subscriptionStatus ?? null,
+    subscription_status: data.subscription_status ?? data.subscriptionStatus ?? null,
     trialEndsAt: data.trial_ends_at ?? data.trialEndsAt ?? null,
+    trial_ends_at: data.trial_ends_at ?? data.trialEndsAt ?? null,
     paidUntil: data.paid_until ?? data.paidUntil ?? null,
+    paid_until: data.paid_until ?? data.paidUntil ?? null,
     lastPaymentId: data.last_payment_id ?? data.lastPaymentId ?? null,
+    last_payment_id: data.last_payment_id ?? data.lastPaymentId ?? null,
+    isLifetime: Boolean(
+      data.is_lifetime ??
+        data.isLifetime ??
+        (String(data.subscription_status ?? data.subscriptionStatus ?? "").toLowerCase() === "lifetime") ??
+        (String(data.subscription_status ?? data.subscriptionStatus ?? "").toLowerCase() === "vitalicio")
+    ),
+    is_lifetime: Boolean(
+      data.is_lifetime ??
+        data.isLifetime ??
+        (String(data.subscription_status ?? data.subscriptionStatus ?? "").toLowerCase() === "lifetime") ??
+        (String(data.subscription_status ?? data.subscriptionStatus ?? "").toLowerCase() === "vitalicio")
+    ),
   } as CompanyProfile;
 };
 
@@ -2212,6 +2262,13 @@ export async function dbGetCompanyProfile(userId?: string): Promise<CompanyProfi
     if ((error && isMissingColumnError(error, "company_id")) || (!error && (!Array.isArray(data) || data.length === 0))) {
       const retryUser = await client.from("company_profile").select("*").eq("user_id", ownerUserId).limit(1);
       data = retryUser.data;
+    }
+
+    if (!Array.isArray(data) || data.length === 0) {
+      const retryId = await client.from("company_profile").select("*").eq("id", companyId).limit(1);
+      if (!retryId.error && Array.isArray(retryId.data) && retryId.data.length > 0) {
+        data = retryId.data;
+      }
     }
 
     if (Array.isArray(data) && data[0]) {
@@ -2426,6 +2483,32 @@ export async function dbActivateCompanySubscription(
   }
 }
 
+async function updateCompanyProfileWithFallback(
+  client: any,
+  filterCol: string,
+  filterVal: string,
+  initialUpdatePayload: Record<string, any>
+): Promise<{ updated: boolean; error: any }> {
+  const payload: Record<string, any> = { ...initialUpdatePayload };
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const { data, error } = await client
+      .from("company_profile")
+      .update(payload)
+      .eq(filterCol, filterVal)
+      .select("id");
+    if (!error) {
+      return { updated: Array.isArray(data) && data.length > 0, error: null };
+    }
+    const missingCol = extractMissingColumnFromPayload(error, payload);
+    if (missingCol && missingCol in payload) {
+      delete payload[missingCol];
+      continue;
+    }
+    return { updated: false, error };
+  }
+  return { updated: false, error: null };
+}
+
 export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?: string | CompanyProfile): Promise<boolean> {
   const client = getSuperdb();
   if (!client) return false;
@@ -2446,12 +2529,33 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
   try {
     const nowISO = new Date().toISOString();
     let existingRow: any = null;
-    const exByComp = await client.from("company_profile").select("*").eq("company_id", companyId).limit(1);
+    const exByComp = await client
+      .from("company_profile")
+      .select("*")
+      .eq("company_id", companyId)
+      .limit(1);
     if (Array.isArray(exByComp.data) && exByComp.data[0]) {
       existingRow = exByComp.data[0];
     } else if (ownerUserId) {
-      const exByUser = await client.from("company_profile").select("*").eq("user_id", ownerUserId).limit(1);
-      if (Array.isArray(exByUser.data) && exByUser.data[0]) existingRow = exByUser.data[0];
+      const exByUser = await client
+        .from("company_profile")
+        .select("*")
+        .eq("user_id", ownerUserId)
+        .limit(1);
+      if (Array.isArray(exByUser.data) && exByUser.data[0]) {
+        existingRow = exByUser.data[0];
+      }
+    }
+    if (!existingRow) {
+      const candidateId = (profile as any).id || companyId;
+      const exById = await client
+        .from("company_profile")
+        .select("*")
+        .eq("id", candidateId)
+        .limit(1);
+      if (Array.isArray(exById.data) && exById.data[0]) {
+        existingRow = exById.data[0];
+      }
     }
 
     const packedBusinessHours = packBusinessHoursWithSettings(profile);
@@ -2465,10 +2569,8 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
     const stateVal = String(profile.state || (profile as any).uf || "").trim();
     const logoVal = profile.logo !== undefined ? profile.logo : (existingRow?.logo_url || existingRow?.logo || null);
 
-    const payload: Record<string, any> = {
-      id: existingRow?.id || companyId,
-      user_id: ownerUserId,
-      company_id: companyId,
+    // APENAS campos cadastrais e módulos do formulário — NUNCA sobrescreve subscription_status, paid_until, trial_ends_at ou is_lifetime
+    const formFieldsPayload: Record<string, any> = {
       name: tradingName || "Empresa",
       nome: tradingName || "Empresa",
       nome_fantasia: tradingName,
@@ -2495,45 +2597,99 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
       cash_closing_reminder_enabled: Boolean(profile.cashClosingReminderEnabled),
       cash_closing_reminder_time: profile.cashClosingReminderTime ? String(profile.cashClosingReminderTime).trim() : null,
       cash_closing_reminder_message: profile.cashClosingReminderMessage ? String(profile.cashClosingReminderMessage).trim() : null,
+      enable_grafica:
+        (profile.enableGrafica ?? profile.enable_grafica) !== undefined
+          ? Boolean(profile.enableGrafica ?? profile.enable_grafica)
+          : true,
       enable_papelaria: Boolean(profile.enablePapelaria ?? profile.enable_papelaria),
-      // Preserva status de assinatura já existente; em empresa nova sem registro, inicia trial de 15 dias
-      ...(existingRow
-        ? {
-            ...(profile.subscriptionStatus !== undefined
-              ? { subscription_status: profile.subscriptionStatus }
-              : existingRow.subscription_status !== undefined
-                ? { subscription_status: existingRow.subscription_status }
-                : {}),
-            ...(profile.trialEndsAt !== undefined
-              ? { trial_ends_at: profile.trialEndsAt }
-              : existingRow.trial_ends_at !== undefined
-                ? { trial_ends_at: existingRow.trial_ends_at }
-                : {}),
-            ...(profile.paidUntil !== undefined
-              ? { paid_until: profile.paidUntil }
-              : existingRow.paid_until !== undefined
-                ? { paid_until: existingRow.paid_until }
-                : {}),
-            ...(profile.lastPaymentId !== undefined
-              ? { last_payment_id: profile.lastPaymentId }
-              : existingRow.last_payment_id !== undefined
-                ? { last_payment_id: existingRow.last_payment_id }
-                : {}),
-          }
-        : {
-            subscription_status: "trial",
-            trial_ends_at:
-              profile.trialEndsAt ||
-              new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString(),
-            paid_until: null,
-            last_payment_id: null,
-          }),
-      updated_at: nowISO
+      enable_celular: Boolean(profile.enableCelular ?? profile.enable_celular),
+      updated_at: nowISO,
     };
 
-    const { error } = await upsertWithSchemaFallback(client, "company_profile", payload);
-    if (error) {
-      console.error("[dbSaveCompanyProfile] SuperDB error:", error);
+    let savedSuccessfully = false;
+    let lastError: any = null;
+
+    if (existingRow?.id) {
+      const res = await updateCompanyProfileWithFallback(
+        client,
+        "id",
+        existingRow.id,
+        formFieldsPayload
+      );
+      savedSuccessfully = res.updated;
+      lastError = res.error;
+    }
+
+    if (!savedSuccessfully) {
+      const resByComp = await updateCompanyProfileWithFallback(
+        client,
+        "company_id",
+        companyId,
+        formFieldsPayload
+      );
+      savedSuccessfully = resByComp.updated;
+      if (resByComp.error) lastError = resByComp.error;
+    }
+
+    if (!savedSuccessfully && ownerUserId) {
+      const resByUser = await updateCompanyProfileWithFallback(
+        client,
+        "user_id",
+        ownerUserId,
+        formFieldsPayload
+      );
+      savedSuccessfully = resByUser.updated;
+      if (resByUser.error) lastError = resByUser.error;
+    }
+
+    if (!savedSuccessfully) {
+      const resById = await updateCompanyProfileWithFallback(
+        client,
+        "id",
+        companyId,
+        formFieldsPayload
+      );
+      savedSuccessfully = resById.updated;
+      if (resById.error) lastError = resById.error;
+    }
+
+    // Só cria registro novo se realmente não existir nenhuma linha para a empresa
+    if (!savedSuccessfully && !existingRow) {
+      const preservedSubStatus =
+        profile.subscriptionStatus ?? (profile as any).subscription_status;
+      const preservedTrialEnds =
+        profile.trialEndsAt ?? (profile as any).trial_ends_at;
+      const preservedPaidUntil =
+        profile.paidUntil ?? (profile as any).paid_until;
+      const preservedLastPaymentId =
+        profile.lastPaymentId ?? (profile as any).last_payment_id;
+      const preservedIsLifetime =
+        profile.isLifetime ?? (profile as any).is_lifetime;
+
+      const insertPayload: Record<string, any> = {
+        id: companyId,
+        user_id: ownerUserId,
+        company_id: companyId,
+        ...formFieldsPayload,
+        subscription_status: preservedSubStatus || (preservedIsLifetime ? "active" : "trial"),
+        trial_ends_at:
+          preservedTrialEnds ||
+          new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString(),
+        paid_until: preservedPaidUntil ?? null,
+        last_payment_id: preservedLastPaymentId ?? null,
+        ...(preservedIsLifetime !== undefined ? { is_lifetime: Boolean(preservedIsLifetime) } : {}),
+      };
+
+      const { error } = await upsertWithSchemaFallback(client, "company_profile", insertPayload);
+      if (error) {
+        lastError = error;
+      } else {
+        savedSuccessfully = true;
+      }
+    }
+
+    if (!savedSuccessfully && lastError) {
+      console.error("[dbSaveCompanyProfile] SuperDB error:", lastError);
       return false;
     }
 
@@ -2547,7 +2703,40 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
       updated_at: nowISO
     }).catch(() => {});
 
-    broadcastRealtime(companyId, "company_profile_updated", { profile });
+    // Garante que o broadcast nunca propague campos de assinatura vazios/undefined
+    const safeBroadcastProfile: CompanyProfile = {
+      ...profile,
+      subscriptionStatus:
+        existingRow?.subscription_status ??
+        profile.subscriptionStatus ??
+        (profile as any).subscription_status ??
+        undefined,
+      trialEndsAt:
+        existingRow?.trial_ends_at ??
+        profile.trialEndsAt ??
+        (profile as any).trial_ends_at ??
+        undefined,
+      paidUntil:
+        existingRow?.paid_until ??
+        profile.paidUntil ??
+        (profile as any).paid_until ??
+        undefined,
+      lastPaymentId:
+        existingRow?.last_payment_id ??
+        profile.lastPaymentId ??
+        (profile as any).last_payment_id ??
+        undefined,
+      isLifetime:
+        existingRow?.is_lifetime !== undefined
+          ? Boolean(existingRow.is_lifetime)
+          : profile.isLifetime ?? (profile as any).is_lifetime,
+      is_lifetime:
+        existingRow?.is_lifetime !== undefined
+          ? Boolean(existingRow.is_lifetime)
+          : (profile as any).is_lifetime ?? profile.isLifetime,
+    };
+
+    broadcastRealtime(companyId, "company_profile_updated", { profile: safeBroadcastProfile });
     return true;
   } catch (err) {
     console.error("[dbSaveCompanyProfile] Exception:", err);
@@ -2581,9 +2770,22 @@ export async function dbSaveCompanyLogoUrl(arg1: string, arg2?: string): Promise
     let existingRow: any = null;
     const ex = await client.from("company_profile").select("id").eq("company_id", companyId).limit(1);
     if (Array.isArray(ex.data) && ex.data[0]) existingRow = ex.data[0];
+    if (!existingRow && ownerUserId) {
+      const exUser = await client.from("company_profile").select("id").eq("user_id", ownerUserId).limit(1);
+      if (Array.isArray(exUser.data) && exUser.data[0]) existingRow = exUser.data[0];
+    }
+
+    if (existingRow?.id) {
+      const res = await updateCompanyProfileWithFallback(client, "id", existingRow.id, {
+        logo: logoUrl,
+        logo_url: logoUrl,
+        updated_at: nowISO,
+      });
+      return res.updated || !res.error;
+    }
 
     const { error } = await upsertWithSchemaFallback(client, "company_profile", {
-      id: existingRow?.id || companyId,
+      id: companyId,
       user_id: ownerUserId,
       company_id: companyId,
       logo: logoUrl,
@@ -3314,8 +3516,18 @@ export async function dbImportAllData(
         enableMotoboyDelivery: rawProfile.enableMotoboyDelivery,
         defaultMotoboyFee: rawProfile.defaultMotoboyFee,
         enableAutoPrintOnSave: rawProfile.enableAutoPrintOnSave,
+        enableGrafica:
+          (rawProfile.enableGrafica ?? rawProfile.enable_grafica) !== undefined
+            ? Boolean(rawProfile.enableGrafica ?? rawProfile.enable_grafica)
+            : true,
+        enable_grafica:
+          (rawProfile.enableGrafica ?? rawProfile.enable_grafica) !== undefined
+            ? Boolean(rawProfile.enableGrafica ?? rawProfile.enable_grafica)
+            : true,
         enablePapelaria: Boolean(rawProfile.enablePapelaria ?? rawProfile.enable_papelaria),
         enable_papelaria: Boolean(rawProfile.enablePapelaria ?? rawProfile.enable_papelaria),
+        enableCelular: Boolean(rawProfile.enableCelular ?? rawProfile.enable_celular),
+        enable_celular: Boolean(rawProfile.enableCelular ?? rawProfile.enable_celular),
       };
       const okProf = await dbSaveCompanyProfile(companyId, cleanProfile);
       if (okProf) counts.profile = 1;

@@ -13,7 +13,7 @@ import {
   CheckCircle2
 } from "lucide-react";
 import React, { useState } from "react";
-import { Sale, getSaleOrderDate, getSaleOperationCost, calculateSaleRealProfitOnDate, isQuickSaleClient } from "../types";
+import { Sale, doesSaleMatchPeriod, getSaleTotalCost, calculateSaleRealProfitOnDate } from "../types";
 import { dedupeById } from "../utils/dedupe";
 import {
   LineChart,
@@ -92,8 +92,9 @@ export function DashboardCharts({
       if (sale.isBudget) return;
       
       // First, operation costs are deducted from the month of the sale date
-      if (sale.date) {
-        const d = new Date(sale.date);
+      const costDateStr = sale.date || sale.orderDate || (sale as any).created_at;
+      if (costDateStr) {
+        const d = new Date(costDateStr);
         if (!isNaN(d.getTime())) {
           const year = d.getFullYear();
           const month = String(d.getMonth() + 1).padStart(2, '0');
@@ -102,7 +103,7 @@ export function DashboardCharts({
           if (!groups[key]) {
             groups[key] = { monthKey: key, faturamento: 0, lucro: 0 };
           }
-          groups[key].lucro -= sale.operationCost;
+          groups[key].lucro -= getSaleTotalCost(sale);
         }
       }
 
@@ -190,38 +191,6 @@ export function DashboardCharts({
     }
   };
 
-  const filterSales = () => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    const day = String(localDate.getDate()).padStart(2, '0');
-    const todayStr = `${year}-${month}-${day}`;
-    
-    const oneWeekAgo = new Date();
-    oneWeekAgo.setHours(0, 0, 0, 0);
-    oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
-
-    return safeSales.filter((sale) => {
-      if (!sale.date) return false;
-      const saleLocalDate = getLocalDateFromISO(sale.date);
-      if (filterPeriod === "today") {
-        return saleLocalDate === todayStr;
-      }
-      if (filterPeriod === "week") {
-        return new Date(sale.date) >= oneWeekAgo;
-      }
-      if (filterPeriod === "custom") {
-        if (customStartDate && customEndDate) {
-          return saleLocalDate >= customStartDate && saleLocalDate <= customEndDate;
-        }
-        return saleLocalDate === customDate;
-      }
-      return true;
-    });
-  };
-
-  const activeSales = filterSales();
-
   // Core metrics calculation
   // Local dates matching user system timezone
   const localDateObj = new Date();
@@ -253,6 +222,10 @@ export function DashboardCharts({
     return true; // "all"
   };
 
+  const activeSales = safeSales.filter(
+    (sale) => !sale.isBudget && doesSaleMatchPeriod(sale, isDateInSelectedPeriod)
+  );
+
   // 1. FATURAMENTO TOTAL: sums only the cash-inflow payment amounts in the period
   let totalSales = 0;
   safeSales.forEach(sale => {
@@ -260,25 +233,19 @@ export function DashboardCharts({
     if (Array.isArray(sale.payments) && sale.payments.length > 0) {
       sale.payments.forEach(payment => {
         if (isDateInSelectedPeriod(payment.date)) {
-          totalSales += payment.amount;
+          totalSales += Number(payment.amount) || 0;
         }
       });
     } else {
-      if (sale.downPayment > 0 && isDateInSelectedPeriod(sale.date)) {
-        totalSales += sale.downPayment;
+      if ((Number(sale.downPayment) || 0) > 0 && doesSaleMatchPeriod(sale, isDateInSelectedPeriod)) {
+        totalSales += Number(sale.downPayment) || 0;
       }
     }
   });
 
-  const totalSaleCosts = safeSales
-    .filter((s) => !s.isBudget)
-    .reduce((sum, s) => {
-      const orderDate = getSaleOrderDate(s);
-      if (isDateInSelectedPeriod(orderDate)) {
-        return sum + getSaleOperationCost(s) + (s.useMotoboy ? (Number(s.motoboyCost) || 0) : 0);
-      }
-      return sum;
-    }, 0);
+  const totalSaleCosts = activeSales.reduce((sum, s) => {
+    return sum + getSaleTotalCost(s);
+  }, 0);
   const totalStandaloneExpenses = safeExpenses
     .filter((e) => {
       const inPeriod = isDateInSelectedPeriod(e.date);
@@ -286,10 +253,9 @@ export function DashboardCharts({
       return inPeriod && !isWithdrawal;
     })
     .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
-  const totalExpenses = totalSaleCosts + totalStandaloneExpenses;
-  const totalNetProfit = totalSales - totalExpenses;
+  const totalExpenses = Number((totalSaleCosts + totalStandaloneExpenses).toFixed(2));
+  const totalNetProfit = Number((totalSales - totalExpenses).toFixed(2));
   const totalReceived = totalSales;
-  const totalPending = safeSales.filter(s => !s.isBudget && !isQuickSaleClient(s.clientName)).reduce((sum, s) => sum + (s.balanceDue || 0), 0);
 
   // Average ticket (ticket médio)
   const averageTicket = activeSales.length > 0 ? totalSales / activeSales.length : 0;
@@ -390,7 +356,11 @@ export function DashboardCharts({
 
   // Safe max for scaling SVG charts
   const maxFinancialValue = Math.max(
-    ...activeSales.map((s) => Math.max(s.totalValue, s.operationCost, s.netProfit, 100)),
+    ...activeSales.map((s) => {
+      const c = getSaleTotalCost(s);
+      const p = (Number(s.totalValue) || 0) - c;
+      return Math.max(Number(s.totalValue) || 0, c, p, 100);
+    }),
     totalSales,
     totalExpenses,
     totalNetProfit,
@@ -537,7 +507,7 @@ export function DashboardCharts({
             </p>
           </div>
 
-          {activeSales.length === 0 ? (
+          {activeSales.length === 0 && totalSales === 0 && totalExpenses === 0 ? (
             <div className="h-52 flex items-center justify-center bg-slate-950/20 rounded-xl border border-slate-850/60 text-slate-400 text-xs">
               Sem dados de vendas salvos no período selecionado.
             </div>
@@ -554,7 +524,7 @@ export function DashboardCharts({
                   <div className="h-4 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-850 p-0.5">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-brand-magenta/80 to-brand-magenta transition-all duration-500 shadow-[0_0_12px_rgba(255,0,127,0.4)]"
-                      style={{ width: `${Math.max(5, (totalSales / maxFinancialValue) * 100)}%` }}
+                      style={{ width: `${Math.max(5, Math.min(100, (totalSales / maxFinancialValue) * 100))}%` }}
                     />
                   </div>
                 </div>
@@ -568,7 +538,7 @@ export function DashboardCharts({
                   <div className="h-4 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-850 p-0.5">
                     <div
                       className="h-full rounded-full bg-gradient-to-r from-red-600/80 to-red-500 transition-all duration-500 shadow-[0_0_12px_rgba(239,68,68,0.3)]"
-                      style={{ width: `${Math.max(2, (totalExpenses / maxFinancialValue) * 100)}%` }}
+                      style={{ width: `${Math.max(totalExpenses > 0 ? 4 : 2, Math.min(100, (totalExpenses / maxFinancialValue) * 100))}%` }}
                     />
                   </div>
                 </div>
@@ -577,12 +547,16 @@ export function DashboardCharts({
                 <div className="space-y-1">
                   <div className="flex justify-between text-xs font-semibold">
                     <span className="text-brand-cyan font-bold">LUCRO LÍQUIDO REAL acumulado:</span>
-                    <span className="text-brand-cyan font-extrabold font-mono">{formatBRL(totalNetProfit)}</span>
+                    <span className={`font-extrabold font-mono ${totalNetProfit < 0 ? "text-rose-400" : "text-brand-cyan"}`}>{formatBRL(totalNetProfit)}</span>
                   </div>
                   <div className="h-5.5 w-full bg-slate-950 rounded-full overflow-hidden border border-brand-cyan/20 p-[3px]">
                     <div
-                      className="h-full rounded-full bg-gradient-to-r from-brand-cyan/80 to-brand-cyan transition-all duration-500 shadow-[0_0_15px_rgba(0,182,255,0.4)]"
-                      style={{ width: `${Math.max(5, (totalNetProfit / maxFinancialValue) * 100)}%` }}
+                      className={`h-full rounded-full transition-all duration-500 ${
+                        totalNetProfit < 0
+                          ? "bg-gradient-to-r from-rose-600/80 to-rose-500 shadow-[0_0_15px_rgba(244,63,94,0.4)]"
+                          : "bg-gradient-to-r from-brand-cyan/80 to-brand-cyan shadow-[0_0_15px_rgba(0,182,255,0.4)]"
+                      }`}
+                      style={{ width: `${Math.max(5, Math.min(100, (Math.max(0, totalNetProfit) / maxFinancialValue) * 100))}%` }}
                     />
                   </div>
                 </div>
@@ -593,28 +567,32 @@ export function DashboardCharts({
                 <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">Últimos Lançamentos Individuais</span>
                 
                 <div className="max-h-52 overflow-y-auto space-y-2 pr-1">
-                  {dedupeById(activeSales).slice(-5).reverse().map((sale) => (
-                    <div key={sale.id} className="bg-slate-950/40 border border-slate-850 p-2.5 rounded-xl flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 text-xs font-mono">
-                      <div className="space-y-0.5 min-w-0">
-                        <span className="text-slate-200 block font-bold truncate">{sale.clientName}</span>
-                        <span className="text-[9px] text-slate-400 block">{new Date(sale.date).toLocaleDateString("pt-BR")}</span>
+                  {dedupeById(activeSales).slice(-5).reverse().map((sale) => {
+                    const saleTotalCost = getSaleTotalCost(sale);
+                    const saleProfit = Number(((Number(sale.totalValue) || 0) - saleTotalCost).toFixed(2));
+                    return (
+                      <div key={sale.id} className="bg-slate-950/40 border border-slate-850 p-2.5 rounded-xl flex flex-col md:flex-row items-stretch md:items-center justify-between gap-2 text-xs font-mono">
+                        <div className="space-y-0.5 min-w-0">
+                          <span className="text-slate-200 block font-bold truncate">{sale.clientName}</span>
+                          <span className="text-[9px] text-slate-400 block">{new Date(sale.date).toLocaleDateString("pt-BR")}</span>
+                        </div>
+                        <div className="flex items-center justify-between md:justify-end gap-3 md:gap-4">
+                          <div className="text-right">
+                            <span className="text-[9px] text-slate-500 block">Venda</span>
+                            <span className="text-white block font-bold">{formatBRL(sale.totalValue)}</span>
+                          </div>
+                          <div className="text-right">
+                            <span className="text-[9px] text-slate-500 block">Custo</span>
+                            <span className="text-red-400 block">{formatBRL(saleTotalCost)}</span>
+                          </div>
+                          <div className="text-right border-l border-slate-800 pl-3">
+                            <span className="text-[9px] text-slate-500 block">Lucro</span>
+                            <span className={`block font-bold ${saleProfit < 0 ? "text-rose-400" : "text-brand-cyan"}`}>{formatBRL(saleProfit)}</span>
+                          </div>
+                        </div>
                       </div>
-                      <div className="flex items-center justify-between md:justify-end gap-3 md:gap-4">
-                        <div className="text-right">
-                          <span className="text-[9px] text-slate-500 block">Venda</span>
-                          <span className="text-white block font-bold">{formatBRL(sale.totalValue)}</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-[9px] text-slate-500 block">Custo</span>
-                          <span className="text-red-400 block">{formatBRL(sale.operationCost)}</span>
-                        </div>
-                        <div className="text-right border-l border-slate-800 pl-3">
-                          <span className="text-[9px] text-slate-500 block">Lucro</span>
-                          <span className="text-brand-cyan block font-bold">{formatBRL(sale.netProfit)}</span>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </div>
             </div>

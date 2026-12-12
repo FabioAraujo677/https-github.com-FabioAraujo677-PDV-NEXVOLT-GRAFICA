@@ -50,7 +50,15 @@ export function buildInitialTrialEndsAtIso(fromMs: number = Date.now()): string 
 export function evaluateCompanySubscriptionAccess(
   company: Pick<
     CompanyProfile,
-    "subscriptionStatus" | "trialEndsAt" | "paidUntil" | "lastPaymentId"
+    | "subscriptionStatus"
+    | "subscription_status"
+    | "trialEndsAt"
+    | "trial_ends_at"
+    | "paidUntil"
+    | "paid_until"
+    | "lastPaymentId"
+    | "isLifetime"
+    | "is_lifetime"
   > | null | undefined,
   options?: {
     isMasterUser?: boolean;
@@ -58,11 +66,13 @@ export function evaluateCompanySubscriptionAccess(
   }
 ): SubscriptionAccessInfo {
   const now = options?.nowMs ?? Date.now();
-  const statusRaw = String(company?.subscriptionStatus || "")
+  const statusRaw = String(
+    company?.subscriptionStatus ?? company?.subscription_status ?? ""
+  )
     .trim()
     .toLowerCase();
-  const trialEndsAt = company?.trialEndsAt || null;
-  const paidUntil = company?.paidUntil || null;
+  const trialEndsAt = company?.trialEndsAt ?? company?.trial_ends_at ?? null;
+  const paidUntil = company?.paidUntil ?? company?.paid_until ?? null;
   const lastPaymentId = company?.lastPaymentId || null;
 
   if (options?.isMasterUser) {
@@ -82,9 +92,15 @@ export function evaluateCompanySubscriptionAccess(
 
   const paidUntilMs = parseTimestampMs(paidUntil);
   const trialEndsAtMs = parseTimestampMs(trialEndsAt);
+  const isLifetimeFlag =
+    company?.isLifetime === true ||
+    company?.is_lifetime === true ||
+    statusRaw === "lifetime" ||
+    statusRaw === "vitalicio" ||
+    (paidUntilMs !== null && new Date(paidUntilMs).getUTCFullYear() >= 2090);
 
-  // Bloqueio administrativo explícito
-  if (statusRaw === "blocked" || statusRaw === "bloqueado") {
+  // Bloqueio administrativo explícito (nunca sobrepõe vitalício)
+  if (!isLifetimeFlag && (statusRaw === "blocked" || statusRaw === "bloqueado")) {
     return {
       state: "blocked",
       isAllowed: false,
@@ -99,15 +115,15 @@ export function evaluateCompanySubscriptionAccess(
     };
   }
 
-  // Plano vitalício explícito
-  if (statusRaw === "lifetime" || statusRaw === "vitalicio") {
+  // Plano vitalício explícito -> 100% liberado sempre
+  if (isLifetimeFlag) {
     return {
       state: "active",
       isAllowed: true,
       isLocked: false,
       showTrialBadge: false,
       daysRemaining: null,
-      statusRaw,
+      statusRaw: statusRaw || "lifetime",
       trialEndsAt,
       paidUntil,
       lastPaymentId,
@@ -115,18 +131,17 @@ export function evaluateCompanySubscriptionAccess(
     };
   }
 
-  // Regra 1: subscription_status === 'active' e paid_until > agora -> 100% liberado sem avisos
-  if (
-    (statusRaw === "active" || statusRaw === "ativo") &&
-    paidUntilMs !== null &&
-    paidUntilMs > now
-  ) {
+  // Regra 1: subscription_status === 'active' / 'ativo' -> 100% liberado (nunca bloqueia por dados parciais)
+  if (statusRaw === "active" || statusRaw === "ativo") {
     return {
       state: "active",
       isAllowed: true,
       isLocked: false,
       showTrialBadge: false,
-      daysRemaining: Math.max(1, Math.round((paidUntilMs - now) / DAY_MS)),
+      daysRemaining:
+        paidUntilMs !== null && paidUntilMs > now
+          ? Math.max(1, Math.round((paidUntilMs - now) / DAY_MS))
+          : null,
       statusRaw,
       trialEndsAt,
       paidUntil,
@@ -156,7 +171,7 @@ export function evaluateCompanySubscriptionAccess(
     };
   }
 
-  // Caso extra: registro antigo sem nenhuma coluna de assinatura preenchida ainda
+  // Caso extra: registro sem nenhuma coluna de assinatura preenchida ou dados parciais -> não bloqueia
   const hasAnySubscriptionData =
     Boolean(statusRaw) || trialEndsAtMs !== null || paidUntilMs !== null;
   if (!hasAnySubscriptionData) {
@@ -208,8 +223,30 @@ export function evaluateCompanySubscriptionAccess(
     };
   }
 
-  // Sem paid_until ativo e sem trial_ends_at válido -> bloqueia e exige R$ 24,99 (renova +30 dias)
-  const wasPaidBefore = paidUntilMs !== null || statusRaw === "active" || statusRaw === "ativo" || statusRaw === "past_due";
+  // Só bloqueia se is_lifetime !== true, subscription_status !== 'active' e a data de vencimento existir e for < agora
+  // (ou se o status vier explicitamente marcado como vencido/expired)
+  const hasExpiredDate =
+    (paidUntilMs !== null && paidUntilMs < now) ||
+    (trialEndsAtMs !== null && trialEndsAtMs < now);
+  const isExplicitlyExpiredStatus =
+    statusRaw === "expired" || statusRaw === "vencido" || statusRaw === "past_due";
+
+  if (!hasExpiredDate && !isExplicitlyExpiredStatus) {
+    return {
+      state: "unconfigured",
+      isAllowed: true,
+      isLocked: false,
+      showTrialBadge: false,
+      daysRemaining: null,
+      statusRaw,
+      trialEndsAt,
+      paidUntil,
+      lastPaymentId,
+      expiredReason: null,
+    };
+  }
+
+  const wasPaidBefore = paidUntilMs !== null || statusRaw === "past_due";
   return {
     state: wasPaidBefore ? "subscription_expired" : "trial_expired",
     isAllowed: false,

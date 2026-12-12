@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Sale, Expense, CompanyProfile, getSaleOrderDate, getSaleOperationCost, CashRegisterState, CashRegisterSession, isQuickSaleClient } from "../types";
+import { Sale, Expense, CompanyProfile, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, doesSaleMatchPeriod, CashRegisterState, CashRegisterSession, isQuickSaleClient } from "../types";
 import {
   Calendar,
   FileDown,
@@ -146,7 +146,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   const safeSales = React.useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
   const safeExpenses = React.useMemo(() => (Array.isArray(expenses) ? expenses : []), [expenses]);
 
-  const filteredSales = React.useMemo(() => safeSales.filter((s) => !s.isBudget && isWithinRange(s.date)), [safeSales, startDate, endDate]);
+  const filteredSales = React.useMemo(() => safeSales.filter((s) => !s.isBudget && doesSaleMatchPeriod(s, isWithinRange)), [safeSales, startDate, endDate]);
   const filteredExpenses = React.useMemo(
     () =>
       safeExpenses.filter((e) => {
@@ -169,7 +169,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
           }
         });
       } else {
-        if ((Number(sale.downPayment) || 0) > 0 && isWithinRange(sale.date)) {
+        if ((Number(sale.downPayment) || 0) > 0 && doesSaleMatchPeriod(sale, isWithinRange)) {
           totalInflow += Number(sale.downPayment) || 0;
         }
       }
@@ -185,29 +185,13 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   const totalSaldoDevedor = safeSales.filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName)).reduce((acc, s) => acc + (Number(s.balanceDue) || 0), 0); // Cumulative outstanding balance of identified client sales
   
   const totalDescontoConcedido = React.useMemo(() => {
-    return safeSales
-      .filter((s) => !s.isBudget)
-      .reduce((acc, s) => {
-        const orderDate = getSaleOrderDate(s);
-        if (isWithinRange(orderDate)) {
-          return acc + (Number(s.discount) || 0);
-        }
-        return acc;
-      }, 0);
-  }, [safeSales, activePreset, startDate, endDate]);
+    return filteredSales.reduce((acc, s) => acc + (Number(s.discount) || 0), 0);
+  }, [filteredSales]);
 
   // Saídas (Costs/Outflows)
   const totalCustosOp = React.useMemo(() => {
-    return safeSales
-      .filter((s) => !s.isBudget)
-      .reduce((acc, s) => {
-        const orderDate = getSaleOrderDate(s);
-        if (isWithinRange(orderDate)) {
-          return acc + getSaleOperationCost(s) + (s.useMotoboy ? (Number(s.motoboyCost) || 0) : 0);
-        }
-        return acc;
-      }, 0);
-  }, [safeSales, activePreset, startDate, endDate]);
+    return filteredSales.reduce((acc, s) => acc + getSaleTotalCost(s), 0);
+  }, [filteredSales]);
 
   const totalDespesasGerais = (Array.isArray(filteredExpenses) ? filteredExpenses : []).reduce((acc, e) => acc + (Number(e.value) || 0), 0);
   const totalSaidasGeral = totalCustosOp + totalDespesasGerais;

@@ -41,6 +41,7 @@ const AttendantsManager = React.lazy(() => import("./components/AttendantsManage
 const AdminPanel = React.lazy(() => import("./components/AdminPanel").then(m => ({ default: m.AdminPanel })));
 const OrcamentoView = React.lazy(() => import("./components/OrcamentoView").then(m => ({ default: m.OrcamentoView })));
 const PapelariaPdvView = React.lazy(() => import("./components/PapelariaPdvView").then(m => ({ default: m.PapelariaPdvView })));
+const CelularAssistenciaView = React.lazy(() => import("./components/CelularAssistenciaView").then(m => ({ default: m.CelularAssistenciaView })));
 
 const LazyLoader = () => (
   <div className="flex flex-col items-center justify-center min-h-[400px] w-full p-8 rounded-2xl bg-slate-900/40 border border-slate-850/60 animate-fade-in">
@@ -53,7 +54,7 @@ const LazyLoader = () => (
     </p>
   </div>
 );
-import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
+import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, resolveCompanyModules, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
 import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSuperDB } from "./utils/deletionAudit";
 import { writeToSalesWal, updateSalesWalEntryStatus, flushSalesWalQueue, getPendingWalCount, removeSalesWalEntry } from "./utils/salesWal";
 import {
@@ -77,7 +78,7 @@ import {
 } from "./utils/dailyBackup";
 import { AuthScreen } from "./components/AuthScreen";
 import { AdminMensalistas } from "./components/AdminMensalistas";
-import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil } from "lucide-react";
+import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil, Printer, Smartphone } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { WeeklyGoalModal } from "./components/WeeklyGoalModal";
 import { TrialCountdown } from "./components/TrialCountdown";
@@ -236,8 +237,12 @@ export const cleanDefaultCompanyProfile: CompanyProfile = {
   goalsReminderEnabled: false,
   goalsReminderTime: "09:00",
   cashClosingReminderEnabled: false,
+  enableGrafica: true,
+  enable_grafica: true,
   enablePapelaria: false,
   enable_papelaria: false,
+  enableCelular: false,
+  enable_celular: false,
 };
 
 export const getLocalDateFromISO = (isoStr: string): string => {
@@ -359,74 +364,7 @@ export default function App() {
   const [runningDailyBackupAction, setRunningDailyBackupAction] = useState(false);
   const dailyBackupRunningRef = useRef(false);
 
-  const isSubscriptionLocked = useMemo(() => {
-    if (!currentUser) return false;
-    
-    // Master admin is NEVER blocked
-    if (isMasterUser) {
-      return false;
-    }
-
-    // Rigorously enforce lock if subscription status is 'bloqueado', 'blocked', 'vencido', or 'expired' (case-insensitive, trimmed)
-    const status = (currentUser.status_assinatura || (currentUser as any).status || "").toString().trim().toLowerCase();
-    
-    // Se o status for ativo e plano for lifetime, o acesso NUNCA deve ser bloqueado
-    if (status === "blocked" || status === "bloqueado" || status === "vencido" || status === "expired") {
-      return true;
-    }
-
-    const plan = ((currentUser as any).plano || (currentUser as any).plan || "").toString().trim().toLowerCase();
-    if (plan === "lifetime") {
-      return false; // Usuário com plano vitalício não expira
-    }
-
-    // Se o usuário comum estiver com 'trial_end' vencido (e plano != 'lifetime')
-    const trialEnd = (currentUser as any).trial_end || (currentUser as any).data_expiracao;
-    if (trialEnd) {
-      try {
-        const endDate = new Date(trialEnd);
-        if (!isNaN(endDate.getTime())) {
-          if (endDate.getTime() < Date.now()) {
-            return true;
-          }
-        }
-      } catch (e) {
-        console.error("Error calculating trial_end:", e);
-      }
-    }
-    
-    // 1. Check if the user is an administrator
-    const isUserAdmin = 
-      currentUser.role === "admin" || 
-      currentUser.role === "administrador" || 
-      currentUser.is_admin === true || 
-      currentUser.email === "sistemadevendaadm@gmail.com" || 
-      currentUser.email === "vendas.impactodigital2@gmail.com" ||
-      !currentUser.owner_id ||
-      currentUser.owner_id === currentUser.id;
-      
-    if (isUserAdmin || isMasterUser) {
-      return false; // NEVER locked for administrator or master
-    }
-
-    // 2. Otherwise they are common users (clients of the print shop)
-    if (status === "ativo" || status === "active") return false;
-    
-    const createdAtStr = currentUser.created_at;
-    if (!createdAtStr) return false;
-    
-    try {
-      const createdDate = new Date(createdAtStr);
-      const currentDate = new Date();
-      const diffTime = currentDate.getTime() - createdDate.getTime();
-      const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-      
-      return diffDays > 15;
-    } catch (e) {
-      console.error("Error calculating trial days:", e);
-      return false;
-    }
-  }, [currentUser]);
+  const [isSavingCompanyProfile, setIsSavingCompanyProfile] = useState(false);
 
   const trialDaysRemaining = useMemo(() => {
     if (!currentUser) return 15;
@@ -624,10 +562,10 @@ export default function App() {
   }, [currentUser?.id, currentUser?.status, currentUser?.status_assinatura]);
 
 
-  const [activeTab, setActiveTab] = useState<"sale" | "papelaria" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento">(() => {
+  const [activeTab, setActiveTab] = useState<"sale" | "papelaria" | "celular" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento">(() => {
     try {
       const saved = sessionStorage.getItem("NUCLEO_ACTIVE_TAB") || localStorage.getItem("NUCLEO_ACTIVE_TAB");
-      const validTabs = ["sale", "papelaria", "dashboard", "company", "gastos", "usuarios", "relatorios", "produtos", "gastosMeta", "clientes", "suporte", "atendentes", "adminMaster", "orcamento"];
+      const validTabs = ["sale", "papelaria", "celular", "dashboard", "company", "gastos", "usuarios", "relatorios", "produtos", "gastosMeta", "clientes", "suporte", "atendentes", "adminMaster", "orcamento"];
       if (saved && validTabs.includes(saved)) {
         return saved as any;
       }
@@ -1356,15 +1294,128 @@ export default function App() {
   const isSyncingRef = useRef<boolean>(false);
   const companyLoadedForUserId = useRef<string | null>(currentUser ? resolveCompanyId(currentUser) : null);
 
-  const isPapelariaEnabled = Boolean(
-    company?.enablePapelaria ?? (company as any)?.enable_papelaria
+  const companyModules = React.useMemo(
+    () => resolveCompanyModules(company),
+    [
+      company?.enableGrafica,
+      (company as any)?.enable_grafica,
+      company?.enablePapelaria,
+      (company as any)?.enable_papelaria,
+      company?.enableCelular,
+      (company as any)?.enable_celular,
+    ]
   );
+  const isGraficaEnabled = companyModules.grafica;
+  const isPapelariaEnabled = companyModules.papelaria;
+  const isCelularEnabled = companyModules.celular;
+  const activeModulesCount = companyModules.activeCount;
+  const defaultSaleTab = companyModules.defaultSaleTab;
+
+  const isSubscriptionLocked = useMemo(() => {
+    if (!currentUser) return false;
+
+    if (isMasterUser) {
+      return false;
+    }
+
+    const compSubStatus = String(
+      company?.subscriptionStatus ?? company?.subscription_status ?? ""
+    )
+      .trim()
+      .toLowerCase();
+    const compIsLifetime =
+      company?.isLifetime === true ||
+      company?.is_lifetime === true ||
+      compSubStatus === "lifetime" ||
+      compSubStatus === "vitalicio";
+    if (
+      compIsLifetime ||
+      compSubStatus === "active" ||
+      compSubStatus === "ativo"
+    ) {
+      return false;
+    }
+
+    const status = (currentUser.status_assinatura || (currentUser as any).status || "")
+      .toString()
+      .trim()
+      .toLowerCase();
+
+    const plan = ((currentUser as any).plano || (currentUser as any).plan || "")
+      .toString()
+      .trim()
+      .toLowerCase();
+    const userIsLifetime =
+      plan === "lifetime" ||
+      Boolean((currentUser as any)?.is_lifetime) ||
+      Boolean((currentUser as any)?.isLifetime) ||
+      status === "lifetime" ||
+      status === "vitalicio";
+    if (userIsLifetime) {
+      return false;
+    }
+
+    if (
+      status === "blocked" ||
+      status === "bloqueado" ||
+      status === "vencido" ||
+      status === "expired"
+    ) {
+      return true;
+    }
+
+    const trialEnd = (currentUser as any).trial_end || (currentUser as any).data_expiracao;
+    if (trialEnd && status !== "ativo" && status !== "active") {
+      try {
+        const endDate = new Date(trialEnd);
+        if (!isNaN(endDate.getTime()) && endDate.getTime() < Date.now()) {
+          return true;
+        }
+      } catch (e) {
+        console.error("Error calculating trial_end:", e);
+      }
+    }
+
+    const isUserAdmin =
+      currentUser.role === "admin" ||
+      currentUser.role === "administrador" ||
+      currentUser.is_admin === true ||
+      currentUser.email === "sistemadevendaadm@gmail.com" ||
+      currentUser.email === "vendas.impactodigital2@gmail.com" ||
+      !currentUser.owner_id ||
+      currentUser.owner_id === currentUser.id;
+
+    if (isUserAdmin || isMasterUser) {
+      return false;
+    }
+
+    if (status === "ativo" || status === "active") return false;
+
+    const createdAtStr = currentUser.created_at;
+    if (!createdAtStr) return false;
+
+    try {
+      const createdDate = new Date(createdAtStr);
+      const currentDate = new Date();
+      const diffTime = currentDate.getTime() - createdDate.getTime();
+      const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
+      return diffDays > 15;
+    } catch (e) {
+      console.error("Error calculating trial days:", e);
+      return false;
+    }
+  }, [currentUser, company, isMasterUser]);
 
   useEffect(() => {
-    if (activeTab === "papelaria" && !isPapelariaEnabled && !isSyncing) {
-      setActiveTab("sale");
+    if (isSyncing) return;
+    if (activeTab === "sale" && !isGraficaEnabled) {
+      setActiveTab(defaultSaleTab);
+    } else if (activeTab === "papelaria" && !isPapelariaEnabled) {
+      setActiveTab(defaultSaleTab);
+    } else if (activeTab === "celular" && !isCelularEnabled) {
+      setActiveTab(defaultSaleTab);
     }
-  }, [activeTab, isPapelariaEnabled, isSyncing]);
+  }, [activeTab, isGraficaEnabled, isPapelariaEnabled, isCelularEnabled, defaultSaleTab, isSyncing]);
 
   // Debounced LocalStorage Persistence to reduce main thread blocking (only when authenticated)
   useEffect(() => {
@@ -1746,11 +1797,23 @@ export default function App() {
         const profileData = await dbGetCompanyProfile(targetCompanyId || companyOwnerId);
         if (profileData) {
           setCompany((prev) => {
-            const merged = {
+            const merged: CompanyProfile = {
               ...prev,
               ...profileData,
               tradingName: profileData.tradingName || prev.tradingName,
               logo: profileData.logo !== undefined ? profileData.logo : prev.logo,
+              subscriptionStatus:
+                profileData.subscriptionStatus ?? profileData.subscription_status ?? prev.subscriptionStatus,
+              trialEndsAt:
+                profileData.trialEndsAt ?? profileData.trial_ends_at ?? prev.trialEndsAt,
+              paidUntil:
+                profileData.paidUntil ?? profileData.paid_until ?? prev.paidUntil,
+              lastPaymentId:
+                profileData.lastPaymentId ?? profileData.last_payment_id ?? prev.lastPaymentId,
+              isLifetime:
+                profileData.isLifetime ?? profileData.is_lifetime ?? prev.isLifetime,
+              is_lifetime:
+                profileData.is_lifetime ?? profileData.isLifetime ?? prev.is_lifetime,
             };
             try {
               localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
@@ -3119,18 +3182,34 @@ export default function App() {
         if (staticRes) {
           const [remoteCompany, remoteGoals, staticBillsRes, staticProductsRes] = staticRes;
 
-          // 2.1 Company Profile (NEVER upload stale localStorage over empty remote for new accounts)
-          const targetCompany = (remoteCompany && (remoteCompany.tradingName || remoteCompany.cnpjCpf || remoteCompany.phone || remoteCompany.logo))
-            ? remoteCompany
-            : { ...cleanDefaultCompanyProfile };
-
-          setCompany((prev) => {
-            if (JSON.stringify(prev) === JSON.stringify(targetCompany)) return prev;
-            try {
-              localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(targetCompany));
-            } catch (e) {}
-            return targetCompany;
-          });
+          // 2.1 Company Profile (NEVER wipe loaded subscription or profile on transient empty remote)
+          if (remoteCompany && (remoteCompany.tradingName || remoteCompany.cnpjCpf || remoteCompany.phone || remoteCompany.logo || remoteCompany.subscriptionStatus || remoteCompany.paidUntil || remoteCompany.isLifetime)) {
+            setCompany((prev) => {
+              const mergedCompany: CompanyProfile = {
+                ...prev,
+                ...remoteCompany,
+                subscriptionStatus:
+                  remoteCompany.subscriptionStatus ?? remoteCompany.subscription_status ?? prev.subscriptionStatus,
+                trialEndsAt:
+                  remoteCompany.trialEndsAt ?? remoteCompany.trial_ends_at ?? prev.trialEndsAt,
+                paidUntil:
+                  remoteCompany.paidUntil ?? remoteCompany.paid_until ?? prev.paidUntil,
+                lastPaymentId:
+                  remoteCompany.lastPaymentId ?? remoteCompany.last_payment_id ?? prev.lastPaymentId,
+                isLifetime:
+                  remoteCompany.isLifetime ?? remoteCompany.is_lifetime ?? prev.isLifetime,
+                is_lifetime:
+                  remoteCompany.is_lifetime ?? remoteCompany.isLifetime ?? prev.is_lifetime,
+              };
+              if (JSON.stringify(prev) === JSON.stringify(mergedCompany)) return prev;
+              try {
+                localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(mergedCompany));
+              } catch (e) {}
+              return mergedCompany;
+            });
+          } else if (isNewCompanyContext) {
+            setCompany({ ...cleanDefaultCompanyProfile });
+          }
 
           // 2.2 Goals
           if (remoteGoals) {
@@ -4222,16 +4301,46 @@ export default function App() {
               ...((profile.lastPaymentId ?? profile.last_payment_id) !== undefined
                 ? { lastPaymentId: profile.lastPaymentId ?? profile.last_payment_id }
                 : {}),
+              ...((profile.enable_grafica ?? profile.enableGrafica) !== undefined
+                ? {
+                    enableGrafica: Boolean(profile.enable_grafica ?? profile.enableGrafica),
+                    enable_grafica: Boolean(profile.enable_grafica ?? profile.enableGrafica),
+                  }
+                : {}),
               ...((profile.enable_papelaria ?? profile.enablePapelaria) !== undefined
                 ? {
                     enablePapelaria: Boolean(profile.enable_papelaria ?? profile.enablePapelaria),
                     enable_papelaria: Boolean(profile.enable_papelaria ?? profile.enablePapelaria),
                   }
                 : {}),
+              ...((profile.enable_celular ?? profile.enableCelular) !== undefined
+                ? {
+                    enableCelular: Boolean(profile.enable_celular ?? profile.enableCelular),
+                    enable_celular: Boolean(profile.enable_celular ?? profile.enableCelular),
+                  }
+                : {}),
+              ...((profile.isLifetime ?? profile.is_lifetime) !== undefined
+                ? {
+                    isLifetime: Boolean(profile.isLifetime ?? profile.is_lifetime),
+                    is_lifetime: Boolean(profile.isLifetime ?? profile.is_lifetime),
+                  }
+                : {}),
               businessHours: cleanBusinessHours
             };
-            setCompany(mappedProfile);
-            try { localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(mappedProfile)); } catch (e) {}
+            setCompany((prev) => {
+              const merged: CompanyProfile = {
+                ...prev,
+                ...mappedProfile,
+                subscriptionStatus: mappedProfile.subscriptionStatus ?? prev.subscriptionStatus,
+                trialEndsAt: mappedProfile.trialEndsAt ?? prev.trialEndsAt,
+                paidUntil: mappedProfile.paidUntil ?? prev.paidUntil,
+                lastPaymentId: mappedProfile.lastPaymentId ?? prev.lastPaymentId,
+                isLifetime: mappedProfile.isLifetime ?? mappedProfile.is_lifetime ?? prev.isLifetime,
+                is_lifetime: mappedProfile.is_lifetime ?? mappedProfile.isLifetime ?? prev.is_lifetime,
+              };
+              try { localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged)); } catch (e) {}
+              return merged;
+            });
           }
         } else if (evType === "goals_updated") {
           if (data.customWeekdayGoals) {
@@ -4550,38 +4659,28 @@ export default function App() {
         if ((sale.balanceDue || 0) > 0.001) return false;
       }
 
-      // Filter by date
-      const createdDate = getLocalDateFromISO(sale.date);
-      const orderDateClean = sale.orderDate ? getLocalDateFromISO(sale.orderDate) : "";
-
-      if (filterPeriod === "today") {
-        return createdDate === todayStr || orderDateClean === todayStr;
-      }
-      if (filterPeriod === "week") {
-        return (
-          new Date(sale.date) >= oneWeekAgo ||
-          (orderDateClean ? isDateInCurrentWeek(orderDateClean) : false)
-        );
-      }
-      if (filterPeriod === "month") {
-        return (
-          isDateInCurrentMonth(createdDate) ||
-          (orderDateClean ? isDateInCurrentMonth(orderDateClean) : false)
-        );
-      }
-      if (filterPeriod === "custom") {
-        if (customStartDate && customEndDate) {
-          return (
-            (createdDate >= customStartDate && createdDate <= customEndDate) ||
-            (orderDateClean >= customStartDate && orderDateClean <= customEndDate)
-          );
+      // Filter by effective sale / settlement date
+      const isDateInSelectedPeriod = (dateStr: string): boolean => {
+        if (!dateStr) return false;
+        const cleanDate = getLocalDateFromISO(dateStr);
+        if (!cleanDate) return false;
+        if (filterPeriod === "today") return cleanDate === todayStr;
+        if (filterPeriod === "week") {
+          return new Date(dateStr) >= oneWeekAgo || isDateInCurrentWeek(cleanDate);
         }
-        return (
-          createdDate === customDate ||
-          orderDateClean === customDate
-        );
-      }
-      return true;
+        if (filterPeriod === "month") {
+          return isDateInCurrentMonth(cleanDate);
+        }
+        if (filterPeriod === "custom") {
+          if (customStartDate && customEndDate) {
+            return cleanDate >= customStartDate && cleanDate <= customEndDate;
+          }
+          return cleanDate === customDate;
+        }
+        return true;
+      };
+
+      return doesSaleMatchPeriod(sale, isDateInSelectedPeriod);
     });
   }, [sales, filterPeriod, salesStatusFilter, customDate, customStartDate, customEndDate]);
 
@@ -4664,9 +4763,8 @@ export default function App() {
     const totalSaleOperationCost = safeSales
       .filter((s) => !s.isBudget)
       .reduce((sum, sale) => {
-        const orderDate = getSaleOrderDate(sale);
-        if (isDateInPeriod(orderDate)) {
-          return sum + getSaleOperationCost(sale);
+        if (doesSaleMatchPeriod(sale, isDateInPeriod)) {
+          return sum + getSaleTotalCost(sale);
         }
         return sum;
       }, 0);
@@ -6541,11 +6639,21 @@ export default function App() {
   };
 
   const handleExecuteBudget = (budget: Sale) => {
+    const nowIso = new Date().toISOString();
+    const todayLocal = getLocalDateFromISO(nowIso);
     const officialSale: Sale = {
       ...budget,
       isBudget: false,
-      date: new Date().toISOString(),
-      orderDate: new Date().toISOString().split("T")[0]
+      date: nowIso,
+      orderDate: todayLocal,
+      ...(Array.isArray(budget.payments) && budget.payments.length > 0
+        ? {
+            payments: budget.payments.map((p) => ({
+              ...p,
+              date: nowIso,
+            })),
+          }
+        : {}),
     };
     handleSaleSaved(officialSale);
     handleBudgetExecuted(budget.id);
@@ -6705,9 +6813,17 @@ export default function App() {
     } catch {}
   };
 
-  const handleSwitchTab = (tab: "sale" | "papelaria" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento") => {
+  const handleSwitchTab = (tab: "sale" | "papelaria" | "celular" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento") => {
+    if (tab === "sale" && !isGraficaEnabled) {
+      setActiveTab(defaultSaleTab);
+      return;
+    }
     if (tab === "papelaria" && !isPapelariaEnabled) {
-      setActiveTab("sale");
+      setActiveTab(defaultSaleTab);
+      return;
+    }
+    if (tab === "celular" && !isCelularEnabled) {
+      setActiveTab(defaultSaleTab);
       return;
     }
     if (tab === "adminMaster") {
@@ -6924,11 +7040,23 @@ export default function App() {
   const directUserStatusStr = (currentUser?.status || "").toString().trim().toLowerCase();
 
   const userPlan = ((currentUser as any)?.plano || (currentUser as any)?.plan || "").toString().trim().toLowerCase();
-  const isLifetimePlan = userPlan === "lifetime";
+  const companySubStatusRaw = String(
+    company?.subscriptionStatus ?? company?.subscription_status ?? ""
+  )
+    .trim()
+    .toLowerCase();
+  const isLifetimePlan =
+    userPlan === "lifetime" ||
+    Boolean((currentUser as any)?.is_lifetime) ||
+    Boolean((currentUser as any)?.isLifetime) ||
+    Boolean(company?.isLifetime) ||
+    Boolean(company?.is_lifetime) ||
+    companySubStatusRaw === "lifetime" ||
+    companySubStatusRaw === "vitalicio";
 
   let isDirectTrialExpired = false;
   const directTrialEnd = (currentUser as any)?.trial_end || (currentUser as any)?.data_expiracao;
-  if (directTrialEnd && !isLifetimePlan) {
+  if (directTrialEnd && !isLifetimePlan && companySubStatusRaw !== "active" && companySubStatusRaw !== "ativo") {
     try {
       const dEnd = new Date(directTrialEnd);
       if (!isNaN(dEnd.getTime()) && dEnd.getTime() < Date.now()) {
@@ -6990,13 +7118,19 @@ export default function App() {
     }
   };
 
-  // Se company_profile tiver status explícito (active ou trial válido), prioriza a regra da empresa;
-  // se ambos trial_ends_at e paid_until estiverem vencidos, bloqueia o sistema.
+  // Se is_lifetime === true ou subscription_status === 'active' ou trial válido, NUNCA exibe modal de bloqueio;
+  // nunca reavalia com dados parciais durante o salvamento do perfil.
   const hasExplicitCompanyUnlock =
+    isLifetimePlan ||
+    companySubStatusRaw === "active" ||
+    companySubStatusRaw === "ativo" ||
     companySubscriptionAccess.state === "active" ||
     companySubscriptionAccess.state === "trial";
 
   const isLegacyBlocked =
+    !isLifetimePlan &&
+    companySubStatusRaw !== "active" &&
+    companySubStatusRaw !== "ativo" &&
     companySubscriptionAccess.state !== "active" &&
     (directStatusStr === "bloqueado" ||
       directStatusStr === "blocked" ||
@@ -7015,6 +7149,10 @@ export default function App() {
   const isLocked =
     !isMasterUser &&
     !isInitialLoading &&
+    !isSavingCompanyProfile &&
+    !isLifetimePlan &&
+    companySubStatusRaw !== "active" &&
+    companySubStatusRaw !== "ativo" &&
     (isLegacyBlocked || companySubscriptionAccess.isLocked || isLegacyExpired);
 
   if (isLocked) {
@@ -7231,7 +7369,7 @@ export default function App() {
               return;
             }
             setIsStandbyActive(false);
-            setActiveTab("sale");
+            setActiveTab(isGraficaEnabled ? "sale" : defaultSaleTab);
           }}
           onStartPapelariaSale={() => {
             if (!isRegisterOpenForToday && !isMasterUser) {
@@ -7241,6 +7379,14 @@ export default function App() {
             setIsStandbyActive(false);
             setActiveTab("papelaria");
           }}
+          onStartCelularSale={() => {
+            if (!isRegisterOpenForToday && !isMasterUser) {
+              setShowCashRegisterModal(true);
+              return;
+            }
+            setIsStandbyActive(false);
+            setActiveTab("celular");
+          }}
           onOpenOrcamentos={() => {
             setIsStandbyActive(false);
             setActiveTab("orcamento");
@@ -7248,12 +7394,12 @@ export default function App() {
           }}
           onOpenPendingSales={() => {
             setIsStandbyActive(false);
-            setActiveTab("sale");
+            setActiveTab(defaultSaleTab);
             setShowPendingModal(true);
           }}
           onOpenDeliveries={() => {
             setIsStandbyActive(false);
-            setActiveTab("sale");
+            setActiveTab(defaultSaleTab);
             playAlertSound("info");
             setShowLogisticsAiModal(true);
             fetchLogisticsAi();
@@ -7270,7 +7416,7 @@ export default function App() {
                 return;
               }
               setIsStandbyActive(false);
-              setActiveTab("sale");
+              setActiveTab(defaultSaleTab);
               return;
             }
             if (target === "orcamento") {
@@ -7305,7 +7451,9 @@ export default function App() {
           todaySalesTotal={todayFinancialSummary.revenue}
           todayNetProfit={todayNetProfitLive}
           hideMetaValues={hideMetaValues}
+          enableGrafica={isGraficaEnabled}
           enablePapelaria={isPapelariaEnabled}
+          enableCelular={isCelularEnabled}
         />
 
         {/* Synchronized Cash Register Session Opener/Closer Dialog Modal on Standby */}
@@ -7322,7 +7470,7 @@ export default function App() {
           onOpenRegister={async (valorAbertura, operador) => {
             await handleOpenRegister(valorAbertura, operador);
             setIsStandbyActive(false);
-            setActiveTab("sale");
+            setActiveTab(defaultSaleTab);
           }}
           onCloseRegister={handleCloseRegister}
           currentUser={currentUser}
@@ -7594,40 +7742,83 @@ export default function App() {
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 md:gap-3 p-2.5 md:p-3 bg-slate-900/60 backdrop-blur-md rounded-xl border border-slate-800 shadow-md">
           {/* Left Block: Active Screen Badge & Action Controls Inline */}
           <div className="flex flex-wrap items-center gap-2.5">
-            {activeTab === "sale" || activeTab === "papelaria" ? (
+            {activeTab === "sale" || activeTab === "papelaria" || activeTab === "celular" ? (
               <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => handleSwitchTab("sale")}
-                  className={`flex items-center gap-2 px-2.5 py-1 rounded-lg border transition-all cursor-pointer shrink-0 ${
-                    activeTab === "sale"
-                      ? "bg-slate-950 border-brand-magenta/50 text-slate-100 shadow-[0_0_12px_rgba(236,72,153,0.22)]"
-                      : "bg-slate-950/70 hover:bg-slate-900 border-slate-800 text-slate-300 hover:text-white"
-                  }`}
-                  title="Ir para Vendas e Caixa"
-                >
-                  <Sparkles className="h-3.5 w-3.5 text-brand-magenta" />
-                  <span className="text-[11px] font-black uppercase tracking-wider">
-                    {activeEditingSale ? "Editar Venda" : "Vendas e Caixa"}
-                  </span>
-                </button>
+                {activeModulesCount >= 2 ? (
+                  <>
+                    {isGraficaEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchTab("sale")}
+                        className={`flex items-center gap-1.5 px-3 py-1 rounded-full border transition-all cursor-pointer active:scale-95 shrink-0 ${
+                          activeTab === "sale"
+                            ? "bg-gradient-to-r from-emerald-500 via-teal-500 to-green-600 text-white border-emerald-200/80 shadow-[0_0_16px_rgba(16,185,129,0.45)]"
+                            : "bg-slate-950/80 hover:bg-slate-900 border-emerald-500/40 text-emerald-200 hover:text-white"
+                        }`}
+                        title="Alternar para Gráfica & Personalizados"
+                      >
+                        <Printer className="h-3.5 w-3.5 shrink-0" />
+                        <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
+                          {activeEditingSale ? "Editar Venda" : "🖨️ Gráfica"}
+                        </span>
+                      </button>
+                    )}
 
-                {isPapelariaEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchTab("papelaria")}
-                    className={`flex items-center gap-1.5 px-3 py-1 rounded-lg border transition-all cursor-pointer active:scale-95 shrink-0 ${
-                      activeTab === "papelaria"
-                        ? "bg-gradient-to-r from-cyan-500 via-sky-500 to-fuchsia-600 text-white border-cyan-200/80 shadow-[0_0_18px_rgba(34,211,238,0.5)]"
-                        : "bg-gradient-to-r from-cyan-950/85 via-slate-900 to-fuchsia-950/75 hover:from-cyan-900/90 hover:to-fuchsia-900/85 text-cyan-200 hover:text-white border-cyan-400/55 shadow-[0_0_14px_rgba(34,211,238,0.24)]"
-                    }`}
-                    title="Abrir Venda Papelaria (PDV Rápido com Código de Barras e Troco)"
-                  >
-                    <Pencil className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
-                    <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
-                      Venda Papelaria
+                    {isPapelariaEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchTab("papelaria")}
+                        className={`flex items-center gap-1.5 px-3 py-1 rounded-full border transition-all cursor-pointer active:scale-95 shrink-0 ${
+                          activeTab === "papelaria"
+                            ? "bg-gradient-to-r from-cyan-500 via-sky-500 to-indigo-600 text-white border-cyan-200/80 shadow-[0_0_18px_rgba(34,211,238,0.5)]"
+                            : "bg-slate-950/80 hover:bg-slate-900 border-cyan-500/40 text-cyan-200 hover:text-white"
+                        }`}
+                        title="Alternar para Papelaria & Balcão (PDV Rápido)"
+                      >
+                        <Pencil className="h-3.5 w-3.5 shrink-0" />
+                        <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
+                          ✏️ Papelaria
+                        </span>
+                      </button>
+                    )}
+
+                    {isCelularEnabled && (
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchTab("celular")}
+                        className={`flex items-center gap-1.5 px-3 py-1 rounded-full border transition-all cursor-pointer active:scale-95 shrink-0 ${
+                          activeTab === "celular"
+                            ? "bg-gradient-to-r from-violet-500 via-purple-600 to-fuchsia-600 text-white border-violet-200/80 shadow-[0_0_18px_rgba(139,92,246,0.5)]"
+                            : "bg-slate-950/80 hover:bg-slate-900 border-violet-500/40 text-violet-200 hover:text-white"
+                        }`}
+                        title="Alternar para Assistência Técnica & Celular (Ordem de Serviço)"
+                      >
+                        <Smartphone className="h-3.5 w-3.5 shrink-0" />
+                        <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
+                          📱 Celular
+                        </span>
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg border bg-slate-950 border-brand-magenta/50 text-slate-100 shadow-[0_0_12px_rgba(236,72,153,0.22)] shrink-0">
+                    {activeTab === "celular" ? (
+                      <Smartphone className="h-3.5 w-3.5 text-violet-400" />
+                    ) : activeTab === "papelaria" ? (
+                      <Pencil className="h-3.5 w-3.5 text-cyan-400" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-brand-magenta" />
+                    )}
+                    <span className="text-[11px] font-black uppercase tracking-wider">
+                      {activeEditingSale
+                        ? "Editar Venda"
+                        : activeTab === "celular"
+                          ? "Assistência Técnica & Celular"
+                          : activeTab === "papelaria"
+                            ? "Venda Papelaria & Balcão"
+                            : "Vendas e Caixa"}
                     </span>
-                  </button>
+                  </div>
                 )}
               </div>
             ) : (
@@ -7681,12 +7872,26 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleSwitchTab("papelaria")}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg border bg-gradient-to-r from-cyan-950/80 to-fuchsia-950/70 hover:from-cyan-900/85 hover:to-fuchsia-900/80 text-cyan-200 hover:text-white border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.2)] transition-all cursor-pointer active:scale-95 shrink-0"
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border bg-gradient-to-r from-cyan-950/80 to-indigo-950/70 hover:from-cyan-900/85 hover:to-indigo-900/80 text-cyan-200 hover:text-white border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.2)] transition-all cursor-pointer active:scale-95 shrink-0"
                     title="Ir para Venda Papelaria (PDV Rápido)"
                   >
                     <Pencil className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
                     <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
-                      Venda Papelaria
+                      ✏️ Papelaria
+                    </span>
+                  </button>
+                )}
+
+                {activeTab !== "adminMaster" && isCelularEnabled && (
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab("celular")}
+                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border bg-gradient-to-r from-violet-950/80 to-fuchsia-950/70 hover:from-violet-900/85 hover:to-fuchsia-900/80 text-violet-200 hover:text-white border-violet-400/50 shadow-[0_0_12px_rgba(139,92,246,0.2)] transition-all cursor-pointer active:scale-95 shrink-0"
+                    title="Ir para Assistência Técnica & Celular"
+                  >
+                    <Smartphone className="h-3.5 w-3.5 text-violet-300 shrink-0" />
+                    <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
+                      📱 Celular
                     </span>
                   </button>
                 )}
@@ -7818,51 +8023,68 @@ export default function App() {
                   <CompanySettings
                     company={company}
                     onSaveCompany={async (updatedCompany, skipRemoteSave = false) => {
-                      if (!skipRemoteSave && currentUser) {
-                        const targetCompanyId = resolveCompanyId(currentUser);
-                        companyLoadedForUserId.current = targetCompanyId;
-                        const success = await dbSaveCompanyProfile(targetCompanyId, updatedCompany);
-                        if (!success) {
-                          addToast("❌ Erro ao salvar dados da empresa no SuperDB.", "error");
-                          return false;
-                        }
-                      }
-
-                      setCompany((prev) => {
-                        const merged: CompanyProfile = {
-                          ...updatedCompany,
-                          subscriptionStatus:
-                            updatedCompany.subscriptionStatus !== undefined
-                              ? updatedCompany.subscriptionStatus
-                              : prev.subscriptionStatus,
-                          trialEndsAt:
-                            updatedCompany.trialEndsAt !== undefined
-                              ? updatedCompany.trialEndsAt
-                              : prev.trialEndsAt,
-                          paidUntil:
-                            updatedCompany.paidUntil !== undefined
-                              ? updatedCompany.paidUntil
-                              : prev.paidUntil,
-                          lastPaymentId:
-                            updatedCompany.lastPaymentId !== undefined
-                              ? updatedCompany.lastPaymentId
-                              : prev.lastPaymentId,
-                        };
-                        try {
-                          localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
-                        } catch (e) {}
-                        return merged;
-                      });
+                      setIsSavingCompanyProfile(true);
                       try {
-                        if (updatedCompany.tradingName) {
-                          localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", updatedCompany.tradingName);
+                        if (!skipRemoteSave && currentUser) {
+                          const targetCompanyId = resolveCompanyId(currentUser);
+                          companyLoadedForUserId.current = targetCompanyId;
+                          const success = await dbSaveCompanyProfile(targetCompanyId, {
+                            ...company,
+                            ...updatedCompany,
+                            subscriptionStatus:
+                              updatedCompany.subscriptionStatus ?? company.subscriptionStatus,
+                            trialEndsAt:
+                              updatedCompany.trialEndsAt ?? company.trialEndsAt,
+                            paidUntil:
+                              updatedCompany.paidUntil ?? company.paidUntil,
+                            lastPaymentId:
+                              updatedCompany.lastPaymentId ?? company.lastPaymentId,
+                            isLifetime:
+                              updatedCompany.isLifetime ?? updatedCompany.is_lifetime ?? company.isLifetime,
+                            is_lifetime:
+                              updatedCompany.is_lifetime ?? updatedCompany.isLifetime ?? company.is_lifetime,
+                          });
+                          if (!success) {
+                            addToast("❌ Erro ao salvar dados da empresa no SuperDB.", "error");
+                            return false;
+                          }
                         }
-                      } catch (e) {}
 
-                      if (!skipRemoteSave) {
-                        addToast("Informações da empresa salvas com sucesso! 🏢", "success");
+                        setCompany((prev) => {
+                          const merged: CompanyProfile = {
+                            ...prev,
+                            ...updatedCompany,
+                            subscriptionStatus:
+                              updatedCompany.subscriptionStatus ?? prev.subscriptionStatus,
+                            trialEndsAt:
+                              updatedCompany.trialEndsAt ?? prev.trialEndsAt,
+                            paidUntil:
+                              updatedCompany.paidUntil ?? prev.paidUntil,
+                            lastPaymentId:
+                              updatedCompany.lastPaymentId ?? prev.lastPaymentId,
+                            isLifetime:
+                              updatedCompany.isLifetime ?? updatedCompany.is_lifetime ?? prev.isLifetime,
+                            is_lifetime:
+                              updatedCompany.is_lifetime ?? updatedCompany.isLifetime ?? prev.is_lifetime,
+                          };
+                          try {
+                            localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
+                          } catch (e) {}
+                          return merged;
+                        });
+                        try {
+                          if (updatedCompany.tradingName) {
+                            localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", updatedCompany.tradingName);
+                          }
+                        } catch (e) {}
+
+                        if (!skipRemoteSave) {
+                          addToast("Informações da empresa salvas com sucesso! 🏢", "success");
+                        }
+                        return true;
+                      } finally {
+                        setIsSavingCompanyProfile(false);
                       }
-                      return true;
                     }}
                     soundEnabled={soundEnabled}
                     onToggleSound={handleToggleSound}
@@ -7955,22 +8177,87 @@ export default function App() {
                     setCatalogProducts={setCatalogProducts}
                     company={company}
                     onCompanyUpdate={(updatedProfile) => {
-                      setCompany(updatedProfile);
-                      try {
-                        localStorage.setItem(
-                          "NUCLEO_COMPANY_PROFILE",
-                          JSON.stringify(updatedProfile)
-                        );
-                      } catch {}
+                      setCompany((prev) => {
+                        const merged: CompanyProfile = {
+                          ...prev,
+                          ...updatedProfile,
+                          subscriptionStatus:
+                            updatedProfile.subscriptionStatus ?? prev.subscriptionStatus,
+                          trialEndsAt:
+                            updatedProfile.trialEndsAt ?? prev.trialEndsAt,
+                          paidUntil:
+                            updatedProfile.paidUntil ?? prev.paidUntil,
+                          lastPaymentId:
+                            updatedProfile.lastPaymentId ?? prev.lastPaymentId,
+                          isLifetime:
+                            updatedProfile.isLifetime ?? updatedProfile.is_lifetime ?? prev.isLifetime,
+                          is_lifetime:
+                            updatedProfile.is_lifetime ?? updatedProfile.isLifetime ?? prev.is_lifetime,
+                        };
+                        try {
+                          localStorage.setItem(
+                            "NUCLEO_COMPANY_PROFILE",
+                            JSON.stringify(merged)
+                          );
+                        } catch {}
+                        return merged;
+                      });
                     }}
                     currentUser={currentUser}
                     existingSales={sales}
                     isGlobalRegisterOpen={isRegisterOpenForToday}
                     onRequestOpenRegister={() => setShowCashRegisterModal(true)}
                     onSaleSaved={handleSaleSaved}
-                    onBackToSales={() => setActiveTab("sale")}
+                    onBackToSales={() => (isGraficaEnabled ? setActiveTab("sale") : setIsStandbyActive(true))}
                     addToast={addToast}
                   />
+                </React.Suspense>
+              ) : activeTab === "celular" ? (
+                <React.Suspense fallback={<LazyLoader />}>
+                  <div className="space-y-6">
+                    <CelularAssistenciaView
+                      catalogProducts={catalogProducts}
+                      setCatalogProducts={setCatalogProducts}
+                      company={company}
+                      currentUser={currentUser}
+                      existingSales={sales}
+                      isGlobalRegisterOpen={isRegisterOpenForToday}
+                      onRequestOpenRegister={() => setShowCashRegisterModal(true)}
+                      onSaleSaved={handleSaleSaved}
+                      onBudgetSaved={handleBudgetSaved}
+                      onBackToSales={() => (isGraficaEnabled ? setActiveTab("sale") : setIsStandbyActive(true))}
+                      addToast={addToast}
+                    />
+
+                    <div className="pt-6 border-t border-slate-850">
+                      <SalesHistory
+                        sales={sales}
+                        budgets={unifiedBudgets}
+                        onDeleteSale={handleDeleteSale}
+                        onDeleteBudget={handleDeleteBudget}
+                        onEditSale={handleEditSale}
+                        onEditBudget={handleEditSale}
+                        onExecuteBudget={handleExecuteBudget}
+                        onImportBackup={handleImportBackup}
+                        company={company}
+                        onSaveSale={handleSaleSaved}
+                        statusFilter={salesStatusFilter}
+                        setStatusFilter={setSalesStatusFilter}
+                        dateFilter={salesDateFilter}
+                        setDateFilter={setSalesDateFilter}
+                        customDate={customDate}
+                        setCustomDate={setCustomDate}
+                        customStartDate={customStartDate}
+                        customEndDate={customEndDate}
+                        setCustomStartDate={setCustomStartDate}
+                        setCustomEndDate={setCustomEndDate}
+                        currentUser={currentUser}
+                        isAttendant={isAttendant}
+                        adminUnlocked={adminUnlocked}
+                        onRequestAdminUnlock={requestAdminUnlock}
+                      />
+                    </div>
+                  </div>
                 </React.Suspense>
               ) : activeTab === "gastos" ? (
                 /* Dedicated standalone expense registration & reports dashboard */

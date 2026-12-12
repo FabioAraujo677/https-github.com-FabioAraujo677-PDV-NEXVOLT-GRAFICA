@@ -9,8 +9,8 @@ import { CalculatorModal } from "./CalculatorModal";
 import { emitGlobalToast } from "../utils/globalFeedback";
 
 interface HeaderProps {
-  activeTab: "sale" | "papelaria" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento";
-  setActiveTab: (tab: "sale" | "papelaria" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento") => void;
+  activeTab: "sale" | "papelaria" | "celular" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento";
+  setActiveTab: (tab: "sale" | "papelaria" | "celular" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento") => void;
   companyName: string;
   companyLogo?: string | null;
   currentUser?: User | null;
@@ -358,7 +358,7 @@ export function Header({
   };
 
   const handleTabClick = (
-    tab: "sale" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento",
+    tab: "sale" | "papelaria" | "celular" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento",
     message: string
   ) => {
     if (!isCashRegisterOpen) {
@@ -577,12 +577,12 @@ export function Header({
               className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 whitespace-nowrap ${
                 !isCashRegisterOpen
                   ? "bg-slate-900/40 text-slate-500 border border-slate-800 opacity-60 cursor-not-allowed"
-                  : activeTab === "sale"
+                  : activeTab === "sale" || activeTab === "papelaria" || activeTab === "celular"
                     ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40 cursor-pointer"
                     : "text-slate-300 hover:text-white hover:bg-white/5 cursor-pointer"
               }`}
             >
-              <ClipboardList className={`h-4 w-4 shrink-0 ${activeTab === "sale" ? "text-white" : "text-pink-400"}`} />
+              <ClipboardList className={`h-4 w-4 shrink-0 ${activeTab === "sale" || activeTab === "papelaria" || activeTab === "celular" ? "text-white" : "text-pink-400"}`} />
               <span>Nova Venda</span>
               {!isCashRegisterOpen && (
                 <span className="text-[9px] bg-red-950/80 border border-red-800/60 text-red-400 px-1.5 py-0.5 rounded font-mono uppercase font-black shrink-0">

@@ -82,10 +82,20 @@ export function extractSettingsFromBusinessHours(rawBusinessHours: any): {
   ) {
     extractedSettings.printerFormat = rawPrinterFormat;
   }
+  if (typeof (sys.enableGrafica ?? rawBusinessHours.enableGrafica) === "boolean") {
+    const val = sys.enableGrafica ?? rawBusinessHours.enableGrafica;
+    extractedSettings.enableGrafica = val;
+    extractedSettings.enable_grafica = val;
+  }
   if (typeof (sys.enablePapelaria ?? rawBusinessHours.enablePapelaria) === "boolean") {
     const val = sys.enablePapelaria ?? rawBusinessHours.enablePapelaria;
     extractedSettings.enablePapelaria = val;
     extractedSettings.enable_papelaria = val;
+  }
+  if (typeof (sys.enableCelular ?? rawBusinessHours.enableCelular) === "boolean") {
+    const val = sys.enableCelular ?? rawBusinessHours.enableCelular;
+    extractedSettings.enableCelular = val;
+    extractedSettings.enable_celular = val;
   }
   const rawCustomPdvColors = sys.customPdvColors ?? rawBusinessHours.customPdvColors;
   if (Array.isArray(rawCustomPdvColors)) {
@@ -129,6 +139,13 @@ export function packBusinessHoursWithSettings(profile: CompanyProfile): Record<s
       }
     : {};
 
+  const resolvedGrafica =
+    (profile.enableGrafica ?? profile.enable_grafica) !== undefined
+      ? Boolean(profile.enableGrafica ?? profile.enable_grafica)
+      : true;
+  const resolvedPapelaria = Boolean(profile.enablePapelaria ?? profile.enable_papelaria);
+  const resolvedCelular = Boolean(profile.enableCelular ?? profile.enable_celular);
+
   baseHours._systemSettings = {
     dailyAutoBackupEnabled: Boolean(profile.dailyAutoBackupEnabled),
     dailyAutoBackupMode: profile.dailyAutoBackupMode || "auto_save_and_download",
@@ -143,7 +160,9 @@ export function packBusinessHoursWithSettings(profile: CompanyProfile): Record<s
     openingTime: profile.openingTime || "08:00",
     closingTime: profile.closingTime || "18:00",
     printerFormat: profile.printerFormat || "a4",
-    enablePapelaria: Boolean(profile.enablePapelaria ?? profile.enable_papelaria),
+    enableGrafica: !resolvedGrafica && !resolvedPapelaria && !resolvedCelular ? true : resolvedGrafica,
+    enablePapelaria: resolvedPapelaria,
+    enableCelular: resolvedCelular,
     customPdvColors: Array.isArray(profile.customPdvColors) ? profile.customPdvColors : [],
   };
 

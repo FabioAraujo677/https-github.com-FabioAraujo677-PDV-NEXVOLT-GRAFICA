@@ -33,8 +33,10 @@ import {
   RotateCcw,
   Layers,
   Pencil,
+  Printer,
+  Smartphone,
 } from "lucide-react";
-import { CompanyProfile, User } from "../types";
+import { CompanyProfile, User, resolveCompanyModules } from "../types";
 import { dbGetOrcamentos, getSuperdb } from "../superdb";
 import standbyPrintshopBg from "../assets/images/standby_printshop_bg_1796673076636.jpg";
 
@@ -53,6 +55,7 @@ interface StandbyScreenProps {
   currentUser: User | null;
   onStartNewSale: () => void;
   onStartPapelariaSale?: () => void;
+  onStartCelularSale?: () => void;
   onOpenOrcamentos?: () => void;
   onOpenPendingSales?: () => void;
   onOpenDeliveries?: () => void;
@@ -68,7 +71,9 @@ interface StandbyScreenProps {
   todaySalesTotal?: number;
   todayNetProfit?: number;
   hideMetaValues?: boolean;
+  enableGrafica?: boolean;
   enablePapelaria?: boolean;
+  enableCelular?: boolean;
 }
 
 interface WeatherData {
@@ -159,6 +164,7 @@ export function StandbyScreen({
   currentUser,
   onStartNewSale,
   onStartPapelariaSale,
+  onStartCelularSale,
   onOpenOrcamentos,
   onOpenPendingSales,
   onOpenDeliveries,
@@ -174,7 +180,9 @@ export function StandbyScreen({
   todaySalesTotal = 0,
   todayNetProfit,
   hideMetaValues = false,
+  enableGrafica,
   enablePapelaria,
+  enableCelular,
 }: StandbyScreenProps) {
   const [time, setTime] = useState(() => new Date());
   const [isFullscreen, setIsFullscreen] = useState(
@@ -456,6 +464,17 @@ export function StandbyScreen({
     };
   }, [tenantKey]);
 
+  const resolvedModules = resolveCompanyModules({
+    ...(companyProfile || {}),
+    ...(enableGrafica !== undefined ? { enableGrafica, enable_grafica: enableGrafica } : {}),
+    ...(enablePapelaria !== undefined ? { enablePapelaria, enable_papelaria: enablePapelaria } : {}),
+    ...(enableCelular !== undefined ? { enableCelular, enable_celular: enableCelular } : {}),
+  } as CompanyProfile);
+  const isGraficaEnabled = resolvedModules.grafica;
+  const isPapelariaEnabled = resolvedModules.papelaria;
+  const isCelularEnabled = resolvedModules.celular;
+  const activeModulesCount = resolvedModules.activeCount;
+
   const handleExitStandby = useCallback(
     (e?: React.MouseEvent) => {
       if (e) {
@@ -464,13 +483,19 @@ export function StandbyScreen({
       }
       if (isExiting) return;
       setIsExiting(true);
-      onStartNewSale();
+      if (resolvedModules.defaultSaleTab === "papelaria" && onStartPapelariaSale) {
+        onStartPapelariaSale();
+      } else if (resolvedModules.defaultSaleTab === "celular" && onStartCelularSale) {
+        onStartCelularSale();
+      } else {
+        onStartNewSale();
+      }
 
       setTimeout(() => {
         setIsExiting(false);
       }, 600);
     },
-    [isExiting, onStartNewSale]
+    [isExiting, onStartNewSale, onStartPapelariaSale, onStartCelularSale, resolvedModules.defaultSaleTab]
   );
 
   useEffect(() => {
@@ -528,9 +553,6 @@ export function StandbyScreen({
   const firstWord = nameParts[0] || companyName;
   const restWords = nameParts.slice(1).join(" ");
   const logoUrl = (companyProfile as any)?.logo_url || companyProfile?.logo || null;
-  const isPapelariaEnabled = Boolean(
-    enablePapelaria ?? (companyProfile as any)?.enable_papelaria ?? companyProfile?.enablePapelaria
-  );
 
   // Daily Goal progress math (real SuperDB metrics)
   const safeGoal = Number((Math.max(0, Number(dailyGoalValue) || 0)).toFixed(2));
@@ -983,49 +1005,70 @@ export function StandbyScreen({
         </section>
 
         {/* ROW 3: SIDE-BY-SIDE PRIMARY CTAs ALIGNED TO THE 4 STATUS CARDS */}
-        <section className="relative z-10 w-full max-w-[920px] mx-auto flex flex-col items-stretch gap-3 shrink-0 pb-1">
+        <section className={`relative z-10 w-full mx-auto flex flex-col items-stretch gap-3 shrink-0 pb-1 ${
+          activeModulesCount >= 3 ? "max-w-[1060px]" : "max-w-[920px]"
+        }`}>
           {/* Primary CTA Buttons Row */}
           <motion.div
             initial={{ opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.4, delay: 0.14 }}
             className={
-              isPapelariaEnabled
-                ? "grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3.5 w-full"
-                : "w-full max-w-[540px] mx-auto"
+              activeModulesCount >= 3
+                ? "grid grid-cols-1 sm:grid-cols-3 gap-2.5 sm:gap-3 w-full"
+                : activeModulesCount === 2
+                  ? "grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3.5 w-full"
+                  : "w-full max-w-[540px] mx-auto"
             }
           >
-            {/* LEFT / SOLO CTA: INICIAR NOVA VENDA (Emerald Neon) */}
-            <button
-              type="button"
-              id="exit-standby-button"
-              data-testid="exit-standby-button"
-              disabled={isExiting}
-              onClick={handleExitStandby}
-              aria-label="Sair do Standby e Iniciar Nova Venda"
-              className="group relative w-full rounded-full p-[2px] bg-gradient-to-r from-emerald-300 via-lime-200 to-emerald-400 shadow-[0_0_32px_rgba(16,185,129,0.7),0_8px_24px_rgba(0,0,0,0.55)] hover:shadow-[0_0_44px_rgba(52,211,153,0.92),0_10px_28px_rgba(0,0,0,0.6)] hover:scale-[1.015] active:scale-[0.985] transition-all cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
-            >
-              <div className={`w-full h-full rounded-full bg-gradient-to-b from-emerald-400 via-emerald-500 to-green-600 group-hover:from-emerald-300 group-hover:via-emerald-400 group-hover:to-green-500 py-3 sm:py-3.5 flex items-center justify-between gap-3 transition-all ${
-                isPapelariaEnabled ? "px-5 sm:px-6" : "px-6 sm:px-8 gap-4"
-              }`}>
-                <ShoppingCart className="h-6 w-6 sm:h-7 sm:w-7 text-white shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] group-hover:scale-110 transition-transform" />
-                <div className="text-center flex-1 min-w-0">
-                  <span className={`font-black uppercase tracking-wider text-white block leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] truncate ${
-                    isPapelariaEnabled ? "text-sm sm:text-base lg:text-lg" : "text-base sm:text-xl"
-                  }`}>
-                    INICIAR NOVA VENDA
-                  </span>
-                  <span className={`font-bold uppercase tracking-widest text-emerald-50/95 block mt-1 truncate ${
-                    isPapelariaEnabled ? "text-[9px] sm:text-[10px]" : "text-[10px] sm:text-[11px]"
-                  }`}>
-                    CLIQUE AQUI OU PRESSIONE ENTER
-                  </span>
+            {/* CTA 1: GRÁFICA / INICIAR NOVA VENDA */}
+            {isGraficaEnabled && (
+              <button
+                type="button"
+                id="exit-standby-button"
+                data-testid="exit-standby-button"
+                disabled={isExiting}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (isExiting) return;
+                  setIsExiting(true);
+                  onStartNewSale();
+                  setTimeout(() => setIsExiting(false), 600);
+                }}
+                aria-label="Sair do Standby e Iniciar Nova Venda Gráfica"
+                className="group relative w-full rounded-full p-[2px] bg-gradient-to-r from-emerald-300 via-lime-200 to-emerald-400 shadow-[0_0_32px_rgba(16,185,129,0.7),0_8px_24px_rgba(0,0,0,0.55)] hover:shadow-[0_0_44px_rgba(52,211,153,0.92),0_10px_28px_rgba(0,0,0,0.6)] hover:scale-[1.015] active:scale-[0.985] transition-all cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-emerald-300"
+              >
+                <div className={`w-full h-full rounded-full bg-gradient-to-b from-emerald-400 via-emerald-500 to-green-600 group-hover:from-emerald-300 group-hover:via-emerald-400 group-hover:to-green-500 py-3 sm:py-3.5 flex items-center justify-between gap-2.5 transition-all ${
+                  activeModulesCount > 1 ? "px-4 sm:px-5" : "px-6 sm:px-8 gap-4"
+                }`}>
+                  {activeModulesCount > 1 ? (
+                    <Printer className="h-5 w-5 sm:h-6 sm:w-6 text-white shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] group-hover:scale-110 transition-transform" />
+                  ) : (
+                    <ShoppingCart className="h-6 w-6 sm:h-7 sm:w-7 text-white shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] group-hover:scale-110 transition-transform" />
+                  )}
+                  <div className="text-center flex-1 min-w-0">
+                    <span className={`font-black uppercase tracking-wider text-white block leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] truncate ${
+                      activeModulesCount >= 3
+                        ? "text-xs sm:text-sm lg:text-base"
+                        : activeModulesCount === 2
+                          ? "text-sm sm:text-base lg:text-lg"
+                          : "text-base sm:text-xl"
+                    }`}>
+                      {activeModulesCount > 1 ? "VENDA GRÁFICA" : "INICIAR NOVA VENDA"}
+                    </span>
+                    <span className={`font-bold uppercase tracking-widest text-emerald-50/95 block mt-1 truncate ${
+                      activeModulesCount > 1 ? "text-[9px] sm:text-[10px]" : "text-[10px] sm:text-[11px]"
+                    }`}>
+                      {activeModulesCount > 1 ? "MEDIDAS M² & PRODUÇÃO" : "CLIQUE AQUI OU PRESSIONE ENTER"}
+                    </span>
+                  </div>
+                  <ChevronsRight className="h-5 w-5 sm:h-6 sm:w-6 text-white/95 shrink-0 group-hover:translate-x-1 transition-transform" />
                 </div>
-                <ChevronsRight className="h-5 w-5 sm:h-6 sm:w-6 text-white/95 shrink-0 group-hover:translate-x-1 transition-transform" />
-              </div>
-            </button>
+              </button>
+            )}
 
-            {/* RIGHT CTA: VENDA PAPELARIA (Only when enable_papelaria is enabled) */}
+            {/* CTA 2: VENDA PAPELARIA */}
             {isPapelariaEnabled && (
               <button
                 type="button"
@@ -1042,16 +1085,70 @@ export function StandbyScreen({
                   }
                 }}
                 aria-label="Abrir Venda Papelaria (PDV Rápido)"
-                className="group relative w-full rounded-full p-[2px] bg-gradient-to-r from-cyan-300 via-indigo-400 to-fuchsia-400 shadow-[0_0_32px_rgba(34,211,238,0.58),0_0_24px_rgba(168,85,247,0.45),0_8px_24px_rgba(0,0,0,0.55)] hover:shadow-[0_0_44px_rgba(34,211,238,0.88),0_0_34px_rgba(192,38,211,0.72),0_10px_28px_rgba(0,0,0,0.6)] hover:scale-[1.015] active:scale-[0.985] transition-all cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
+                className="group relative w-full rounded-full p-[2px] bg-gradient-to-r from-cyan-300 via-sky-300 to-blue-400 shadow-[0_0_32px_rgba(34,211,238,0.58),0_8px_24px_rgba(0,0,0,0.55)] hover:shadow-[0_0_44px_rgba(34,211,238,0.88),0_10px_28px_rgba(0,0,0,0.6)] hover:scale-[1.015] active:scale-[0.985] transition-all cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-300"
               >
-                <div className="w-full h-full rounded-full bg-gradient-to-r from-cyan-500 via-indigo-600 to-purple-600 group-hover:from-cyan-400 group-hover:via-indigo-500 group-hover:to-fuchsia-500 px-5 sm:px-6 py-3 sm:py-3.5 flex items-center justify-between gap-3 transition-all">
+                <div className={`w-full h-full rounded-full bg-gradient-to-r from-cyan-500 via-sky-600 to-indigo-600 group-hover:from-cyan-400 group-hover:via-sky-500 group-hover:to-indigo-500 py-3 sm:py-3.5 flex items-center justify-between gap-2.5 transition-all ${
+                  activeModulesCount > 1 ? "px-4 sm:px-5" : "px-6 sm:px-8 gap-4"
+                }`}>
                   <Pencil className="h-5 w-5 sm:h-6 sm:w-6 text-white shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] group-hover:scale-110 transition-transform" />
                   <div className="text-center flex-1 min-w-0">
-                    <span className="text-sm sm:text-base lg:text-lg font-black uppercase tracking-wider text-white block leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] truncate">
+                    <span className={`font-black uppercase tracking-wider text-white block leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] truncate ${
+                      activeModulesCount >= 3
+                        ? "text-xs sm:text-sm lg:text-base"
+                        : activeModulesCount === 2
+                          ? "text-sm sm:text-base lg:text-lg"
+                          : "text-base sm:text-xl"
+                    }`}>
                       VENDA PAPELARIA
                     </span>
-                    <span className="text-[9px] sm:text-[10px] font-bold uppercase tracking-widest text-cyan-50/95 block mt-1 truncate">
-                      PDV RÁPIDO • BALCÃO &amp; TROCO
+                    <span className={`font-bold uppercase tracking-widest text-cyan-50/95 block mt-1 truncate ${
+                      activeModulesCount > 1 ? "text-[9px] sm:text-[10px]" : "text-[10px] sm:text-[11px]"
+                    }`}>
+                      {activeModulesCount > 1 ? "PDV RÁPIDO • BALCÃO & TROCO" : "CLIQUE OU ENTER P/ PDV BALCÃO"}
+                    </span>
+                  </div>
+                  <ChevronsRight className="h-5 w-5 sm:h-6 sm:w-6 text-white/95 shrink-0 group-hover:translate-x-1 transition-transform" />
+                </div>
+              </button>
+            )}
+
+            {/* CTA 3: ASSISTÊNCIA CELULAR */}
+            {isCelularEnabled && (
+              <button
+                type="button"
+                id="standby-celular-button"
+                data-testid="standby-celular-button"
+                disabled={isExiting}
+                onClick={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (onStartCelularSale) {
+                    onStartCelularSale();
+                  } else {
+                    handleExitStandby(e);
+                  }
+                }}
+                aria-label="Abrir Assistência Técnica & Celular (Ordem de Serviço)"
+                className="group relative w-full rounded-full p-[2px] bg-gradient-to-r from-violet-300 via-fuchsia-400 to-pink-400 shadow-[0_0_32px_rgba(139,92,246,0.58),0_8px_24px_rgba(0,0,0,0.55)] hover:shadow-[0_0_44px_rgba(168,85,247,0.88),0_10px_28px_rgba(0,0,0,0.6)] hover:scale-[1.015] active:scale-[0.985] transition-all cursor-pointer disabled:opacity-75 disabled:cursor-wait focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-violet-300"
+              >
+                <div className={`w-full h-full rounded-full bg-gradient-to-r from-violet-600 via-purple-600 to-fuchsia-600 group-hover:from-violet-500 group-hover:via-purple-500 group-hover:to-fuchsia-500 py-3 sm:py-3.5 flex items-center justify-between gap-2.5 transition-all ${
+                  activeModulesCount > 1 ? "px-4 sm:px-5" : "px-6 sm:px-8 gap-4"
+                }`}>
+                  <Smartphone className="h-5 w-5 sm:h-6 sm:w-6 text-white shrink-0 drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] group-hover:scale-110 transition-transform" />
+                  <div className="text-center flex-1 min-w-0">
+                    <span className={`font-black uppercase tracking-wider text-white block leading-none drop-shadow-[0_2px_6px_rgba(0,0,0,0.35)] truncate ${
+                      activeModulesCount >= 3
+                        ? "text-xs sm:text-sm lg:text-base"
+                        : activeModulesCount === 2
+                          ? "text-sm sm:text-base lg:text-lg"
+                          : "text-base sm:text-xl"
+                    }`}>
+                      ASSISTÊNCIA CELULAR
+                    </span>
+                    <span className={`font-bold uppercase tracking-widest text-violet-50/95 block mt-1 truncate ${
+                      activeModulesCount > 1 ? "text-[9px] sm:text-[10px]" : "text-[10px] sm:text-[11px]"
+                    }`}>
+                      {activeModulesCount > 1 ? "ORDEM DE SERVIÇO & PEÇAS" : "CLIQUE OU ENTER P/ ABRIR O.S."}
                     </span>
                   </div>
                   <ChevronsRight className="h-5 w-5 sm:h-6 sm:w-6 text-white/95 shrink-0 group-hover:translate-x-1 transition-transform" />

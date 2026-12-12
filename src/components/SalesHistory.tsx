@@ -40,10 +40,11 @@ import {
   Truck
 } from "lucide-react";
 import React, { useState, useMemo } from "react";
-import { Sale, CompanyProfile, getSaleOrderDate, getSaleTotalCost, isQuickSaleClient, isPendingRetiradaOrBaixa, User } from "../types";
+import { Sale, CompanyProfile, getSaleOrderDate, getSaleTotalCost, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, User } from "../types";
 import { jsPDF } from "jspdf";
 import { motion, AnimatePresence } from "motion/react";
 import { parseClientImages, parsePriceInput } from "../superdb";
+import { generateCelularOsPdf } from "../utils/celularOsPdfHelper";
 
 interface SalesHistoryProps {
   sales: Sale[];
@@ -654,6 +655,10 @@ export function SalesHistory({
 
   // Quick PDF generator helper for previous items
   const handleDownloadPDF = async (sale: Sale) => {
+    if (isCelularOsSale(sale)) {
+      await generateCelularOsPdf(sale, company, sales);
+      return;
+    }
     // Preload company logo if it exists
     const companyLogoBase64 = await (async () => {
       if (!company?.logo) return "";
@@ -1683,7 +1688,7 @@ export function SalesHistory({
                             {formatBRL(realProfit)} <span className="text-[9px] font-normal text-slate-400">real</span>
                           </span>
                           <span className="text-[10px] text-slate-500 font-normal" title="Lucro Líquido Previsto (Valor Total - Custo)">
-                            Previsto: {formatBRL(sale.netProfit)}
+                            Previsto: {formatBRL(Number(((Number(sale.totalValue) || 0) - saleTotalCost).toFixed(2)))}
                           </span>
                         </div>
                       </td>

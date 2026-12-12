@@ -61,13 +61,23 @@ export interface CompanyProfile {
   cashClosingReminderEnabled?: boolean;
   cashClosingReminderTime?: string; // HH:MM format
   cashClosingReminderMessage?: string;
-  subscriptionStatus?: "trial" | "active" | "expired" | "blocked" | "past_due" | string | null;
+  subscriptionStatus?: "trial" | "active" | "expired" | "blocked" | "past_due" | "lifetime" | "vitalicio" | string | null;
+  subscription_status?: string | null;
   trialEndsAt?: string | null;
+  trial_ends_at?: string | null;
   paidUntil?: string | null;
+  paid_until?: string | null;
   lastPaymentId?: string | null;
+  last_payment_id?: string | null;
+  isLifetime?: boolean;
+  is_lifetime?: boolean;
   printerFormat?: PrinterFormat;
+  enableGrafica?: boolean;
+  enable_grafica?: boolean;
   enablePapelaria?: boolean;
   enable_papelaria?: boolean;
+  enableCelular?: boolean;
+  enable_celular?: boolean;
   customPdvColors?: CustomPdvGradient[];
 }
 
@@ -169,6 +179,29 @@ export interface Sale {
   orderNumber?: number; // Número sequencial universal formatado (ex: 1, 2, ..., 668)
   amountReceived?: number; // Valor recebido em dinheiro/balcão para cálculo de troco
   changeAmount?: number; // Valor do troco devolvido ao cliente
+  celularOsData?: CelularOsData; // Metadados técnicos exclusivos de Ordem de Serviço (Assistência Celular)
+}
+
+export interface CelularOsData {
+  isCelularOs: true;
+  deviceModel: string;
+  deviceImei?: string;
+  hasInvoice: "Sim" | "Não";
+  underWarranty: "Sim" | "Não";
+  serviceWarranty?: string;
+  numericPassword?: string;
+  patternPoints?: number[]; // Pontos 1..9 do padrão de desbloqueio
+  physicalChecklist?: string[]; // Ex: Arranhado, Trincado, Desligado, Sem Bateria, Sem Chip, Sem Cartão
+  physicalOther?: string;
+  reportedDefect?: string;
+}
+
+export function isCelularOsSale(sale?: Sale | null): boolean {
+  if (!sale) return false;
+  return Boolean(
+    sale.celularOsData?.isCelularOs ||
+      String(sale.id || "").toLowerCase().startsWith("cel-")
+  );
 }
 
 /**
@@ -306,22 +339,115 @@ export interface CatalogProduct {
   pdvColor?: string;
 }
 
+export type BusinessModuleId = "grafica" | "papelaria" | "celular";
+export type SaleTabId = "sale" | "papelaria" | "celular";
+
+export function resolveCompanyModules(profile?: CompanyProfile | null): {
+  grafica: boolean;
+  papelaria: boolean;
+  celular: boolean;
+  activeCount: number;
+  activeModules: BusinessModuleId[];
+  defaultSaleTab: SaleTabId;
+} {
+  const rawGrafica = profile?.enableGrafica ?? profile?.enable_grafica;
+  let grafica = rawGrafica !== undefined && rawGrafica !== null ? Boolean(rawGrafica) : true;
+  const papelaria = Boolean(profile?.enablePapelaria ?? profile?.enable_papelaria ?? false);
+  const celular = Boolean(profile?.enableCelular ?? profile?.enable_celular ?? false);
+
+  // Guard: at least 1 module must always remain active
+  if (!grafica && !papelaria && !celular) {
+    grafica = true;
+  }
+
+  const activeModules: BusinessModuleId[] = [];
+  if (grafica) activeModules.push("grafica");
+  if (papelaria) activeModules.push("papelaria");
+  if (celular) activeModules.push("celular");
+
+  const defaultSaleTab: SaleTabId = grafica
+    ? "sale"
+    : papelaria
+      ? "papelaria"
+      : "celular";
+
+  return {
+    grafica,
+    papelaria,
+    celular,
+    activeCount: activeModules.length,
+    activeModules,
+    defaultSaleTab,
+  };
+}
+
 export const getSaleOrderDate = (sale: Sale): string => {
+  if (!sale) return "";
+  const anySale = sale as any;
+  if (sale.date) return sale.date;
   if (sale.orderDate) return sale.orderDate;
+  if (anySale.data_quitacao) return String(anySale.data_quitacao);
+  if (anySale.data_pagamento) return String(anySale.data_pagamento);
+  if (anySale.created_at) return String(anySale.created_at);
   if (sale.payments && sale.payments.length > 0) {
     return sale.payments[0].date;
   }
-  return sale.date;
+  return sale.deliveryDate || "";
+};
+
+export const getSaleEffectiveDateCandidates = (sale: Sale): string[] => {
+  if (!sale) return [];
+  const anySale = sale as any;
+  const candidates: Array<string | undefined | null> = [
+    sale.date,
+    sale.orderDate,
+    anySale.order_date,
+    anySale.data_quitacao,
+    anySale.data_pagamento,
+    anySale.settled_at,
+    anySale.created_at,
+    anySale.data_entrega,
+    sale.materialEntregue ? sale.deliveryDate : undefined,
+    sale.materialEntregue ? sale.deliveredAt : undefined,
+    !sale.date && !sale.orderDate ? sale.deliveryDate : undefined,
+  ];
+  return candidates
+    .map((c) => (typeof c === "string" ? c.trim() : ""))
+    .filter((c) => c.length > 0);
+};
+
+export const doesSaleMatchPeriod = (
+  sale: Sale,
+  isDateInPeriod: (dateStr: string) => boolean
+): boolean => {
+  if (!sale) return false;
+  const candidates = getSaleEffectiveDateCandidates(sale);
+  return candidates.some((dateStr) => isDateInPeriod(dateStr));
 };
 
 export const getSaleOperationCost = (sale: Sale): number => {
   if (!sale || sale.isBudget) return 0;
+  const anySale = sale as any;
   const costItemsTotal = Array.isArray(sale.costItems) && sale.costItems.length > 0
-    ? sale.costItems.reduce((sum, item) => sum + (Number(item?.value) || 0), 0)
+    ? sale.costItems.reduce((sum, item: any) => sum + (Number(item?.value ?? item?.valor) || 0), 0)
     : 0;
-  const directOperationCost = Number(sale.operationCost) || 0;
+  const directOperationCost = Number(
+    sale.operationCost ??
+    anySale.operation_cost ??
+    anySale.gasto_operacional ??
+    anySale.custo_operacional ??
+    anySale.cost_total ??
+    anySale.custo_total ??
+    anySale.gastoOperacional ??
+    anySale.custoOperacional ??
+    0
+  ) || 0;
   const itemsCostTotal = Array.isArray(sale.items) && sale.items.length > 0
-    ? sale.items.reduce((sum, it) => sum + ((Number(it?.unitCost) || 0) * (Number(it?.quantity) || 1)), 0)
+    ? sale.items.reduce((sum, it: any) => {
+        const unitC = Number(it?.unitCost ?? it?.unit_cost ?? it?.custo ?? it?.costPrice ?? it?.cost_price) || 0;
+        const qty = Number(it?.quantity ?? it?.quantidade ?? it?.qty) || 1;
+        return sum + unitC * qty;
+      }, 0)
     : 0;
   return Number(Math.max(costItemsTotal, directOperationCost, itemsCostTotal).toFixed(2));
 };
@@ -329,7 +455,8 @@ export const getSaleOperationCost = (sale: Sale): number => {
 export const getSaleTotalCost = (sale: Sale): number => {
   if (!sale || sale.isBudget) return 0;
   const baseCost = getSaleOperationCost(sale);
-  const motoboyCost = sale.useMotoboy ? (Number(sale.motoboyCost) || 0) : 0;
+  const anySale = sale as any;
+  const motoboyCost = sale.useMotoboy ? (Number(sale.motoboyCost ?? anySale.motoboy_cost) || 0) : 0;
   return Number((baseCost + motoboyCost).toFixed(2));
 };
 
@@ -362,8 +489,9 @@ export const getSaleRevenueOnDate = (sale: Sale, targetDateStr: string): number 
     });
   }
   if (received <= 0) {
-    const isCreatedOnDate = (sale.date && parseLocalDateStr(sale.date) === targetDateStr) ||
-                            (sale.orderDate && parseLocalDateStr(sale.orderDate) === targetDateStr);
+    const isCreatedOnDate = getSaleEffectiveDateCandidates(sale).some(
+      (d) => parseLocalDateStr(d) === targetDateStr
+    );
     if (isCreatedOnDate && (Number(sale.downPayment) || 0) > 0) {
       received = Number(sale.downPayment) || 0;
     }

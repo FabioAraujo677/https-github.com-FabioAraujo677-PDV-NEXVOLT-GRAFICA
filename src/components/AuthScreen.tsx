@@ -28,6 +28,8 @@ import {
   dbSendRegistrationOtp,
   dbVerifyRegistrationOtpAndSetup,
   dbSendPasswordResetEmail,
+  dbSendPasswordRecoveryOtp,
+  dbCompletePasswordRecoveryWithOtp,
   dbConfirmPasswordReset,
   normalizeUserString,
   clearAllTenantBrowserCache,
@@ -79,9 +81,18 @@ export function AuthScreen({
   const [pendingRegister, setPendingRegister] = useState<PendingRegisterData | null>(null);
   const [resendCooldown, setResendCooldown] = useState(0);
 
-  // Forgot Password Modal states
+  // Forgot Password Modal states (2-step OTP recovery with locked email)
   const [showForgotModal, setShowForgotModal] = useState(false);
+  const [forgotStep, setForgotStep] = useState<1 | 2>(1);
   const [forgotEmail, setForgotEmail] = useState("");
+  const [recoveryEmailLocked, setRecoveryEmailLocked] = useState("");
+  const [recoveryOtpCode, setRecoveryOtpCode] = useState("");
+  const [recoveryNewPassword, setRecoveryNewPassword] = useState("");
+  const [recoveryConfirmPassword, setRecoveryConfirmPassword] = useState("");
+  const [showRecoveryNewPassword, setShowRecoveryNewPassword] = useState(false);
+  const [recoveryResendCooldown, setRecoveryResendCooldown] = useState(0);
+  const [recoveryNeedsLinkFallback, setRecoveryNeedsLinkFallback] = useState(false);
+  const [recoveryLinkSentMessage, setRecoveryLinkSentMessage] = useState<string | null>(null);
   const [forgotLoading, setForgotLoading] = useState(false);
   const [forgotError, setForgotError] = useState<string | null>(null);
   const [forgotSuccess, setForgotSuccess] = useState<string | null>(null);
@@ -147,6 +158,15 @@ export function AuthScreen({
     }, 1000);
     return () => clearInterval(timer);
   }, [resendCooldown]);
+
+  // Resend recovery OTP cooldown timer
+  useEffect(() => {
+    if (recoveryResendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setRecoveryResendCooldown((prev) => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [recoveryResendCooldown]);
 
   // Detect recovery link parameters in URL search or hash
   useEffect(() => {
@@ -412,17 +432,38 @@ export function AuthScreen({
     }
   };
 
-  const handleOpenForgotModal = () => {
+  const resetForgotRecoveryState = (keepEmailInput = "") => {
+    setForgotStep(1);
+    setForgotEmail(keepEmailInput);
+    setRecoveryEmailLocked("");
+    setRecoveryOtpCode("");
+    setRecoveryNewPassword("");
+    setRecoveryConfirmPassword("");
+    setShowRecoveryNewPassword(false);
+    setRecoveryResendCooldown(0);
+    setRecoveryNeedsLinkFallback(false);
+    setRecoveryLinkSentMessage(null);
     setForgotError(null);
     setForgotSuccess(null);
-    setForgotEmail(username.includes("@") ? username.trim() : "");
+  };
+
+  const handleOpenForgotModal = () => {
+    resetForgotRecoveryState(username.includes("@") ? username.trim().toLowerCase() : "");
     setShowForgotModal(true);
   };
 
+  const handleChangeRecoveryEmail = () => {
+    const previousEmail = recoveryEmailLocked;
+    resetForgotRecoveryState(previousEmail);
+  };
+
+  // Etapa 1: Solicitar código OTP e travar o e-mail em recoveryEmailLocked
   const handleForgotSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setForgotError(null);
     setForgotSuccess(null);
+    setRecoveryNeedsLinkFallback(false);
+    setRecoveryLinkSentMessage(null);
 
     const cleanEmail = forgotEmail.trim().toLowerCase();
     if (!cleanEmail || !EMAIL_REGEX.test(cleanEmail)) {
@@ -432,20 +473,134 @@ export function AuthScreen({
 
     setForgotLoading(true);
     try {
-      const { success: resetSent, error: resetErr } = await dbSendPasswordResetEmail(cleanEmail);
+      const { success: otpSent, error: otpErr } = await dbSendPasswordRecoveryOtp(cleanEmail);
       setForgotLoading(false);
 
-      if (!resetSent || resetErr) {
-        setForgotError(resetErr || "Não foi possível enviar o e-mail de recuperação.");
+      if (!otpSent || otpErr) {
+        setForgotError(otpErr || "Não foi possível enviar o código de recuperação.");
         return;
       }
 
+      // Trava estritamente o e-mail destinatário original do código OTP
+      setRecoveryEmailLocked(cleanEmail);
+      setRecoveryOtpCode("");
+      setRecoveryNewPassword("");
+      setRecoveryConfirmPassword("");
+      setRecoveryResendCooldown(30);
+      setForgotStep(2);
       setForgotSuccess(
-        "Se o e-mail estiver cadastrado, enviamos o link de recuperação. Verifique sua caixa de entrada e spam."
+        `Código de recuperação enviado para ${cleanEmail}. Digite o código e sua nova senha abaixo.`
       );
     } catch (err: any) {
       setForgotLoading(false);
-      setForgotError(sanitizeApiErrorMessage(err?.message, undefined, "Falha de conexão ao solicitar recuperação de senha."));
+      setForgotError(sanitizeApiErrorMessage(err?.message, undefined, "Falha de conexão ao solicitar código de recuperação."));
+    }
+  };
+
+  // Reenvio na Etapa 2 sempre travado no recoveryEmailLocked
+  const handleResendRecoveryOtp = async () => {
+    if (!recoveryEmailLocked || recoveryResendCooldown > 0 || forgotLoading) return;
+    setForgotError(null);
+    setForgotSuccess(null);
+    setRecoveryNeedsLinkFallback(false);
+    setRecoveryLinkSentMessage(null);
+    setForgotLoading(true);
+    try {
+      const { success: otpSent, error: otpErr } = await dbSendPasswordRecoveryOtp(recoveryEmailLocked);
+      setForgotLoading(false);
+
+      if (!otpSent || otpErr) {
+        setForgotError(otpErr || "Não foi possível reenviar o código de recuperação.");
+        return;
+      }
+
+      setRecoveryResendCooldown(30);
+      setForgotSuccess(`Novo código de recuperação enviado para ${recoveryEmailLocked}.`);
+    } catch (err: any) {
+      setForgotLoading(false);
+      setForgotError(sanitizeApiErrorMessage(err?.message, undefined, "Falha ao reenviar o código."));
+    }
+  };
+
+  // Etapa 2: Validar OTP + Nova Senha usando EXCLUSIVAMENTE recoveryEmailLocked
+  const handleForgotVerifyAndReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setForgotError(null);
+    setForgotSuccess(null);
+    setRecoveryNeedsLinkFallback(false);
+    setRecoveryLinkSentMessage(null);
+
+    if (!recoveryEmailLocked || !EMAIL_REGEX.test(recoveryEmailLocked)) {
+      resetForgotRecoveryState("");
+      setForgotError("E-mail de recuperação inválido. Reinicie o processo.");
+      return;
+    }
+
+    const cleanCode = recoveryOtpCode.replace(/\s+/g, "").trim();
+    if (cleanCode.length < 6) {
+      setForgotError("Digite o código de 6 dígitos enviado para o seu e-mail.");
+      return;
+    }
+
+    if (!recoveryNewPassword || recoveryNewPassword.length < 8) {
+      setForgotError("A nova senha deve ter no mínimo 8 caracteres.");
+      return;
+    }
+
+    if (recoveryNewPassword !== recoveryConfirmPassword) {
+      setForgotError("As senhas digitadas não coincidem.");
+      return;
+    }
+
+    setForgotLoading(true);
+    try {
+      const res = await dbCompletePasswordRecoveryWithOtp({
+        lockedEmail: recoveryEmailLocked,
+        otpCode: cleanCode,
+        newPassword: recoveryNewPassword
+      });
+      setForgotLoading(false);
+
+      if (!res.success || res.error) {
+        if (res.needsResetLinkFallback) {
+          setRecoveryNeedsLinkFallback(true);
+        }
+        setForgotError(res.error || "Não foi possível validar o código e redefinir a senha.");
+        return;
+      }
+
+      const verifiedEmail = res.verifiedEmail || recoveryEmailLocked;
+      setShowForgotModal(false);
+      resetForgotRecoveryState("");
+      setUsername(verifiedEmail);
+      setPassword("");
+      setError(null);
+      setSuccess("Senha redefinida com sucesso! Faça login com sua nova senha.");
+    } catch (err: any) {
+      setForgotLoading(false);
+      setForgotError(sanitizeApiErrorMessage(err?.message, undefined, "Falha de conexão ao redefinir senha."));
+    }
+  };
+
+  // Fallback opcional: enviar link oficial de redefinição estritamente para recoveryEmailLocked
+  const handleSendLockedResetLink = async () => {
+    if (!recoveryEmailLocked || forgotLoading) return;
+    setForgotError(null);
+    setRecoveryLinkSentMessage(null);
+    setForgotLoading(true);
+    try {
+      const { success: sent, error: sendErr } = await dbSendPasswordResetEmail(recoveryEmailLocked);
+      setForgotLoading(false);
+      if (!sent || sendErr) {
+        setForgotError(sendErr || "Não foi possível enviar o link de redefinição.");
+        return;
+      }
+      setRecoveryLinkSentMessage(
+        `Link oficial de redefinição enviado para ${recoveryEmailLocked}. Verifique sua caixa de entrada e spam.`
+      );
+    } catch (err: any) {
+      setForgotLoading(false);
+      setForgotError(sanitizeApiErrorMessage(err?.message, undefined, "Falha ao enviar o link de redefinição."));
     }
   };
 
@@ -1178,7 +1333,10 @@ export function AuthScreen({
               <div className="rounded-[22px] bg-[#081226]/95 backdrop-blur-xl p-6 space-y-4 relative">
                 <button
                   type="button"
-                  onClick={() => setShowForgotModal(false)}
+                  onClick={() => {
+                    setShowForgotModal(false);
+                    resetForgotRecoveryState("");
+                  }}
                   aria-label="Fechar modal"
                   className="absolute right-4 top-4 text-slate-400 hover:text-white cursor-pointer bg-transparent border-none p-1"
                 >
@@ -1188,10 +1346,12 @@ export function AuthScreen({
                 <div className="space-y-1 pr-6">
                   <h3 className="text-lg font-extrabold text-white flex items-center gap-2">
                     <KeyRound className="w-5 h-5 text-cyan-300 shrink-0" />
-                    <span>Recuperar Senha</span>
+                    <span>{forgotStep === 1 ? "Recuperar Senha" : "Validar Código e Nova Senha"}</span>
                   </h3>
                   <p className="text-xs text-slate-300/90">
-                    Informe o e-mail da sua conta para receber o link de redefinição de senha.
+                    {forgotStep === 1
+                      ? "Informe o e-mail da sua conta para receber o código OTP de recuperação."
+                      : "Digite o código recebido e defina a nova senha para o e-mail travado abaixo."}
                   </p>
                 </div>
 
@@ -1202,21 +1362,31 @@ export function AuthScreen({
                   </div>
                 )}
 
-                {forgotSuccess ? (
+                {forgotSuccess && (
+                  <div className="flex items-start gap-2 p-3 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-xs leading-relaxed">
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
+                    <span className="break-words">{forgotSuccess}</span>
+                  </div>
+                )}
+
+                {recoveryLinkSentMessage ? (
                   <div className="space-y-4">
                     <div className="flex items-start gap-2.5 p-3.5 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-200 text-xs leading-relaxed">
                       <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-400" />
-                      <span>{forgotSuccess}</span>
+                      <span>{recoveryLinkSentMessage}</span>
                     </div>
                     <button
                       type="button"
-                      onClick={() => setShowForgotModal(false)}
+                      onClick={() => {
+                        setShowForgotModal(false);
+                        resetForgotRecoveryState("");
+                      }}
                       className="w-full py-2.5 px-4 rounded-xl font-bold text-slate-950 bg-cyan-300 hover:bg-cyan-200 transition-colors text-xs cursor-pointer"
                     >
                       Entendido
                     </button>
                   </div>
-                ) : (
+                ) : forgotStep === 1 ? (
                   <form onSubmit={handleForgotSubmit} className="space-y-4">
                     <div className="space-y-1.5">
                       <label className="block text-xs font-bold text-white">
@@ -1240,7 +1410,10 @@ export function AuthScreen({
                     <div className="flex items-center gap-2.5">
                       <button
                         type="button"
-                        onClick={() => setShowForgotModal(false)}
+                        onClick={() => {
+                          setShowForgotModal(false);
+                          resetForgotRecoveryState("");
+                        }}
                         className="flex-1 py-2.5 px-3 rounded-xl font-semibold text-slate-200 bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs cursor-pointer"
                       >
                         Cancelar
@@ -1255,7 +1428,158 @@ export function AuthScreen({
                         ) : (
                           <Mail className="w-3.5 h-3.5" />
                         )}
-                        <span>{forgotLoading ? "Enviando..." : "Enviar Link"}</span>
+                        <span>{forgotLoading ? "Enviando..." : "Enviar Código"}</span>
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <form onSubmit={handleForgotVerifyAndReset} className="space-y-3.5">
+                    <div className="space-y-1">
+                      <label className="flex items-center gap-1.5 text-xs font-bold text-cyan-200">
+                        <Lock className="w-3.5 h-3.5 text-cyan-300" />
+                        <span>E-mail da Solicitação (travado)</span>
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-cyan-300/80">
+                          <Mail className="w-4 h-4" />
+                        </span>
+                        <input
+                          type="email"
+                          value={recoveryEmailLocked}
+                          readOnly
+                          disabled
+                          aria-readonly="true"
+                          tabIndex={-1}
+                          className="w-full bg-slate-900/90 font-mono text-xs text-cyan-200 border border-cyan-400/35 rounded-xl py-2.5 pl-10 pr-9 opacity-85 cursor-not-allowed select-none"
+                        />
+                        <span className="absolute right-3 top-1/2 -translate-y-1/2 text-cyan-300/70">
+                          <Lock className="w-3.5 h-3.5" />
+                        </span>
+                      </div>
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          onClick={handleChangeRecoveryEmail}
+                          className="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 hover:underline bg-transparent border-none cursor-pointer py-0.5"
+                        >
+                          Trocar e-mail (reiniciar processo)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="block text-xs font-bold text-white">
+                          Código OTP (6 dígitos) *
+                        </label>
+                        <button
+                          type="button"
+                          disabled={recoveryResendCooldown > 0 || forgotLoading}
+                          onClick={handleResendRecoveryOtp}
+                          className="text-[11px] font-semibold text-cyan-300 hover:underline bg-transparent border-none cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                        >
+                          {recoveryResendCooldown > 0
+                            ? `Reenviar (${recoveryResendCooldown}s)`
+                            : "Reenviar código"}
+                        </button>
+                      </div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        autoComplete="one-time-code"
+                        maxLength={6}
+                        required
+                        value={recoveryOtpCode}
+                        onChange={(e) =>
+                          setRecoveryOtpCode(e.target.value.replace(/[^0-9a-zA-Z]/g, "").slice(0, 6))
+                        }
+                        placeholder="000000"
+                        className="w-full bg-[#091326]/80 font-mono font-bold tracking-[0.45em] text-center text-lg text-cyan-300 placeholder-slate-500 border border-white/25 rounded-xl py-2.5 px-3 outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-400/25 transition-all"
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-white">
+                        Nova Senha *
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-300/80">
+                          <KeyRound className="w-4 h-4" />
+                        </span>
+                        <input
+                          type={showRecoveryNewPassword ? "text" : "password"}
+                          required
+                          minLength={8}
+                          value={recoveryNewPassword}
+                          onChange={(e) => setRecoveryNewPassword(e.target.value)}
+                          placeholder="Mín. 8 caracteres"
+                          className="w-full bg-[#091326]/80 font-medium text-white placeholder-slate-400 text-sm border border-white/25 rounded-xl py-2.5 pl-10 pr-10 outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-400/25 transition-all"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowRecoveryNewPassword(!showRecoveryNewPassword)}
+                          aria-label={showRecoveryNewPassword ? "Ocultar senha" : "Mostrar senha"}
+                          className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300 hover:text-cyan-300 cursor-pointer p-0.5 bg-transparent border-none"
+                        >
+                          {showRecoveryNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <label className="block text-xs font-bold text-white">
+                        Confirmar Nova Senha *
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-300/80">
+                          <CheckCircle className="w-4 h-4" />
+                        </span>
+                        <input
+                          type={showRecoveryNewPassword ? "text" : "password"}
+                          required
+                          minLength={8}
+                          value={recoveryConfirmPassword}
+                          onChange={(e) => setRecoveryConfirmPassword(e.target.value)}
+                          placeholder="Repita a nova senha"
+                          className="w-full bg-[#091326]/80 font-medium text-white placeholder-slate-400 text-sm border border-white/25 rounded-xl py-2.5 pl-10 pr-3 outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-400/25 transition-all"
+                        />
+                      </div>
+                    </div>
+
+                    {recoveryNeedsLinkFallback && (
+                      <button
+                        type="button"
+                        disabled={forgotLoading}
+                        onClick={handleSendLockedResetLink}
+                        className="w-full py-2.5 px-3 rounded-xl font-bold text-slate-950 bg-amber-400 hover:bg-amber-300 text-xs cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                      >
+                        <Mail className="w-3.5 h-3.5" />
+                        <span>Enviar link de redefinição para este e-mail</span>
+                      </button>
+                    )}
+
+                    <div className="flex items-center gap-2.5 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowForgotModal(false);
+                          resetForgotRecoveryState("");
+                        }}
+                        className="flex-1 py-2.5 px-3 rounded-xl font-semibold text-slate-200 bg-slate-900/90 hover:bg-slate-800 border border-white/15 text-xs cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="submit"
+                        disabled={forgotLoading || recoveryOtpCode.trim().length < 6}
+                        className="flex-1 py-2.5 px-3 rounded-xl font-bold text-white bg-gradient-to-r from-[#e600c8] to-[#00b4ff] hover:brightness-110 text-xs cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                      >
+                        {forgotLoading ? (
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <CheckCircle2 className="w-3.5 h-3.5" />
+                        )}
+                        <span>{forgotLoading ? "Validando..." : "Redefinir Senha"}</span>
                       </button>
                     </div>
                   </form>

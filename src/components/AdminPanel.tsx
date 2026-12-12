@@ -31,9 +31,10 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import {
+  dbCreateCompanyAccountAsMaster,
   dbGetSupportConfig,
   dbSaveSupportConfig,
-  dbSignUp,
+  dbSignIn,
 } from "../superdb";
 import { SupportConfig } from "../types";
 import { dedupeById } from "../utils/dedupe";
@@ -49,6 +50,7 @@ import {
   MasterCompanyAccount,
   MasterSubUser,
   calcRemainingDaysRounded,
+  ensureMasterAuthenticatedSession,
   fetchMasterHierarchy,
   isStrictMasterEmail,
   masterAddDaysToCompany,
@@ -119,6 +121,15 @@ export function AdminPanel({
       setActiveTab(initialTab);
     }
   }, [initialTab]);
+
+  // Sessão SuperDB Auth (role authenticated obrigatória para UPDATE/DELETE)
+  const [masterAuthStatus, setMasterAuthStatus] = useState<
+    "checking" | "authenticated" | "unauthenticated"
+  >("checking");
+  const [masterAuthError, setMasterAuthError] = useState<string | null>(null);
+  const [reauthPassword, setReauthPassword] = useState("");
+  const [reauthLoading, setReauthLoading] = useState(false);
+  const [reauthError, setReauthError] = useState<string | null>(null);
 
   // Dados hierárquicos
   const [accounts, setAccounts] = useState<MasterCompanyAccount[]>([]);
@@ -216,7 +227,34 @@ export function AdminPanel({
     if (!isAuthorized) return;
     setLoading(true);
     setLoadError(null);
+    setMasterAuthStatus("checking");
+
+    const authCheck = await ensureMasterAuthenticatedSession();
+    if (!authCheck.authenticated) {
+      setMasterAuthStatus("unauthenticated");
+      setMasterAuthError(
+        authCheck.error ||
+          "Sessão Master sem autenticação ativa (role authenticated) no SuperDB."
+      );
+      setAccounts([]);
+      setOrphanSubUsers([]);
+      setLoading(false);
+      return;
+    }
+
+    setMasterAuthStatus("authenticated");
+    setMasterAuthError(null);
+
     const res = await fetchMasterHierarchy();
+    if (res.authRequired) {
+      setMasterAuthStatus("unauthenticated");
+      setMasterAuthError(res.error || "Reautenticação Master necessária no SuperDB.");
+      setAccounts([]);
+      setOrphanSubUsers([]);
+      setLoading(false);
+      return;
+    }
+
     setAccounts(
       dedupeById(res.accounts || []).map((acc) => ({
         ...acc,
@@ -229,6 +267,42 @@ export function AdminPanel({
     }
     setLoading(false);
   }, [isAuthorized]);
+
+  const handleMasterReauth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reauthPassword) {
+      setReauthError("Digite a senha da conta Master para autenticar no SuperDB.");
+      return;
+    }
+    setReauthLoading(true);
+    setReauthError(null);
+    try {
+      const { user, error } = await dbSignIn(MASTER_ADMIN_EMAIL, reauthPassword);
+      if (error || !user) {
+        setReauthError(error || "Falha ao autenticar conta Master no SuperDB Auth.");
+        return;
+      }
+      const check = await ensureMasterAuthenticatedSession();
+      if (!check.authenticated) {
+        setReauthError(
+          check.error || "Sessão authenticated não confirmada pelo SuperDB."
+        );
+        return;
+      }
+      setReauthPassword("");
+      setMasterAuthStatus("authenticated");
+      setMasterAuthError(null);
+      showBanner(
+        "success",
+        "Sessão Master autenticada no SuperDB Auth (role authenticated ativa)."
+      );
+      await Promise.all([loadHierarchy(), loadSupportData(false)]);
+    } catch (err: any) {
+      setReauthError(err?.message || "Erro ao autenticar sessão Master.");
+    } finally {
+      setReauthLoading(false);
+    }
+  };
 
   const loadSupportData = useCallback(
     async (silent = false) => {
@@ -403,6 +477,10 @@ export function AdminPanel({
 
     setSavingCompany(false);
     if (!res.success) {
+      if (res.authRequired) {
+        setMasterAuthStatus("unauthenticated");
+        setMasterAuthError(res.error || null);
+      }
       showBanner("error", res.error || "Falha ao atualizar gráfica no SuperDB.");
       return;
     }
@@ -429,6 +507,10 @@ export function AdminPanel({
     setSavingDays(false);
 
     if (!res.success) {
+      if (res.authRequired) {
+        setMasterAuthStatus("unauthenticated");
+        setMasterAuthError(res.error || null);
+      }
       showBanner("error", res.error || "Erro ao adicionar dias no SuperDB.");
       return;
     }
@@ -457,6 +539,10 @@ export function AdminPanel({
     setActionLoadingId(null);
 
     if (!res.success) {
+      if (res.authRequired) {
+        setMasterAuthStatus("unauthenticated");
+        setMasterAuthError(res.error || null);
+      }
       showBanner(
         "error",
         res.error || `Erro ao alterar status de "${acc.companyName}" no SuperDB.`
@@ -478,6 +564,10 @@ export function AdminPanel({
     setDeletingCompany(false);
 
     if (!res.success) {
+      if (res.authRequired) {
+        setMasterAuthStatus("unauthenticated");
+        setMasterAuthError(res.error || null);
+      }
       showBanner(
         "error",
         res.error || `Erro ao excluir "${deleteCompanyTarget.companyName}" no SuperDB.`
@@ -520,6 +610,10 @@ export function AdminPanel({
     setSavingSubUser(false);
 
     if (!res.success) {
+      if (res.authRequired) {
+        setMasterAuthStatus("unauthenticated");
+        setMasterAuthError(res.error || null);
+      }
       showBanner(
         "error",
         res.error || "Erro ao atualizar sub-usuário no SuperDB."
@@ -544,6 +638,10 @@ export function AdminPanel({
     setDeletingSub(false);
 
     if (!res.success) {
+      if (res.authRequired) {
+        setMasterAuthStatus("unauthenticated");
+        setMasterAuthError(res.error || null);
+      }
       showBanner(
         "error",
         res.error || "Erro ao excluir sub-usuário no SuperDB."
@@ -560,7 +658,7 @@ export function AdminPanel({
     await loadHierarchy();
   };
 
-  // Criar nova gráfica/dono (15 dias grátis)
+  // Criar nova gráfica/dono (15 dias grátis) sem encerrar a sessão Master
   const handleCreateCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = newName.trim();
@@ -570,10 +668,10 @@ export function AdminPanel({
       cleanEmail.split("@")[0]?.replace(/[^a-zA-Z0-9._-]/g, "") ||
       `grafica_${Date.now()}`;
 
-    if (!cleanName || !cleanEmail || newPassword.length < 6) {
+    if (!cleanName || !cleanEmail || newPassword.length < 8) {
       showBanner(
         "error",
-        "Preencha nome da gráfica/dono, e-mail válido e senha com no mínimo 6 caracteres."
+        "Preencha nome da gráfica/dono, e-mail válido e senha com no mínimo 8 caracteres."
       );
       return;
     }
@@ -581,7 +679,7 @@ export function AdminPanel({
     setCreatingCompany(true);
     setBanner(null);
     try {
-      const res = await dbSignUp(
+      const res = await dbCreateCompanyAccountAsMaster(
         cleanName,
         cleanUsername,
         cleanEmail,
@@ -748,6 +846,15 @@ export function AdminPanel({
                 <span className="px-2 py-0.5 rounded-md bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-mono font-bold uppercase tracking-wider">
                   SuperDB Root
                 </span>
+                {masterAuthStatus === "authenticated" ? (
+                  <span className="px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-[10px] font-mono font-bold uppercase tracking-wider">
+                    SuperDB Authenticated
+                  </span>
+                ) : masterAuthStatus === "unauthenticated" ? (
+                  <span className="px-2 py-0.5 rounded-md bg-rose-500/15 border border-rose-500/40 text-rose-300 text-[10px] font-mono font-bold uppercase tracking-wider">
+                    Sessão Não Autenticada
+                  </span>
+                ) : null}
               </div>
               <p className="text-xs text-slate-400 mt-0.5 font-mono">
                 Operador exclusivo:{" "}
@@ -863,8 +970,63 @@ export function AdminPanel({
         )}
       </AnimatePresence>
 
+      {/* ALERTA DE REAUTENTICAÇÃO SUPERDB AUTH (EXIGE ROLE AUTHENTICATED ANTES DE MUTAÇÕES) */}
+      {masterAuthStatus === "unauthenticated" && (
+        <div className="rounded-3xl bg-slate-900/90 border border-amber-500/40 p-5 md:p-6 shadow-2xl space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/40 flex items-center justify-center text-amber-300 shrink-0">
+              <Lock className="h-5 w-5" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-base font-black text-white uppercase tracking-tight">
+                Autenticação SuperDB Necessária
+              </h2>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                {masterAuthError ||
+                  "Para executar alterações (UPDATE/DELETE) em company_profile, users e profiles, confirme a senha do Administrador Master para obter a sessão authenticated no SuperDB."}
+              </p>
+            </div>
+          </div>
+
+          <form
+            onSubmit={handleMasterReauth}
+            className="flex flex-col sm:flex-row items-stretch sm:items-end gap-3"
+          >
+            <div className="flex-1 space-y-1">
+              <label className="text-[11px] font-bold uppercase text-slate-400">
+                Senha do Master ({MASTER_ADMIN_EMAIL})
+              </label>
+              <input
+                type="password"
+                required
+                value={reauthPassword}
+                onChange={(e) => setReauthPassword(e.target.value)}
+                placeholder="Digite sua senha Master do SuperDB Auth"
+                className="w-full bg-slate-950 border border-slate-700 focus:border-cyan-500 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={reauthLoading}
+              className="px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+            >
+              {reauthLoading ? (
+                <RefreshCw className="h-4 w-4 animate-spin" />
+              ) : (
+                <ShieldCheck className="h-4 w-4" />
+              )}
+              Autenticar Sessão Master
+            </button>
+          </form>
+
+          {reauthError && (
+            <p className="text-xs text-rose-300 font-medium">{reauthError}</p>
+          )}
+        </div>
+      )}
+
       {/* ABA 1: GRÁFICAS & HIERARQUIA DE SUB-USUÁRIOS */}
-      {activeTab === "usuarios" && (
+      {activeTab === "usuarios" && masterAuthStatus !== "unauthenticated" && (
         <div className="space-y-5">
           {/* KPIs */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -2362,10 +2524,10 @@ export function AdminPanel({
                     <input
                       type="password"
                       required
-                      minLength={6}
+                      minLength={8}
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Mín. 6 caracteres"
+                      placeholder="Mín. 8 caracteres"
                       className="w-full bg-slate-950 border border-slate-800 focus:border-emerald-500 rounded-xl px-3.5 py-2 text-sm text-white focus:outline-none"
                     />
                   </div>

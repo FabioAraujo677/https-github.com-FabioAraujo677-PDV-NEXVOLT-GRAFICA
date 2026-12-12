@@ -326,7 +326,7 @@ export default function App() {
       const saved = localStorage.getItem("NUCLEO_CURRENT_USER");
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (!parsed || typeof parsed.id !== "string" || !parsed.id.trim()) {
+        if (!parsed || typeof parsed.id !== "string" || !parsed.id.trim() || parsed.id.trim() === "master-admin-impacto") {
           localStorage.removeItem("NUCLEO_CURRENT_USER");
           return null;
         }
@@ -2779,6 +2779,19 @@ export default function App() {
             });
           }, 1000);
         } else {
+          const savedIsMaster =
+            savedLocalUser.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" ||
+            savedLocalUser.id === "master-admin-impacto";
+
+          if (savedIsMaster && isSuperDbConfigured()) {
+            // Sessão Master exige JWT authenticated válido no SuperDB Auth (nunca cai em modo anon/localStorage)
+            localStorage.removeItem("NUCLEO_CURRENT_USER");
+            localStorage.removeItem("superdb.auth.session");
+            setCurrentUser(null);
+            setIsInitialLoading(false);
+            return;
+          }
+
           // Verify saved local user session (only when savedLocalUser exists)
           try {
             let activeUser = savedLocalUser;
@@ -2787,13 +2800,6 @@ export default function App() {
               if (dbUser) activeUser = dbUser;
             } catch (verifyErr) {
               console.warn("dbVerifyUserSession notice, preserving local user:", verifyErr);
-            }
-
-            const isMaster = activeUser.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
-            if (isMaster) {
-              activeUser.role = "master";
-              activeUser.cargo = "master";
-              activeUser.is_admin = true;
             }
 
             const targetCompanyId = resolveCompanyId(activeUser);
@@ -2828,7 +2834,15 @@ export default function App() {
         }
       } catch (err) {
         console.error("Failed to check active SuperDB session on startup:", err);
-        setCurrentUser(savedLocalUser);
+        const savedIsMaster =
+          savedLocalUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" ||
+          savedLocalUser?.id === "master-admin-impacto";
+        if (savedIsMaster && isSuperDbConfigured()) {
+          localStorage.removeItem("NUCLEO_CURRENT_USER");
+          setCurrentUser(null);
+        } else {
+          setCurrentUser(savedLocalUser);
+        }
         setIsInitialLoading(false);
       }
     };

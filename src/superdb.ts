@@ -54,6 +54,10 @@ export function getCurrentUserFromStorage(): User | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed.id === "string" && parsed.id.trim().length > 0) {
+      if (parsed.id.trim() === "master-admin-impacto") {
+        localStorage.removeItem("NUCLEO_CURRENT_USER");
+        return null;
+      }
       return parsed;
     }
   } catch {}
@@ -737,28 +741,91 @@ export async function dbConfirmPasswordReset(token: string, newPassword: string)
   }
 }
 
+function decodeJwtRoleUnsafe(token?: string | null): string {
+  if (!token) return "";
+  try {
+    const parts = token.split(".");
+    if (parts.length < 2) return "";
+    let b64 = parts[1].replace(/-/g, "+").replace(/_/g, "/");
+    while (b64.length % 4) b64 += "=";
+    const jsonStr =
+      typeof atob !== "undefined"
+        ? atob(b64)
+        : typeof Buffer !== "undefined"
+          ? Buffer.from(b64, "base64").toString("utf-8")
+          : "";
+    if (!jsonStr) return "";
+    const payload = JSON.parse(jsonStr);
+    return String(payload?.role || "").trim().toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+export async function ensureMasterAuthenticatedSession(): Promise<{
+  authenticated: boolean;
+  userId?: string;
+  email?: string;
+  error?: string;
+}> {
+  const client = getSuperdb();
+  if (!client) {
+    return { authenticated: false, error: "SuperDB não está configurado." };
+  }
+
+  try {
+    let { data: sessData, error: sessErr } = await client.auth.getSession();
+    let accessToken = sessData?.session?.access_token || "";
+
+    if (sessErr || !accessToken) {
+      const { data: refreshData, error: refreshErr } = await client.auth.refreshSession();
+      if (!refreshErr && refreshData?.session?.access_token) {
+        accessToken = refreshData.session.access_token;
+      }
+    }
+
+    if (!accessToken) {
+      return {
+        authenticated: false,
+        error: "Sessão Master não autenticada no SuperDB Auth. Faça login novamente com sua senha."
+      };
+    }
+
+    const jwtRole = decodeJwtRoleUnsafe(accessToken);
+    if (jwtRole && jwtRole !== "authenticated") {
+      return {
+        authenticated: false,
+        error: "Token atual não possui permissão authenticated no SuperDB. Reautentique a conta Master."
+      };
+    }
+
+    const { data: userData, error: userErr } = await client.auth.getUser();
+    const authUser = userData?.user;
+    const authEmail = String(authUser?.email || "").trim().toLowerCase();
+
+    if (userErr || !authUser?.id || authEmail !== MASTER_ADMIN_EMAIL) {
+      return {
+        authenticated: false,
+        error: "Sessão SuperDB Auth inválida ou não pertence à conta Master autorizada."
+      };
+    }
+
+    return {
+      authenticated: true,
+      userId: authUser.id,
+      email: authEmail
+    };
+  } catch (err: any) {
+    return {
+      authenticated: false,
+      error: translateSuperdbAuthError(err, "Falha ao validar sessão autenticada do Master no SuperDB.")
+    };
+  }
+}
+
 export async function dbSignIn(usernameOrEmail: string, password: string): Promise<{ user: User | null; error: string | null }> {
   const trimmed = usernameOrEmail.trim();
   const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
-
-  if (cleanUsername.toLowerCase() === MASTER_ADMIN_EMAIL && password === "120511") {
-    const masterUser: User = {
-      id: "master-admin-impacto",
-      name: "Administrador Master",
-      username: "master",
-      email: MASTER_ADMIN_EMAIL,
-      password: "",
-      owner_id: "master-admin-impacto",
-      company_id: "master-admin-impacto",
-      role: "master",
-      cargo: "master",
-      status: "ativo",
-      status_assinatura: "ativo",
-      status_sistema: "ativo",
-      is_admin: true
-    };
-    return { user: masterUser, error: null };
-  }
 
   const client = getSuperdb();
   if (!client) {
@@ -766,12 +833,15 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
   }
 
   try {
+    const cleanLower = cleanUsername.toLowerCase();
     let loginEmail = cleanUsername.includes("@")
-      ? cleanUsername.toLowerCase()
-      : await resolveEmailByUsernameDirect(client, cleanUsername);
+      ? cleanLower
+      : cleanLower === "master"
+        ? MASTER_ADMIN_EMAIL
+        : await resolveEmailByUsernameDirect(client, cleanUsername);
 
     if (!loginEmail) {
-      loginEmail = `${cleanUsername.toLowerCase()}@empresa.local`;
+      loginEmail = `${cleanLower}@empresa.local`;
     }
 
     const { data, error } = await client.auth.signInWithPassword({
@@ -783,6 +853,19 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
       return {
         user: null,
         error: translateSuperdbAuthError(error, "E-mail ou senha incorretos.")
+      };
+    }
+
+    // Garante que a sessão JWT (role authenticated) está ativa no cliente SuperDB após login
+    let activeAccessToken = data?.session?.access_token || "";
+    if (!activeAccessToken) {
+      const { data: sessData } = await client.auth.getSession();
+      activeAccessToken = sessData?.session?.access_token || "";
+    }
+    if (loginEmail === MASTER_ADMIN_EMAIL && !activeAccessToken) {
+      return {
+        user: null,
+        error: "Login Master realizado sem sessão authenticated ativa no SuperDB. Tente novamente."
       };
     }
 
@@ -807,34 +890,16 @@ export async function dbVerifyAdminCredentials(usernameOrEmail: string, password
   const trimmed = usernameOrEmail.trim();
   const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
 
-  if (cleanUsername.toLowerCase() === MASTER_ADMIN_EMAIL && password === "120511") {
-    return {
-      user: {
-        id: "master-admin-impacto",
-        name: "Administrador Master",
-        username: "master",
-        email: MASTER_ADMIN_EMAIL,
-        password: "",
-        owner_id: "master-admin-impacto",
-        company_id: "master-admin-impacto",
-        role: "master",
-        cargo: "master",
-        status: "ativo",
-        status_assinatura: "ativo",
-        status_sistema: "ativo",
-        is_admin: true
-      },
-      error: null
-    };
-  }
-
   const ephClient = createEphemeralSuperDbClient();
   const activeClient = getSuperdb() || ephClient;
 
   try {
-    let loginEmail = cleanUsername.includes("@")
-      ? cleanUsername.toLowerCase()
-      : await resolveEmailByUsernameDirect(activeClient, cleanUsername);
+    const cleanLower = cleanUsername.toLowerCase();
+    const loginEmail = cleanUsername.includes("@")
+      ? cleanLower
+      : cleanLower === "master"
+        ? MASTER_ADMIN_EMAIL
+        : await resolveEmailByUsernameDirect(activeClient, cleanUsername);
 
     if (!loginEmail) {
       return { user: null, error: "Informe um e-mail de Administrador válido." };
@@ -1076,6 +1141,86 @@ export async function dbSignUp(fullName: string, username: string, emailOptional
   }
 }
 
+export async function dbCreateCompanyAccountAsMaster(
+  fullName: string,
+  username: string,
+  email: string,
+  password: string
+): Promise<{ user: User | null; error: string | null }> {
+  const authCheck = await ensureMasterAuthenticatedSession();
+  if (!authCheck.authenticated) {
+    return {
+      user: null,
+      error: authCheck.error || "Sessão Master não autenticada no SuperDB Auth."
+    };
+  }
+
+  const cleanName = fullName.trim();
+  const cleanUser = username.trim().toLowerCase().replace(/^@/, "");
+  const cleanEmail = email.trim().toLowerCase();
+  if (!cleanName || !cleanUser || !AUTH_EMAIL_REGEX.test(cleanEmail)) {
+    return { user: null, error: "Preencha todos os dados corretamente." };
+  }
+  if (!password || password.length < 8) {
+    return { user: null, error: "A senha deve ter no mínimo 8 caracteres." };
+  }
+
+  const ephClient = createEphemeralSuperDbClient();
+  try {
+    const companyId = generateTenantUUID();
+    const { data, error } = await ephClient.auth.signUp({
+      email: cleanEmail,
+      password,
+      options: {
+        data: {
+          name: cleanName,
+          nome: cleanName,
+          username: cleanUser,
+          role: "admin",
+          cargo: "admin",
+          is_admin: true,
+          owner_id: null,
+          company_id: companyId
+        }
+      }
+    });
+    if (error || !data?.user?.id) {
+      return { user: null, error: translateSuperdbAuthError(error, "Falha ao registrar empresa no SuperDB.") };
+    }
+
+    const trialEndIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
+    const newUser: User = {
+      id: data.user.id,
+      name: cleanName,
+      username: cleanUser,
+      email: cleanEmail,
+      password: "",
+      company_id: companyId,
+      role: "admin",
+      cargo: "admin",
+      permissions: [],
+      status: "trial",
+      status_assinatura: "trial",
+      status_sistema: "ativo",
+      trial_end: trialEndIso,
+      data_expiracao: trialEndIso,
+      created_at: new Date().toISOString(),
+      is_admin: true
+    };
+
+    const masterClient = getSuperdb();
+    const writeClient = data?.session?.access_token ? ephClient : (masterClient || ephClient);
+    await safeSyncUserRecordDirect(writeClient, newUser);
+    await ensureInitialCompanyProfileDirect(writeClient, data.user.id, companyId, cleanName);
+    await ephClient.auth.signOut("local").catch(() => {});
+
+    return { user: newUser, error: null };
+  } catch (err: any) {
+    await ephClient.auth.signOut("local").catch(() => {});
+    return { user: null, error: translateSuperdbAuthError(err, "Falha de conexão com o SuperDB Auth.") };
+  }
+}
+
 export async function dbSignOut(): Promise<void> {
   const client = getSuperdb();
   try {
@@ -1091,7 +1236,7 @@ export async function dbSignOut(): Promise<void> {
 export async function dbVerifyUserSession(userId: string): Promise<User | null> {
   if (!userId || !userId.trim() || !getAuthenticatedUserIdFromStorage()) return null;
   if (userId === "master-admin-impacto") {
-    return getCurrentUserFromStorage();
+    return null;
   }
 
   const client = getSuperdb();
@@ -3288,6 +3433,10 @@ export async function dbGetSupportConfig(): Promise<SupportConfig> {
 export async function dbSaveSupportConfig(config: SupportConfig): Promise<boolean> {
   const client = getSuperdb();
   if (!client) return true;
+  const authCheck = await ensureMasterAuthenticatedSession();
+  if (!authCheck.authenticated) {
+    return false;
+  }
   try {
     const cAny = config as any;
     const { error } = await client.from("configuracoes_suporte").upsert({

@@ -1,5 +1,12 @@
-import { getSuperdb, isMissingColumnError, sanitizeApiErrorMessage } from "../superdb";
+import {
+  ensureMasterAuthenticatedSession,
+  getSuperdb,
+  isMissingColumnError,
+  sanitizeApiErrorMessage,
+} from "../superdb";
 import { broadcastRealtime } from "../realtime";
+
+export { ensureMasterAuthenticatedSession };
 
 export const MASTER_ADMIN_EMAIL = "vendas.impactodigital2@gmail.com";
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -316,6 +323,7 @@ async function deleteSafeCheck(
 export async function fetchMasterHierarchy(): Promise<{
   accounts: MasterCompanyAccount[];
   orphanSubUsers: MasterSubUser[];
+  authRequired?: boolean;
   error?: string;
 }> {
   const client = getSuperdb();
@@ -324,6 +332,18 @@ export async function fetchMasterHierarchy(): Promise<{
       accounts: [],
       orphanSubUsers: [],
       error: "Cliente SuperDB não está configurado.",
+    };
+  }
+
+  const authCheck = await ensureMasterAuthenticatedSession();
+  if (!authCheck.authenticated) {
+    return {
+      accounts: [],
+      orphanSubUsers: [],
+      authRequired: true,
+      error:
+        authCheck.error ||
+        "Sessão Master não autenticada no SuperDB Auth (role authenticated ausente).",
     };
   }
 
@@ -721,9 +741,20 @@ export interface MasterEditCompanyInput {
 export async function masterUpdateCompanyAccount(
   account: MasterCompanyAccount,
   input: MasterEditCompanyInput
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; authRequired?: boolean; error?: string }> {
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado." };
+
+  const authCheck = await ensureMasterAuthenticatedSession();
+  if (!authCheck.authenticated) {
+    return {
+      success: false,
+      authRequired: true,
+      error:
+        authCheck.error ||
+        "Sessão Master não autenticada no SuperDB Auth. Faça login novamente antes de alterar dados.",
+    };
+  }
 
   const cleanCompanyName = input.companyName.trim();
   const cleanOwnerName = input.ownerName.trim() || cleanCompanyName;
@@ -880,7 +911,7 @@ export async function masterUpdateCompanyAccount(
 export async function masterAddDaysToCompany(
   account: MasterCompanyAccount,
   extraDays: number
-): Promise<{ success: boolean; newDateIso?: string; error?: string }> {
+): Promise<{ success: boolean; authRequired?: boolean; newDateIso?: string; error?: string }> {
   if (account.isMaster) {
     return { success: false, error: "A conta Master já possui acesso permanente." };
   }
@@ -891,6 +922,17 @@ export async function masterAddDaysToCompany(
 
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado." };
+
+  const authCheck = await ensureMasterAuthenticatedSession();
+  if (!authCheck.authenticated) {
+    return {
+      success: false,
+      authRequired: true,
+      error:
+        authCheck.error ||
+        "Sessão Master não autenticada no SuperDB Auth. Faça login novamente antes de alterar prazos.",
+    };
+  }
 
   const now = Date.now();
   const isPaidActive = account.statusKind === "active" && !account.isLifetime;
@@ -995,11 +1037,22 @@ export async function masterSetCompanyStatus(
 
 export async function masterDeleteSubUser(
   subUser: MasterSubUser
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; authRequired?: boolean; error?: string }> {
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado." };
   if (isStrictMasterEmail(subUser.email)) {
     return { success: false, error: "A conta Master não pode ser excluída." };
+  }
+
+  const authCheck = await ensureMasterAuthenticatedSession();
+  if (!authCheck.authenticated) {
+    return {
+      success: false,
+      authRequired: true,
+      error:
+        authCheck.error ||
+        "Sessão Master não autenticada no SuperDB Auth. Faça login novamente antes de excluir.",
+    };
   }
 
   const tables = ["atendentes", "sub_usuarios", "usuarios", "users", "profiles"];
@@ -1028,9 +1081,20 @@ export async function masterDeleteSubUser(
 export async function masterUpdateSubUser(
   subUser: MasterSubUser,
   input: { name: string; email: string; username: string; role: string; isBlocked: boolean }
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; authRequired?: boolean; error?: string }> {
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado." };
+
+  const authCheck = await ensureMasterAuthenticatedSession();
+  if (!authCheck.authenticated) {
+    return {
+      success: false,
+      authRequired: true,
+      error:
+        authCheck.error ||
+        "Sessão Master não autenticada no SuperDB Auth. Faça login novamente antes de atualizar.",
+    };
+  }
 
   const cleanName = input.name.trim();
   if (!cleanName) return { success: false, error: "Informe o nome do sub-usuário." };
@@ -1080,7 +1144,7 @@ export async function masterUpdateSubUser(
  */
 export async function masterDeleteCompanyRoot(
   account: MasterCompanyAccount
-): Promise<{ success: boolean; deletedRows: number; error?: string }> {
+): Promise<{ success: boolean; authRequired?: boolean; deletedRows: number; error?: string }> {
   if (account.isMaster) {
     return {
       success: false,
@@ -1091,6 +1155,18 @@ export async function masterDeleteCompanyRoot(
   const client = getSuperdb();
   if (!client) {
     return { success: false, deletedRows: 0, error: "SuperDB não conectado." };
+  }
+
+  const authCheck = await ensureMasterAuthenticatedSession();
+  if (!authCheck.authenticated) {
+    return {
+      success: false,
+      authRequired: true,
+      deletedRows: 0,
+      error:
+        authCheck.error ||
+        "Sessão Master não autenticada no SuperDB Auth. Faça login novamente antes de excluir.",
+    };
   }
 
   const errors: string[] = [];

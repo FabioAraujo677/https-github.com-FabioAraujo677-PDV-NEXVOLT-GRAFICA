@@ -1,4 +1,5 @@
 import {
+  ensureMasterAuthenticatedSession,
   getSuperdb,
   isMissingColumnError,
   sanitizeApiErrorMessage,
@@ -585,6 +586,16 @@ export async function replySupportMessage(
   const client = getSuperdb();
   if (!client) {
     return { success: false, error: "SuperDB não está conectado." };
+  }
+
+  const authCheck = await ensureMasterAuthenticatedSession();
+  if (!authCheck.authenticated) {
+    return {
+      success: false,
+      error:
+        authCheck.error ||
+        "Sessão Master não autenticada no SuperDB Auth para responder chamados.",
+    };
   }
 
   const cleanReply = replyText.trim();

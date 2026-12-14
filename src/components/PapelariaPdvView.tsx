@@ -31,6 +31,7 @@ import {
 } from "lucide-react";
 import { jsPDF } from "jspdf";
 import {
+  BusinessSegment,
   CatalogProduct,
   CompanyProfile,
   CustomPdvGradient,
@@ -64,9 +65,11 @@ import {
   loadCustomCategories,
   loadProductMetaMap,
   normalizeCategoryKey,
+  resolveProductSegment,
   saveCustomCategories,
   saveProductMetaMap,
 } from "../utils/productCategories";
+import { setProductSegmentInCache } from "../utils/segmentStorage";
 import {
   ExtractedReceiptItem,
   analyzeReceiptImageFile,
@@ -348,28 +351,35 @@ export function PapelariaPdvView({
     };
   }, [companyScopeId]);
 
-  // Merge catalog products with local meta fallback
+  // Merge catalog products with local meta fallback — strictly filtered to segmento === 'Papelaria'
   const enrichedProducts = useMemo(() => {
     const list = Array.isArray(catalogProducts) ? catalogProducts : [];
-    return list.map((p) => {
-      const meta = productMetaMap[String(p.id)] || {};
-      const resolvedCat =
-        String(meta.category || p.categoria || p.category || "Geral").trim() ||
-        "Geral";
-      const resolvedBarcode = String(
-        p.codigo_barras || p.barcode || meta.barcode || ""
-      ).trim();
-      const resolvedColor = p.pdvColor || meta.pdvColor || undefined;
-      return {
-        ...p,
-        category: resolvedCat,
-        categoria: resolvedCat,
-        barcode: resolvedBarcode,
-        codigo_barras: resolvedBarcode,
-        pdvColor: resolvedColor,
-      };
-    });
-  }, [catalogProducts, productMetaMap]);
+    return list
+      .filter((p) => {
+        if (p.is_draft || p.status === "rascunho") return false;
+        return resolveProductSegment(p, productMetaMap, companyScopeId) === "Papelaria";
+      })
+      .map((p) => {
+        const meta = productMetaMap[String(p.id)] || {};
+        const resolvedCat =
+          String(meta.category || p.categoria || p.category || "Geral").trim() ||
+          "Geral";
+        const resolvedBarcode = String(
+          p.codigo_barras || p.barcode || meta.barcode || ""
+        ).trim();
+        const resolvedColor = p.pdvColor || meta.pdvColor || undefined;
+        return {
+          ...p,
+          category: resolvedCat,
+          categoria: resolvedCat,
+          barcode: resolvedBarcode,
+          codigo_barras: resolvedBarcode,
+          pdvColor: resolvedColor,
+          segmento: "Papelaria" as BusinessSegment,
+          segment: "Papelaria" as BusinessSegment,
+        };
+      });
+  }, [catalogProducts, productMetaMap, companyScopeId]);
 
   // Dynamic categories extracted from products + user-created categories
   const availableCategories = useMemo(
@@ -857,10 +867,14 @@ export function PapelariaPdvView({
         currentStock: it.quantity,
         category: cat,
         categoria: cat,
+        segmento: "Papelaria",
+        segment: "Papelaria",
         pdvColor,
         status: "ativo",
         is_draft: false,
       };
+
+      setProductSegmentInCache(companyScopeId, newId, "Papelaria");
 
       if (isSuperDbConfigured() && companyScopeId && companyScopeId !== "global") {
         const res = await dbSaveCatalogProduct(productPayload, companyScopeId);
@@ -878,6 +892,7 @@ export function PapelariaPdvView({
       nextMeta[newId] = {
         category: cat,
         pdvColor,
+        segmento: "Papelaria",
       };
       createdProducts.push(productPayload);
     }
@@ -1047,6 +1062,15 @@ export function PapelariaPdvView({
     setIsSavingProduct(true);
     try {
       const targetId = editingProductId || generateProductUUID();
+      const existingProd = editingProductId
+        ? catalogProducts.find((p) => String(p.id) === targetId)
+        : undefined;
+      const resolvedSegment: BusinessSegment = editingProductId
+        ? (existingProd?.segmento ||
+           existingProd?.segment ||
+           productMetaMap[targetId]?.segmento ||
+           "Papelaria")
+        : "Papelaria";
       const productPayload: CatalogProduct = {
         id: targetId,
         description: cleanName,
@@ -1057,12 +1081,16 @@ export function PapelariaPdvView({
         currentStock: stockVal,
         category: cleanCat,
         categoria: cleanCat,
+        segmento: resolvedSegment,
+        segment: resolvedSegment,
         barcode: cleanBarcode || undefined,
         codigo_barras: cleanBarcode || undefined,
         pdvColor: prodColor,
         status: "ativo",
         is_draft: false,
       };
+
+      setProductSegmentInCache(companyScopeId, targetId, resolvedSegment);
 
       if (isSuperDbConfigured() && companyScopeId && companyScopeId !== "global") {
         const res = await dbSaveCatalogProduct(productPayload, companyScopeId);
@@ -1076,13 +1104,14 @@ export function PapelariaPdvView({
         notifyRealtimeSync(companyScopeId, "products_updated", { id: targetId });
       }
 
-      // Persist local barcode / category / color mirror
+      // Persist local barcode / category / color / segment mirror
       const nextMeta = {
         ...productMetaMap,
         [targetId]: {
           barcode: cleanBarcode || undefined,
           category: cleanCat,
           pdvColor: prodColor,
+          segmento: resolvedSegment,
         },
       };
       saveMetaMap(nextMeta);
@@ -1375,6 +1404,8 @@ export function PapelariaPdvView({
       const newSale: Sale = {
         id: saleId,
         orderNumber: nextSeq,
+        segmento: "Papelaria",
+        segment: "Papelaria",
         clientName: clientNameInput.trim() || "Venda Balcão",
         clientPhone: "",
         items: saleItems,

@@ -13,7 +13,31 @@ import {
   extractProjectFromJwt,
   isValidSuperdbJwt
 } from "./services/superdb";
-import { User, CompanyProfile, Sale, Expense, CashRegisterState, CashRegisterSession, SupportFeedback, SupportConfig, CatalogProduct, ArtQueueItem, ArtQueueStatus } from "./types";
+import {
+  User,
+  CompanyProfile,
+  Sale,
+  Expense,
+  CashRegisterState,
+  CashRegisterSession,
+  SupportFeedback,
+  SupportConfig,
+  CatalogProduct,
+  ArtQueueItem,
+  ArtQueueStatus,
+  BusinessSegment,
+  inferSaleSegment,
+  inferExpenseSegment,
+  inferProductSegment,
+  normalizeBusinessSegment,
+  normalizeExpenseSegment,
+} from "./types";
+import {
+  loadExpenseSegmentMap,
+  loadProductSegmentMap,
+  setExpenseSegmentInCache,
+  setProductSegmentInCache,
+} from "./utils/segmentStorage";
 import { broadcastRealtime } from "./realtime";
 import { extractSettingsFromBusinessHours, packBusinessHoursWithSettings } from "./utils/companySettingsSerializer";
 import { dedupeById } from "./utils/dedupe";
@@ -895,28 +919,153 @@ export async function dbConfirmPasswordReset(token: string, newPassword: string)
   }
 }
 
+export async function ensureMasterAuthenticatedSession(): Promise<{
+  authenticated: boolean;
+  email?: string;
+  error?: string;
+}> {
+  const client = getSuperdb();
+  if (!client) {
+    return {
+      authenticated: false,
+      error: "SuperDB não configurado.",
+    };
+  }
+
+  try {
+    const { data, error } = await client.auth.getSession();
+    const accessToken = data?.session?.access_token;
+    if (error || !accessToken) {
+      return {
+        authenticated: false,
+        error: "Sessão Master sem autenticação ativa (role authenticated) no SuperDB.",
+      };
+    }
+
+    const { data: userData, error: userErr } = await client.auth.getUser();
+    const authUser = userData?.user || data?.session?.user;
+    const authEmail = String(authUser?.email || "").trim().toLowerCase();
+    if (userErr || !authUser) {
+      return {
+        authenticated: false,
+        error: "Sessão Master expirada ou inválida no SuperDB Auth.",
+      };
+    }
+
+    if (authEmail !== MASTER_ADMIN_EMAIL) {
+      return {
+        authenticated: false,
+        email: authEmail,
+        error: `Sessão autenticada como "${authEmail}", diferente da conta Master (${MASTER_ADMIN_EMAIL}).`,
+      };
+    }
+
+    return { authenticated: true, email: authEmail };
+  } catch (err: any) {
+    return {
+      authenticated: false,
+      error: translateSuperdbAuthError(err, "Falha ao validar sessão Master no SuperDB Auth."),
+    };
+  }
+}
+
+export async function dbCreateCompanyAccountAsMaster(
+  fullName: string,
+  username: string,
+  email: string,
+  password: string
+): Promise<{ user: User | null; error: string | null }> {
+  const client = getSuperdb();
+  if (!client) {
+    return { user: null, error: "SuperDB não configurado." };
+  }
+
+  const authCheck = await ensureMasterAuthenticatedSession();
+  if (!authCheck.authenticated) {
+    return {
+      user: null,
+      error: authCheck.error || "Sessão Master não autenticada no SuperDB Auth.",
+    };
+  }
+
+  const cleanName = fullName.trim();
+  const cleanUser = username.trim().toLowerCase().replace(/^@/, "");
+  const cleanEmail = email.trim().toLowerCase();
+
+  if (!cleanName || !cleanUser || !AUTH_EMAIL_REGEX.test(cleanEmail)) {
+    return { user: null, error: "Preencha nome, usuário e e-mail válido." };
+  }
+  if (!password || password.length < 8) {
+    return { user: null, error: "A senha deve ter no mínimo 8 caracteres." };
+  }
+
+  try {
+    const companyId = generateTenantUUID();
+    const ephClient = createEphemeralSuperDbClient();
+    const { data, error } = await ephClient.auth.signUp({
+      email: cleanEmail,
+      password,
+      options: {
+        data: {
+          name: cleanName,
+          nome: cleanName,
+          username: cleanUser,
+          role: "admin",
+          cargo: "admin",
+          is_admin: true,
+          owner_id: null,
+          company_id: companyId,
+        },
+      },
+    });
+    await ephClient.auth.signOut("local").catch(() => {});
+
+    if (error || !data?.user?.id) {
+      return {
+        user: null,
+        error: translateSuperdbAuthError(error, "Falha ao registrar nova gráfica no SuperDB Auth."),
+      };
+    }
+
+    const trialEndIso = new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString();
+    const newUser: User = {
+      id: data.user.id,
+      name: cleanName,
+      username: cleanUser,
+      email: cleanEmail,
+      password: "",
+      company_id: companyId,
+      role: "admin",
+      cargo: "admin",
+      permissions: [],
+      status: "trial",
+      status_assinatura: "trial",
+      status_sistema: "ativo",
+      data_expiracao: trialEndIso,
+      created_at: new Date().toISOString(),
+      is_admin: true,
+    };
+
+    const syncRes = await safeSyncUserRecordDirect(client, newUser);
+    if (!syncRes.ok) {
+      return {
+        user: null,
+        error: syncRes.error || "Usuário criado no Auth, mas houve erro ao salvar no banco.",
+      };
+    }
+    await ensureInitialCompanyProfileDirect(client, data.user.id, companyId, cleanName);
+    return { user: newUser, error: null };
+  } catch (err: any) {
+    return {
+      user: null,
+      error: translateSuperdbAuthError(err, "Falha de conexão ao criar nova gráfica no SuperDB."),
+    };
+  }
+}
+
 export async function dbSignIn(usernameOrEmail: string, password: string): Promise<{ user: User | null; error: string | null }> {
   const trimmed = usernameOrEmail.trim();
   const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
-
-  if (cleanUsername.toLowerCase() === MASTER_ADMIN_EMAIL && password === "120511") {
-    const masterUser: User = {
-      id: "master-admin-impacto",
-      name: "Administrador Master",
-      username: "master",
-      email: MASTER_ADMIN_EMAIL,
-      password: "",
-      owner_id: "master-admin-impacto",
-      company_id: "master-admin-impacto",
-      role: "master",
-      cargo: "master",
-      status: "ativo",
-      status_assinatura: "ativo",
-      status_sistema: "ativo",
-      is_admin: true
-    };
-    return { user: masterUser, error: null };
-  }
 
   const client = getSuperdb();
   if (!client) {
@@ -924,9 +1073,15 @@ export async function dbSignIn(usernameOrEmail: string, password: string): Promi
   }
 
   try {
-    let loginEmail = cleanUsername.includes("@")
-      ? cleanUsername.toLowerCase()
-      : await resolveEmailByUsernameDirect(client, cleanUsername);
+    const isMasterAttempt =
+      cleanUsername.toLowerCase() === MASTER_ADMIN_EMAIL ||
+      cleanUsername.toLowerCase() === "master";
+
+    let loginEmail = isMasterAttempt
+      ? MASTER_ADMIN_EMAIL
+      : cleanUsername.includes("@")
+        ? cleanUsername.toLowerCase()
+        : await resolveEmailByUsernameDirect(client, cleanUsername);
 
     if (!loginEmail) {
       loginEmail = `${cleanUsername.toLowerCase()}@empresa.local`;
@@ -1538,7 +1693,7 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
 
         const createdAt = row.created_at || row.date || new Date().toISOString();
 
-        return {
+        const baseMappedSale: Sale = {
           id: row.id || `sale_${Date.now()}`,
           clientName: row.client_name || row.clientName || "Cliente",
           clientPhone: phoneStr,
@@ -1574,6 +1729,14 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
           ...(metaObj?.celularOsData ? { celularOsData: metaObj.celularOsData } : {}),
           userId: row.user_id || row.userId || userId,
           companyId: row.company_id || row.companyId || companyId
+        } as Sale;
+        const resolvedSeg =
+          normalizeBusinessSegment(row.segmento ?? row.segment ?? metaObj?.segmento ?? metaObj?.segment) ||
+          inferSaleSegment(baseMappedSale);
+        return {
+          ...baseMappedSale,
+          segmento: resolvedSeg,
+          segment: resolvedSeg,
         } as Sale;
       });
 
@@ -1615,6 +1778,9 @@ export async function dbSaveSale(arg1: Sale | string, arg2?: string | Sale): Pro
   if (!companyId) return false;
 
   try {
+    const saleSegment =
+      normalizeBusinessSegment(sale.segmento ?? sale.segment) ||
+      inferSaleSegment(sale);
     const { phoneStr: cleanPhone } = parseCleanPhoneAndMeta(sale.clientPhone || "");
     const metaStr = JSON.stringify({
       orderDate: sale.orderDate || "",
@@ -1633,6 +1799,7 @@ export async function dbSaveSale(arg1: Sale | string, arg2?: string | Sale): Pro
       deliveredRole: sale.deliveredRole || "",
       auditLog: Array.isArray(sale.auditLog) ? sale.auditLog : [],
       orderNumber: sale.orderNumber,
+      segmento: saleSegment,
       ...(sale.celularOsData ? { celularOsData: sale.celularOsData } : {}),
     });
     const clientPhoneWithMeta = `${cleanPhone}::${metaStr}`;
@@ -1665,7 +1832,9 @@ export async function dbSaveSale(arg1: Sale | string, arg2?: string | Sale): Pro
       date: sale.date || nowIso,
       created_at: (sale as any).created_at || sale.date || nowIso,
       is_budget: Boolean(sale.isBudget),
-      payment_method: sale.paymentMethod || "dinheiro"
+      payment_method: sale.paymentMethod || "dinheiro",
+      segmento: saleSegment,
+      segment: saleSegment,
     };
 
     const { error } = await safeTableUpsert(client, "sales", payload);
@@ -1826,19 +1995,27 @@ export async function dbGetExpenses(userId?: string): Promise<Expense[]> {
     }
 
     if (!error && Array.isArray(data)) {
-      const mapped = data.map((row: any) => ({
-        id: row.id || `exp_${Date.now()}`,
-        description: row.description || row.descricao || "",
-        category: row.category || row.categoria || "Geral",
-        value: toSafeNum(row.value ?? row.amount ?? row.valor, 0),
-        date: row.date || row.created_at || new Date().toISOString(),
-        created_at: row.created_at || row.date || new Date().toISOString(),
-        paymentMethod: row.payment_method || row.paymentMethod || "dinheiro",
-        tipo_gasto: row.tipo_gasto || undefined,
-        itens_detalhados: Array.isArray(row.itens_detalhados) ? row.itens_detalhados : undefined,
-        userId: row.user_id || row.userId || userId,
-        companyId: row.company_id || row.companyId || companyId
-      }));
+      const expSegMap = loadExpenseSegmentMap(companyId);
+      const mapped = data.map((row: any) => {
+        const rowId = row.id || `exp_${Date.now()}`;
+        const rawSeg = normalizeExpenseSegment(row.segmento ?? row.segment ?? row.modulo ?? expSegMap[rowId]);
+        const resolvedSeg = rawSeg || "Geral";
+        return {
+          id: rowId,
+          description: row.description || row.descricao || "",
+          category: row.category || row.categoria || "Geral",
+          value: toSafeNum(row.value ?? row.amount ?? row.valor, 0),
+          date: row.date || row.created_at || new Date().toISOString(),
+          created_at: row.created_at || row.date || new Date().toISOString(),
+          paymentMethod: row.payment_method || row.paymentMethod || "dinheiro",
+          tipo_gasto: row.tipo_gasto || undefined,
+          itens_detalhados: Array.isArray(row.itens_detalhados) ? row.itens_detalhados : undefined,
+          segmento: resolvedSeg,
+          segment: resolvedSeg,
+          userId: row.user_id || row.userId || userId,
+          companyId: row.company_id || row.companyId || companyId
+        };
+      });
 
       mapped.sort((a: any, b: any) => {
         const ta = new Date(a.created_at || a.date || 0).getTime() || 0;
@@ -1868,16 +2045,24 @@ export async function dbSaveExpense(arg1: Expense | string, arg2?: string | Expe
   if (!companyId) return { success: false, error: "Empresa não identificada" };
 
   try {
+    const expId = expense.id || `exp_${Date.now()}`;
+    const expSeg = inferExpenseSegment(expense);
+    setExpenseSegmentInCache(companyId, expId, expSeg);
+
     const amt = toSafeNum((expense as any).value ?? (expense as any).amount, 0);
     const nowIso = new Date().toISOString();
     const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
     const payload: Record<string, any> = {
-      id: expense.id || `exp_${Date.now()}`,
+      id: expId,
       description: expense.description,
       category: expense.category || "Outros",
       value: amt,
       date: expense.date || nowIso,
       payment_method: expense.paymentMethod || "dinheiro",
+      tipo_gasto: expense.tipo_gasto || "operacional_comprovante",
+      itens_detalhados: Array.isArray(expense.itens_detalhados) ? expense.itens_detalhados : [],
+      segmento: expSeg,
+      segment: expSeg,
       user_id: ownerUserId,
       company_id: companyId,
       created_at: (expense as any).created_at || expense.date || nowIso
@@ -1887,7 +2072,7 @@ export async function dbSaveExpense(arg1: Expense | string, arg2?: string | Expe
     if (error) {
       return { success: false, error: error.message };
     }
-    broadcastRealtime(companyId, "expenses_updated", { expense });
+    broadcastRealtime(companyId, "expenses_updated", { expense: { ...expense, id: expId, segmento: expSeg } });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erro ao salvar despesa" };
@@ -2118,9 +2303,11 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
     }
 
     if (!error && Array.isArray(data)) {
+      const prodSegMap = loadProductSegmentMap(companyId);
       return dedupeById(
         data
           .map((row: any) => {
+            const prodId = row.id || `prod_${Date.now()}`;
             const st = Number(row.current_stock ?? row.currentStock ?? row.estoque_atual ?? row.stock ?? 0);
             const cost = Number(row.cost_price ?? row.costPrice ?? row.preco_custo ?? row.valor_custo ?? 0);
             const sale = Number(row.sale_price ?? row.salePrice ?? row.preco_venda ?? row.valor_venda ?? 0);
@@ -2131,8 +2318,8 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
             const pBarcode = String(row.codigo_barras || row.barcode || row.ean || "").trim();
             const pColor = row.pdv_color || row.cor || undefined;
             const pImages = Array.isArray(row.images) ? row.images : (row.image ? [row.image] : []);
-            return {
-              id: row.id || `prod_${Date.now()}`,
+            const baseProd = {
+              id: prodId,
               name: pDesc,
               nome: pDesc,
               description: pDesc,
@@ -2158,6 +2345,14 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
               userId: row.user_id || row.userId || ownerUserId,
               companyId: row.company_id || row.companyId || companyId
             } as unknown as CatalogProduct;
+            const pSeg =
+              normalizeBusinessSegment(row.segmento ?? row.segment ?? prodSegMap[prodId]) ||
+              inferProductSegment(baseProd);
+            return {
+              ...baseProd,
+              segmento: pSeg,
+              segment: pSeg,
+            } as CatalogProduct;
           })
           .sort((a: any, b: any) => String(a.description || a.name || "").localeCompare(String(b.description || b.name || "")))
       );
@@ -2188,6 +2383,7 @@ export async function dbSaveCatalogProduct(
   if (!companyId) return { success: false, error: "Empresa não identificada" };
 
   try {
+    const prodId = product.id || `prod_${Date.now()}`;
     const pDesc = String(product.description || product.name || product.nome || product.descricao || "").trim();
     const cost = Number(product.costPrice ?? product.cost_price ?? product.preco_custo ?? product.valor_custo ?? 0);
     const sale = Number(product.salePrice ?? product.sale_price ?? product.preco_venda ?? product.valor_venda ?? 0);
@@ -2198,9 +2394,14 @@ export async function dbSaveCatalogProduct(
     const pUnit = String(product.unidade || product.unit || "un");
     const pBarcode = String(product.codigo_barras || product.barcode || "").trim();
     const pColor = product.pdvColor || product.pdv_color || undefined;
+    const pSeg =
+      normalizeBusinessSegment(product.segmento ?? product.segment) ||
+      inferProductSegment(product);
+
+    setProductSegmentInCache(companyId, prodId, pSeg);
 
     const payload: Record<string, any> = {
-      id: product.id || `prod_${Date.now()}`,
+      id: prodId,
       user_id: ownerUserId || companyId,
       company_id: companyId,
       owner_id: ownerUserId || companyId,
@@ -2223,6 +2424,8 @@ export async function dbSaveCatalogProduct(
       unidade: pUnit,
       categoria: pCat,
       category: pCat,
+      segmento: pSeg,
+      segment: pSeg,
       ...(pBarcode ? { codigo_barras: pBarcode, barcode: pBarcode } : {}),
       ...(pColor ? { pdv_color: pColor } : {}),
       status: product.status || "ativo",
@@ -2237,7 +2440,7 @@ export async function dbSaveCatalogProduct(
         error: error.message || error.details || error.hint || "Erro desconhecido ao salvar produto no SuperDB."
       };
     }
-    broadcastRealtime(companyId, "produtos_updated", { product });
+    broadcastRealtime(companyId, "produtos_updated", { product: { ...product, id: prodId, segmento: pSeg } });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erro ao salvar produto" };
@@ -2371,6 +2574,9 @@ const normalizeDirectCompanyProfileRow = (data: any, companyId: string): Company
     enableCelular: resolvedEnableCelular,
     enable_celular: resolvedEnableCelular,
     customPdvColors: Array.isArray(sys.customPdvColors) ? sys.customPdvColors : undefined,
+    celularQuickShortcuts: Array.isArray(sys.celularQuickShortcuts)
+      ? sys.celularQuickShortcuts
+      : undefined,
     businessHours: cleanBusinessHours,
     subscriptionStatus: data.subscription_status ?? data.subscriptionStatus ?? null,
     subscription_status: data.subscription_status ?? data.subscriptionStatus ?? null,
@@ -3184,7 +3390,10 @@ export async function dbDeleteUser(userId: string, ownerId?: string): Promise<{ 
   }
 }
 
-export async function dbGetQuickSales(userId?: string): Promise<any[]> {
+export async function dbGetQuickSales(
+  userId?: string,
+  segmentoFilter?: BusinessSegment
+): Promise<any[]> {
   const client = getSuperdb();
   if (!client) return [];
   const companyId = resolveCompanyId(userId);
@@ -3206,22 +3415,37 @@ export async function dbGetQuickSales(userId?: string): Promise<any[]> {
     }
 
     if (Array.isArray(data)) {
-      return data.map((row: any) => ({
-        id: String(row.id),
-        description: String(row.description || row.desc || row.name || row.nome || ""),
-        name: String(row.name || row.nome || row.description || ""),
-        price: Number(row.price ?? row.preco ?? 0),
-        cost: Number(row.cost ?? row.custo ?? 0),
-        gradient: String(row.gradient || row.cor || row.color || "from-purple-600 via-fuchsia-600 to-pink-500"),
-        company_id: row.company_id || companyId,
-        user_id: row.user_id || userId
-      }));
+      const mapped = data.map((row: any) => {
+        const qSeg =
+          normalizeBusinessSegment(row.segmento ?? row.segment ?? row.category ?? row.categoria) ||
+          "Gráfica";
+        return {
+          id: String(row.id),
+          description: String(row.description || row.desc || row.name || row.nome || ""),
+          name: String(row.name || row.nome || row.description || ""),
+          price: Number(row.price ?? row.preco ?? 0),
+          cost: Number(row.cost ?? row.custo ?? 0),
+          gradient: String(row.gradient || row.cor || row.color || "from-purple-600 via-fuchsia-600 to-pink-500"),
+          segmento: qSeg,
+          segment: qSeg,
+          company_id: row.company_id || companyId,
+          user_id: row.user_id || userId
+        };
+      });
+      if (segmentoFilter) {
+        return mapped.filter((item) => item.segmento === segmentoFilter);
+      }
+      return mapped;
     }
   } catch {}
   return [];
 }
 
-export async function dbSaveAllQuickSales(itemsOrUserId: any[] | string, userIdOrItems?: string | any[]): Promise<boolean> {
+export async function dbSaveAllQuickSales(
+  itemsOrUserId: any[] | string,
+  userIdOrItems?: string | any[],
+  segmentoScope?: BusinessSegment
+): Promise<boolean> {
   const client = getSuperdb();
   if (!client) return false;
   const items = Array.isArray(itemsOrUserId)
@@ -3233,17 +3457,24 @@ export async function dbSaveAllQuickSales(itemsOrUserId: any[] | string, userIdO
   const companyId = resolveCompanyId(userId);
   if (!companyId) return false;
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  const resolvedScopeSeg = normalizeBusinessSegment(segmentoScope) || undefined;
 
   try {
-    // 1. Reconcile deleted items from database
+    // 1. Reconcile deleted items from database (scoped by segmento when provided)
     const currentIds = items.map((i: any) => String(i.id)).filter(Boolean);
     try {
       const existing = await client
         .from("quick_sales")
-        .select("id")
+        .select("*")
         .eq("company_id", companyId);
       if (Array.isArray(existing?.data)) {
         for (const ex of existing.data) {
+          const exSeg =
+            normalizeBusinessSegment(ex.segmento ?? ex.segment ?? ex.category ?? ex.categoria) ||
+            "Gráfica";
+          if (resolvedScopeSeg && exSeg !== resolvedScopeSeg) {
+            continue;
+          }
           if (!currentIds.includes(String(ex.id))) {
             await client.from("quick_sales").delete().eq("id", ex.id);
           }
@@ -3254,6 +3485,10 @@ export async function dbSaveAllQuickSales(itemsOrUserId: any[] | string, userIdO
     // 2. Upsert each quick sale item with full metadata
     for (const item of items) {
       const desc = String(item.description || item.name || item.nome || "").trim();
+      const itemSeg =
+        normalizeBusinessSegment(item.segmento ?? item.segment) ||
+        resolvedScopeSeg ||
+        "Gráfica";
       const payload: Record<string, any> = {
         id: item.id || `qs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
         name: desc,
@@ -3264,14 +3499,16 @@ export async function dbSaveAllQuickSales(itemsOrUserId: any[] | string, userIdO
         cost: Number(item.cost ?? item.custo ?? 0),
         custo: Number(item.cost ?? item.custo ?? 0),
         gradient: String(item.gradient || "from-purple-600 via-fuchsia-600 to-pink-500"),
-        category: item.category || item.categoria || "Geral",
+        category: item.category || item.categoria || itemSeg || "Geral",
+        segmento: itemSeg,
+        segment: itemSeg,
         user_id: ownerUserId,
         company_id: companyId,
         updated_at: new Date().toISOString()
       };
       await safeTableUpsert(client, "quick_sales", payload);
     }
-    broadcastRealtime(companyId, "quick_sales_updated", { items });
+    broadcastRealtime(companyId, "quick_sales_updated", { items, segmento: resolvedScopeSeg });
     return true;
   } catch {
     return false;
@@ -3287,6 +3524,8 @@ export async function dbSaveQuickSale(item: any, userId?: string): Promise<boole
 
   try {
     const desc = String(item.description || item.name || item.nome || "").trim();
+    const itemSeg =
+      normalizeBusinessSegment(item.segmento ?? item.segment) || "Gráfica";
     const payload = {
       id: item.id || `qs_${Date.now()}`,
       name: desc,
@@ -3297,7 +3536,9 @@ export async function dbSaveQuickSale(item: any, userId?: string): Promise<boole
       cost: Number(item.cost ?? item.custo ?? 0),
       custo: Number(item.cost ?? item.custo ?? 0),
       gradient: String(item.gradient || "from-purple-600 via-fuchsia-600 to-pink-500"),
-      category: item.category || item.categoria || "Geral",
+      category: item.category || item.categoria || itemSeg || "Geral",
+      segmento: itemSeg,
+      segment: itemSeg,
       user_id: ownerUserId,
       company_id: companyId,
       updated_at: new Date().toISOString()

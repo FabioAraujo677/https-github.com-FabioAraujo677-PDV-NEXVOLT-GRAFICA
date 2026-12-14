@@ -48,10 +48,11 @@ import {
   ExternalLink,
   Share2
 } from "lucide-react";
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect, useRef, useMemo } from "react";
 import { ProductSaleItem, Sale, CompanyProfile, CostItem, CatalogProduct, User, CashRegisterState, SaleAuditEntry, formatSaleReceiptNumber, getSaleSequenceNumber } from "../types";
 import { jsPDF } from "jspdf";
 import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, parsePriceInput, resolveCompanyId } from "../superdb";
+import { loadProductMetaMap, resolveProductSegment } from "../utils/productCategories";
 
 const formatCurrency = (val: number) => {
   return `R$ ${val.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
@@ -436,7 +437,9 @@ export function SaleForm({
           const cleaned = parsed
             .filter((item: any) => {
               const desc = (item.description || item.name || "").toLowerCase();
+              const segOk = !item.segmento || item.segmento === "Gráfica";
               return (
+                segOk &&
                 !desc.includes("impressão colorida a4") &&
                 !desc.includes("plastificação de documento") &&
                 !desc.includes("formatação de pc")
@@ -447,7 +450,8 @@ export function SaleForm({
               description: String(item.description || item.name || item.nome || ""),
               price: Number(item.price ?? item.preco ?? 0),
               cost: Number(item.cost ?? item.custo ?? 0),
-              gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500")
+              gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500"),
+              segmento: "Gráfica" as const
             }));
           if (cleaned.length > 0) {
             setQuickSales(cleaned);
@@ -456,16 +460,17 @@ export function SaleForm({
       }
     } catch {}
 
-    // 2. Fetch directly from SuperDB
+    // 2. Fetch directly from SuperDB (somente botões do segmento Gráfica)
     try {
-      const dbSales = await dbGetQuickSales(ownerId);
+      const dbSales = await dbGetQuickSales(ownerId, "Gráfica");
       if (dbSales && Array.isArray(dbSales) && dbSales.length > 0) {
         const normalized = dbSales.map((item: any) => ({
           id: String(item.id),
           description: String(item.description || item.name || item.nome || ""),
           price: Number(item.price ?? item.preco ?? 0),
           cost: Number(item.cost ?? item.custo ?? 0),
-          gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500")
+          gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500"),
+          segmento: "Gráfica" as const
         }));
         setQuickSales(normalized);
         try {
@@ -507,9 +512,16 @@ export function SaleForm({
   // Automatically sum up individual product costs into the total operation cost of the sale
   useEffect(() => {
     const safeItems = Array.isArray(items) ? items : [];
-    const safeCatalog = Array.isArray(catalogProducts) ? catalogProducts : [];
+    const scopeId = resolveCompanyId(currentUser || company?.company_id || "");
+    const metaMap = loadProductMetaMap(scopeId);
+    const safeCatalog = (Array.isArray(catalogProducts) ? catalogProducts : []).filter(
+      (p) =>
+        !p.is_draft &&
+        p.status !== "rascunho" &&
+        resolveProductSegment(p, metaMap, scopeId) === "Gráfica"
+    );
     const safeCosts = Array.isArray(costBreakdownItems) ? costBreakdownItems : [];
-    // 1. Check if any item is matching a catalog product and doesn't have a unitCost set yet
+    // 1. Check if any item is matching a Gráfica catalog product and doesn't have a unitCost set yet
     let itemsChanged = false;
     const updatedItems = safeItems.map(item => {
       const desc = String(item.description).trim().toLowerCase();
@@ -607,7 +619,9 @@ export function SaleForm({
           return parsed
             .filter((item: any) => {
               const desc = (item.description || item.name || "").toLowerCase();
+              const segOk = !item.segmento || item.segmento === "Gráfica";
               return (
+                segOk &&
                 !desc.includes("impressão colorida a4") &&
                 !desc.includes("plastificação de documento") &&
                 !desc.includes("formatação de pc")
@@ -618,7 +632,8 @@ export function SaleForm({
               description: String(item.description || item.name || item.nome || ""),
               price: Number(item.price ?? item.preco ?? 0),
               cost: Number(item.cost ?? item.custo ?? 0),
-              gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500")
+              gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500"),
+              segmento: "Gráfica" as const
             }));
         }
       }
@@ -725,7 +740,8 @@ export function SaleForm({
         description: newQSDescription.trim(),
         price: priceVal,
         cost: costVal,
-        gradient: newQSGradient
+        gradient: newQSGradient,
+        segmento: "Gráfica" as const
       };
       
       const baseQS = Array.isArray(quickSales) ? quickSales : [];
@@ -739,7 +755,7 @@ export function SaleForm({
           localStorage.setItem(savedKey, JSON.stringify(updatedList));
           localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
         } catch {}
-        await dbSaveAllQuickSales(updatedList, companyId);
+        await dbSaveAllQuickSales(updatedList, companyId, "Gráfica");
         if (channelRef.current) {
           channelRef.current.send({
             type: "broadcast",
@@ -761,7 +777,8 @@ export function SaleForm({
         description: newQSDescription.trim(),
         price: priceVal,
         cost: costVal,
-        gradient: newQSGradient
+        gradient: newQSGradient,
+        segmento: "Gráfica" as const
       };
       
       const updatedList = [...quickSales, newQS];
@@ -774,7 +791,7 @@ export function SaleForm({
           localStorage.setItem(savedKey, JSON.stringify(updatedList));
           localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
         } catch {}
-        await dbSaveAllQuickSales(updatedList, companyId);
+        await dbSaveAllQuickSales(updatedList, companyId, "Gráfica");
         if (channelRef.current) {
           channelRef.current.send({
             type: "broadcast",
@@ -813,7 +830,7 @@ export function SaleForm({
           localStorage.setItem(savedKey, JSON.stringify(updatedList));
           localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
         } catch {}
-        await dbSaveAllQuickSales(updatedList, companyId);
+        await dbSaveAllQuickSales(updatedList, companyId, "Gráfica");
         await dbDeleteQuickSale(id, companyId).catch(() => {});
         if (channelRef.current) {
           channelRef.current.send({
@@ -1107,6 +1124,92 @@ export function SaleForm({
       return item;
     });
     setItems(updated);
+  };
+
+  // Autocompletar inteligente na tela Gráfica (filtrado estritamente para segmento: 'Gráfica')
+  const [activeDescAutocompleteId, setActiveDescAutocompleteId] = useState<string | null>(null);
+  const [descAutocompleteRect, setDescAutocompleteRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+  } | null>(null);
+  const descInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const updateDescAutocompletePosition = (itemId: string) => {
+    const el = descInputRefs.current[itemId];
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setDescAutocompleteRect({
+      top: rect.bottom + 4,
+      left: rect.left,
+      width: Math.max(rect.width, 280),
+    });
+  };
+
+  useEffect(() => {
+    if (!activeDescAutocompleteId) return;
+    const syncPos = () => updateDescAutocompletePosition(activeDescAutocompleteId);
+    window.addEventListener("scroll", syncPos, true);
+    window.addEventListener("resize", syncPos);
+    return () => {
+      window.removeEventListener("scroll", syncPos, true);
+      window.removeEventListener("resize", syncPos);
+    };
+  }, [activeDescAutocompleteId]);
+
+  const graficaScopeId = useMemo(
+    () => resolveCompanyId(currentUser || company?.company_id || ""),
+    [currentUser, company?.company_id]
+  );
+
+  const graficaCatalogProducts = useMemo(() => {
+    const safeCatalog = Array.isArray(catalogProducts) ? catalogProducts : [];
+    const metaMap = loadProductMetaMap(graficaScopeId);
+    return safeCatalog.filter(
+      (p) =>
+        !p.is_draft &&
+        p.status !== "rascunho" &&
+        resolveProductSegment(p, metaMap, graficaScopeId) === "Gráfica"
+    );
+  }, [catalogProducts, graficaScopeId]);
+
+  const activeDescAutocompleteItem = useMemo(
+    () =>
+      (Array.isArray(items) ? items : []).find(
+        (it) => it.id === activeDescAutocompleteId
+      ) || null,
+    [items, activeDescAutocompleteId]
+  );
+
+  const descAutocompleteSuggestions = useMemo(() => {
+    if (!activeDescAutocompleteItem) return [];
+    const q = String(activeDescAutocompleteItem.description || "")
+      .trim()
+      .toLowerCase();
+    if (q.length < 2) return [];
+    return graficaCatalogProducts
+      .filter((p) => (p.description || "").toLowerCase().includes(q))
+      .slice(0, 10);
+  }, [activeDescAutocompleteItem, graficaCatalogProducts]);
+
+  const handleSelectGraficaSuggestion = (itemId: string, prod: CatalogProduct) => {
+    const safeItems = Array.isArray(items) ? items : [];
+    const unitSale = Number(prod.salePrice || 0);
+    const unitCost = Number(prod.costPrice || 0);
+    const updated = safeItems.map((it) => {
+      if (it.id !== itemId) return it;
+      const qty = Number(it.quantity) || 1;
+      return {
+        ...it,
+        productId: String(prod.id),
+        description: prod.description || "",
+        unitCost: String(unitCost),
+        unitValue: String(unitSale),
+        totalValue: qty * unitSale,
+      };
+    });
+    setItems(updated);
+    setActiveDescAutocompleteId(null);
   };
 
   useEffect(() => {
@@ -1465,10 +1568,13 @@ export function SaleForm({
 
     const savedSale: Sale = {
       id: activeEditingSale?.id || Math.random().toString(36).substring(2, 9).toUpperCase(),
+      segmento: activeEditingSale?.segmento || activeEditingSale?.segment || "Gráfica",
+      segment: activeEditingSale?.segmento || activeEditingSale?.segment || "Gráfica",
       clientName: finalClientName,
       clientPhone: clientPhone || "Não informado",
       items: validItems.map(it => ({
         id: it.id,
+        ...(it.productId ? { productId: it.productId } : {}),
         description: it.description,
         quantity: Number(it.quantity) || 0,
         unitValue: Number(it.unitValue) || 0,
@@ -1578,10 +1684,13 @@ export function SaleForm({
 
     const savedBudget: Sale = {
       id: activeEditingSale?.id || Math.random().toString(36).substring(2, 9).toUpperCase(),
+      segmento: activeEditingSale?.segmento || activeEditingSale?.segment || "Gráfica",
+      segment: activeEditingSale?.segmento || activeEditingSale?.segment || "Gráfica",
       clientName: finalClientName,
       clientPhone: clientPhone || "Não informado",
       items: validItems.map(it => ({
         id: it.id,
+        ...(it.productId ? { productId: it.productId } : {}),
         description: it.description,
         quantity: Number(it.quantity) || 0,
         unitValue: Number(it.unitValue) || 0,
@@ -1645,10 +1754,13 @@ export function SaleForm({
 
     const convertedSale: Sale = {
       id: activeEditingSale?.id || Math.random().toString(36).substring(2, 9).toUpperCase(),
+      segmento: activeEditingSale?.segmento || activeEditingSale?.segment || "Gráfica",
+      segment: activeEditingSale?.segmento || activeEditingSale?.segment || "Gráfica",
       clientName: finalClientName,
       clientPhone: clientPhone || "Não informado",
       items: validItems.map(it => ({
         id: it.id,
+        ...(it.productId ? { productId: it.productId } : {}),
         description: it.description,
         quantity: Number(it.quantity) || 0,
         unitValue: Number(it.unitValue) || 0,
@@ -2752,11 +2864,38 @@ export function SaleForm({
                       {index + 1}
                     </span>
                     <input
+                      ref={(el) => {
+                        descInputRefs.current[item.id] = el;
+                      }}
                       type="text"
                       placeholder="Descrição do produto ou serviço"
                       value={item.description}
                       readOnly={isPricingLocked}
-                      onChange={(e) => handleItemFieldChange(item.id, "description", e.target.value)}
+                      onFocus={() => {
+                        if (!isPricingLocked) {
+                          setActiveDescAutocompleteId(item.id);
+                          updateDescAutocompletePosition(item.id);
+                        }
+                      }}
+                      onBlur={() => {
+                        setTimeout(() => {
+                          setActiveDescAutocompleteId((prev) =>
+                            prev === item.id ? null : prev
+                          );
+                        }, 160);
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === "Escape") {
+                          setActiveDescAutocompleteId(null);
+                        }
+                      }}
+                      onChange={(e) => {
+                        handleItemFieldChange(item.id, "description", e.target.value);
+                        if (!isPricingLocked) {
+                          setActiveDescAutocompleteId(item.id);
+                          updateDescAutocompletePosition(item.id);
+                        }
+                      }}
                       className={`w-full bg-slate-900/90 border border-slate-800 rounded-lg py-2 px-3 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-750 focus:ring-1 focus:ring-slate-700 font-medium ${
                         isPricingLocked ? "cursor-not-allowed text-slate-300 bg-slate-950/40" : ""
                       }`}
@@ -2852,8 +2991,8 @@ export function SaleForm({
               ))}
             </div>
 
-            {/* Quick Catalog Item Injection Selector */}
-            {Array.isArray(catalogProducts) && catalogProducts.length > 0 && (
+            {/* Quick Catalog Item Injection Selector (Segmento Gráfica) */}
+            {Array.isArray(graficaCatalogProducts) && graficaCatalogProducts.length > 0 && (
               <div className="mt-4 p-3 bg-slate-900/60 border border-slate-850 rounded-xl space-y-2">
                 <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-350 uppercase tracking-wide">
                   <Boxes className="h-3.5 w-3.5 text-brand-cyan" />
@@ -2876,7 +3015,7 @@ export function SaleForm({
                       }
                       const val = e.target.value;
                       if (val) {
-                        const prod = (Array.isArray(catalogProducts) ? catalogProducts : []).find(p => p.id === val);
+                        const prod = graficaCatalogProducts.find(p => p.id === val);
                         if (prod) {
                           handleAddCatalogProductToSale(prod);
                         }
@@ -2885,8 +3024,8 @@ export function SaleForm({
                     }}
                     className={`w-full bg-slate-950/90 border ${!isRegisterOpen ? 'border-red-900/40 text-slate-500 cursor-not-allowed' : 'border-slate-800 text-slate-300'} rounded-lg py-2 px-3 text-xs focus:outline-none focus:border-brand-cyan transition-all cursor-pointer`}
                   >
-                    <option value="">{isRegisterOpen ? "-- Selecione do catálogo de produtos cadastrados --" : "🔒 Abra o caixa para selecionar do catálogo"}</option>
-                    {catalogProducts.map(p => (
+                    <option value="">{isRegisterOpen ? "-- Selecione do catálogo de produtos (Gráfica) --" : "🔒 Abra o caixa para selecionar do catálogo"}</option>
+                    {graficaCatalogProducts.map(p => (
                       <option key={p.id} value={p.id} className="text-slate-200">
                         {p.description} (Preço de Venda: R$ {p.salePrice.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} | Estoque Disponível: {p.currentStock})
                       </option>
@@ -4344,6 +4483,53 @@ export function SaleForm({
           Documento Auxiliar de Venda
         </div>
       </div>
+
+      {/* Autocomplete Dropdown Filtrado para Segmento: 'Gráfica' */}
+      {!isPricingLocked &&
+        activeDescAutocompleteId &&
+        descAutocompleteRect &&
+        descAutocompleteSuggestions.length > 0 && (
+          <div
+            style={{
+              position: "fixed",
+              top: descAutocompleteRect.top,
+              left: descAutocompleteRect.left,
+              width: descAutocompleteRect.width,
+              zIndex: 9990,
+            }}
+            className="bg-slate-950 border border-cyan-500/60 rounded-xl shadow-[0_12px_36px_rgba(0,0,0,0.75)] overflow-hidden max-h-60 overflow-y-auto"
+          >
+            <div className="px-3 py-1.5 bg-slate-900/95 border-b border-slate-800 text-[10px] font-black uppercase tracking-wider text-cyan-300 flex items-center justify-between">
+              <span>Sugestões — Gráfica</span>
+              <span className="text-slate-500 font-normal">Clique para preencher</span>
+            </div>
+            {descAutocompleteSuggestions.map((prod) => (
+              <button
+                key={prod.id}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleSelectGraficaSuggestion(activeDescAutocompleteId, prod);
+                }}
+                className="w-full px-3 py-2 text-left hover:bg-cyan-950/50 border-b border-slate-800/60 last:border-b-0 flex items-center justify-between gap-3 cursor-pointer transition"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white truncate">
+                    {prod.description}
+                  </p>
+                  {(!isAttendant || adminUnlocked) && (
+                    <p className="text-[10px] text-slate-400 font-mono">
+                      Custo: R$ {Number(prod.costPrice || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} · Estoque: {prod.currentStock ?? 0}
+                    </p>
+                  )}
+                </div>
+                <span className="text-xs font-black text-emerald-400 font-mono shrink-0">
+                  R$ {Number(prod.salePrice || 0).toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
     </div>
   );
 }

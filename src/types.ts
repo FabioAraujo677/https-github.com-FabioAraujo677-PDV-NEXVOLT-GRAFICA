@@ -79,6 +79,16 @@ export interface CompanyProfile {
   enableCelular?: boolean;
   enable_celular?: boolean;
   customPdvColors?: CustomPdvGradient[];
+  celularQuickShortcuts?: CelularQuickShortcut[];
+}
+
+export interface CelularQuickShortcut {
+  id: string;
+  label: string;
+  desc: string;
+  unitCost: number;
+  unitValue: number;
+  productId?: string;
 }
 
 export interface CustomPdvGradient {
@@ -180,6 +190,8 @@ export interface Sale {
   amountReceived?: number; // Valor recebido em dinheiro/balcão para cálculo de troco
   changeAmount?: number; // Valor do troco devolvido ao cliente
   celularOsData?: CelularOsData; // Metadados técnicos exclusivos de Ordem de Serviço (Assistência Celular)
+  segmento?: BusinessSegment;
+  segment?: BusinessSegment;
 }
 
 export interface CelularOsData {
@@ -299,6 +311,8 @@ export interface Expense {
   receiptImage?: string;
   tipo_gasto?: 'operacional_comprovante' | 'custo_venda' | string;
   itens_detalhados?: ExpenseItemDetail[];
+  segmento?: ExpenseSegment;
+  segment?: ExpenseSegment;
 }
 
 export interface User {
@@ -337,6 +351,77 @@ export interface CatalogProduct {
   unit?: string;
   unidade?: string;
   pdvColor?: string;
+  segmento?: BusinessSegment;
+  segment?: BusinessSegment;
+}
+
+export type BusinessSegment = "Gráfica" | "Papelaria" | "Celular";
+export type ExpenseSegment = BusinessSegment | "Geral";
+
+export function normalizeBusinessSegment(val: unknown): BusinessSegment | null {
+  const clean = String(val || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  if (!clean) return null;
+  if (clean === "grafica" || clean.includes("grafica")) return "Gráfica";
+  if (clean === "papelaria" || clean.includes("papelaria") || clean.includes("balcao")) return "Papelaria";
+  if (clean === "celular" || clean.includes("celular") || clean.includes("assistencia") || clean === "os") return "Celular";
+  return null;
+}
+
+export function normalizeExpenseSegment(val: unknown): ExpenseSegment | null {
+  const clean = String(val || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  if (!clean) return null;
+  if (clean === "geral" || clean === "fixa" || clean === "loja") return "Geral";
+  return normalizeBusinessSegment(val);
+}
+
+export function inferSaleSegment(sale?: Sale | null): BusinessSegment {
+  if (!sale) return "Gráfica";
+  const anySale = sale as any;
+  const explicit = normalizeBusinessSegment(
+    sale.segmento ?? sale.segment ?? anySale.modulo ?? anySale.module
+  );
+  if (explicit) return explicit;
+  if (isCelularOsSale(sale)) return "Celular";
+  const idLower = String(sale.id || "").toLowerCase();
+  if (idLower.startsWith("pap-")) return "Papelaria";
+  if (
+    Array.isArray(sale.auditLog) &&
+    sale.auditLog.some((a) => String(a?.details || "").toLowerCase().includes("papelaria"))
+  ) {
+    return "Papelaria";
+  }
+  return "Gráfica";
+}
+
+export function inferProductSegment(product?: CatalogProduct | null, metaSegment?: unknown): BusinessSegment {
+  if (!product) return "Gráfica";
+  const anyProd = product as any;
+  const explicit = normalizeBusinessSegment(
+    product.segmento ?? product.segment ?? anyProd.modulo ?? metaSegment
+  );
+  if (explicit) return explicit;
+  if (product.pdvColor || anyProd.pdv_color || product.barcode || product.codigo_barras) {
+    return "Papelaria";
+  }
+  return "Gráfica";
+}
+
+export function inferExpenseSegment(expense?: Expense | null, cachedSegment?: unknown): ExpenseSegment {
+  if (!expense) return "Geral";
+  const anyExp = expense as any;
+  const explicit = normalizeExpenseSegment(
+    expense.segmento ?? expense.segment ?? anyExp.modulo ?? cachedSegment
+  );
+  if (explicit) return explicit;
+  return "Geral";
 }
 
 export type BusinessModuleId = "grafica" | "papelaria" | "celular";

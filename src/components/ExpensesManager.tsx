@@ -23,10 +23,12 @@ import {
   Eye,
   RefreshCw,
   FileImage,
-  CheckCircle2
+  CheckCircle2,
+  Edit
 } from "lucide-react";
-import { Expense, ExpenseItemDetail, Sale, getSaleOperationCost, CashRegisterState, User } from "../types";
-import { dbSaveExpense, isSuperDbConfigured } from "../superdb";
+import { Expense, ExpenseItemDetail, ExpenseSegment, Sale, getSaleOperationCost, CashRegisterState, User, inferExpenseSegment, inferSaleSegment } from "../types";
+import { dbSaveExpense, isSuperDbConfigured, resolveCompanyId } from "../superdb";
+import { loadExpenseSegmentMap, setExpenseSegmentInCache } from "../utils/segmentStorage";
 import { MonthlyBill } from "./MonthlyExpensesMeta";
 import { dedupeById } from "../utils/dedupe";
 import {
@@ -175,10 +177,16 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     currentUser.role === "seller" ||
     (currentUser.owner_id && currentUser.owner_id !== currentUser.id && currentUser.role !== "administrador" && !currentUser.is_admin)
   ) && !adminUnlocked;
+  const companyScopeId = resolveCompanyId(currentUser) || "global";
+  const [expenseSegMap, setExpenseSegMap] = useState<Record<string, ExpenseSegment>>(() =>
+    loadExpenseSegmentMap(companyScopeId)
+  );
   // Expense registration form state
+  const [editingExpenseId, setEditingExpenseId] = useState<string | null>(null);
   const [description, setDescription] = useState("");
   const [value, setValue] = useState("");
   const [category, setCategory] = useState("Materiais/Insumos");
+  const [segmento, setSegmento] = useState<ExpenseSegment>("Geral");
   const [paymentMethod, setPaymentMethod] = useState<"dinheiro" | "pix" | "cartão">("dinheiro");
   const [date, setDate] = useState(() => {
     const localDate = new Date();
@@ -187,6 +195,13 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     const day = String(localDate.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
   });
+
+  const getExpenseSeg = (exp: Expense): ExpenseSegment => {
+    const cached = expenseSegMap[exp.id];
+    if (exp.segmento || exp.segment) return inferExpenseSegment(exp);
+    if (cached) return cached;
+    return inferExpenseSegment(exp);
+  };
 
   // Success message state
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
@@ -652,16 +667,22 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     };
 
     const prefix = paymentMethod === "dinheiro" ? "[Dinheiro] " : paymentMethod === "pix" ? "[Pix] " : "[Cartão] ";
+    const targetId = editingExpenseId || generateExpenseUUID();
     const newExpense: Expense = {
-      id: generateExpenseUUID(),
+      id: targetId,
       description: prefix + description.trim(),
       value: numValue,
       date,
       category,
+      segmento,
+      segment: segmento,
       paymentMethod,
       tipo_gasto: "operacional_comprovante",
       itens_detalhados: extractedItems,
     };
+
+    setExpenseSegmentInCache(companyScopeId, targetId, segmento);
+    setExpenseSegMap((prev) => ({ ...prev, [targetId]: segmento }));
 
     const saveOk = await onAddExpense(newExpense);
     if (saveOk === false) {
@@ -669,16 +690,47 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       return;
     }
 
-    setSuccessMsg("Despesa cadastrada e sincronizada com sucesso!");
+    setSuccessMsg(
+      editingExpenseId
+        ? "Despesa atualizada e sincronizada com sucesso!"
+        : "Despesa cadastrada e sincronizada com sucesso!"
+    );
     setTimeout(() => setSuccessMsg(null), 3000);
 
     // Reset form
+    setEditingExpenseId(null);
     setDescription("");
     setValue("");
+    setSegmento("Geral");
     setPaymentMethod("dinheiro");
     setIsPreRegistered(false);
     setExtractedItems([]);
     clearTemporaryImage();
+  };
+
+  const handleEditExpense = (expense: Expense) => {
+    const { cleanDesc, method } = parseExpenseDescription(expense.description);
+    setEditingExpenseId(expense.id);
+    setDescription(cleanDesc);
+    setValue(String(expense.value || ""));
+    setCategory(expense.category || "Materiais/Insumos");
+    setSegmento(getExpenseSeg(expense));
+    setPaymentMethod((method as "dinheiro" | "pix" | "cartão") || "dinheiro");
+    setDate(getLocalDateFromISO(expense.date) || date);
+    setExtractedItems(Array.isArray(expense.itens_detalhados) ? expense.itens_detalhados : []);
+    setIsPreRegistered(false);
+    setScanError(null);
+  };
+
+  const handleCancelEdit = () => {
+    setEditingExpenseId(null);
+    setDescription("");
+    setValue("");
+    setSegmento("Geral");
+    setPaymentMethod("dinheiro");
+    setExtractedItems([]);
+    setIsPreRegistered(false);
+    setScanError(null);
   };
 
   const formatBRL = (val: number) => {
@@ -819,6 +871,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         value: e.value,
         date: e.date,
         category: e.category,
+        segmento: getExpenseSeg(e),
+        segment: getExpenseSeg(e),
         paymentMethod: e.paymentMethod,
         tipo_gasto: e.tipo_gasto || "operacional_comprovante",
         itens_detalhados: Array.isArray(e.itens_detalhados) ? e.itens_detalhados : [],
@@ -839,6 +893,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             value: e.value,
             date: e.date,
             category: e.category,
+            segmento: getExpenseSeg(e),
+            segment: getExpenseSeg(e),
             paymentMethod: e.paymentMethod,
             tipo_gasto: e.tipo_gasto,
             itens_detalhados: Array.isArray(e.itens_detalhados) ? e.itens_detalhados : [],
@@ -847,6 +903,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         });
       safeFilteredSales.forEach((sale) => {
         const orderDate = getSaleOrderDate(sale);
+        const saleSeg = inferSaleSegment(sale);
         if (getSaleOperationCost(sale) > 0) {
           if (Array.isArray(sale.costItems) && sale.costItems.length > 0) {
             sale.costItems.forEach((bItem, idx) => {
@@ -856,6 +913,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                 value: bItem.value,
                 date: orderDate,
                 category: "Materiais/Insumos",
+                segmento: saleSeg,
+                segment: saleSeg,
                 tipo_gasto: "custo_venda",
                 itens_detalhados: [],
                 isSaleCost: true,
@@ -868,6 +927,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
               value: sale.operationCost,
               date: orderDate,
               category: "Materiais/Insumos",
+              segmento: saleSeg,
+              segment: saleSeg,
               tipo_gasto: "custo_venda",
               itens_detalhados: [],
               isSaleCost: true,
@@ -881,6 +942,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             value: sale.motoboyCost,
             date: orderDate,
             category: "Combustível/Viagem",
+            segmento: saleSeg,
+            segment: saleSeg,
             tipo_gasto: "custo_venda",
             itens_detalhados: [],
             isSaleCost: true,
@@ -899,6 +962,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         value: e.value,
         date: e.date,
         category: e.category,
+        segmento: getExpenseSeg(e),
+        segment: getExpenseSeg(e),
         paymentMethod: e.paymentMethod,
         tipo_gasto: e.tipo_gasto || "operacional_comprovante",
         itens_detalhados: Array.isArray(e.itens_detalhados) ? e.itens_detalhados : [],
@@ -909,6 +974,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
     safeFilteredSales.forEach((sale) => {
       const orderDate = getSaleOrderDate(sale);
+      const saleSeg = inferSaleSegment(sale);
       if (getSaleOperationCost(sale) > 0) {
         if (Array.isArray(sale.costItems) && sale.costItems.length > 0) {
           sale.costItems.forEach((bItem, idx) => {
@@ -918,6 +984,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
               value: bItem.value,
               date: orderDate,
               category: "Materiais/Insumos",
+              segmento: saleSeg,
+              segment: saleSeg,
               tipo_gasto: "custo_venda",
               itens_detalhados: [],
               isSaleCost: true,
@@ -930,6 +998,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             value: sale.operationCost,
             date: orderDate,
             category: "Materiais/Insumos",
+            segmento: saleSeg,
+            segment: saleSeg,
             tipo_gasto: "custo_venda",
             itens_detalhados: [],
             isSaleCost: true,
@@ -943,6 +1013,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
           value: sale.motoboyCost,
           date: orderDate,
           category: "Combustível/Viagem",
+          segmento: saleSeg,
+          segment: saleSeg,
           tipo_gasto: "custo_venda",
           itens_detalhados: [],
           isSaleCost: true,
@@ -1384,21 +1456,39 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         
         {/* Form panel */}
         <div className={`bg-brand-card border rounded-xl md:rounded-2xl p-3.5 md:p-5 space-y-3 md:space-y-4 transition-all duration-300 ${
-          isPreRegistered 
+          editingExpenseId
+            ? "border-brand-cyan/60 ring-1 ring-brand-cyan/25 shadow-lg shadow-cyan-950/20"
+            : isPreRegistered 
             ? "border-amber-500/50 shadow-lg shadow-amber-950/15 bg-gradient-to-b from-brand-card to-amber-950/5" 
             : "border-slate-800"
         }`}>
           <div className="border-b border-slate-850 pb-3 flex items-center justify-between">
             <div className="flex items-center gap-2">
-              <div className="p-1 px-2 rounded bg-red-500/10 border border-red-500/25 text-red-500 text-[10px] font-bold">REGISTRO</div>
-              <h3 className="text-sm font-bold text-white">Lançar Novo Gasto</h3>
+              <div className={`p-1 px-2 rounded text-[10px] font-bold border ${
+                editingExpenseId
+                  ? "bg-brand-cyan/10 border-brand-cyan/30 text-brand-cyan"
+                  : "bg-red-500/10 border-red-500/25 text-red-500"
+              }`}>
+                {editingExpenseId ? "EDIÇÃO" : "REGISTRO"}
+              </div>
+              <h3 className="text-sm font-bold text-white">
+                {editingExpenseId ? "Editar Gasto" : "Lançar Novo Gasto"}
+              </h3>
             </div>
             
-            {isPreRegistered && (
+            {editingExpenseId ? (
+              <button
+                type="button"
+                onClick={handleCancelEdit}
+                className="text-[10px] px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold cursor-pointer"
+              >
+                Cancelar Edição
+              </button>
+            ) : isPreRegistered ? (
               <span className="text-[9px] bg-amber-500/15 text-amber-400 border border-amber-500/30 px-1.5 py-0.5 rounded-full uppercase font-mono font-bold animate-pulse">
                 Preenchido por IA
               </span>
-            )}
+            ) : null}
           </div>
 
           {/* AI Receipt Scanner section */}
@@ -1661,6 +1751,49 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
               </div>
             </div>
 
+            {/* Segmento da Despesa */}
+            <div className="space-y-1.5">
+              <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                Segmento do Gasto
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
+                {(["Geral", "Gráfica", "Papelaria", "Celular"] as ExpenseSegment[]).map((seg) => {
+                  const isActive = segmento === seg;
+                  const activeCls =
+                    seg === "Geral"
+                      ? "bg-slate-700/80 border-slate-400 text-white"
+                      : seg === "Gráfica"
+                      ? "bg-brand-magenta/20 border-brand-magenta text-pink-200"
+                      : seg === "Papelaria"
+                      ? "bg-emerald-500/20 border-emerald-400 text-emerald-200"
+                      : "bg-sky-500/20 border-sky-400 text-sky-200";
+                  return (
+                    <button
+                      key={seg}
+                      type="button"
+                      onClick={() => setSegmento(seg)}
+                      className={`py-2 px-2 rounded-xl border text-[10.5px] font-bold uppercase tracking-wider transition-all cursor-pointer ${
+                        isActive
+                          ? activeCls
+                          : "bg-slate-950 border-slate-850 text-slate-400 hover:text-white hover:border-slate-700"
+                      }`}
+                    >
+                      {seg === "Geral"
+                        ? "🏪 Geral"
+                        : seg === "Gráfica"
+                        ? "🖨️ Gráfica"
+                        : seg === "Papelaria"
+                        ? "✏️ Papelaria"
+                        : "📱 Celular"}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[9.5px] text-slate-500">
+                Use <strong>Geral</strong> para contas fixas da loja (Luz, Água, Aluguel) ou vincule a uma área específica.
+              </p>
+            </div>
+
             {extractedItems.length > 0 && (
               <div className="bg-slate-950/90 border border-amber-500/30 rounded-xl p-3 space-y-2">
                 <div className="flex items-center justify-between">
@@ -1713,7 +1846,24 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             )}
 
             {/* Save Button */}
-            {isPreRegistered ? (
+            {editingExpenseId ? (
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={handleCancelEdit}
+                  className="px-3.5 py-2 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-xl text-xs transition-all cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  className="flex-1 py-2 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-black rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-md shadow-black/40"
+                >
+                  <CheckCircle2 className="h-4 w-4" />
+                  <span>SALVAR ALTERAÇÕES</span>
+                </button>
+              </div>
+            ) : isPreRegistered ? (
               <button
                 type="submit"
                 className="w-full py-2.5 bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-slate-950 font-black rounded-xl text-xs transition-all flex items-center justify-center gap-1.5 cursor-pointer shadow-md shadow-orange-950/40"
@@ -1865,12 +2015,30 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                           </div>
                         </td>
                       <td className="p-2.5">
-                        <span 
-                          style={{ color: CATEGORY_COLORS[expense.category] || "#64748b" }}
-                          className="px-2 py-0.5 rounded-full bg-slate-950 border border-slate-850/40 text-[10px] font-mono font-medium"
-                        >
-                          {expense.category}
-                        </span>
+                        <div className="flex flex-col items-start gap-1">
+                          <span 
+                            style={{ color: CATEGORY_COLORS[expense.category] || "#64748b" }}
+                            className="px-2 py-0.5 rounded-md bg-slate-950 border border-slate-850/40 text-[10px] font-mono font-medium"
+                          >
+                            {expense.category}
+                          </span>
+                          {(() => {
+                            const seg = getExpenseSeg(expense);
+                            const segCls =
+                              seg === "Gráfica"
+                                ? "bg-brand-magenta/10 text-pink-300 border-brand-magenta/30"
+                                : seg === "Papelaria"
+                                ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/30"
+                                : seg === "Celular"
+                                ? "bg-sky-500/10 text-sky-300 border-sky-500/30"
+                                : "bg-slate-800/80 text-slate-300 border-slate-700";
+                            return (
+                              <span className={`px-1.5 py-0.5 rounded-md border text-[9px] font-bold uppercase ${segCls}`}>
+                                {seg}
+                              </span>
+                            );
+                          })()}
+                        </div>
                       </td>
                       <td className="p-2.5 font-mono text-[10px] text-slate-450">
                         {formatDisplayDate(expense.date)}
@@ -1883,6 +2051,19 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                           <span className="text-[10px] text-slate-500 italic block font-sans">Aba Gastos & Meta</span>
                         ) : (
                           <div className="flex items-center justify-end gap-1">
+                            {!expense.isSaleCost && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleEditExpense(expense);
+                                }}
+                                className="p-1 rounded hover:bg-slate-800 text-slate-400 hover:text-brand-cyan transition-all cursor-pointer opacity-80 group-hover:opacity-100"
+                                title="Editar despesa e segmento"
+                              >
+                                <Edit className="h-3.5 w-3.5" />
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={(e) => {
@@ -2492,12 +2673,12 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                       </span>
                     </div>
                     <div className="bg-slate-950 border border-slate-850 rounded-xl p-3">
-                      <span className="text-[10px] uppercase font-bold text-slate-500 block">Categoria</span>
+                      <span className="text-[10px] uppercase font-bold text-slate-500 block">Categoria / Segmento</span>
                       <span
                         style={{ color: CATEGORY_COLORS[selectedExpenseForDetails.category] || "#cbd5e1" }}
                         className="text-xs font-bold mt-0.5 block"
                       >
-                        {selectedExpenseForDetails.category}
+                        {selectedExpenseForDetails.category} · <span className="text-cyan-300 uppercase">{getExpenseSeg(selectedExpenseForDetails)}</span>
                       </span>
                     </div>
                     <div className="bg-slate-950 border border-slate-850 rounded-xl p-3 text-right">

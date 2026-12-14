@@ -20,11 +20,12 @@ import {
   Image as ImageIcon,
   Tag
 } from "lucide-react";
-import { CatalogProduct, DeletionAuditRecord, User } from "../types";
+import { BusinessSegment, CatalogProduct, DeletionAuditRecord, User, inferProductSegment } from "../types";
 import { getSuperdb, isSuperDbConfigured, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput, resolveCompanyId } from "../superdb";
 import { saveLocalDeletionAuditRecord } from "../utils/deletionAudit";
 import { dedupeById } from "../utils/dedupe";
 import { emitGlobalToast } from "../utils/globalFeedback";
+import { setProductSegmentInCache } from "../utils/segmentStorage";
 import {
   PapelariaProductMeta,
   buildAvailableCategories,
@@ -33,6 +34,7 @@ import {
   loadProductMetaMap,
   normalizeCategoryKey,
   resolveProductCategory,
+  resolveProductSegment,
   saveCustomCategories,
   saveProductMetaMap,
 } from "../utils/productCategories";
@@ -76,6 +78,7 @@ export function ProductCatalogManager({
   // Form Fields State
   const [editingId, setEditingId] = useState<string | null>(null);
   const [description, setDescription] = useState("");
+  const [productSegment, setProductSegment] = useState<BusinessSegment>("Gráfica");
   const [productCategory, setProductCategory] = useState("Geral");
   const [costPrice, setCostPrice] = useState("");
   const [salePrice, setSalePrice] = useState("");
@@ -89,6 +92,7 @@ export function ProductCatalogManager({
   const [productMetaMap, setProductMetaMap] = useState<
     Record<string, PapelariaProductMeta>
   >(() => loadProductMetaMap(categoryScopeId));
+  const [selectedSegmentFilter, setSelectedSegmentFilter] = useState<"Todos" | BusinessSegment>("Todos");
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState<string>("Todas");
   const [showInlineNewCat, setShowInlineNewCat] = useState(false);
   const [inlineNewCatName, setInlineNewCatName] = useState("");
@@ -298,6 +302,8 @@ export function ProductCatalogManager({
       ) {
         nextCats.push(cat);
       }
+      const batchSeg: BusinessSegment =
+        selectedSegmentFilter !== "Todos" ? selectedSegmentFilter : productSegment;
       const prod: CatalogProduct = {
         id,
         description: item.description.trim(),
@@ -308,9 +314,13 @@ export function ProductCatalogManager({
         currentStock: item.quantity,
         category: cat,
         categoria: cat,
+        segmento: batchSeg,
+        segment: batchSeg,
         status: "ativo",
         is_draft: false,
       };
+
+      setProductSegmentInCache(categoryScopeId, id, batchSeg);
 
       const saveRes = await dbSaveCatalogProduct(prod, companyOwnerId);
       if (!saveRes.success) {
@@ -324,6 +334,7 @@ export function ProductCatalogManager({
       nextMeta[id] = {
         ...(nextMeta[id] || {}),
         category: cat,
+        segmento: batchSeg,
       };
       newProducts.push(prod);
     }
@@ -399,6 +410,7 @@ export function ProductCatalogManager({
   const resetForm = () => {
     setEditingId(null);
     setDescription("");
+    setProductSegment(selectedSegmentFilter !== "Todos" ? selectedSegmentFilter : "Gráfica");
     setProductCategory("Geral");
     setShowInlineNewCat(false);
     setInlineNewCatName("");
@@ -445,7 +457,11 @@ export function ProductCatalogManager({
       currentStock: curS,
       category: cleanCat,
       categoria: cleanCat,
+      segmento: productSegment,
+      segment: productSegment,
     };
+
+    setProductSegmentInCache(categoryScopeId, targetId, productSegment);
 
     // 1. Save to SuperDB FIRST
     const saveRes = await dbSaveCatalogProduct(updatedProd, companyOwnerId);
@@ -464,6 +480,7 @@ export function ProductCatalogManager({
       [targetId]: {
         ...(productMetaMap[targetId] || {}),
         category: cleanCat,
+        segmento: productSegment,
       },
     };
     saveProductMetaMap(categoryScopeId, nextMeta);
@@ -535,6 +552,7 @@ export function ProductCatalogManager({
   const handleEditProduct = (prod: CatalogProduct) => {
     setEditingId(prod.id);
     setDescription(prod.description);
+    setProductSegment(resolveProductSegment(prod, productMetaMap, categoryScopeId) || inferProductSegment(prod));
     setProductCategory(resolveProductCategory(prod, productMetaMap));
     setShowInlineNewCat(false);
     setInlineNewCatName("");
@@ -545,17 +563,32 @@ export function ProductCatalogManager({
     setErrorMessage(null);
   };
 
-  // Metrics Dashboard Computations
+  // Metrics Dashboard Computations (respect active segment filter so user sees stock & costs per area)
   const safeCatalogProducts = dedupeById(Array.isArray(catalogProducts) ? catalogProducts : []);
   const safeDeletedProducts = dedupeById(Array.isArray(deletedProducts) ? deletedProducts : []);
 
-  const totalItems = safeCatalogProducts.length;
-  const totalCostAsset = safeCatalogProducts.reduce((sum, p) => sum + (Number(p.costPrice) || 0) * (Number(p.currentStock) || 0), 0);
-  const totalSalesAsset = safeCatalogProducts.reduce((sum, p) => sum + (Number(p.salePrice) || 0) * (Number(p.currentStock) || 0), 0);
-  const criticalItemsCount = safeCatalogProducts.filter(p => p.currentStock <= p.minStock).length;
+  const getProductSegment = (p: CatalogProduct): BusinessSegment =>
+    resolveProductSegment(p, productMetaMap, categoryScopeId);
+
+  const segmentCounts = {
+    Todos: safeCatalogProducts.length,
+    "Gráfica": safeCatalogProducts.filter((p) => getProductSegment(p) === "Gráfica").length,
+    "Papelaria": safeCatalogProducts.filter((p) => getProductSegment(p) === "Papelaria").length,
+    "Celular": safeCatalogProducts.filter((p) => getProductSegment(p) === "Celular").length,
+  };
+
+  const segmentMatchedProducts =
+    selectedSegmentFilter === "Todos"
+      ? safeCatalogProducts
+      : safeCatalogProducts.filter((p) => getProductSegment(p) === selectedSegmentFilter);
+
+  const totalItems = segmentMatchedProducts.length;
+  const totalCostAsset = segmentMatchedProducts.reduce((sum, p) => sum + (Number(p.costPrice) || 0) * (Number(p.currentStock) || 0), 0);
+  const totalSalesAsset = segmentMatchedProducts.reduce((sum, p) => sum + (Number(p.salePrice) || 0) * (Number(p.currentStock) || 0), 0);
+  const criticalItemsCount = segmentMatchedProducts.filter(p => p.currentStock <= p.minStock).length;
 
   // Filter Catalog Items
-  const filteredProductsBySearch = safeCatalogProducts.filter(p => {
+  const filteredProductsBySearch = segmentMatchedProducts.filter(p => {
     const matchesSearch = (p.description || "").toLowerCase().includes(searchTerm.toLowerCase());
     if (!matchesSearch) return false;
     if (normalizeCategoryKey(selectedCategoryFilter) !== "todas") {
@@ -596,7 +629,9 @@ export function ProductCatalogManager({
             <Package className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <span className="text-[10px] text-slate-400 font-mono block uppercase tracking-wider">Itens do Catálogo</span>
+            <span className="text-[10px] text-slate-400 font-mono block uppercase tracking-wider">
+              Itens do Catálogo {selectedSegmentFilter !== "Todos" ? `(${selectedSegmentFilter})` : ""}
+            </span>
             <span className="text-base md:text-lg font-bold text-slate-200 mt-0.5 block">{totalItems}</span>
           </div>
         </div>
@@ -607,7 +642,9 @@ export function ProductCatalogManager({
             <Boxes className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <span className="text-[10px] text-slate-400 font-mono block uppercase tracking-wider">Custo do Estoque</span>
+            <span className="text-[10px] text-slate-400 font-mono block uppercase tracking-wider">
+              Custo do Estoque {selectedSegmentFilter !== "Todos" ? `(${selectedSegmentFilter})` : ""}
+            </span>
             <span className="text-base md:text-lg font-bold text-slate-200 mt-0.5 block font-mono">
               R$ {formatBRL(totalCostAsset)}
             </span>
@@ -620,7 +657,9 @@ export function ProductCatalogManager({
             <TrendingUp className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <span className="text-[10px] text-slate-400 font-mono block uppercase tracking-wider font-bold">Retorno Estimado</span>
+            <span className="text-[10px] text-slate-400 font-mono block uppercase tracking-wider font-bold">
+              Retorno Estimado {selectedSegmentFilter !== "Todos" ? `(${selectedSegmentFilter})` : ""}
+            </span>
             <span className="text-base md:text-lg font-bold text-slate-200 mt-0.5 block font-mono">
               R$ {formatBRL(totalSalesAsset)}
             </span>
@@ -637,7 +676,9 @@ export function ProductCatalogManager({
             <AlertTriangle className="h-5 w-5" />
           </div>
           <div className="min-w-0">
-            <span className="text-[10px] text-slate-400 font-mono block uppercase tracking-wider">Alertas de Estoque</span>
+            <span className="text-[10px] text-slate-400 font-mono block uppercase tracking-wider">
+              Alertas de Estoque {selectedSegmentFilter !== "Todos" ? `(${selectedSegmentFilter})` : ""}
+            </span>
             <span className={`text-base md:text-lg font-bold mt-0.5 block ${criticalItemsCount > 0 ? "text-amber-500" : "text-slate-450"}`}>
               {criticalItemsCount} {criticalItemsCount === 1 ? "crítico" : "críticos"}
             </span>
@@ -733,6 +774,38 @@ export function ProductCatalogManager({
                   onChange={(e) => setDescription(e.target.value)}
                   className="w-full bg-slate-950 border border-slate-850 rounded-xl py-2 px-3 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-brand-magenta transition-all"
                 />
+              </div>
+
+              {/* Segmento Selector (Gráfica / Papelaria / Celular) */}
+              <div>
+                <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1.5 tracking-wider">
+                  Segmento <span className="text-brand-magenta">*</span>
+                </label>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(["Gráfica", "Papelaria", "Celular"] as BusinessSegment[]).map((seg) => {
+                    const isActive = productSegment === seg;
+                    const activeClass =
+                      seg === "Gráfica"
+                        ? "bg-brand-magenta/20 border-brand-magenta text-white shadow-[0_0_12px_rgba(255,0,127,0.22)]"
+                        : seg === "Papelaria"
+                        ? "bg-emerald-500/20 border-emerald-400 text-emerald-200 shadow-[0_0_12px_rgba(16,185,129,0.2)]"
+                        : "bg-sky-500/20 border-sky-400 text-sky-200 shadow-[0_0_12px_rgba(56,189,248,0.2)]";
+                    return (
+                      <button
+                        key={seg}
+                        type="button"
+                        onClick={() => setProductSegment(seg)}
+                        className={`py-2 px-2 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                          isActive
+                            ? activeClass
+                            : "bg-slate-950 border-slate-850 text-slate-400 hover:text-white hover:border-slate-700"
+                        }`}
+                      >
+                        {seg === "Gráfica" ? "🖨️ Gráfica" : seg === "Papelaria" ? "✏️ Papelaria" : "📱 Celular"}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Categoria Select + "+ Nova" inline creator */}
@@ -1069,6 +1142,47 @@ export function ProductCatalogManager({
             </button>
           </div>
 
+          {/* Segment Quick Filter Buttons at top of Diretório do Catálogo Ativo */}
+          {!showDeletedLog && (
+            <div className="flex flex-wrap items-center gap-1.5 bg-slate-950/75 border border-slate-850 rounded-2xl p-1.5">
+              {(["Todos", "Gráfica", "Papelaria", "Celular"] as const).map((seg) => {
+                const isSelected = selectedSegmentFilter === seg;
+                const count = segmentCounts[seg];
+                const activeStyles =
+                  seg === "Todos"
+                    ? "bg-slate-800 text-white border-slate-600 shadow"
+                    : seg === "Gráfica"
+                    ? "bg-brand-magenta/20 text-brand-magenta border-brand-magenta/60 shadow-[0_0_12px_rgba(255,0,127,0.2)]"
+                    : seg === "Papelaria"
+                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/60 shadow-[0_0_12px_rgba(16,185,129,0.2)]"
+                    : "bg-sky-500/20 text-sky-300 border-sky-400/60 shadow-[0_0_12px_rgba(56,189,248,0.2)]";
+                return (
+                  <button
+                    key={seg}
+                    type="button"
+                    onClick={() => setSelectedSegmentFilter(seg)}
+                    className={`flex-1 min-w-[90px] px-3 py-2 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                      isSelected
+                        ? activeStyles
+                        : "bg-transparent border-transparent text-slate-400 hover:text-white hover:bg-slate-900/70"
+                    }`}
+                  >
+                    <span>
+                      {seg === "Todos"
+                        ? "Todos"
+                        : seg === "Gráfica"
+                        ? "🖨️ Gráfica"
+                        : seg === "Papelaria"
+                        ? "✏️ Papelaria"
+                        : "📱 Celular"}
+                    </span>
+                    <span className="text-[10px] font-mono opacity-80">({count})</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           {/* Directory Listings container */}
           <div className="bg-brand-card border border-slate-800 rounded-2xl overflow-hidden shadow-lg shadow-black/20">
             <div className="overflow-x-auto">
@@ -1172,10 +1286,26 @@ export function ProductCatalogManager({
                         }`}>
                           <td className="py-2.5 px-2.5 md:py-4 md:px-4 text-slate-200 font-medium font-sans">
                             <div>{p.description}</div>
-                            <span className="inline-flex items-center gap-1 mt-1 px-1.5 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[9.5px] font-mono text-cyan-300/90">
-                              <Tag className="h-2.5 w-2.5" />
-                              {resolveProductCategory(p, productMetaMap)}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              {(() => {
+                                const seg = getProductSegment(p);
+                                const segBadgeClass =
+                                  seg === "Gráfica"
+                                    ? "bg-brand-magenta/10 border-brand-magenta/35 text-pink-300"
+                                    : seg === "Papelaria"
+                                    ? "bg-emerald-500/10 border-emerald-500/35 text-emerald-300"
+                                    : "bg-sky-500/10 border-sky-500/35 text-sky-300";
+                                return (
+                                  <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9.5px] font-bold uppercase ${segBadgeClass}`}>
+                                    {seg}
+                                  </span>
+                                );
+                              })()}
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-slate-950 border border-slate-800 text-[9.5px] font-mono text-cyan-300/90">
+                                <Tag className="h-2.5 w-2.5" />
+                                {resolveProductCategory(p, productMetaMap)}
+                              </span>
+                            </div>
                           </td>
                           <td className="py-2.5 px-2.5 md:py-4 md:px-4 font-mono">
                             <div className="text-[10px] text-slate-500 font-medium">Custo: R$ {formatBRL(p.costPrice)}</div>

@@ -15,6 +15,7 @@ import {
   KeyRound,
   Lock,
   Package,
+  Pencil,
   Plus,
   Printer,
   QrCode,
@@ -30,18 +31,13 @@ import {
 import {
   CatalogProduct,
   CelularOsData,
+  CelularQuickShortcut,
   CompanyProfile,
   PrinterFormat,
   ProductSaleItem,
   Sale,
   User,
 } from "../types";
-import {
-  dbUpdateProductStock,
-  isSuperDbConfigured,
-  notifyRealtimeSync,
-  resolveCompanyId,
-} from "../superdb";
 import { emitGlobalToast } from "../utils/globalFeedback";
 import {
   getSavedPrinterFormat,
@@ -51,11 +47,27 @@ import {
   generateCelularOsPdf,
   printThermalCelularOsReceipt,
 } from "../utils/celularOsPdfHelper";
+import {
+  dbGetQuickSales,
+  dbSaveAllQuickSales,
+  dbSaveCatalogProduct,
+  dbSaveCompanyProfile,
+  isSuperDbConfigured,
+  notifyRealtimeSync,
+  resolveCompanyId,
+} from "../superdb";
+import {
+  loadProductMetaMap,
+  resolveProductSegment,
+  saveProductMetaMap,
+} from "../utils/productCategories";
+import { setProductSegmentInCache } from "../utils/segmentStorage";
 
 interface CelularAssistenciaViewProps {
   catalogProducts: CatalogProduct[];
   setCatalogProducts: React.Dispatch<React.SetStateAction<CatalogProduct[]>>;
   company: CompanyProfile | null;
+  onCompanyUpdate?: (updated: Partial<CompanyProfile>) => void;
   currentUser: User | null;
   existingSales: Sale[];
   isGlobalRegisterOpen: boolean;
@@ -98,14 +110,14 @@ const QUICK_DEFECT_CHIPS = [
   "Software / Conta",
 ];
 
-const QUICK_ACCESSORY_AND_SERVICE_BUTTONS = [
-  { label: "+ Película 3D", desc: "Película 3D (Aplicada)", unitValue: 35, unitCost: 6 },
-  { label: "+ Capinha", desc: "Capinha Protetora", unitValue: 45, unitCost: 12 },
-  { label: "+ Cabo/Carregador", desc: "Cabo / Carregador Turbo", unitValue: 65, unitCost: 22 },
-  { label: "+ Fone de Ouvido", desc: "Fone de Ouvido", unitValue: 55, unitCost: 18 },
-  { label: "+ Conector Carga", desc: "Troca Conector de Carga", unitValue: 140, unitCost: 30 },
-  { label: "+ Bateria", desc: "Troca de Bateria", unitValue: 160, unitCost: 55 },
-  { label: "+ Troca de Tela", desc: "Troca de Tela / Display", unitValue: 280, unitCost: 110 },
+const DEFAULT_CELULAR_QUICK_SHORTCUTS: CelularQuickShortcut[] = [
+  { id: "cel-default-1", label: "+ Película 3D", desc: "Película 3D (Aplicada)", unitValue: 35, unitCost: 6 },
+  { id: "cel-default-2", label: "+ Capinha", desc: "Capinha Protetora", unitValue: 45, unitCost: 12 },
+  { id: "cel-default-3", label: "+ Cabo/Carregador", desc: "Cabo / Carregador Turbo", unitValue: 65, unitCost: 22 },
+  { id: "cel-default-4", label: "+ Fone de Ouvido", desc: "Fone de Ouvido", unitValue: 55, unitCost: 18 },
+  { id: "cel-default-5", label: "+ Conector Carga", desc: "Troca Conector de Carga", unitValue: 140, unitCost: 30 },
+  { id: "cel-default-6", label: "+ Bateria", desc: "Troca de Bateria", unitValue: 160, unitCost: 55 },
+  { id: "cel-default-7", label: "+ Troca de Tela", desc: "Troca de Tela / Display", unitValue: 280, unitCost: 110 },
 ];
 
 const WARRANTY_OPTIONS = ["90 dias", "30 dias", "7 dias", "Sem garantia"] as const;
@@ -135,6 +147,7 @@ export function CelularAssistenciaView({
   catalogProducts,
   setCatalogProducts,
   company,
+  onCompanyUpdate,
   currentUser,
   existingSales,
   isGlobalRegisterOpen,
@@ -200,11 +213,6 @@ export function CelularAssistenciaView({
   const clientInputRef = useRef<HTMLInputElement | null>(null);
   const patternCanvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const companyScopeId = useMemo(
-    () => resolveCompanyId(currentUser) || company?.company_id || "global",
-    [currentUser, company?.company_id]
-  );
-
   // Draw connecting lines on the 9-point pattern canvas whenever patternPoints changes
   useEffect(() => {
     const canvas = patternCanvasRef.current;
@@ -261,12 +269,347 @@ export function CelularAssistenciaView({
     });
   };
 
+  const companyScopeId = useMemo(
+    () => resolveCompanyId(currentUser || company?.company_id || ""),
+    [currentUser, company?.company_id]
+  );
+
+  const shortcutStorageKey = useMemo(
+    () => `NUCLEO_CELULAR_QUICK_SHORTCUTS_${companyScopeId || "global"}`,
+    [companyScopeId]
+  );
+
+  const [quickShortcuts, setQuickShortcuts] = useState<CelularQuickShortcut[]>(() => {
+    if (Array.isArray(company?.celularQuickShortcuts)) {
+      return company.celularQuickShortcuts;
+    }
+    try {
+      const saved = localStorage.getItem(
+        `NUCLEO_CELULAR_QUICK_SHORTCUTS_${resolveCompanyId(currentUser || company?.company_id || "") || "global"}`
+      );
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {}
+    return DEFAULT_CELULAR_QUICK_SHORTCUTS;
+  });
+
+  useEffect(() => {
+    if (Array.isArray(company?.celularQuickShortcuts)) {
+      setQuickShortcuts(company.celularQuickShortcuts);
+      try {
+        localStorage.setItem(
+          shortcutStorageKey,
+          JSON.stringify(company.celularQuickShortcuts)
+        );
+      } catch {}
+    }
+  }, [company?.celularQuickShortcuts, shortcutStorageKey]);
+
+  useEffect(() => {
+    if (!isSuperDbConfigured() || !companyScopeId || companyScopeId === "global") return;
+    let cancelled = false;
+    const loadFromQuickSales = async () => {
+      try {
+        const dbRows = await dbGetQuickSales(companyScopeId, "Celular");
+        if (cancelled || !Array.isArray(dbRows) || dbRows.length === 0) return;
+        const mapped: CelularQuickShortcut[] = dbRows.map((row: any) => {
+          const desc = String(row.description || row.name || "").replace(/^\+\s*/, "").trim();
+          const rawLabel = String(row.name || "").trim();
+          return {
+            id: String(row.id),
+            label: rawLabel.startsWith("+") ? rawLabel : `+ ${desc}`,
+            desc,
+            unitValue: Number(row.price || 0),
+            unitCost: Number(row.cost || 0),
+          };
+        });
+        if (!Array.isArray(company?.celularQuickShortcuts) || company.celularQuickShortcuts.length === 0) {
+          setQuickShortcuts(mapped);
+          try {
+            localStorage.setItem(shortcutStorageKey, JSON.stringify(mapped));
+          } catch {}
+        }
+      } catch {}
+    };
+    void loadFromQuickSales();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyScopeId, company?.celularQuickShortcuts, shortcutStorageKey]);
+
+  const [isEditingShortcuts, setIsEditingShortcuts] = useState(false);
+  const [shortcutModalOpen, setShortcutModalOpen] = useState(false);
+  const [editingShortcutId, setEditingShortcutId] = useState<string | null>(null);
+  const [shortcutNameInput, setShortcutNameInput] = useState("");
+  const [shortcutCostInput, setShortcutCostInput] = useState("");
+  const [shortcutPriceInput, setShortcutPriceInput] = useState("");
+  const [savingShortcut, setSavingShortcut] = useState(false);
+
+  // Autocomplete por linha (filtrado para segmento: 'Celular')
+  const [activeAutocompleteLineId, setActiveAutocompleteLineId] = useState<string | null>(null);
+  const [autocompleteRect, setAutocompleteRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+  } | null>(null);
+  const lineDescInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+
+  const updateAutocompletePosition = (lineId: string) => {
+    const el = lineDescInputRefs.current[lineId];
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setAutocompleteRect({
+      top: rect.bottom + 4,
+      left: rect.left,
+      width: Math.max(rect.width, 280),
+    });
+  };
+
+  useEffect(() => {
+    if (!activeAutocompleteLineId) return;
+    const syncPos = () => updateAutocompletePosition(activeAutocompleteLineId);
+    window.addEventListener("scroll", syncPos, true);
+    window.addEventListener("resize", syncPos);
+    return () => {
+      window.removeEventListener("scroll", syncPos, true);
+      window.removeEventListener("resize", syncPos);
+    };
+  }, [activeAutocompleteLineId]);
+
+  const persistQuickShortcuts = async (nextShortcuts: CelularQuickShortcut[]) => {
+    setQuickShortcuts(nextShortcuts);
+    try {
+      localStorage.setItem(shortcutStorageKey, JSON.stringify(nextShortcuts));
+    } catch {}
+    onCompanyUpdate?.({ celularQuickShortcuts: nextShortcuts });
+    if (isSuperDbConfigured() && companyScopeId && companyScopeId !== "global") {
+      if (company) {
+        await dbSaveCompanyProfile(companyScopeId, {
+          ...company,
+          celularQuickShortcuts: nextShortcuts,
+        }).catch((err) => {
+          console.warn("Erro ao salvar atalhos da O.S. no SuperDB:", err);
+        });
+      }
+      const quickSalesPayload = nextShortcuts.map((sc) => ({
+        id: sc.id,
+        description: sc.desc || sc.label.replace(/^\+\s*/, "").trim(),
+        name: sc.label,
+        price: Number(sc.unitValue || 0),
+        cost: Number(sc.unitCost || 0),
+        category: "Celular",
+        segmento: "Celular" as const,
+        segment: "Celular" as const,
+      }));
+      await dbSaveAllQuickSales(quickSalesPayload, companyScopeId, "Celular").catch((err) => {
+        console.warn("Erro ao sincronizar atalhos de Celular em quick_sales:", err);
+      });
+    }
+  };
+
+  const openNewShortcutModal = () => {
+    setEditingShortcutId(null);
+    setShortcutNameInput("");
+    setShortcutCostInput("");
+    setShortcutPriceInput("");
+    setShortcutModalOpen(true);
+  };
+
+  const openEditShortcutModal = (shortcut: CelularQuickShortcut) => {
+    setEditingShortcutId(shortcut.id);
+    setShortcutNameInput(shortcut.desc || shortcut.label.replace(/^\+\s*/, ""));
+    setShortcutCostInput(String(shortcut.unitCost ?? 0));
+    setShortcutPriceInput(String(shortcut.unitValue ?? 0));
+    setShortcutModalOpen(true);
+  };
+
+  const handleDeleteQuickShortcut = async (shortcut: CelularQuickShortcut) => {
+    const nextList = quickShortcuts.filter((s) => s.id !== shortcut.id);
+    await persistQuickShortcuts(nextList);
+    addToast(`Atalho "${shortcut.desc || shortcut.label}" removido.`, "info");
+  };
+
+  const handleSaveShortcutModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (savingShortcut) return;
+    const cleanDesc = shortcutNameInput.trim().replace(/^\+\s*/, "").trim();
+    if (!cleanDesc) {
+      addToast("Informe o nome do atalho.", "error");
+      return;
+    }
+    const costVal = parseMoney(shortcutCostInput);
+    const saleVal = parseMoney(shortcutPriceInput);
+    const cleanLabel = `+ ${cleanDesc}`;
+
+    setSavingShortcut(true);
+    try {
+      const existingShortcut = editingShortcutId
+        ? quickShortcuts.find((s) => s.id === editingShortcutId)
+        : undefined;
+
+      // Salva/atualiza também na aba Produtos com segmento 'Celular'
+      const descLower = cleanDesc.toLowerCase();
+      const metaMap = loadProductMetaMap(companyScopeId);
+      const existingCatalogMatch = (Array.isArray(catalogProducts) ? catalogProducts : []).find(
+        (p) =>
+          (existingShortcut?.productId && String(p.id) === String(existingShortcut.productId)) ||
+          (resolveProductSegment(p, metaMap, companyScopeId) === "Celular" &&
+            String(p.description || "").trim().toLowerCase() === descLower)
+      );
+
+      let linkedProductId = existingCatalogMatch?.id || existingShortcut?.productId;
+
+      if (!existingShortcut || !existingCatalogMatch) {
+        const prodId =
+          linkedProductId ||
+          `CEL${Date.now().toString(36).toUpperCase()}${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+        const newProduct: CatalogProduct = {
+          id: prodId,
+          description: cleanDesc,
+          costPrice: costVal,
+          salePrice: saleVal,
+          profit: Number((saleVal - costVal).toFixed(2)),
+          minStock: existingCatalogMatch?.minStock ?? 0,
+          currentStock: existingCatalogMatch?.currentStock ?? 0,
+          category: existingCatalogMatch?.category || "Assistência / Celular",
+          categoria: existingCatalogMatch?.categoria || "Assistência / Celular",
+          segmento: "Celular",
+          segment: "Celular",
+          status: "ativo",
+          is_draft: false,
+        };
+
+        setProductSegmentInCache(companyScopeId, prodId, "Celular");
+        saveProductMetaMap(companyScopeId, {
+          ...metaMap,
+          [prodId]: {
+            ...(metaMap[prodId] || {}),
+            category: newProduct.category,
+            segmento: "Celular",
+          },
+        });
+
+        if (isSuperDbConfigured() && companyScopeId && companyScopeId !== "global") {
+          await dbSaveCatalogProduct(newProduct, companyScopeId).catch((err) => {
+            console.warn("Erro ao salvar produto do atalho no SuperDB:", err);
+          });
+          notifyRealtimeSync(companyScopeId, "products_updated", { id: prodId });
+        }
+
+        setCatalogProducts((prev) => {
+          const list = Array.isArray(prev) ? prev : [];
+          const hasId = list.some((p) => String(p.id) === prodId);
+          const updated = hasId
+            ? list.map((p) => (String(p.id) === prodId ? newProduct : p))
+            : [newProduct, ...list];
+          try {
+            localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+        window.dispatchEvent(new CustomEvent("products_updated"));
+        linkedProductId = prodId;
+      } else if (existingCatalogMatch) {
+        const updatedProduct: CatalogProduct = {
+          ...existingCatalogMatch,
+          description: cleanDesc,
+          costPrice: costVal,
+          salePrice: saleVal,
+          profit: Number((saleVal - costVal).toFixed(2)),
+          segmento: "Celular",
+          segment: "Celular",
+        };
+        setProductSegmentInCache(companyScopeId, existingCatalogMatch.id, "Celular");
+        if (isSuperDbConfigured() && companyScopeId && companyScopeId !== "global") {
+          await dbSaveCatalogProduct(updatedProduct, companyScopeId).catch(() => {});
+          notifyRealtimeSync(companyScopeId, "products_updated", { id: existingCatalogMatch.id });
+        }
+        setCatalogProducts((prev) => {
+          const updated = (Array.isArray(prev) ? prev : []).map((p) =>
+            String(p.id) === String(existingCatalogMatch.id) ? updatedProduct : p
+          );
+          try {
+            localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
+          } catch {}
+          return updated;
+        });
+        window.dispatchEvent(new CustomEvent("products_updated"));
+      }
+
+      const shortcutPayload: CelularQuickShortcut = {
+        id: existingShortcut?.id || `cel-sc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        label: cleanLabel,
+        desc: cleanDesc,
+        unitCost: costVal,
+        unitValue: saleVal,
+        ...(linkedProductId ? { productId: linkedProductId } : {}),
+      };
+
+      const nextList = existingShortcut
+        ? quickShortcuts.map((s) => (s.id === existingShortcut.id ? shortcutPayload : s))
+        : [...quickShortcuts, shortcutPayload];
+
+      await persistQuickShortcuts(nextList);
+      setShortcutModalOpen(false);
+      addToast(
+        existingShortcut
+          ? `Atalho "${cleanDesc}" atualizado e salvo!`
+          : `Atalho "${cleanDesc}" criado e salvo em Produtos (Celular)!`,
+        "success"
+      );
+    } finally {
+      setSavingShortcut(false);
+    }
+  };
+
+  const celularCatalogProducts = useMemo(() => {
+    const list = Array.isArray(catalogProducts) ? catalogProducts : [];
+    const metaMap = loadProductMetaMap(companyScopeId);
+    return list.filter(
+      (p) =>
+        !p.is_draft &&
+        p.status !== "rascunho" &&
+        resolveProductSegment(p, metaMap, companyScopeId) === "Celular"
+    );
+  }, [catalogProducts, companyScopeId]);
+
+  const activeAutocompleteLine = useMemo(
+    () => lines.find((l) => l.id === activeAutocompleteLineId) || null,
+    [lines, activeAutocompleteLineId]
+  );
+
+  const lineAutocompleteSuggestions = useMemo(() => {
+    if (!activeAutocompleteLine) return [];
+    const q = activeAutocompleteLine.description.trim().toLowerCase();
+    if (q.length < 2) return [];
+    return celularCatalogProducts
+      .filter((p) => (p.description || "").toLowerCase().includes(q))
+      .slice(0, 10);
+  }, [activeAutocompleteLine, celularCatalogProducts]);
+
+  const handleSelectLineSuggestion = (lineId: string, prod: CatalogProduct) => {
+    setLines((prev) =>
+      prev.map((item) =>
+        item.id === lineId
+          ? {
+              ...item,
+              productId: String(prod.id),
+              description: prod.description || "",
+              unitCost: Number(prod.costPrice || 0),
+              unitValue: Number(prod.salePrice || 0),
+            }
+          : item
+      )
+    );
+    setActiveAutocompleteLineId(null);
+  };
+
   const filteredCatalog = useMemo(() => {
     const q = partSearch.trim().toLowerCase();
-    const list = Array.isArray(catalogProducts) ? catalogProducts : [];
-    const active = list.filter((p) => !p.is_draft);
     if (!q) return [];
-    return active
+    return celularCatalogProducts
       .filter(
         (p) =>
           (p.description || "").toLowerCase().includes(q) ||
@@ -274,7 +617,7 @@ export function CelularAssistenciaView({
           (p.category || p.categoria || "").toLowerCase().includes(q)
       )
       .slice(0, 8);
-  }, [catalogProducts, partSearch]);
+  }, [celularCatalogProducts, partSearch]);
 
   const validLines = useMemo(
     () =>
@@ -491,6 +834,8 @@ export function CelularAssistenciaView({
     return {
       id: saleId,
       orderNumber: nextSeq,
+      segmento: "Celular",
+      segment: "Celular",
       clientName: clientName.trim() || "Balcão Assistência",
       clientPhone: clientPhone.trim(),
       items: saleItems,
@@ -650,43 +995,6 @@ export function CelularAssistenciaView({
           ? await onBudgetSaved(newSale)
           : await onSaleSaved(newSale);
       if (!savedOk) return;
-
-      // Abate estoque apenas quando for Venda / O.S. efetiva (não em Orçamento)
-      if (!isBudgetSave) {
-        const stockUpdates = itemsToSave.filter((l) => l.productId);
-        if (stockUpdates.length > 0) {
-          const nextCatalog = [...catalogProducts];
-          for (const usedPart of stockUpdates) {
-            const idx = nextCatalog.findIndex(
-              (p) => String(p.id) === String(usedPart.productId)
-            );
-            if (idx >= 0) {
-              const currentQty = Math.max(
-                0,
-                Number(nextCatalog[idx].currentStock ?? 0)
-              );
-              const nextQty = Math.max(0, currentQty - usedPart.quantity);
-              nextCatalog[idx] = { ...nextCatalog[idx], currentStock: nextQty };
-              if (isSuperDbConfigured() && companyScopeId !== "global") {
-                void dbUpdateProductStock(
-                  String(usedPart.productId),
-                  nextQty,
-                  companyScopeId
-                );
-              }
-            }
-          }
-          setCatalogProducts(nextCatalog);
-          try {
-            localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(nextCatalog));
-          } catch {}
-          if (isSuperDbConfigured() && companyScopeId !== "global") {
-            notifyRealtimeSync(companyScopeId, "products_updated", {
-              source: "celular_os",
-            });
-          }
-        }
-      }
 
       setLastSavedSale(newSale);
       setCompletedSaleModal(newSale);
@@ -1182,22 +1490,100 @@ export function CelularAssistenciaView({
             </button>
           </div>
 
-          {/* Botões Clicáveis Rápidos de Acessórios e Peças */}
-          <div className="flex flex-wrap gap-1.5">
-            {QUICK_ACCESSORY_AND_SERVICE_BUTTONS.map((btn) => (
-              <button
-                key={btn.label}
-                type="button"
-                onClick={() => addQuickItem(btn.desc, btn.unitValue, btn.unitCost)}
-                className="px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-violet-950/70 border border-slate-700 hover:border-violet-400/60 text-[11px] font-bold text-slate-200 cursor-pointer transition flex items-center gap-1.5 active:scale-95"
-              >
-                <Sparkles className="h-3 w-3 text-violet-400 shrink-0" />
-                <span>{btn.label}</span>
-                <span className="text-emerald-400 font-mono">
-                  R$ {formatBRL(btn.unitValue)}
-                </span>
-              </button>
-            ))}
+          {/* Botões Clicáveis Rápidos de Acessórios e Peças (Gerenciáveis e salvos no banco) */}
+          <div className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] font-black uppercase tracking-wider text-slate-400">
+                Atalhos Rápidos de Peças &amp; Serviços
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setIsEditingShortcuts((prev) => !prev)}
+                  className={`px-2.5 py-1 rounded-lg text-[10px] font-black uppercase tracking-wider border cursor-pointer transition flex items-center gap-1 ${
+                    isEditingShortcuts
+                      ? "bg-amber-500/20 border-amber-400 text-amber-200"
+                      : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300"
+                  }`}
+                >
+                  <Pencil className="h-3 w-3" />
+                  <span>{isEditingShortcuts ? "Concluir" : "Editar Atalhos"}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={openNewShortcutModal}
+                  className="px-2.5 py-1 rounded-lg bg-violet-600/25 hover:bg-violet-600/40 border border-violet-400/50 text-[10px] font-black uppercase tracking-wider text-violet-200 cursor-pointer transition flex items-center gap-1"
+                >
+                  <Plus className="h-3 w-3" />
+                  <span>+ Novo Atalho</span>
+                </button>
+              </div>
+            </div>
+
+            {quickShortcuts.length === 0 ? (
+              <div className="px-3 py-2 rounded-xl bg-slate-950/60 border border-dashed border-slate-800 text-[11px] text-slate-500">
+                Nenhum atalho cadastrado. Clique em &quot;+ Novo Atalho&quot; para adicionar peças ou serviços rápidos.
+              </div>
+            ) : (
+              <div className="flex flex-wrap gap-1.5">
+                {quickShortcuts.map((btn) => (
+                  <div key={btn.id} className="relative group inline-flex items-center">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        isEditingShortcuts
+                          ? openEditShortcutModal(btn)
+                          : addQuickItem(btn.desc, btn.unitValue, btn.unitCost, btn.productId)
+                      }
+                      className={`px-2.5 py-1.5 rounded-xl bg-slate-900 hover:bg-violet-950/70 border text-[11px] font-bold text-slate-200 cursor-pointer transition flex items-center gap-1.5 active:scale-95 ${
+                        isEditingShortcuts
+                          ? "border-amber-500/50 pr-12"
+                          : "border-slate-700 hover:border-violet-400/60 pr-6 sm:pr-2.5 sm:group-hover:pr-6"
+                      }`}
+                      title={
+                        isEditingShortcuts
+                          ? "Clique para editar este atalho"
+                          : `Adicionar ${btn.desc} (Custo: R$ ${formatBRL(btn.unitCost)})`
+                      }
+                    >
+                      <Sparkles className="h-3 w-3 text-violet-400 shrink-0" />
+                      <span>{btn.label}</span>
+                      <span className="text-emerald-400 font-mono">
+                        R$ {formatBRL(btn.unitValue)}
+                      </span>
+                    </button>
+                    {isEditingShortcuts && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openEditShortcutModal(btn);
+                        }}
+                        className="absolute right-6 top-1/2 -translate-y-1/2 p-1 rounded text-amber-300 hover:text-amber-200 hover:bg-amber-500/20 cursor-pointer transition"
+                        title="Editar atalho"
+                      >
+                        <Pencil className="h-3 w-3" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void handleDeleteQuickShortcut(btn);
+                      }}
+                      className={`absolute right-1 top-1/2 -translate-y-1/2 p-0.5 rounded-full text-rose-400 hover:text-white hover:bg-rose-600 cursor-pointer transition ${
+                        isEditingShortcuts
+                          ? "opacity-100"
+                          : "opacity-0 group-hover:opacity-100"
+                      }`}
+                      title={`Excluir atalho "${btn.desc}"`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
 
           {/* Busca rápida no Estoque Unificado */}
@@ -1276,11 +1662,32 @@ export function CelularAssistenciaView({
                       </td>
                       <td className="p-2">
                         <input
+                          ref={(el) => {
+                            lineDescInputRefs.current[line.id] = el;
+                          }}
                           type="text"
                           value={line.description}
-                          onChange={(e) =>
-                            updateLineField(line.id, "description", e.target.value)
-                          }
+                          onFocus={() => {
+                            setActiveAutocompleteLineId(line.id);
+                            updateAutocompletePosition(line.id);
+                          }}
+                          onBlur={() => {
+                            setTimeout(() => {
+                              setActiveAutocompleteLineId((prev) =>
+                                prev === line.id ? null : prev
+                              );
+                            }, 160);
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === "Escape") {
+                              setActiveAutocompleteLineId(null);
+                            }
+                          }}
+                          onChange={(e) => {
+                            updateLineField(line.id, "description", e.target.value);
+                            setActiveAutocompleteLineId(line.id);
+                            updateAutocompletePosition(line.id);
+                          }}
                           placeholder="Descreva a peça, serviço ou acessório..."
                           className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 focus:border-violet-500 text-xs text-white outline-none"
                         />
@@ -1616,6 +2023,149 @@ export function CelularAssistenciaView({
               Nova Ordem de Serviço
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Autocomplete Dropdown Filtrado para Segmento: 'Celular' */}
+      {activeAutocompleteLineId &&
+        autocompleteRect &&
+        lineAutocompleteSuggestions.length > 0 && (
+          <div
+            style={{
+              position: "fixed",
+              top: autocompleteRect.top,
+              left: autocompleteRect.left,
+              width: autocompleteRect.width,
+              zIndex: 9990,
+            }}
+            className="bg-slate-950 border border-violet-500/60 rounded-xl shadow-[0_12px_36px_rgba(0,0,0,0.75)] overflow-hidden max-h-60 overflow-y-auto"
+          >
+            <div className="px-3 py-1.5 bg-slate-900/90 border-b border-slate-800 text-[10px] font-black uppercase tracking-wider text-violet-300 flex items-center justify-between">
+              <span>Sugestões — Celular</span>
+              <span className="text-slate-500 font-normal">Clique para preencher</span>
+            </div>
+            {lineAutocompleteSuggestions.map((prod) => (
+              <button
+                key={prod.id}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleSelectLineSuggestion(activeAutocompleteLineId, prod);
+                }}
+                className="w-full px-3 py-2 text-left hover:bg-violet-950/60 border-b border-slate-800/60 last:border-b-0 flex items-center justify-between gap-3 cursor-pointer transition"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-white truncate">
+                    {prod.description}
+                  </p>
+                  <p className="text-[10px] text-slate-400 font-mono">
+                    Custo: R$ {formatBRL(prod.costPrice || 0)} · Estoque: {prod.currentStock ?? 0}
+                  </p>
+                </div>
+                <span className="text-xs font-black text-emerald-400 font-mono shrink-0">
+                  R$ {formatBRL(prod.salePrice || 0)}
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+
+      {/* Modal Criar / Editar Atalho Rápido da O.S. (salva também em Produtos com segmento 'Celular') */}
+      {shortcutModalOpen && (
+        <div className="fixed inset-0 z-[190] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSaveShortcutModal}
+            className="w-full max-w-md bg-[#0b1329] border border-violet-500/50 rounded-2xl p-5 space-y-4 shadow-[0_0_40px_rgba(139,92,246,0.35)]"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <div className="p-2 rounded-xl bg-violet-500/20 border border-violet-400/40 text-violet-300">
+                  <Sparkles className="h-4 w-4" />
+                </div>
+                <div>
+                  <h4 className="text-sm font-black text-white">
+                    {editingShortcutId ? "Editar Atalho da O.S." : "Novo Atalho Rápido (Celular)"}
+                  </h4>
+                  <p className="text-[11px] text-slate-400">
+                    Salvo no banco e vinculado à aba Produtos (segmento Celular)
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShortcutModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-300 mb-1">
+                  Nome da Peça / Serviço / Acessório
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={shortcutNameInput}
+                  onChange={(e) => setShortcutNameInput(e.target.value)}
+                  placeholder="Ex: Película Privacidade / Troca de Tela"
+                  autoFocus
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-violet-500 text-xs text-white outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-bold text-amber-300 mb-1">
+                    Preço de Custo (R$)
+                  </label>
+                  <input
+                    type="text"
+                    value={shortcutCostInput}
+                    onChange={(e) => setShortcutCostInput(e.target.value)}
+                    placeholder="0,00"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-amber-400 text-xs text-amber-200 font-mono outline-none"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-bold text-emerald-300 mb-1">
+                    Valor de Venda (R$)
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={shortcutPriceInput}
+                    onChange={(e) => setShortcutPriceInput(e.target.value)}
+                    placeholder="0,00"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 focus:border-emerald-400 text-xs text-emerald-200 font-mono outline-none"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setShortcutModalOpen(false)}
+                className="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-xs font-bold text-slate-300 border border-slate-700 cursor-pointer transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                disabled={savingShortcut}
+                className="px-4 py-2 rounded-xl bg-gradient-to-r from-violet-600 to-cyan-600 hover:from-violet-500 hover:to-cyan-500 text-xs font-black text-white cursor-pointer transition disabled:opacity-60"
+              >
+                {savingShortcut
+                  ? "Salvando..."
+                  : editingShortcutId
+                  ? "Salvar Alterações"
+                  : "Salvar Atalho"}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

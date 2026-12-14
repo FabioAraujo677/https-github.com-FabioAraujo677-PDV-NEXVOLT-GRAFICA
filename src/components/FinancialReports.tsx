@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Sale, Expense, CompanyProfile, getSaleOrderDate, getSaleCostDate, getSaleOperationCost, getSaleTotalCost, doesSaleMatchPeriod, doesSaleCostMatchPeriod, CashRegisterState, CashRegisterSession, isQuickSaleClient } from "../types";
+import { BusinessSegment, Sale, Expense, CompanyProfile, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, doesSaleMatchPeriod, doesSaleCostMatchPeriod, CashRegisterState, CashRegisterSession, isQuickSaleClient, inferSaleSegment, inferExpenseSegment } from "../types";
 import {
   Calendar,
   FileDown,
@@ -21,7 +21,8 @@ import {
   CheckCircle2,
   Zap,
   Target,
-  ShieldAlert
+  ShieldAlert,
+  Printer
 } from "lucide-react";
 import {
   BarChart,
@@ -92,6 +93,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   const [startDate, setStartDate] = useState<string>(getTodayDateString());
   const [endDate, setEndDate] = useState<string>(getTodayDateString());
   const [activePreset, setActivePreset] = useState<"today" | "week" | "month" | "custom">("today");
+  const [segmentFilter, setSegmentFilter] = useState<"Tudo Junto" | BusinessSegment>("Tudo Junto");
   const [displayMode, setDisplayMode] = useState<"geral" | "entradas" | "gastos" | "lucro" | "total_vendido">("geral");
 
   // Format helper
@@ -142,26 +144,41 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     return itemLocalDate >= startDate && itemLocalDate <= endDate;
   };
 
-  // Filter lists based on boundaries
+  // Filter lists based on date boundaries and active segment
   const safeSales = React.useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
   const safeExpenses = React.useMemo(() => (Array.isArray(expenses) ? expenses : []), [expenses]);
 
-  const filteredSales = React.useMemo(() => safeSales.filter((s) => !s.isBudget && doesSaleMatchPeriod(s, isWithinRange)), [safeSales, startDate, endDate]);
+  const matchesSaleSegment = (s: Sale): boolean =>
+    segmentFilter === "Tudo Junto" || inferSaleSegment(s) === segmentFilter;
+
+  const matchesExpenseSegment = (e: Expense): boolean => {
+    if (segmentFilter === "Tudo Junto") return true;
+    return inferExpenseSegment(e) === segmentFilter;
+  };
+
+  const filteredSales = React.useMemo(
+    () =>
+      safeSales.filter(
+        (s) => !s.isBudget && doesSaleMatchPeriod(s, isWithinRange) && matchesSaleSegment(s)
+      ),
+    [safeSales, startDate, endDate, segmentFilter]
+  );
+
   const filteredExpenses = React.useMemo(
     () =>
       safeExpenses.filter((e) => {
         const inRange = isWithinRange(e.date);
         const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
-        return inRange && !isWithdrawal;
+        return inRange && !isWithdrawal && matchesExpenseSegment(e);
       }),
-    [safeExpenses, startDate, endDate]
+    [safeExpenses, startDate, endDate, segmentFilter]
   );
 
-  // Real cash inflow received within the filtered period ("Entradas / Receitas Pagas")
+  // Real cash inflow received within the filtered period & segment ("Recebido em Caixa")
   const totalRevenuePaid = React.useMemo(() => {
     let totalInflow = 0;
     safeSales.forEach(sale => {
-      if (sale.isBudget) return;
+      if (sale.isBudget || !matchesSaleSegment(sale)) return;
       if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (isWithinRange(payment.date)) {
@@ -175,69 +192,69 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       }
     });
     return totalInflow;
-  }, [safeSales, activePreset, startDate, endDate]);
+  }, [safeSales, activePreset, startDate, endDate, segmentFilter]);
 
-  // Calculations for KPI numbers
+  // Card 1: Valor Bruto (Vendas)
   const faturamentoTotal = React.useMemo(() => {
     return (Array.isArray(filteredSales) ? filteredSales : []).reduce((acc, s) => acc + (Number(s.totalValue) || 0), 0);
   }, [filteredSales]);
-  const totalSinalRecebido = totalRevenuePaid; // signal received matches total revenues paid in period
-  const totalSaldoDevedor = safeSales.filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName)).reduce((acc, s) => acc + (Number(s.balanceDue) || 0), 0); // Cumulative outstanding balance of identified client sales
+  const totalSinalRecebido = totalRevenuePaid;
+  const totalSaldoDevedor = safeSales
+    .filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName) && matchesSaleSegment(s))
+    .reduce((acc, s) => acc + (Number(s.balanceDue) || 0), 0);
   
   const totalDescontoConcedido = React.useMemo(() => {
     return filteredSales.reduce((acc, s) => acc + (Number(s.discount) || 0), 0);
   }, [filteredSales]);
 
-  // Saídas (Costs/Outflows - 100% Real Cash Basis on sale order/cost date)
+  // Card 2: Gastos Totais = Custos dos itens/peças vendidos naquela área + despesas do segmento (e Geral se Tudo Junto)
   const totalCustosOp = React.useMemo(() => {
-    return safeSales
-      .filter((s) => !s.isBudget && doesSaleCostMatchPeriod(s, isWithinRange))
-      .reduce((acc, s) => acc + getSaleTotalCost(s), 0);
-  }, [safeSales, startDate, endDate]);
+    return filteredSales.reduce((acc, s) => acc + getSaleTotalCost(s), 0);
+  }, [filteredSales]);
 
   const totalDespesasGerais = (Array.isArray(filteredExpenses) ? filteredExpenses : []).reduce((acc, e) => acc + (Number(e.value) || 0), 0);
   const totalSaidasGeral = totalCustosOp + totalDespesasGerais;
 
-  // Unified Real Net Profit Formula: Receitas Pagas - Custos dos Produtos - Despesas
-  const lucroLiquidoReal = totalRevenuePaid - totalCustosOp - totalDespesasGerais;
-  const margemLucro = totalRevenuePaid > 0 ? (lucroLiquidoReal / totalRevenuePaid) * 100 : 0;
+  // Card 3: Lucro Real = Valor Bruto (Vendas) - Gastos Totais
+  const lucroLiquidoReal = faturamentoTotal - totalSaidasGeral;
+  const margemLucro = faturamentoTotal > 0 ? (lucroLiquidoReal / faturamentoTotal) * 100 : 0;
 
   // Ticket Médio & Financial Health Metrics
   const totalVendasCount = filteredSales.length;
   const ticketMedio = totalVendasCount > 0 ? faturamentoTotal / totalVendasCount : 0;
-  const proporcaoGastosVendas = totalRevenuePaid > 0 ? (totalSaidasGeral / totalRevenuePaid) * 100 : 0;
-  const proporcaoLucroVendas = totalRevenuePaid > 0 ? (Math.max(0, lucroLiquidoReal) / totalRevenuePaid) * 100 : 0;
+  const proporcaoGastosVendas = faturamentoTotal > 0 ? (totalSaidasGeral / faturamentoTotal) * 100 : 0;
+  const proporcaoLucroVendas = faturamentoTotal > 0 ? (Math.max(0, lucroLiquidoReal) / faturamentoTotal) * 100 : 0;
 
-  // Pie Chart Data (Receitas Pagas em VERDE, Gastos em VERMELHO, O Que Sobrou em AMARELO)
+  // Pie Chart Data (Valor Bruto em VERDE, Gastos Totais em VERMELHO, Lucro Real em AMARELO)
   const pieChartData = React.useMemo(() => [
-    { name: "Receitas Pagas", value: totalRevenuePaid, color: "#10b981", rawLabel: "Receitas Pagas" },
-    { name: "Gastos / Saídas", value: totalSaidasGeral, color: "#ef4444", rawLabel: "Gastou" },
-    { name: "O Que Sobrou (Lucro)", value: Math.max(0, lucroLiquidoReal), color: "#f59e0b", rawLabel: "Sobrou" }
-  ], [totalRevenuePaid, totalSaidasGeral, lucroLiquidoReal]);
+    { name: "Valor Bruto (Vendas)", value: faturamentoTotal, color: "#10b981", rawLabel: "Vendas" },
+    { name: "Gastos Totais", value: totalSaidasGeral, color: "#ef4444", rawLabel: "Gastou" },
+    { name: "Lucro Real", value: Math.max(0, lucroLiquidoReal), color: "#f59e0b", rawLabel: "Sobrou" }
+  ], [faturamentoTotal, totalSaidasGeral, lucroLiquidoReal]);
 
   // Financial Health Mode Diagnosis
   const healthMode = React.useMemo(() => {
-    if (totalRevenuePaid === 0 && totalSaidasGeral === 0) {
+    if (faturamentoTotal === 0 && totalSaidasGeral === 0) {
       return {
         status: "neutral",
         title: "Modo Neutro: Sem Movimentação",
         badge: "ℹ️ SEM DADOS SUFICIENTES",
         color: "text-slate-400 bg-slate-900/60 border-slate-800",
         badgeColor: "bg-slate-800 text-slate-300 border-slate-700",
-        message: "Não foram registradas entradas nem despesas no período selecionado.",
-        tip: "Selecione outro período no filtro de datas para analisar a saúde financeira."
+        message: "Não foram registradas vendas nem despesas neste segmento/período selecionado.",
+        tip: "Selecione outro segmento ou período no filtro de datas para analisar a saúde financeira."
       };
     }
 
-    if (lucroLiquidoReal < 0 || totalSaidasGeral > totalRevenuePaid) {
+    if (lucroLiquidoReal < 0 || totalSaidasGeral > faturamentoTotal) {
       return {
         status: "danger",
-        title: "Alerta de Gastos: Custos e Despesas Superaram as Receitas Pagas",
+        title: "Alerta de Gastos: Custos e Despesas Superaram as Vendas",
         badge: "🚨 MODO ALERTA VERMELHO: GASTOS EXCESSIVOS",
         color: "text-rose-400 bg-rose-500/10 border-rose-500/30",
         badgeColor: "bg-rose-500/20 text-rose-400 border-rose-500/40",
-        message: `Atenção! Seus custos e despesas (${formatBRL(totalSaidasGeral)}) superaram as receitas pagas (${formatBRL(totalRevenuePaid)}) no período selecionado, gerando déficit de ${formatBRL(Math.abs(lucroLiquidoReal))}.`,
-        tip: `Seu Ticket Médio atual é de ${formatBRL(ticketMedio)}. Recomenda-se conter despesas administrativas ou dar baixa nos saldos pendentes.`
+        message: `Atenção (${segmentFilter})! Seus gastos totais (${formatBRL(totalSaidasGeral)}) superaram o valor bruto vendido (${formatBRL(faturamentoTotal)}) no período, gerando déficit de ${formatBRL(Math.abs(lucroLiquidoReal))}.`,
+        tip: `Seu Ticket Médio atual é de ${formatBRL(ticketMedio)}. Recomenda-se revisar margens de custo ou conter despesas.`
       };
     }
 
@@ -248,8 +265,8 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
         badge: "⚠️ MODO ATENÇÃO: MARGEM COMPROMETIDA",
         color: "text-amber-400 bg-amber-500/10 border-amber-500/30",
         badgeColor: "bg-amber-500/20 text-amber-400 border-amber-500/40",
-        message: `As receitas pagas cobriram as despesas, mas os gastos consumiram ${proporcaoGastosVendas.toFixed(1)}% do recebido. O lucro real foi de ${formatBRL(lucroLiquidoReal)} (${margemLucro.toFixed(1)}%).`,
-        tip: `Seu Ticket Médio é de ${formatBRL(ticketMedio)} em ${totalVendasCount} vendas. Pequenas reduções em custos farão o lucro líquido disparar!`
+        message: `As vendas em ${segmentFilter} cobriram os custos, mas os gastos totais consumiram ${proporcaoGastosVendas.toFixed(1)}% do faturamento. O lucro real foi de ${formatBRL(lucroLiquidoReal)} (${margemLucro.toFixed(1)}%).`,
+        tip: `Seu Ticket Médio é de ${formatBRL(ticketMedio)} em ${totalVendasCount} vendas. Pequenas reduções em custos farão o lucro real disparar!`
       };
     }
 
@@ -259,10 +276,10 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       badge: "🚀 MODO VENDAS EM ALTA • DESEMPENHO EXCELENTE",
       color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
       badgeColor: "bg-emerald-500/20 text-emerald-400 border-emerald-500/40",
-      message: `Excelente ritmo de recebimentos! Você recebeu ${formatBRL(totalRevenuePaid)} e o lucro real no caixa foi ${formatBRL(lucroLiquidoReal)} (Margem de ${margemLucro.toFixed(1)}%).`,
-      tip: `Seu Ticket Médio está forte em ${formatBRL(ticketMedio)} em ${totalVendasCount} pedidos. A proporção de gastos ficou controlada em apenas ${proporcaoGastosVendas.toFixed(1)}%.`
+      message: `Excelente desempenho (${segmentFilter})! Você vendeu ${formatBRL(faturamentoTotal)} e o lucro real foi ${formatBRL(lucroLiquidoReal)} (Margem de ${margemLucro.toFixed(1)}%).`,
+      tip: `Seu Ticket Médio está forte em ${formatBRL(ticketMedio)} em ${totalVendasCount} pedidos. Gastos controlados em apenas ${proporcaoGastosVendas.toFixed(1)}%.`
     };
-  }, [totalRevenuePaid, totalSaidasGeral, lucroLiquidoReal, margemLucro, proporcaoGastosVendas, ticketMedio, totalVendasCount]);
+  }, [faturamentoTotal, totalSaidasGeral, lucroLiquidoReal, margemLucro, proporcaoGastosVendas, ticketMedio, totalVendasCount, segmentFilter]);
 
   const faturamentoVendasRapidas = React.useMemo(() => {
     return (Array.isArray(filteredSales) ? filteredSales : [])
@@ -310,11 +327,11 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     return itemLocalDate >= startDate && itemLocalDate <= endDate;
   };
 
-  // Memo for Entries list
+  // Memo for Entries list (filtered by segment)
   const entriesList = React.useMemo(() => {
     const list: { id: string; date: string; clientName: string; method: string; amount: number; saleId: string }[] = [];
     safeSales.forEach(sale => {
-      if (sale.isBudget) return;
+      if (sale.isBudget || !matchesSaleSegment(sale)) return;
       if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach((payment, idx) => {
           if (listIsWithinRange(payment.date)) {
@@ -342,7 +359,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       }
     });
     return list.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [safeSales, startDate, endDate]);
+  }, [safeSales, startDate, endDate, segmentFilter]);
 
   // Memo for Expenses list
   const expensesList = React.useMemo(() => {
@@ -385,20 +402,18 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     return dedupeById(list).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
   }, [filteredExpenses, filteredSales]);
 
-  // Memo for Profit list (Receitas Pagas - 100% Custos Operacionais)
+  // Memo for Profit list (Valor Bruto - Custos dos Itens/Peças)
   const profitList = React.useMemo(() => {
     return dedupeById(
       (Array.isArray(filteredSales) ? filteredSales : []).map(sale => {
         const opCost = getSaleTotalCost(sale);
-        const paidValue = Array.isArray(sale.payments) && sale.payments.length > 0
-          ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
-          : (Number(sale.downPayment) || 0);
-        const profit = Number((paidValue - opCost).toFixed(2));
+        const grossValue = Number(sale.totalValue) || 0;
+        const profit = Number((grossValue - opCost).toFixed(2));
         return {
           id: sale.id,
           date: sale.date,
           clientName: sale.clientName,
-          totalValue: paidValue,
+          totalValue: grossValue,
           opCost,
           profit
         };
@@ -511,7 +526,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.save(`Relatorio_Produtos_Mais_Vendidos_${activePreset}_${todayStr}.pdf`);
   };
 
-  // Interactive Recharts calculations
+  // Interactive Recharts calculations (segment-aware)
   const getGroupedTimelineData = () => {
     const startObj = new Date(startDate);
     const endObj = new Date(endDate);
@@ -521,13 +536,10 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     const useMonthly = daysDiff > 40 || !startDate || !endDate;
     const groups: { [key: string]: { label: string; key: string; faturamento: number; despesas: number; lucro: number } } = {};
     
-    // Record operation costs in the month/day of the order date
-    safeSales.forEach((sale) => {
-      if (sale.isBudget) return;
-      const orderDate = getSaleOrderDate(sale);
-      if (!isWithinRange(orderDate)) return;
-      
-      const d = new Date(orderDate);
+    // Record gross sales & operation costs on the sale's order date (respecting segmentFilter)
+    (Array.isArray(filteredSales) ? filteredSales : []).forEach((sale) => {
+      const orderDate = getSaleOrderDate(sale) || sale.date;
+      const d = new Date(orderDate + (orderDate.includes("T") ? "" : "T12:00:00"));
       if (isNaN(d.getTime())) return;
       const key = useMonthly 
         ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
@@ -540,51 +552,12 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       if (!groups[key]) {
         groups[key] = { label, key, faturamento: 0, despesas: 0, lucro: 0 };
       }
-      groups[key].despesas += getSaleOperationCost(sale) + (sale.useMotoboy ? (sale.motoboyCost || 0) : 0);
-    });
-
-    // Record faturamento based on payment dates
-    safeSales.forEach((sale) => {
-      if (sale.isBudget) return;
-      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-        sale.payments.forEach(payment => {
-          if (isWithinRange(payment.date)) {
-            const d = new Date(payment.date);
-            if (isNaN(d.getTime())) return;
-            const key = useMonthly 
-              ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
-              : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-            const label = useMonthly
-              ? d.toLocaleDateString("pt-BR", { month: "short", year: "2-digit" })
-              : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
-              
-            if (!groups[key]) {
-              groups[key] = { label, key, faturamento: 0, despesas: 0, lucro: 0 };
-            }
-            groups[key].faturamento += payment.amount;
-          }
-        });
-      } else {
-        if (sale.downPayment > 0 && isWithinRange(sale.date)) {
-          const d = new Date(sale.date);
-          if (isNaN(d.getTime())) return;
-          const key = useMonthly 
-            ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
-            : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-          const label = useMonthly
-            ? d.toLocaleDateString("pt-BR", { month: "short", year: "2-digit" })
-            : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
-            
-          if (!groups[key]) {
-            groups[key] = { label, key, faturamento: 0, despesas: 0, lucro: 0 };
-          }
-          groups[key].faturamento += sale.downPayment;
-        }
-      }
+      groups[key].faturamento += Number(sale.totalValue) || 0;
+      groups[key].despesas += getSaleTotalCost(sale);
     });
 
     (Array.isArray(filteredExpenses) ? filteredExpenses : []).forEach((exp) => {
-      const d = new Date(exp.date);
+      const d = new Date(exp.date + (exp.date.includes("T") ? "" : "T12:00:00"));
       if (isNaN(d.getTime())) return;
       const key = useMonthly 
         ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
@@ -597,7 +570,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       if (!groups[key]) {
         groups[key] = { label, key, faturamento: 0, despesas: 0, lucro: 0 };
       }
-      groups[key].despesas += exp.value;
+      groups[key].despesas += Number(exp.value) || 0;
     });
 
     // Populate net profit in groups
@@ -612,8 +585,48 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
 
   const chartData = getGroupedTimelineData();
 
-  // PDF Generator Block
-  const handleDownLoadPdfReport = (customStart?: string, customEnd?: string, reportTitleSuffix?: string) => {
+  const triggerHiddenIframePrint = (doc: jsPDF) => {
+    if (typeof document === "undefined") return;
+    try {
+      doc.autoPrint();
+    } catch {}
+    const blob = doc.output("blob");
+    const blobUrl = URL.createObjectURL(blob);
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.style.visibility = "hidden";
+    iframe.onload = () => {
+      try {
+        const win = iframe.contentWindow;
+        if (win) {
+          win.focus();
+          setTimeout(() => {
+            win.print();
+          }, 160);
+        }
+      } finally {
+        window.setTimeout(() => {
+          iframe.remove();
+          URL.revokeObjectURL(blobUrl);
+        }, 60000);
+      }
+    };
+    iframe.src = blobUrl;
+    document.body.appendChild(iframe);
+  };
+
+  // PDF Generator Block (respects both date range and active segmentFilter)
+  const handleDownLoadPdfReport = (
+    customStart?: string,
+    customEnd?: string,
+    reportTitleSuffix?: string,
+    outputMode: "download" | "print" = "download"
+  ) => {
     const activeStart = customStart || startDate;
     const activeEnd = customEnd || endDate;
 
@@ -651,11 +664,13 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
       return targetDate >= activeStart && targetDate <= activeEnd;
     };
 
-    const pdfSales = safeSales.filter((s) => !s.isBudget && isWithinCustomRange(s.date));
+    const pdfSales = safeSales.filter(
+      (s) => !s.isBudget && doesSaleMatchPeriod(s, isWithinCustomRange) && matchesSaleSegment(s)
+    );
     const pdfExpenses = safeExpenses.filter((e) => {
       const inRange = isWithinCustomRange(e.date);
       const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
-      return inRange && !isWithdrawal;
+      return inRange && !isWithdrawal && matchesExpenseSegment(e);
     });
 
     // Calculations for KPI numbers inside PDF
@@ -664,12 +679,12 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     const pdfTotalSaldoDevedor = pdfSales.reduce((acc, s) => acc + (Number(s.balanceDue) || 0), 0);
     const pdfTotalDescontoConcedido = pdfSales.reduce((acc, s) => acc + (Number(s.discount) || 0), 0);
 
-    // Real cash inflow received within the filtered period ("Entradas / Receitas Pagas") for PDF
+    // Real cash inflow received within the filtered period & segment ("Recebido em Caixa") for PDF
     let pdfTotalRevenuePaid = 0;
     const pdfEntries: { date: string; clientName: string; method: string; amount: number }[] = [];
 
     safeSales.forEach(sale => {
-      if (sale.isBudget) return;
+      if (sale.isBudget || !matchesSaleSegment(sale)) return;
       if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (isWithinCustomRange(payment.date)) {
@@ -700,33 +715,26 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     // Sort PDF entries by date oldest first
     pdfEntries.sort((a, b) => new Date(a.date).getTime() - new Date(b.date).getTime());
 
-    const pdfTotalCustosOp = safeSales
-      .filter((s) => !s.isBudget)
-      .reduce((acc, s) => {
-        if (doesSaleCostMatchPeriod(s, isWithinCustomRange)) {
-          return acc + getSaleTotalCost(s);
-        }
-        return acc;
-      }, 0);
+    const pdfTotalCustosOp = pdfSales.reduce((acc, s) => acc + getSaleTotalCost(s), 0);
     const pdfTotalDespesasGerais = pdfExpenses.reduce((acc, e) => acc + (Number(e.value) || 0), 0);
     const pdfTotalSaidasGeral = pdfTotalCustosOp + pdfTotalDespesasGerais;
 
-    const pdfLucroLiquidoReal = pdfTotalRevenuePaid - pdfTotalCustosOp - pdfTotalDespesasGerais;
-    const pdfMargemLucro = pdfTotalRevenuePaid > 0 ? (pdfLucroLiquidoReal / pdfTotalRevenuePaid) * 100 : 0;
+    const pdfLucroLiquidoReal = pdfFaturamentoTotal - pdfTotalSaidasGeral;
+    const pdfMargemLucro = pdfFaturamentoTotal > 0 ? (pdfLucroLiquidoReal / pdfFaturamentoTotal) * 100 : 0;
     const pdfSalesCount = pdfSales.length;
     const pdfTicketMedio = pdfSalesCount > 0 ? pdfFaturamentoTotal / pdfSalesCount : 0;
-    const pdfProporcaoGastos = pdfTotalRevenuePaid > 0 ? (pdfTotalSaidasGeral / pdfTotalRevenuePaid) * 100 : 0;
-    const pdfProporcaoLucro = pdfTotalRevenuePaid > 0 ? (Math.max(0, pdfLucroLiquidoReal) / pdfTotalRevenuePaid) * 100 : 0;
+    const pdfProporcaoGastos = pdfFaturamentoTotal > 0 ? (pdfTotalSaidasGeral / pdfFaturamentoTotal) * 100 : 0;
+    const pdfProporcaoLucro = pdfFaturamentoTotal > 0 ? (Math.max(0, pdfLucroLiquidoReal) / pdfFaturamentoTotal) * 100 : 0;
 
     const doc = new jsPDF();
     // Elegant header
     doc.setFillColor(15, 23, 42); // slate navy background header block
-    doc.rect(0, 0, 210, 42, "F");
+    doc.rect(0, 0, 210, 44, "F");
 
     doc.setFont("helvetica", "bold");
     doc.setFontSize(18);
     doc.setTextColor(255, 255, 255);
-    doc.text((company.tradingName || "SISTEMA NÚCLEO").toUpperCase(), 14, 18);
+    doc.text((company.tradingName || "SISTEMA NÚCLEO").toUpperCase(), 14, 17);
     
     doc.setFont("helvetica", "normal");
     doc.setFontSize(10);
@@ -734,13 +742,13 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     const themeLabel = reportTitleSuffix 
       ? `RELATÓRIO DE COMPROVAÇÃO DE RESULTADOS (${reportTitleSuffix.toUpperCase()})` 
       : "RELATÓRIO FINANCEIRO DE ENTRADAS, SAÍDAS E LUCROS";
-    doc.text(themeLabel, 14, 25);
-    doc.text(`Período: ${formattedStart} até ${formattedEnd}`, 14, 30);
+    doc.text(themeLabel, 14, 24);
+    doc.text(`Período: ${formattedStart} até ${formattedEnd}  |  Segmento: ${segmentFilter.toUpperCase()}`, 14, 31);
 
     doc.setTextColor(156, 163, 175);
-    doc.text(`Gerado em: ${docDate}`, 140, 30);
+    doc.text(`Gerado em: ${docDate}`, 140, 38);
 
-    let y = 50;
+    let y = 52;
 
     // Check page break utility
     const checkPageBreak = (neededSpace: number) => {
@@ -764,18 +772,18 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     let bgR = 240, bgG = 253, bgB = 244; // Green
     let borderR = 16, borderG = 185, borderB = 129;
     let statusText = "🚀 MODO VENDAS EM ALTA • SAÚDE FINANCEIRA EXCELENTE";
-    let statusTip = `As receitas pagas totalizaram ${formatBRL(pdfTotalRevenuePaid)} com margem líquida real de ${pdfMargemLucro.toFixed(1)}%. Gastos controlados em ${pdfProporcaoGastos.toFixed(1)}%.`;
+    let statusTip = `As vendas em ${segmentFilter} totalizaram ${formatBRL(pdfFaturamentoTotal)} com margem líquida real de ${pdfMargemLucro.toFixed(1)}%. Gastos controlados em ${pdfProporcaoGastos.toFixed(1)}%.`;
 
-    if (pdfLucroLiquidoReal < 0 || pdfTotalSaidasGeral > pdfTotalRevenuePaid) {
+    if (pdfLucroLiquidoReal < 0 || pdfTotalSaidasGeral > pdfFaturamentoTotal) {
       bgR = 254; bgG = 242; bgB = 242; // Red
       borderR = 239; borderG = 68; borderB = 68;
-      statusText = "🚨 MODO ALERTA VERMELHO • GASTOS SUPERARAM AS RECEITAS PAGAS";
-      statusTip = `Atenção! Saídas (${formatBRL(pdfTotalSaidasGeral)}) foram maiores que as receitas pagas (${formatBRL(pdfTotalRevenuePaid)}). Déficit: ${formatBRL(Math.abs(pdfLucroLiquidoReal))}.`;
+      statusText = "🚨 MODO ALERTA VERMELHO • GASTOS SUPERARAM AS VENDAS";
+      statusTip = `Atenção (${segmentFilter})! Gastos (${formatBRL(pdfTotalSaidasGeral)}) superaram o valor bruto vendido (${formatBRL(pdfFaturamentoTotal)}). Déficit: ${formatBRL(Math.abs(pdfLucroLiquidoReal))}.`;
     } else if (pdfMargemLucro < 25 || pdfProporcaoGastos > 75) {
       bgR = 254; bgG = 252; bgB = 232; // Yellow
       borderR = 245; borderG = 158; borderB = 11;
       statusText = "⚠️ MODO ATENÇÃO • MARGEM DE LUCRO COMPROMETIDA";
-      statusTip = `Os custos consumiram ${pdfProporcaoGastos.toFixed(1)}% das receitas pagas. O lucro real foi ${formatBRL(pdfLucroLiquidoReal)} (${pdfMargemLucro.toFixed(1)}%).`;
+      statusTip = `Os gastos consumiram ${pdfProporcaoGastos.toFixed(1)}% do valor bruto em ${segmentFilter}. Lucro real: ${formatBRL(pdfLucroLiquidoReal)} (${pdfMargemLucro.toFixed(1)}%).`;
     }
 
     // Render Diagnostic Box
@@ -799,7 +807,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.setFontSize(7.5);
     doc.setTextColor(71, 85, 105);
     doc.text(statusTip, 18, y + 18);
-    doc.text(`• Receitas Pagas (Verde): ${formatBRL(pdfTotalRevenuePaid)} | Gastos (Vermelho): ${formatBRL(pdfTotalSaidasGeral)} | Sobrou (Amarelo): ${formatBRL(Math.max(0, pdfLucroLiquidoReal))}`, 18, y + 23);
+    doc.text(`• Valor Bruto (Verde): ${formatBRL(pdfFaturamentoTotal)} | Gastos Totais (Vermelho): ${formatBRL(pdfTotalSaidasGeral)} | Lucro Real (Amarelo): ${formatBRL(Math.max(0, pdfLucroLiquidoReal))}`, 18, y + 23);
 
     y += 34;
 
@@ -811,7 +819,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.text("2. RESUMO DE PROPORÇÃO FINANCEIRA (GRÁFICO DE PIZZA)", 14, y);
     y += 5;
 
-    // Block 1: Receitas Pagas (Verde)
+    // Block 1: Valor Bruto (Verde)
     doc.setFillColor(240, 253, 244);
     doc.rect(14, y, 58, 18, "F");
     doc.setDrawColor(16, 185, 129);
@@ -819,14 +827,14 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.5);
     doc.setTextColor(22, 101, 52);
-    doc.text("RECEITAS PAGAS (VERDE)", 17, y + 5);
+    doc.text("VALOR BRUTO (VENDAS)", 17, y + 5);
     doc.setFontSize(9);
-    doc.text(formatBRL(pdfTotalRevenuePaid), 17, y + 11);
+    doc.text(formatBRL(pdfFaturamentoTotal), 17, y + 11);
     doc.setFontSize(6.5);
     doc.setFont("helvetica", "normal");
-    doc.text("100% da Base Recebida", 17, y + 15);
+    doc.text(`Recebido em Caixa: ${formatBRL(pdfTotalRevenuePaid)}`, 17, y + 15);
 
-    // Block 2: Gastos (Vermelho)
+    // Block 2: Gastos Totais (Vermelho)
     doc.setFillColor(254, 242, 242);
     doc.rect(76, y, 58, 18, "F");
     doc.setDrawColor(239, 68, 68);
@@ -834,14 +842,14 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.5);
     doc.setTextColor(153, 27, 27);
-    doc.text("GASTOS (VERMELHO)", 79, y + 5);
+    doc.text("GASTOS TOTAIS (VERMELHO)", 79, y + 5);
     doc.setFontSize(9);
     doc.text(formatBRL(pdfTotalSaidasGeral), 79, y + 11);
     doc.setFontSize(6.5);
     doc.setFont("helvetica", "normal");
-    doc.text(`${pdfProporcaoGastos.toFixed(1)}% das Receitas Pagas`, 79, y + 15);
+    doc.text(`${pdfProporcaoGastos.toFixed(1)}% do Valor Bruto`, 79, y + 15);
 
-    // Block 3: Resultado Líquido (Amarelo / Vermelho se negativo)
+    // Block 3: Lucro Real (Amarelo / Vermelho se negativo)
     doc.setFillColor(pdfLucroLiquidoReal < 0 ? 254 : 254, pdfLucroLiquidoReal < 0 ? 242 : 252, pdfLucroLiquidoReal < 0 ? 242 : 232);
     doc.rect(138, y, 58, 18, "F");
     doc.setDrawColor(pdfLucroLiquidoReal < 0 ? 239 : 245, pdfLucroLiquidoReal < 0 ? 68 : 158, pdfLucroLiquidoReal < 0 ? 68 : 11);
@@ -849,12 +857,12 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.setFont("helvetica", "bold");
     doc.setFontSize(7.5);
     doc.setTextColor(pdfLucroLiquidoReal < 0 ? 153 : 113, pdfLucroLiquidoReal < 0 ? 27 : 63, pdfLucroLiquidoReal < 0 ? 27 : 18);
-    doc.text(pdfLucroLiquidoReal < 0 ? "DÉFICIT NO CAIXA" : "O QUE SOBROU (AMARELO)", 141, y + 5);
+    doc.text(pdfLucroLiquidoReal < 0 ? "DÉFICIT NO PERÍODO" : "LUCRO REAL (AMARELO)", 141, y + 5);
     doc.setFontSize(9);
     doc.text(formatBRL(pdfLucroLiquidoReal), 141, y + 11);
     doc.setFontSize(6.5);
     doc.setFont("helvetica", "normal");
-    doc.text(pdfLucroLiquidoReal < 0 ? "Custos > Entradas" : `${pdfProporcaoLucro.toFixed(1)}% Sobra Líquida`, 141, y + 15);
+    doc.text(pdfLucroLiquidoReal < 0 ? "Gastos > Vendas" : `${pdfProporcaoLucro.toFixed(1)}% Margem Real`, 141, y + 15);
 
     y += 24;
 
@@ -1153,7 +1161,15 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.text(`Software de Gestão Núcleo v1.0.0`, 14, y + 14);
 
     const suffix = reportTitleSuffix ? `_${reportTitleSuffix}` : "";
-    doc.save(`Relatorio_Financeiro${suffix}_${activeStart}_a_${activeEnd}.pdf`);
+    const segSlug =
+      segmentFilter === "Tudo Junto"
+        ? "Tudo_Junto"
+        : segmentFilter.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    if (outputMode === "print") {
+      triggerHiddenIframePrint(doc);
+    } else {
+      doc.save(`Relatorio_Financeiro_${segSlug}${suffix}_${activeStart}_a_${activeEnd}.pdf`);
+    }
   };
 
   const handleDownloadAccessReport = () => {
@@ -1316,23 +1332,75 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
         <FinancialConsultant sales={sales} expenses={expenses} formatBRL={formatBRL} />
       ) : activeReportTab === "financeiro" ? (
         <>
-          {/* Title Header with download button */}
+          {/* Title Header with Print & PDF buttons */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 md:gap-3.5 bg-slate-950/45 p-3.5 md:p-4 rounded-xl border border-slate-850 font-sans">
         <div className="text-left">
           <h2 className="text-sm font-extrabold uppercase text-white tracking-widest flex items-center gap-2">
             📊 Relatórios Financeiros Consolidados
           </h2>
-          <p className="text-xs text-slate-400 mt-1">Gere demonstrativos de fluxo de caixa, custos e faturamentos com análise histórica</p>
+          <p className="text-xs text-slate-400 mt-1">Gere demonstrativos de fluxo de caixa, custos e lucros por segmento com análise histórica</p>
         </div>
         
-        <button
-          type="button"
-          onClick={() => handleDownLoadPdfReport()}
-          className="w-full md:w-auto py-2 px-4 bg-violet-650 hover:bg-violet-700 text-white font-bold text-[11px] uppercase rounded-xl border border-violet-550 transition-all duration-200 flex items-center justify-center gap-2 shadow-lg shadow-violet-950/40 shrink-0 cursor-pointer"
-        >
-          <FileDown className="h-4 w-4 text-violet-200" />
-          <span>Exportar PDF Completo</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2 w-full md:w-auto shrink-0">
+          <button
+            type="button"
+            onClick={() => handleDownLoadPdfReport(undefined, undefined, undefined, "print")}
+            className="flex-1 md:flex-initial py-2 px-4 bg-slate-900 hover:bg-slate-800 text-cyan-300 font-bold text-[11px] uppercase rounded-xl border border-cyan-500/40 transition-all duration-200 flex items-center justify-center gap-2 shrink-0 cursor-pointer"
+          >
+            <Printer className="h-4 w-4 text-cyan-400" />
+            <span>Imprimir</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => handleDownLoadPdfReport(undefined, undefined, undefined, "download")}
+            className="flex-1 md:flex-initial py-2 px-4 bg-violet-650 hover:bg-violet-700 text-white font-bold text-[11px] uppercase rounded-xl border border-violet-550 transition-all duration-200 flex items-center justify-center gap-2 shadow-lg shadow-violet-950/40 shrink-0 cursor-pointer"
+          >
+            <FileDown className="h-4 w-4 text-violet-200" />
+            <span>Gerar PDF</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Top Segment Filter Buttons (Tudo Junto, Gráfica, Papelaria, Celular) */}
+      <div className="bg-slate-950/75 p-2.5 md:p-3 rounded-xl border border-slate-850 font-sans">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400 shrink-0">
+            Filtrar por Segmento:
+          </span>
+          <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 w-full sm:w-auto">
+            {(["Tudo Junto", "Gráfica", "Papelaria", "Celular"] as const).map((seg) => {
+              const isSelected = segmentFilter === seg;
+              const activeCls =
+                seg === "Tudo Junto"
+                  ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white border-cyan-300/60 shadow-[0_0_12px_rgba(34,211,238,0.25)]"
+                  : seg === "Gráfica"
+                  ? "bg-brand-magenta text-white border-brand-magenta shadow-[0_0_12px_rgba(255,0,127,0.25)]"
+                  : seg === "Papelaria"
+                  ? "bg-emerald-600 text-white border-emerald-400 shadow-[0_0_12px_rgba(16,185,129,0.25)]"
+                  : "bg-sky-600 text-white border-sky-400 shadow-[0_0_12px_rgba(56,189,248,0.25)]";
+              return (
+                <button
+                  key={seg}
+                  type="button"
+                  onClick={() => setSegmentFilter(seg)}
+                  className={`px-3.5 py-2 rounded-xl border text-xs font-black uppercase tracking-wider transition-all cursor-pointer ${
+                    isSelected
+                      ? activeCls
+                      : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white hover:bg-slate-850"
+                  }`}
+                >
+                  {seg === "Tudo Junto"
+                    ? "🌐 Tudo Junto"
+                    : seg === "Gráfica"
+                    ? "🖨️ Gráfica"
+                    : seg === "Papelaria"
+                    ? "✏️ Papelaria"
+                    : "📱 Celular"}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
       {/* Date filter component & preset selection */}
@@ -1472,7 +1540,17 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
 
               <button
                 type="button"
-                onClick={() => handleDownLoadPdfReport(startDate, endDate, "Periodo_Personalizado")}
+                onClick={() => handleDownLoadPdfReport(startDate, endDate, "Periodo_Personalizado", "print")}
+                title="Imprimir período e segmento selecionados"
+                className="py-1.5 px-3 bg-slate-900 hover:bg-slate-800 text-cyan-300 text-xs font-bold rounded-lg border border-cyan-500/35 transition-all flex items-center gap-1.5 cursor-pointer select-none shrink-0"
+              >
+                <Printer className="h-3.5 w-3.5 text-cyan-400" />
+                <span>Imprimir</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleDownLoadPdfReport(startDate, endDate, "Periodo_Personalizado", "download")}
                 title="Gerar PDF do período customizado"
                 className="py-1.5 px-3 bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold rounded-lg border border-slate-850 transition-all flex items-center gap-1.5 cursor-pointer outfit-none select-none shrink-0"
               >
@@ -1604,18 +1682,20 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
             </div>
           </div>
 
-          {/* KPI Display Metrics overview */}
+          {/* KPI Display Metrics overview (3 Main Cards: Valor Bruto, Gastos Totais, Lucro Real) */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 md:gap-5">
-            {/* RELATÓRIO DE ENTRADA */}
+            {/* 1. VALOR BRUTO (VENDAS) */}
             <div className="bg-slate-950/60 rounded-xl border border-slate-850 p-3.5 md:p-5 font-sans flex flex-col justify-between hover:border-slate-800 transition-all">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-black text-brand-cyan uppercase tracking-widest block font-sans">
-                    1. RELATÓRIO DE ENTRADA
+                    1. VALOR BRUTO (VENDAS)
                   </span>
                   <ArrowUpRight className="h-4 w-4 text-brand-cyan animate-pulse" />
                 </div>
-                <p className="text-[10px] font-semibold text-slate-400 text-left">Faturamento bruto das vendas e vendas rápidas</p>
+                <p className="text-[10px] font-semibold text-slate-400 text-left">
+                  Total vendido em {segmentFilter === "Tudo Junto" ? "todos os segmentos" : segmentFilter}
+                </p>
               </div>
               
               <div className="my-3.5 md:my-5 text-left font-sans">
@@ -1623,7 +1703,9 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                   <span className="text-2xl md:text-3xl font-black text-slate-100 font-mono tracking-tight block">
                     {formatBRL(faturamentoTotal)}
                   </span>
-                  <span className="text-[10px] font-semibold text-slate-400 block uppercase tracking-wider">Total de Entradas Brutas</span>
+                  <span className="text-[10px] font-semibold text-slate-400 block uppercase tracking-wider">
+                    Total Vendido no Período
+                  </span>
                 </div>
                 <div className="mt-3 pt-3 border-t border-slate-900 space-y-1">
                   <span className="text-lg font-extrabold text-brand-cyan/95 font-mono block">
@@ -1637,7 +1719,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
 
               <div className="pt-3 border-t border-slate-850/80 space-y-1.5 text-xs font-mono text-slate-450">
                 <div className="flex justify-between items-center">
-                  <span>Vendas Tradicionais:</span>
+                  <span>Vendas Tradicionais / O.S.:</span>
                   <span className="font-bold text-slate-200">{formatBRL(faturamentoVendasPadrao)}</span>
                 </div>
                 <div className="flex justify-between items-center">
@@ -1647,16 +1729,18 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
               </div>
             </div>
 
-            {/* RELATÓRIO DE GASTO */}
+            {/* 2. GASTOS TOTAIS */}
             <div className="bg-slate-950/60 rounded-xl border border-slate-850 p-3.5 md:p-5 font-sans flex flex-col justify-between hover:border-slate-800 transition-all">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-black text-rose-500 uppercase tracking-widest block font-sans">
-                    2. RELATÓRIO DE GASTO
+                    2. GASTOS TOTAIS
                   </span>
                   <ArrowDownRight className="h-4 w-4 text-rose-500" />
                 </div>
-                <p className="text-[10px] font-semibold text-slate-400 text-left">Despesas fixas e custos operacionais registrados</p>
+                <p className="text-[10px] font-semibold text-slate-400 text-left">
+                  Custo dos itens/peças + despesas ({segmentFilter === "Tudo Junto" ? "inclui Geral" : segmentFilter})
+                </p>
               </div>
 
               <div className="my-3.5 md:my-5 text-left font-sans">
@@ -1671,14 +1755,14 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                     {formatBRL(totalCustosOp)}
                   </span>
                   <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Custos Operacionais das Vendas
+                    Custo dos Itens / Peças Vendidos
                   </span>
                 </div>
               </div>
 
               <div className="pt-3 border-t border-slate-850/80 space-y-1.5 text-xs font-mono text-slate-450">
                 <div className="flex justify-between items-center">
-                  <span>Despesas Fixas / Adm:</span>
+                  <span>Despesas ({segmentFilter === "Tudo Junto" ? "Segmentos + Geral" : segmentFilter}):</span>
                   <span className="font-bold text-rose-400/90">{formatBRL(totalDespesasGerais)}</span>
                 </div>
                 <div className="flex justify-between items-center">
@@ -1688,16 +1772,16 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
               </div>
             </div>
 
-            {/* RELATÓRIO DE LUCRO REAL */}
+            {/* 3. LUCRO REAL */}
             <div className="bg-slate-950/60 rounded-xl border border-slate-850 p-3.5 md:p-5 font-sans flex flex-col justify-between hover:border-slate-800 transition-all">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-black text-emerald-400 uppercase tracking-widest block font-sans">
-                    3. RELATÓRIO DE LUCRO REAL
+                    3. LUCRO REAL
                   </span>
                   <Percent className="h-4 w-4 text-emerald-400" />
                 </div>
-                <p className="text-[10px] font-semibold text-slate-400 text-left">Receitas Pagas - Custos dos Produtos - Despesas</p>
+                <p className="text-[10px] font-semibold text-slate-400 text-left">Valor Bruto - Gastos Totais</p>
               </div>
 
               <div className="my-3.5 md:my-5 text-left font-sans">
@@ -1705,14 +1789,14 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                   <span className={`text-2xl md:text-3xl font-black font-mono tracking-tight block ${lucroLiquidoReal >= 0 ? "text-emerald-450" : "text-rose-500"}`}>
                     {formatBRL(lucroLiquidoReal)}
                   </span>
-                  <span className="text-[10px] font-semibold text-slate-400 block uppercase tracking-wider">Lucro Líquido Real</span>
+                  <span className="text-[10px] font-semibold text-slate-400 block uppercase tracking-wider">Lucro Real do Período</span>
                 </div>
                 <div className="mt-3 pt-3 border-t border-slate-900 space-y-1">
                   <span className="text-lg font-extrabold text-emerald-450 font-mono block">
                     {margemLucro.toFixed(1)}%
                   </span>
                   <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Margem Líquida Real do Período
+                    Margem Real sobre Vendas
                   </span>
                 </div>
               </div>
@@ -1822,7 +1906,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
 
               {/* Pie Chart Display */}
               <div className="h-56 md:h-60 w-full relative flex items-center justify-center">
-                {totalRevenuePaid === 0 && totalSaidasGeral === 0 ? (
+                {faturamentoTotal === 0 && totalSaidasGeral === 0 ? (
                   <div className="text-center text-slate-500 font-mono text-xs">Sem dados no período para o gráfico redondo</div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
@@ -1852,19 +1936,19 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
               {/* Color Legend Breakdown */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-3 border-t border-slate-850/80 font-mono text-center">
                 <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
-                  <span className="text-[9px] font-extrabold text-emerald-400 block uppercase font-sans">Receitas Pagas</span>
-                  <span className="text-xs font-black text-white block mt-0.5">{formatBRL(totalRevenuePaid)}</span>
+                  <span className="text-[9px] font-extrabold text-emerald-400 block uppercase font-sans">Valor Bruto</span>
+                  <span className="text-xs font-black text-white block mt-0.5">{formatBRL(faturamentoTotal)}</span>
                   <span className="text-[8px] text-emerald-300 font-bold block mt-0.5">100% Base</span>
                 </div>
                 <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25">
-                  <span className="text-[9px] font-extrabold text-rose-400 block uppercase font-sans">Gastos (Vermelho)</span>
+                  <span className="text-[9px] font-extrabold text-rose-400 block uppercase font-sans">Gastos Totais</span>
                   <span className="text-xs font-black text-white block mt-0.5">{formatBRL(totalSaidasGeral)}</span>
-                  <span className="text-[8px] text-rose-300 font-bold block mt-0.5">{proporcaoGastosVendas.toFixed(1)}% do total</span>
+                  <span className="text-[8px] text-rose-300 font-bold block mt-0.5">{proporcaoGastosVendas.toFixed(1)}% do bruto</span>
                 </div>
                 <div className={`p-2.5 rounded-xl border ${lucroLiquidoReal < 0 ? "bg-rose-500/10 border-rose-500/25" : "bg-amber-500/10 border-amber-500/25"}`}>
-                  <span className={`text-[9px] font-extrabold block uppercase font-sans ${lucroLiquidoReal < 0 ? "text-rose-400" : "text-yellow-400"}`}>{lucroLiquidoReal < 0 ? "Déficit Real" : "O Que Sobrou"}</span>
+                  <span className={`text-[9px] font-extrabold block uppercase font-sans ${lucroLiquidoReal < 0 ? "text-rose-400" : "text-yellow-400"}`}>{lucroLiquidoReal < 0 ? "Déficit Real" : "Lucro Real"}</span>
                   <span className={`text-xs font-black block mt-0.5 ${lucroLiquidoReal < 0 ? "text-rose-400" : "text-white"}`}>{formatBRL(lucroLiquidoReal)}</span>
-                  <span className={`text-[8px] font-bold block mt-0.5 ${lucroLiquidoReal < 0 ? "text-rose-300" : "text-yellow-300"}`}>{lucroLiquidoReal < 0 ? "Custos > Entradas" : `${proporcaoLucroVendas.toFixed(1)}% sobra`}</span>
+                  <span className={`text-[8px] font-bold block mt-0.5 ${lucroLiquidoReal < 0 ? "text-rose-300" : "text-yellow-300"}`}>{lucroLiquidoReal < 0 ? "Gastos > Vendas" : `${proporcaoLucroVendas.toFixed(1)}% sobra`}</span>
                 </div>
               </div>
             </div>
@@ -2153,19 +2237,19 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
               <h3 className={`text-2xl md:text-3xl font-black font-mono ${lucroLiquidoReal >= 0 ? "text-emerald-400" : "text-rose-500"}`}>
                 {formatBRL(lucroLiquidoReal)}
               </h3>
-              <p className="text-xs text-slate-400">Receitas Pagas descontadas de Custos dos Produtos e Despesas do período</p>
+              <p className="text-xs text-slate-400">Valor Bruto das vendas descontado de Custos dos Produtos e Despesas do período ({segmentFilter})</p>
             </div>
             <div className="text-left font-mono text-xs space-y-1 p-3 bg-slate-900/60 rounded-lg border border-slate-800">
               <div className="flex justify-between gap-3 md:gap-6">
-                <span className="text-slate-450">Receitas Pagas:</span>
-                <span className="font-bold text-slate-200">{formatBRL(totalRevenuePaid)}</span>
+                <span className="text-slate-450">Valor Bruto (Vendas):</span>
+                <span className="font-bold text-slate-200">{formatBRL(faturamentoTotal)}</span>
               </div>
               <div className="flex justify-between gap-3 md:gap-6">
-                <span className="text-slate-450">(-) Custos dos Produtos:</span>
+                <span className="text-slate-450">(-) Custos dos Produtos/Peças:</span>
                 <span className="font-bold text-rose-400">{formatBRL(totalCustosOp)}</span>
               </div>
               <div className="flex justify-between gap-3 md:gap-6">
-                <span className="text-slate-450">(-) Despesas:</span>
+                <span className="text-slate-450">(-) Despesas ({segmentFilter}):</span>
                 <span className="font-bold text-rose-400">{formatBRL(totalDespesasGerais)}</span>
               </div>
               <div className="flex justify-between gap-3 md:gap-6 pt-1.5 border-t border-slate-800">
@@ -2187,7 +2271,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                   <tr className="border-b border-slate-800 text-[10px] font-black uppercase text-slate-400 tracking-wider">
                     <th className="py-2.5 px-2">Data</th>
                     <th className="py-2.5 px-2">Cliente</th>
-                    <th className="py-2.5 px-2 text-right">Recebido</th>
+                    <th className="py-2.5 px-2 text-right">Valor Bruto</th>
                     <th className="py-2.5 px-2 text-right">Custos Op.</th>
                     <th className="py-2.5 px-2 text-right">Lucro Real</th>
                   </tr>

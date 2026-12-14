@@ -54,7 +54,9 @@ const LazyLoader = () => (
     </p>
   </div>
 );
-import { Sale, CompanyProfile, Expense, User, CatalogProduct, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
+import { Sale, CompanyProfile, Expense, User, CatalogProduct, BusinessSegment, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, inferSaleSegment, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
+import { setProductSegmentInCache, setExpenseSegmentInCache } from "./utils/segmentStorage";
+import { loadProductMetaMap, saveProductMetaMap } from "./utils/productCategories";
 import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSuperDB } from "./utils/deletionAudit";
 import { writeToSalesWal, updateSalesWalEntryStatus, flushSalesWalQueue, getPendingWalCount, removeSalesWalEntry } from "./utils/salesWal";
 import {
@@ -5510,10 +5512,16 @@ export default function App() {
     if (!requireOpenCashRegister("qualquer despesa")) {
       return false;
     }
+    const companyOwnerId = resolveCompanyId(currentUser) || "global";
+    const resolvedExpense: Expense = {
+      ...expense,
+      segmento: expense.segmento || expense.segment || "Geral",
+      segment: expense.segmento || expense.segment || "Geral",
+    };
+    setExpenseSegmentInCache(companyOwnerId, resolvedExpense.id, resolvedExpense.segmento);
     if (currentUser && isSuperDbConfigured()) {
-      const companyOwnerId = resolveCompanyId(currentUser);
       try {
-        const res = await dbSaveExpense(companyOwnerId, expense);
+        const res = await dbSaveExpense(companyOwnerId, resolvedExpense);
         if (!res.success) {
           addToast(`⚠️ Erro ao salvar despesa no SuperDB: ${res.error || "Falha de conexão"}`, "error");
           return false;
@@ -5525,16 +5533,16 @@ export default function App() {
       }
     }
     const stampedExpense = {
-      ...expense,
-      created_at: (expense as any).created_at || expense.date || new Date().toISOString()
+      ...resolvedExpense,
+      created_at: (resolvedExpense as any).created_at || resolvedExpense.date || new Date().toISOString()
     };
     setExpenses((prev) =>
-      [stampedExpense, ...prev].sort(
+      [stampedExpense, ...prev.filter((e) => e.id !== stampedExpense.id)].sort(
         (a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0)
       )
     );
     playAlertSound("success");
-    addToast(`Despesa registrada com sucesso: ${expense.description}! 🧾`, "success");
+    addToast(`Despesa registrada com sucesso: ${resolvedExpense.description}! 🧾`, "success");
     return true;
   };
 
@@ -6300,8 +6308,11 @@ export default function App() {
     const operatorName = currentUser?.name || currentUser?.username || "Administrador";
     const operatorId = currentUser?.id || "admin";
 
+    const saleSegment: BusinessSegment = inferSaleSegment(newSale);
     const attributedSale: Sale = {
       ...newSale,
+      segmento: saleSegment,
+      segment: saleSegment,
       sellerId: newSale.sellerId || operatorId,
       sellerName: newSale.sellerName || operatorName,
       sellerRole: newSale.sellerRole || operatorRole,
@@ -6407,9 +6418,21 @@ export default function App() {
             profit: Number((unitSale - unitCost).toFixed(2)),
             minStock: 0,
             currentStock: 0,
+            segmento: saleSegment,
+            segment: saleSegment,
             status: "ativo",
             is_draft: false
           };
+
+          setProductSegmentInCache(companyOwnerId, newCatalogProduct.id, saleSegment);
+          const curMeta = loadProductMetaMap(companyOwnerId);
+          saveProductMetaMap(companyOwnerId, {
+            ...curMeta,
+            [newCatalogProduct.id]: {
+              ...(curMeta[newCatalogProduct.id] || {}),
+              segmento: saleSegment,
+            },
+          });
 
           if (currentUser && isSuperDbConfigured()) {
             try {
@@ -6423,7 +6446,11 @@ export default function App() {
             const alreadyInPrev = prev.some(
               (p) => String(p.description).trim().toLowerCase() === descMatch
             );
-            return alreadyInPrev ? prev : [newCatalogProduct, ...prev];
+            const updated = alreadyInPrev ? prev : [newCatalogProduct, ...prev];
+            try {
+              localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
+            } catch {}
+            return updated;
           });
         }
       }
@@ -6433,6 +6460,9 @@ export default function App() {
           const freshProducts = await dbGetCatalogProducts(companyOwnerId);
           if (freshProducts) {
             setCatalogProducts(freshProducts);
+            try {
+              localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(freshProducts));
+            } catch {}
           }
         } catch (err) {
           console.warn("Aviso ao recarregar catálogo após venda:", err);
@@ -6496,8 +6526,11 @@ export default function App() {
     const operatorName = currentUser?.name || currentUser?.username || "Administrador";
     const operatorId = currentUser?.id || "admin";
 
+    const budgetSegment: BusinessSegment = inferSaleSegment(newBudget);
     const attributedBudget: Sale = {
       ...newBudget,
+      segmento: budgetSegment,
+      segment: budgetSegment,
       sellerId: newBudget.sellerId || operatorId,
       sellerName: newBudget.sellerName || operatorName,
       sellerRole: newBudget.sellerRole || operatorRole,
@@ -8232,6 +8265,33 @@ export default function App() {
                       catalogProducts={catalogProducts}
                       setCatalogProducts={setCatalogProducts}
                       company={company}
+                      onCompanyUpdate={(updatedProfile) => {
+                        setCompany((prev) => {
+                          const merged: CompanyProfile = {
+                            ...prev,
+                            ...updatedProfile,
+                            subscriptionStatus:
+                              updatedProfile.subscriptionStatus ?? prev.subscriptionStatus,
+                            trialEndsAt:
+                              updatedProfile.trialEndsAt ?? prev.trialEndsAt,
+                            paidUntil:
+                              updatedProfile.paidUntil ?? prev.paidUntil,
+                            lastPaymentId:
+                              updatedProfile.lastPaymentId ?? prev.lastPaymentId,
+                            isLifetime:
+                              updatedProfile.isLifetime ?? updatedProfile.is_lifetime ?? prev.isLifetime,
+                            is_lifetime:
+                              updatedProfile.is_lifetime ?? updatedProfile.isLifetime ?? prev.is_lifetime,
+                          };
+                          try {
+                            localStorage.setItem(
+                              "NUCLEO_COMPANY_PROFILE",
+                              JSON.stringify(merged)
+                            );
+                          } catch {}
+                          return merged;
+                        });
+                      }}
                       currentUser={currentUser}
                       existingSales={sales}
                       isGlobalRegisterOpen={isRegisterOpenForToday}

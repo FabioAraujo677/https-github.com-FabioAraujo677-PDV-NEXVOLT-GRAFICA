@@ -107,6 +107,24 @@ export function extractSettingsFromBusinessHours(rawBusinessHours: any): {
         typeof c.color2 === "string"
     );
   }
+  const rawCelularShortcuts =
+    sys.celularQuickShortcuts ?? rawBusinessHours.celularQuickShortcuts;
+  if (Array.isArray(rawCelularShortcuts)) {
+    extractedSettings.celularQuickShortcuts = rawCelularShortcuts
+      .filter((s: any) => s && typeof (s.desc ?? s.label) === "string")
+      .map((s: any, idx: number) => {
+        const desc = String(s.desc || s.label || "").replace(/^\+\s*/, "").trim();
+        const label = String(s.label || (desc ? `+ ${desc}` : "")).trim();
+        return {
+          id: String(s.id || `cel-sc-${idx}`),
+          label: label || `+ ${desc}`,
+          desc: desc || label.replace(/^\+\s*/, "").trim(),
+          unitCost: Math.max(0, Number(s.unitCost ?? s.cost ?? 0) || 0),
+          unitValue: Math.max(0, Number(s.unitValue ?? s.price ?? 0) || 0),
+          ...(s.productId ? { productId: String(s.productId) } : {}),
+        };
+      });
+  }
 
   const hasDayKeys = WEEKDAY_KEYS.some((k) => rawBusinessHours[k] !== undefined);
   if (!hasDayKeys) {
@@ -164,6 +182,9 @@ export function packBusinessHoursWithSettings(profile: CompanyProfile): Record<s
     enablePapelaria: resolvedPapelaria,
     enableCelular: resolvedCelular,
     customPdvColors: Array.isArray(profile.customPdvColors) ? profile.customPdvColors : [],
+    ...(Array.isArray(profile.celularQuickShortcuts)
+      ? { celularQuickShortcuts: profile.celularQuickShortcuts }
+      : {}),
   };
 
   return baseHours;

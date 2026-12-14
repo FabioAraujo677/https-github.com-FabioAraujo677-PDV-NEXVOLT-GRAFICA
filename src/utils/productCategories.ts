@@ -1,5 +1,6 @@
 import type React from "react";
-import { CatalogProduct } from "../types";
+import { BusinessSegment, CatalogProduct, inferProductSegment } from "../types";
+import { loadProductSegmentMap } from "./segmentStorage";
 import {
   dbSaveCatalogProduct,
   isSuperDbConfigured,
@@ -10,6 +11,7 @@ export interface PapelariaProductMeta {
   barcode?: string;
   category?: string;
   pdvColor?: string;
+  segmento?: BusinessSegment;
 }
 
 export const normalizeCategoryKey = (val: string): string =>
@@ -95,6 +97,16 @@ export const resolveProductCategory = (
     meta?.category || product.categoria || product.category || "Geral"
   ).trim();
   return raw || "Geral";
+};
+
+export const resolveProductSegment = (
+  product: CatalogProduct,
+  metaMap?: Record<string, PapelariaProductMeta>,
+  companyScopeId?: string
+): BusinessSegment => {
+  const meta = metaMap ? metaMap[String(product.id)] : undefined;
+  const segCache = companyScopeId ? loadProductSegmentMap(companyScopeId)[String(product.id)] : undefined;
+  return inferProductSegment(product, meta?.segmento ?? segCache);
 };
 
 export const buildAvailableCategories = (

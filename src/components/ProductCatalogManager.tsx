@@ -18,7 +18,11 @@ import {
   Minus,
   FolderPlus,
   Image as ImageIcon,
-  Tag
+  Tag,
+  LayoutGrid,
+  Printer,
+  Pencil,
+  Smartphone
 } from "lucide-react";
 import { BusinessSegment, CatalogProduct, DeletionAuditRecord, User, inferProductSegment } from "../types";
 import { getSuperdb, isSuperDbConfigured, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput, resolveCompanyId } from "../superdb";
@@ -1065,63 +1069,71 @@ export function ProductCatalogManager({
             </div>
           </div>
 
-          {/* Category Filter Pills + Excluir Categoria */}
-          <div className="flex flex-wrap items-center gap-1.5 px-0.5">
-            {availableCategories.map((cat) => {
-              const active =
-                normalizeCategoryKey(selectedCategoryFilter) === normalizeCategoryKey(cat);
-              const isRemovable =
-                normalizeCategoryKey(cat) !== "todas" &&
-                normalizeCategoryKey(cat) !== "geral";
-              return (
-                <div key={cat} className="inline-flex items-center">
+          {/* Barra de Filtros do Catálogo (4 pílulas neon por segmento) */}
+          {!showDeletedLog && (
+            <div className="flex flex-wrap items-center gap-2 px-0.5">
+              {(
+                [
+                  {
+                    seg: "Todos" as const,
+                    label: "Todas",
+                    icon: LayoutGrid,
+                    activeClass:
+                      "bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-600 text-white border-cyan-300/80 shadow-lg shadow-cyan-500/40",
+                    inactiveClass:
+                      "bg-cyan-950/35 hover:bg-cyan-950/60 text-cyan-200 border-cyan-500/50 shadow-[0_0_12px_rgba(34,211,238,0.16)]",
+                  },
+                  {
+                    seg: "Gráfica" as const,
+                    label: "Gráfica",
+                    icon: Printer,
+                    activeClass:
+                      "bg-gradient-to-r from-pink-500 via-fuchsia-500 to-rose-600 text-white border-pink-300/80 shadow-lg shadow-pink-500/40",
+                    inactiveClass:
+                      "bg-pink-950/35 hover:bg-pink-950/60 text-pink-200 border-pink-500/55 shadow-[0_0_12px_rgba(236,72,153,0.18)]",
+                  },
+                  {
+                    seg: "Papelaria" as const,
+                    label: "Papelaria",
+                    icon: Pencil,
+                    activeClass:
+                      "bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-white border-amber-300/80 shadow-lg shadow-amber-500/40",
+                    inactiveClass:
+                      "bg-amber-950/35 hover:bg-amber-950/60 text-amber-200 border-amber-500/55 shadow-[0_0_12px_rgba(245,158,11,0.18)]",
+                  },
+                  {
+                    seg: "Celular" as const,
+                    label: "Assistência Técnica",
+                    icon: Smartphone,
+                    activeClass:
+                      "bg-gradient-to-r from-violet-500 via-purple-600 to-indigo-600 text-white border-violet-300/80 shadow-lg shadow-violet-500/40",
+                    inactiveClass:
+                      "bg-violet-950/35 hover:bg-violet-950/60 text-violet-200 border-violet-500/55 shadow-[0_0_12px_rgba(139,92,246,0.18)]",
+                  },
+                ] as const
+              ).map((btn) => {
+                const Icon = btn.icon;
+                const isSelected = selectedSegmentFilter === btn.seg;
+                return (
                   <button
+                    key={btn.seg}
                     type="button"
-                    onClick={() => setSelectedCategoryFilter(cat)}
-                    className={`px-2.5 py-1 text-[11px] font-bold transition cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-                      isRemovable ? "rounded-l-xl" : "rounded-xl"
-                    } ${
-                      active
-                        ? "bg-gradient-to-r from-cyan-500 to-blue-600 text-white border border-cyan-300/60 shadow-[0_0_12px_rgba(34,211,238,0.3)]"
-                        : "bg-slate-900/90 hover:bg-slate-800 text-slate-300 border border-slate-800"
+                    onClick={() => {
+                      setSelectedSegmentFilter(btn.seg);
+                      setSelectedCategoryFilter("Todas");
+                    }}
+                    title={`${btn.label} (${segmentCounts[btn.seg]} itens)`}
+                    className={`px-4 py-1.5 rounded-full border text-xs font-semibold transition-all cursor-pointer active:scale-95 flex items-center gap-1.5 whitespace-nowrap ${
+                      isSelected ? btn.activeClass : btn.inactiveClass
                     }`}
                   >
-                    <Tag className="h-3 w-3 shrink-0" />
-                    <span>{cat}</span>
+                    <Icon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{btn.label}</span>
                   </button>
-                  {isRemovable && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setDeleteConfirmCategory(cat);
-                      }}
-                      className={`px-1.5 py-1 rounded-r-xl border-y border-r text-[11px] transition cursor-pointer ${
-                        active
-                          ? "bg-blue-700/90 hover:bg-rose-600 text-white border-cyan-300/60"
-                          : "bg-slate-900/90 hover:bg-rose-600/80 text-slate-400 hover:text-white border-slate-800"
-                      }`}
-                      title={`Excluir categoria "${cat}" e mover produtos para Geral`}
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  )}
-                </div>
-              );
-            })}
-            {normalizeCategoryKey(selectedCategoryFilter) !== "todas" &&
-              normalizeCategoryKey(selectedCategoryFilter) !== "geral" && (
-                <button
-                  type="button"
-                  onClick={() => setDeleteConfirmCategory(selectedCategoryFilter)}
-                  className="px-2.5 py-1 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/35 text-[11px] font-bold flex items-center gap-1 cursor-pointer transition whitespace-nowrap"
-                  title="Excluir categoria selecionada e mover produtos para Geral"
-                >
-                  <Trash2 className="h-3 w-3" />
-                  <span>Excluir Categoria</span>
-                </button>
-              )}
-          </div>
+                );
+              })}
+            </div>
+          )}
 
           {/* Active vs Deleted Toggle Bar */}
           <div className="flex items-center justify-between px-1 select-none">
@@ -1141,47 +1153,6 @@ export function ProductCatalogManager({
               {showDeletedLog ? "Ver Catálogo Ativo" : `Ver Itens Excluídos (${deletedProducts.length})`}
             </button>
           </div>
-
-          {/* Segment Quick Filter Buttons at top of Diretório do Catálogo Ativo */}
-          {!showDeletedLog && (
-            <div className="flex flex-wrap items-center gap-1.5 bg-slate-950/75 border border-slate-850 rounded-2xl p-1.5">
-              {(["Todos", "Gráfica", "Papelaria", "Celular"] as const).map((seg) => {
-                const isSelected = selectedSegmentFilter === seg;
-                const count = segmentCounts[seg];
-                const activeStyles =
-                  seg === "Todos"
-                    ? "bg-slate-800 text-white border-slate-600 shadow"
-                    : seg === "Gráfica"
-                    ? "bg-brand-magenta/20 text-brand-magenta border-brand-magenta/60 shadow-[0_0_12px_rgba(255,0,127,0.2)]"
-                    : seg === "Papelaria"
-                    ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/60 shadow-[0_0_12px_rgba(16,185,129,0.2)]"
-                    : "bg-sky-500/20 text-sky-300 border-sky-400/60 shadow-[0_0_12px_rgba(56,189,248,0.2)]";
-                return (
-                  <button
-                    key={seg}
-                    type="button"
-                    onClick={() => setSelectedSegmentFilter(seg)}
-                    className={`flex-1 min-w-[90px] px-3 py-2 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-                      isSelected
-                        ? activeStyles
-                        : "bg-transparent border-transparent text-slate-400 hover:text-white hover:bg-slate-900/70"
-                    }`}
-                  >
-                    <span>
-                      {seg === "Todos"
-                        ? "Todos"
-                        : seg === "Gráfica"
-                        ? "🖨️ Gráfica"
-                        : seg === "Papelaria"
-                        ? "✏️ Papelaria"
-                        : "📱 Celular"}
-                    </span>
-                    <span className="text-[10px] font-mono opacity-80">({count})</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
 
           {/* Directory Listings container */}
           <div className="bg-brand-card border border-slate-800 rounded-2xl overflow-hidden shadow-lg shadow-black/20">

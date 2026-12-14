@@ -7868,62 +7868,73 @@ export default function App() {
                 )}
               </div>
             ) : (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <div className="flex items-center gap-2 px-2.5 py-1 bg-slate-950 rounded-lg border border-slate-850 shrink-0">
-                  {activeTab === "adminMaster" ? (
-                    <>
-                      <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
-                      <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Painel Master Admin</span>
-                    </>
-                  ) : activeTab === "company" ? (
-                    <>
-                      <Building2 className="h-3.5 w-3.5 text-brand-magenta" />
-                      <span className="text-[11px] font-black text-rose-100 uppercase tracking-wider">Empresa</span>
-                    </>
-                  ) : activeTab === "usuarios" ? (
-                    <>
-                      <Sparkles className="h-3.5 w-3.5 text-brand-cyan" />
-                      <span className="text-[11px] font-black text-cyan-100 uppercase tracking-wider">Usuários</span>
-                    </>
-                  ) : activeTab === "produtos" ? (
-                    <>
-                      <Sparkles className="h-3.5 w-3.5 text-emerald-450" />
-                      <span className="text-[11px] font-black text-emerald-100 uppercase tracking-wider">Produtos</span>
-                    </>
-                  ) : activeTab === "atendentes" ? (
-                    <>
-                      <UserCheck className="h-3.5 w-3.5 text-cyan-400" />
-                      <span className="text-[11px] font-black text-cyan-200 uppercase tracking-wider">Atendentes & Auditoria</span>
-                    </>
-                  ) : activeTab === "orcamento" ? (
-                    <>
-                      <Ruler className="h-3.5 w-3.5 text-amber-400" />
-                      <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Módulo de Orçamento</span>
-                    </>
-                  ) : (
-                    <>
-                      <Sparkles className="h-3.5 w-3.5 text-brand-magenta animate-pulse" />
-                      <span className="text-[11px] font-black text-slate-100 uppercase tracking-wider">
-                        {activeTab === "relatorios"
-                          ? "DRE Financeira"
-                          : activeTab === "gastosMeta"
-                            ? "Gastos / Metas"
-                            : "Resultados"}
-                      </span>
-                    </>
-                  )}
-                </div>
+              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                {activeTab === "produtos" ? (
+                  <button
+                    type="button"
+                    onClick={() => handleSwitchTab("produtos")}
+                    className="flex items-center gap-2 px-5 py-2.5 rounded-full border border-cyan-300/80 bg-gradient-to-r from-cyan-400 via-sky-500 to-violet-500 text-white shadow-[0_0_20px_rgba(34,211,238,0.5)] text-sm font-semibold uppercase tracking-wide transition-all cursor-pointer active:scale-95 shrink-0"
+                    title="Catálogo de Produtos"
+                  >
+                    <Package className="h-4 w-4 shrink-0" />
+                    <span>PRODUTOS</span>
+                  </button>
+                ) : (
+                  <div className="flex items-center gap-2 px-2.5 py-1 bg-slate-950 rounded-lg border border-slate-850 shrink-0">
+                    {activeTab === "adminMaster" ? (
+                      <>
+                        <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
+                        <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Painel Master Admin</span>
+                      </>
+                    ) : activeTab === "company" ? (
+                      <>
+                        <Building2 className="h-3.5 w-3.5 text-brand-magenta" />
+                        <span className="text-[11px] font-black text-rose-100 uppercase tracking-wider">Empresa</span>
+                      </>
+                    ) : activeTab === "usuarios" ? (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5 text-brand-cyan" />
+                        <span className="text-[11px] font-black text-cyan-100 uppercase tracking-wider">Usuários</span>
+                      </>
+                    ) : activeTab === "atendentes" ? (
+                      <>
+                        <UserCheck className="h-3.5 w-3.5 text-cyan-400" />
+                        <span className="text-[11px] font-black text-cyan-200 uppercase tracking-wider">Atendentes & Auditoria</span>
+                      </>
+                    ) : activeTab === "orcamento" ? (
+                      <>
+                        <Ruler className="h-3.5 w-3.5 text-amber-400" />
+                        <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Módulo de Orçamento</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="h-3.5 w-3.5 text-brand-magenta animate-pulse" />
+                        <span className="text-[11px] font-black text-slate-100 uppercase tracking-wider">
+                          {activeTab === "relatorios"
+                            ? "DRE Financeira"
+                            : activeTab === "gastosMeta"
+                              ? "Gastos / Metas"
+                              : "Resultados"}
+                        </span>
+                      </>
+                    )}
+                  </div>
+                )}
 
                 {activeTab !== "adminMaster" && isPapelariaEnabled && (
                   <button
                     type="button"
                     onClick={() => handleSwitchTab("papelaria")}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border bg-gradient-to-r from-cyan-950/80 to-indigo-950/70 hover:from-cyan-900/85 hover:to-indigo-900/80 text-cyan-200 hover:text-white border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.2)] transition-all cursor-pointer active:scale-95 shrink-0"
+                    className={
+                      activeTab === "produtos"
+                        ? "flex items-center gap-2 px-5 py-2.5 rounded-full border bg-slate-950/90 hover:bg-cyan-950/60 text-cyan-100 hover:text-white border-cyan-400/55 shadow-[0_0_14px_rgba(34,211,238,0.22)] text-sm font-semibold transition-all cursor-pointer active:scale-95 shrink-0"
+                        : "flex items-center gap-1.5 px-3 py-1 rounded-full border bg-gradient-to-r from-cyan-950/80 to-indigo-950/70 hover:from-cyan-900/85 hover:to-indigo-900/80 text-cyan-200 hover:text-white border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.2)] transition-all cursor-pointer active:scale-95 shrink-0"
+                    }
                     title="Ir para Venda Papelaria (PDV Rápido)"
                   >
-                    <Pencil className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
-                    <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
-                      ✏️ Papelaria
+                    <Pencil className={`${activeTab === "produtos" ? "h-4 w-4" : "h-3.5 w-3.5"} text-cyan-300 shrink-0`} />
+                    <span className={activeTab === "produtos" ? "whitespace-nowrap" : "text-[11px] font-black tracking-wide whitespace-nowrap"}>
+                      Papelaria
                     </span>
                   </button>
                 )}
@@ -7932,12 +7943,16 @@ export default function App() {
                   <button
                     type="button"
                     onClick={() => handleSwitchTab("celular")}
-                    className="flex items-center gap-1.5 px-2.5 py-1 rounded-full border bg-gradient-to-r from-violet-950/80 to-fuchsia-950/70 hover:from-violet-900/85 hover:to-fuchsia-900/80 text-violet-200 hover:text-white border-violet-400/50 shadow-[0_0_12px_rgba(139,92,246,0.2)] transition-all cursor-pointer active:scale-95 shrink-0"
+                    className={
+                      activeTab === "produtos"
+                        ? "flex items-center gap-2 px-5 py-2.5 rounded-full border bg-slate-950/90 hover:bg-violet-950/60 text-violet-100 hover:text-white border-violet-400/55 shadow-[0_0_14px_rgba(139,92,246,0.25)] text-sm font-semibold transition-all cursor-pointer active:scale-95 shrink-0"
+                        : "flex items-center gap-1.5 px-3 py-1 rounded-full border bg-gradient-to-r from-violet-950/80 to-fuchsia-950/70 hover:from-violet-900/85 hover:to-fuchsia-900/80 text-violet-200 hover:text-white border-violet-400/50 shadow-[0_0_12px_rgba(139,92,246,0.2)] transition-all cursor-pointer active:scale-95 shrink-0"
+                    }
                     title="Ir para Assistência Técnica & Celular"
                   >
-                    <Smartphone className="h-3.5 w-3.5 text-violet-300 shrink-0" />
-                    <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
-                      📱 Celular
+                    <Smartphone className={`${activeTab === "produtos" ? "h-4 w-4" : "h-3.5 w-3.5"} text-violet-300 shrink-0`} />
+                    <span className={activeTab === "produtos" ? "whitespace-nowrap" : "text-[11px] font-black tracking-wide whitespace-nowrap"}>
+                      Celular
                     </span>
                   </button>
                 )}

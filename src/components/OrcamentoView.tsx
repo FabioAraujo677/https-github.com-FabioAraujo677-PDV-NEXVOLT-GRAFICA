@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from "react";
-import { Ruler, Plus, Minus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings, Type, Move, Maximize2, Minimize2, LayoutGrid, Palette, Package } from "lucide-react";
+import { Ruler, Plus, Minus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings, Type, Move, Maximize2, Minimize2, LayoutGrid, Palette, Package, Square, Circle } from "lucide-react";
 import { jsPDF } from "jspdf";
 import {
   dbGetOrcamentos,
@@ -16,6 +16,8 @@ import {
   resolveCompanyId,
 } from "../superdb";
 import { CatalogProduct, CompanyProfile, User as AppUser } from "../types";
+import { loadProductMetaMap, resolveProductSegment } from "../utils/productCategories";
+import { setProductSegmentInCache } from "../utils/segmentStorage";
 import {
   enqueueOfflineSync,
   isBrowserOnline,
@@ -49,6 +51,61 @@ const SKETCH_COLORS = [
   { hex: "#F59E0B", label: "Laranja / Dourado" },
   { hex: "#38BDF8", label: "Azul Ciano" },
 ] as const;
+
+const parseShapeInputToMeters = (valStr: string, unit: "cm" | "m"): number => {
+  const clean = String(valStr || "").trim();
+  if (!clean) return 1.0;
+  const hasCommaOrDot = clean.includes(",") || clean.includes(".");
+  const num = parseFloat(clean.replace(",", "."));
+  if (isNaN(num)) return 1.0;
+  if (!hasCommaOrDot && num >= 10) {
+    return num / 100;
+  }
+  if (unit === "cm") {
+    return num / 100;
+  }
+  return num;
+};
+
+const snapTo5cm = (valMeters: number): number => {
+  const raw = Math.max(0.05, valMeters);
+  const snapped = Math.round(raw / 0.05) * 0.05;
+  return Math.round(snapped * 100) / 100;
+};
+
+const formatLiveDragBadge = (wM: number, hM: number, type: "rect" | "circle"): string => {
+  const w = snapTo5cm(wM);
+  const h = snapTo5cm(hM);
+  const wCm = Math.round(w * 100);
+  const hCm = Math.round(h * 100);
+
+  if (type === "circle") {
+    if (w < 1.0) {
+      return `Ø ${wCm} cm`;
+    }
+    const wStr = w.toFixed(2).replace(".", ",");
+    return `Ø ${wStr}m (${wCm} cm)`;
+  }
+
+  // Rectangle: below 1m show whole cm (e.g. 80 cm × 50 cm), from 1m show both (e.g. 1,50m × 1,00m (150 × 100 cm))
+  if (w < 1.0 && h < 1.0) {
+    return `${wCm} cm × ${hCm} cm`;
+  }
+
+  const wStr = w.toFixed(2).replace(".", ",");
+  const hStr = h.toFixed(2).replace(".", ",");
+  return `${wStr}m × ${hStr}m (${wCm} × ${hCm} cm)`;
+};
+
+const formatShapeDimensionText = (meters: number): string => {
+  const m = snapTo5cm(meters);
+  const cm = Math.round(m * 100);
+  if (m < 1.0) {
+    return `${cm} cm`;
+  }
+  const mStr = m.toFixed(2).replace(".", ",");
+  return `${mStr}m (${cm} cm)`;
+};
 
 interface BudgetItem {
   id: string;
@@ -262,6 +319,198 @@ export function OrcamentoView({
     } catch {}
   };
 
+  // Filtro Exclusivo da Gráfica: catálogo exclusivo do módulo Gráfica (sem Papelaria e sem Celular)
+  const graficaCatalogProducts = useMemo(() => {
+    const safeCatalog = Array.isArray(dbCatalogProducts) ? dbCatalogProducts : [];
+    const metaMap = loadProductMetaMap(companyScopeId);
+    return safeCatalog.filter(
+      (p) =>
+        !p.is_draft &&
+        p.status !== "rascunho" &&
+        resolveProductSegment(p, metaMap, companyScopeId) === "Gráfica"
+    );
+  }, [dbCatalogProducts, companyScopeId]);
+
+  // Autocomplete para o campo "Descrição do produto/serviço..." das linhas de itens avulsos
+  const [activeInlineDescId, setActiveInlineDescId] = useState<string | null>(null);
+  const [inlineDescRect, setInlineDescRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+  } | null>(null);
+  const inlineDescInputRefs = useRef<Record<string, HTMLInputElement | null>>({});
+  const inlineDescDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const updateInlineDescPosition = (id: string) => {
+    const el = inlineDescInputRefs.current[id];
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setInlineDescRect({
+      top: rect.bottom + 4,
+      left: Math.max(8, rect.left),
+      width: Math.max(rect.width, 320),
+    });
+  };
+
+  const activeInlineRow = useMemo(
+    () => inlineLines.find((r) => r.id === activeInlineDescId) || null,
+    [inlineLines, activeInlineDescId]
+  );
+
+  const inlineDescSuggestions = useMemo(() => {
+    if (!activeInlineRow) return [];
+    const q = (activeInlineRow.description || "").trim().toLowerCase();
+    if (q.length < 1) return [];
+    return graficaCatalogProducts
+      .filter((p) => (p.description || "").toLowerCase().includes(q))
+      .slice(0, 10);
+  }, [activeInlineRow, graficaCatalogProducts]);
+
+  const handleSelectInlineSuggestion = (lineId: string, prod: CatalogProduct) => {
+    const unitSale = Number(prod.salePrice || 0);
+    const unitCost = Number(prod.costPrice || 0);
+    setInlineLines((prev) =>
+      prev.map((row) =>
+        row.id === lineId
+          ? {
+              ...row,
+              description: prod.description || "",
+              unitCost: String(unitCost),
+              unitPrice: String(unitSale),
+              fromCatalog: true,
+            }
+          : row
+      )
+    );
+    setActiveInlineDescId(null);
+    setInlineDescRect(null);
+    addToast(
+      `"${prod.description}" selecionado! Venda: R$ ${formatBRL(unitSale)} · Custo: R$ ${formatBRL(unitCost)}`,
+      "success"
+    );
+  };
+
+  // Autocomplete e busca ao digitar no seletor "+ Adicionar Produto Já Cadastrado"
+  const [catalogSearchQuery, setCatalogSearchQuery] = useState("");
+  const [isCatalogSearchOpen, setIsCatalogSearchOpen] = useState(false);
+  const [catalogSearchRect, setCatalogSearchRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+  } | null>(null);
+  const catalogSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const catalogSearchDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const updateCatalogSearchPosition = () => {
+    const el = catalogSearchInputRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setCatalogSearchRect({
+      top: rect.bottom + 4,
+      left: Math.max(8, rect.left),
+      width: Math.max(rect.width, 320),
+    });
+  };
+
+  const catalogSearchSuggestions = useMemo(() => {
+    const q = catalogSearchQuery.trim().toLowerCase();
+    if (!q) {
+      return graficaCatalogProducts.slice(0, 15);
+    }
+    return graficaCatalogProducts
+      .filter((p) => (p.description || "").toLowerCase().includes(q))
+      .slice(0, 20);
+  }, [catalogSearchQuery, graficaCatalogProducts]);
+
+  const handleSelectCatalogSearchProduct = (prod: CatalogProduct) => {
+    handleSelectCatalogProductForInline(prod.id);
+    setCatalogSearchQuery("");
+    setIsCatalogSearchOpen(false);
+    setCatalogSearchRect(null);
+  };
+
+  // Autocomplete opcional para formulário Avulso puro (avulsoDesc)
+  const [isAvulsoDescOpen, setIsAvulsoDescOpen] = useState(false);
+  const [avulsoDescRect, setAvulsoDescRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+  } | null>(null);
+  const avulsoDropdownRef = useRef<HTMLDivElement | null>(null);
+
+  const updateAvulsoDescPosition = () => {
+    const el = avulsoDescInputRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    setAvulsoDescRect({
+      top: rect.bottom + 4,
+      left: Math.max(8, rect.left),
+      width: Math.max(rect.width, 300),
+    });
+  };
+
+  const avulsoDescSuggestions = useMemo(() => {
+    const q = avulsoDesc.trim().toLowerCase();
+    if (q.length < 1) return [];
+    return graficaCatalogProducts
+      .filter((p) => (p.description || "").toLowerCase().includes(q))
+      .slice(0, 10);
+  }, [avulsoDesc, graficaCatalogProducts]);
+
+  // Listener para fechar dropdowns ao clicar fora ou rolar
+  useEffect(() => {
+    const handleDocumentClick = (e: MouseEvent) => {
+      const target = e.target as Node;
+
+      if (
+        inlineDescDropdownRef.current &&
+        !inlineDescDropdownRef.current.contains(target)
+      ) {
+        const currentInput = activeInlineDescId ? inlineDescInputRefs.current[activeInlineDescId] : null;
+        if (!currentInput || !currentInput.contains(target)) {
+          setActiveInlineDescId(null);
+          setInlineDescRect(null);
+        }
+      }
+
+      if (
+        catalogSearchDropdownRef.current &&
+        !catalogSearchDropdownRef.current.contains(target) &&
+        catalogSearchInputRef.current &&
+        !catalogSearchInputRef.current.contains(target)
+      ) {
+        setIsCatalogSearchOpen(false);
+        setCatalogSearchRect(null);
+      }
+
+      if (
+        avulsoDropdownRef.current &&
+        !avulsoDropdownRef.current.contains(target) &&
+        avulsoDescInputRef.current &&
+        !avulsoDescInputRef.current.contains(target)
+      ) {
+        setIsAvulsoDescOpen(false);
+        setAvulsoDescRect(null);
+      }
+    };
+
+    const handleScrollOrResize = () => {
+      if (activeInlineDescId) updateInlineDescPosition(activeInlineDescId);
+      if (isCatalogSearchOpen) updateCatalogSearchPosition();
+      if (isAvulsoDescOpen) updateAvulsoDescPosition();
+    };
+
+    document.addEventListener("mousedown", handleDocumentClick);
+    window.addEventListener("scroll", handleScrollOrResize, true);
+    window.addEventListener("resize", handleScrollOrResize);
+
+    return () => {
+      document.removeEventListener("mousedown", handleDocumentClick);
+      window.removeEventListener("scroll", handleScrollOrResize, true);
+      window.removeEventListener("resize", handleScrollOrResize);
+    };
+  }, [activeInlineDescId, isCatalogSearchOpen, isAvulsoDescOpen]);
+
   // Saved Budgets synced directly with SuperDB SQL
   const [savedOrcamentos, setSavedOrcamentos] = useState<SavedOrcamento[]>([]);
   const [isLoadingOrcamentos, setIsLoadingOrcamentos] = useState(false);
@@ -452,7 +701,24 @@ export function OrcamentoView({
   const drawingHistory = useRef<string | null>(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [hasDrawing, setHasDrawing] = useState(false);
-  const [sketchTool, setSketchTool] = useState<"draw" | "text">("draw");
+  const [sketchTool, setSketchTool] = useState<"draw" | "text" | "rect" | "circle">("draw");
+  const [shapeDrag, setShapeDrag] = useState<{
+    startX: number;
+    startY: number;
+    currentX: number;
+    currentY: number;
+    type: "rect" | "circle";
+  } | null>(null);
+  const [shapeConfirmModal, setShapeConfirmModal] = useState<{
+    type: "rect" | "circle";
+    widthVal: string;
+    heightVal: string;
+    unit: "cm" | "m";
+    startX: number;
+    startY: number;
+    endX: number;
+    endY: number;
+  } | null>(null);
   const [strokeColor, setStrokeColor] = useState<string>(SKETCH_COLORS[0].hex);
   const [textItems, setTextItems] = useState<CanvasTextItem[]>([]);
   const [selectedTextId, setSelectedTextId] = useState<string | null>(null);
@@ -764,7 +1030,6 @@ export function OrcamentoView({
 
   const startDrawing = (e: React.MouseEvent<HTMLCanvasElement> | React.TouchEvent<HTMLCanvasElement>) => {
     e.preventDefault();
-    // Se havia uma caixa de texto selecionada/em edição, apenas fixa/deseleciona ao clicar fora
     if (selectedTextId || editingTextId) {
       commitAndDeselectText();
       return;
@@ -780,9 +1045,16 @@ export function OrcamentoView({
       handleCreateTextItem(normX, normY);
       return;
     }
+    const { x, y } = getCoordinates(e);
+    if (sketchTool === "rect" || sketchTool === "circle") {
+      setIsDrawing(true);
+      setHasDrawing(true);
+      setShapeDrag({ startX: x, startY: y, currentX: x, currentY: y, type: sketchTool });
+      return;
+    }
+
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    const { x, y } = getCoordinates(e);
     ctx.beginPath();
     ctx.moveTo(x, y);
     ctx.strokeStyle = strokeColor;
@@ -801,12 +1073,110 @@ export function OrcamentoView({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
     const { x, y } = getCoordinates(e);
+
+    if (shapeDrag) {
+      setShapeDrag({ ...shapeDrag, currentX: x, currentY: y });
+      redrawCanvas();
+      ctx.save();
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([4, 4]);
+      const sX = shapeDrag.startX;
+      const sY = shapeDrag.startY;
+      const wPx = x - sX;
+      const hPx = y - sY;
+      const absWPx = Math.abs(wPx);
+      const absHPx = Math.abs(hPx);
+
+      const rawW = Math.max(0.05, absWPx / 100);
+      const rawH = Math.max(0.05, absHPx / 100);
+      const snappedW = snapTo5cm(rawW);
+      const snappedH = shapeDrag.type === "circle" ? snappedW : snapTo5cm(rawH);
+
+      if (shapeDrag.type === "rect") {
+        ctx.strokeRect(sX, sY, wPx, hPx);
+      } else {
+        const radiusX = absWPx / 2;
+        const radiusY = absHPx / 2;
+        const centerX = sX + wPx / 2;
+        const centerY = sY + hPx / 2;
+        ctx.beginPath();
+        ctx.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, 2 * Math.PI);
+        ctx.stroke();
+      }
+
+      // Etiqueta de medida em tempo real durante o arraste (renderizada diretamente no Canvas)
+      const badgeText = formatLiveDragBadge(snappedW, snappedH, shapeDrag.type);
+      ctx.setLineDash([]);
+      ctx.font = "bold 11px monospace, sans-serif";
+      const textMetrics = ctx.measureText(badgeText);
+      const badgeW = textMetrics.width + 18;
+      const badgeH = 24;
+      const badgeX = Math.max(8, Math.min(x - badgeW / 2, canvas.width - badgeW - 8));
+      const badgeY = Math.max(26, y - 14);
+
+      ctx.fillStyle = "rgba(6, 13, 31, 0.95)";
+      ctx.strokeStyle = strokeColor;
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(badgeX, badgeY - badgeH + 6, badgeW, badgeH, 12);
+      } else {
+        ctx.rect(badgeX, badgeY - badgeH + 6, badgeW, badgeH);
+      }
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.fillStyle = strokeColor;
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      ctx.fillText(badgeText, badgeX + badgeW / 2, badgeY - badgeH / 2 + 6);
+
+      ctx.restore();
+      return;
+    }
+
     ctx.lineTo(x, y);
     ctx.stroke();
   };
 
   const stopDrawing = () => {
     if (isDrawing) {
+      if (shapeDrag) {
+        const sX = shapeDrag.startX;
+        const sY = shapeDrag.startY;
+        const eX = shapeDrag.currentX;
+        const eY = shapeDrag.currentY;
+        const wPx = Math.abs(eX - sX);
+        const hPx = Math.abs(eY - sY);
+        redrawCanvas();
+        setIsDrawing(false);
+        setShapeDrag(null);
+
+        if (wPx > 8 && hPx > 8) {
+          const rawW = Math.max(0.05, wPx / 100);
+          const rawH = Math.max(0.05, hPx / 100);
+          const snappedW = snapTo5cm(rawW);
+          const snappedH = shapeDrag.type === "circle" ? snappedW : snapTo5cm(rawH);
+
+          const isUnder1m = snappedW < 1.0 && snappedH < 1.0;
+
+          setShapeConfirmModal({
+            type: shapeDrag.type,
+            widthVal: isUnder1m ? String(Math.round(snappedW * 100)) : snappedW.toFixed(2),
+            heightVal: isUnder1m
+              ? String(Math.round(snappedH * 100))
+              : (shapeDrag.type === "circle" ? snappedW.toFixed(2) : snappedH.toFixed(2)),
+            unit: isUnder1m ? "cm" : "m",
+            startX: Math.min(sX, eX),
+            startY: Math.min(sY, eY),
+            endX: Math.max(sX, eX),
+            endY: Math.max(sY, eY),
+          });
+        }
+        return;
+      }
+
       setIsDrawing(false);
       const canvas = canvasRef.current;
       if (canvas) {
@@ -815,6 +1185,63 @@ export function OrcamentoView({
         } catch (e) {}
       }
     }
+  };
+
+  const handleConfirmShape = () => {
+    if (!shapeConfirmModal) return;
+    const modal = shapeConfirmModal;
+    const wM = parseShapeInputToMeters(modal.widthVal, modal.unit);
+    const hM = modal.type === "circle" ? wM : parseShapeInputToMeters(modal.heightVal, modal.unit);
+
+    setWidth(wM.toFixed(2));
+    setHeight(hM.toFixed(2));
+
+    const canvas = canvasRef.current;
+    if (canvas) {
+      const ctx = canvas.getContext("2d");
+      if (ctx) {
+        ctx.save();
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = 3;
+        ctx.fillStyle = strokeColor;
+        ctx.font = "bold 12px sans-serif";
+        ctx.textAlign = "center";
+
+        const xMin = modal.startX;
+        const yMin = modal.startY;
+        const wPx = modal.endX - modal.startX;
+        const hPx = modal.endY - modal.startY;
+
+        if (modal.type === "rect") {
+          ctx.strokeRect(xMin, yMin, wPx, hPx);
+          const wText = formatShapeDimensionText(wM);
+          const hText = formatShapeDimensionText(hM);
+          ctx.fillText(`Largura: ${wText}`, xMin + wPx / 2, yMin - 8);
+          ctx.save();
+          ctx.translate(xMin - 14, yMin + hPx / 2);
+          ctx.rotate(-Math.PI / 2);
+          ctx.fillText(`Altura: ${hText}`, 0, 0);
+          ctx.restore();
+        } else {
+          const radiusX = Math.abs(wPx) / 2;
+          const radiusY = Math.abs(hPx) / 2;
+          const centerX = xMin + wPx / 2;
+          const centerY = yMin + hPx / 2;
+          ctx.beginPath();
+          ctx.ellipse(centerX, centerY, radiusX, radiusY, 0, 0, 2 * Math.PI);
+          ctx.stroke();
+          const dText = formatShapeDimensionText(wM);
+          ctx.fillText(`Ø ${dText}`, centerX, centerY + 4);
+        }
+        ctx.restore();
+
+        try {
+          drawingHistory.current = canvas.toDataURL("image/png");
+        } catch (e) {}
+      }
+    }
+
+    setShapeConfirmModal(null);
   };
 
   // Calculations for m² mode
@@ -887,7 +1314,9 @@ export function OrcamentoView({
 
   const handleSelectCatalogProductForInline = (productId: string) => {
     if (!productId) return;
-    const prod = dbCatalogProducts.find((p) => String(p.id) === String(productId));
+    const prod =
+      graficaCatalogProducts.find((p) => String(p.id) === String(productId)) ||
+      dbCatalogProducts.find((p) => String(p.id) === String(productId));
     if (!prod) return;
 
     const newRow: InlineServiceLine = {
@@ -967,10 +1396,13 @@ export function OrcamentoView({
         currentStock: 10,
         status: "ativo",
         is_draft: false,
+        segmento: "Gráfica",
+        segment: "Gráfica",
       };
 
       if (isSuperDbConfigured() && targetCompanyScope) {
         try {
+          setProductSegmentInCache(targetCompanyScope, newProd.id, "Gráfica");
           await dbSaveCatalogProduct(newProd, targetCompanyScope);
         } catch (err) {
           console.error(`Erro ao auto-cadastrar "${rawName}" em produtos:`, err);
@@ -2353,6 +2785,42 @@ export function OrcamentoView({
                   <Pencil className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
                 </button>
 
+                {/* Ferramenta Retângulo (▭) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    commitAndDeselectText();
+                    setSketchTool("rect");
+                  }}
+                  title="Desenhar Retângulo"
+                  aria-label="Ferramenta de Retângulo"
+                  className={`p-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
+                    sketchTool === "rect"
+                      ? "bg-slate-800 text-white border border-slate-500/80 shadow-inner"
+                      : "text-slate-400 hover:text-white hover:bg-slate-800/70 border border-transparent"
+                  }`}
+                >
+                  <Square className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                </button>
+
+                {/* Ferramenta Círculo (○) */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    commitAndDeselectText();
+                    setSketchTool("circle");
+                  }}
+                  title="Desenhar Círculo"
+                  aria-label="Ferramenta de Círculo"
+                  className={`p-1.5 rounded-lg transition cursor-pointer flex items-center justify-center ${
+                    sketchTool === "circle"
+                      ? "bg-slate-800 text-white border border-slate-500/80 shadow-inner"
+                      : "text-slate-400 hover:text-white hover:bg-slate-800/70 border border-transparent"
+                  }`}
+                >
+                  <Circle className="h-3.5 w-3.5 sm:h-4 sm:w-4" />
+                </button>
+
                 {/* Ferramenta Texto Livre ("T") */}
                 <button
                   type="button"
@@ -2380,6 +2848,146 @@ export function OrcamentoView({
                 onTouchEnd={stopDrawing}
                 className="w-full h-full block touch-none"
               />
+
+              {/* Etiqueta / Badge Flutuante em Tempo Real Durante o Arraste */}
+              {shapeDrag && (
+                <div
+                  style={{
+                    left: Math.min(
+                      Math.max(10, shapeDrag.currentX - 60),
+                      (canvasContainerRef.current?.clientWidth || 300) - 210
+                    ),
+                    top: Math.max(10, shapeDrag.currentY - 38),
+                  }}
+                  className="absolute pointer-events-none z-30 flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-950/95 border border-cyan-400 text-cyan-200 font-mono font-bold text-xs shadow-[0_0_20px_rgba(34,211,238,0.6)] backdrop-blur-md select-none transition-transform"
+                >
+                  <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse" />
+                  <span>
+                    {formatLiveDragBadge(
+                      snapTo5cm(Math.max(0.05, Math.abs(shapeDrag.currentX - shapeDrag.startX) / 100)),
+                      shapeDrag.type === "circle"
+                        ? snapTo5cm(Math.max(0.05, Math.abs(shapeDrag.currentX - shapeDrag.startX) / 100))
+                        : snapTo5cm(Math.max(0.05, Math.abs(shapeDrag.currentY - shapeDrag.startY) / 100)),
+                      shapeDrag.type
+                    )}
+                  </span>
+                </div>
+              )}
+
+              {/* Modal / Caixa Flutuante Rápida: Confirmar medidas? */}
+              {shapeConfirmModal && (
+                <div className="absolute inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4">
+                  <div className="bg-[#0b172e] border border-cyan-400/60 rounded-2xl p-4 shadow-2xl max-w-xs w-full space-y-3">
+                    <div className="flex items-center justify-between pb-2 border-b border-white/10">
+                      <h4 className="text-sm font-black text-white">Confirmar medidas?</h4>
+                      <button
+                        type="button"
+                        onClick={() => setShapeConfirmModal(null)}
+                        className="text-slate-400 hover:text-white cursor-pointer"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    <div className="space-y-2 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="text-slate-300 font-semibold">Unidade:</span>
+                        <div className="flex bg-slate-900 rounded-lg p-0.5 border border-slate-700">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (shapeConfirmModal.unit !== "cm") {
+                                const wNum = parseShapeInputToMeters(shapeConfirmModal.widthVal, "m");
+                                const hNum = parseShapeInputToMeters(shapeConfirmModal.heightVal, "m");
+                                setShapeConfirmModal({
+                                  ...shapeConfirmModal,
+                                  unit: "cm",
+                                  widthVal: String(Math.round(wNum * 100)),
+                                  heightVal: String(Math.round(hNum * 100)),
+                                });
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-md font-bold transition cursor-pointer ${
+                              shapeConfirmModal.unit === "cm" ? "bg-cyan-500 text-slate-950" : "text-slate-400"
+                            }`}
+                          >
+                            cm
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (shapeConfirmModal.unit !== "m") {
+                                const wNum = parseShapeInputToMeters(shapeConfirmModal.widthVal, "cm");
+                                const hNum = parseShapeInputToMeters(shapeConfirmModal.heightVal, "cm");
+                                setShapeConfirmModal({
+                                  ...shapeConfirmModal,
+                                  unit: "m",
+                                  widthVal: wNum.toFixed(2),
+                                  heightVal: hNum.toFixed(2),
+                                });
+                              }
+                            }}
+                            className={`px-2.5 py-1 rounded-md font-bold transition cursor-pointer ${
+                              shapeConfirmModal.unit === "m" ? "bg-cyan-500 text-slate-950" : "text-slate-400"
+                            }`}
+                          >
+                            m
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1">
+                        <label className="text-[11px] font-bold text-slate-300 block">
+                          {shapeConfirmModal.type === "circle" ? "Diâmetro:" : "Largura:"}
+                        </label>
+                        <input
+                          type="text"
+                          value={shapeConfirmModal.widthVal}
+                          onChange={(e) =>
+                            setShapeConfirmModal({
+                              ...shapeConfirmModal,
+                              widthVal: e.target.value,
+                              heightVal: shapeConfirmModal.type === "circle" ? e.target.value : shapeConfirmModal.heightVal,
+                            })
+                          }
+                          className="w-full bg-slate-900 border border-slate-700 focus:border-cyan-400 rounded-lg px-3 py-1.5 text-white font-mono font-bold outline-none"
+                        />
+                      </div>
+
+                      {shapeConfirmModal.type === "rect" && (
+                        <div className="space-y-1">
+                          <span className="text-[11px] font-bold text-slate-300 block">Altura:</span>
+                          <input
+                            type="text"
+                            value={shapeConfirmModal.heightVal}
+                            onChange={(e) =>
+                              setShapeConfirmModal({ ...shapeConfirmModal, heightVal: e.target.value })
+                            }
+                            className="w-full bg-slate-900 border border-slate-700 focus:border-cyan-400 rounded-lg px-3 py-1.5 text-white font-mono font-bold outline-none"
+                          />
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        type="button"
+                        onClick={() => setShapeConfirmModal(null)}
+                        className="flex-1 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 font-bold text-xs border border-slate-700 cursor-pointer"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleConfirmShape}
+                        className="flex-1 py-2 rounded-xl bg-gradient-to-r from-cyan-500 to-emerald-500 hover:brightness-110 text-slate-950 font-black text-xs cursor-pointer shadow-md"
+                      >
+                        Confirmar
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
 
               {/* Camada de Textos Livres (arrastáveis, redimensionáveis e editáveis) */}
               {textItems.map((item) => {
@@ -2824,9 +3432,26 @@ export function OrcamentoView({
                         >
                           <div className="flex items-center gap-1">
                             <input
+                              ref={(el) => {
+                                inlineDescInputRefs.current[row.id] = el;
+                              }}
                               type="text"
                               value={row.description}
-                              onChange={(e) => handleUpdateInlineLine(row.id, "description", e.target.value)}
+                              onFocus={() => {
+                                setActiveInlineDescId(row.id);
+                                updateInlineDescPosition(row.id);
+                              }}
+                              onChange={(e) => {
+                                handleUpdateInlineLine(row.id, "description", e.target.value);
+                                setActiveInlineDescId(row.id);
+                                updateInlineDescPosition(row.id);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Escape") {
+                                  setActiveInlineDescId(null);
+                                  setInlineDescRect(null);
+                                }
+                              }}
                               className="flex-1 min-w-0 bg-slate-950 border border-slate-800 focus:border-cyan-400 rounded-md px-2 py-1 text-[10px] text-white font-medium outline-none"
                               placeholder="Descrição do produto/serviço..."
                             />
@@ -2899,24 +3524,71 @@ export function OrcamentoView({
                     })}
                   </div>
 
-                  {/* Seletor de Produto Já Cadastrado no SuperDB */}
+                  {/* Seletor de Produto Já Cadastrado no SuperDB (com Busca e Autocomplete Exclusivo da Gráfica) */}
                   <div className="pt-1 border-t border-slate-800/80 space-y-1">
-                    <label className="text-[9px] font-black uppercase tracking-wider text-cyan-300/90 flex items-center gap-1">
-                      <Plus className="h-2.5 w-2.5 text-cyan-400" />
-                      <span>Adicionar Produto Já Cadastrado:</span>
-                    </label>
-                    <select
-                      value=""
-                      onChange={(e) => handleSelectCatalogProductForInline(e.target.value)}
-                      className="w-full bg-[#060d1f] border border-cyan-500/40 focus:border-cyan-300 rounded-lg px-2 py-1 text-[10px] text-slate-200 font-medium outline-none cursor-pointer"
-                    >
-                      <option value="">-- Selecione do catálogo de produtos cadastrado --</option>
-                      {dbCatalogProducts.map((prod) => (
-                        <option key={prod.id} value={prod.id}>
-                          {prod.description} — Venda: R$ {formatBRL(Number(prod.salePrice || 0))} (Custo: R$ {formatBRL(Number(prod.costPrice || 0))})
-                        </option>
-                      ))}
-                    </select>
+                    <div className="flex items-center justify-between">
+                      <label className="text-[9px] font-black uppercase tracking-wider text-cyan-300/90 flex items-center gap-1">
+                        <Plus className="h-2.5 w-2.5 text-cyan-400" />
+                        <span>Adicionar Produto Já Cadastrado:</span>
+                      </label>
+                      <span className="text-[8px] font-bold text-cyan-400/80 uppercase tracking-wider bg-cyan-950/60 px-1.5 py-0.5 rounded border border-cyan-800/50">
+                        Gráfica
+                      </span>
+                    </div>
+                    <div className="relative">
+                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-cyan-400 pointer-events-none" />
+                      <input
+                        ref={catalogSearchInputRef}
+                        type="text"
+                        value={catalogSearchQuery}
+                        onFocus={() => {
+                          setIsCatalogSearchOpen(true);
+                          updateCatalogSearchPosition();
+                        }}
+                        onClick={() => {
+                          setIsCatalogSearchOpen(true);
+                          updateCatalogSearchPosition();
+                        }}
+                        onChange={(e) => {
+                          setCatalogSearchQuery(e.target.value);
+                          setIsCatalogSearchOpen(true);
+                          updateCatalogSearchPosition();
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === "Escape") {
+                            setIsCatalogSearchOpen(false);
+                            setCatalogSearchRect(null);
+                          }
+                        }}
+                        placeholder="Buscar produto da gráfica (ex: adesivo, cartão, banner)..."
+                        className="w-full bg-[#060d1f] border border-cyan-500/40 focus:border-cyan-300 rounded-lg pl-7 pr-7 py-1 text-[10px] text-slate-200 placeholder-slate-500 font-medium outline-none transition cursor-text"
+                      />
+                      {catalogSearchQuery ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCatalogSearchQuery("");
+                            catalogSearchInputRef.current?.focus();
+                          }}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-white rounded cursor-pointer"
+                          title="Limpar busca"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setIsCatalogSearchOpen((prev) => !prev);
+                            updateCatalogSearchPosition();
+                          }}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-cyan-400 hover:text-cyan-200 rounded cursor-pointer"
+                          title="Ver produtos da gráfica"
+                        >
+                          <Plus className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
                   </div>
 
                   {/* Soma Parcial dos Itens + Atalho opcional para lançar só os itens */}
@@ -2981,13 +3653,32 @@ export function OrcamentoView({
                 </div>
               </div>
 
-              <div className="space-y-1">
-                <label className="text-[10px] font-bold text-slate-300 block">Descrição do Produto/Serviço</label>
+              <div className="space-y-1 relative">
+                <div className="flex items-center justify-between">
+                  <label className="text-[10px] font-bold text-slate-300 block">Descrição do Produto/Serviço</label>
+                  <span className="text-[8px] font-bold text-amber-400/80 uppercase tracking-wider bg-amber-950/60 px-1.5 py-0.5 rounded border border-amber-800/50">
+                    Gráfica
+                  </span>
+                </div>
                 <input
                   ref={avulsoDescInputRef}
                   type="text"
                   value={avulsoDesc}
-                  onChange={(e) => setAvulsoDesc(e.target.value)}
+                  onFocus={() => {
+                    setIsAvulsoDescOpen(true);
+                    updateAvulsoDescPosition();
+                  }}
+                  onChange={(e) => {
+                    setAvulsoDesc(e.target.value);
+                    setIsAvulsoDescOpen(true);
+                    updateAvulsoDescPosition();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setIsAvulsoDescOpen(false);
+                      setAvulsoDescRect(null);
+                    }
+                  }}
                   className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-2.5 py-2 text-xs text-white font-medium outline-none"
                   placeholder="Ex: Instalação / Arte Final / Placa PVC"
                   required
@@ -3987,6 +4678,176 @@ export function OrcamentoView({
               </div>
             </form>
           </div>
+        </div>
+      )}
+
+      {/* Dropdown Autocomplete de Sugestões para Descrição do Item Avulso */}
+      {activeInlineDescId && inlineDescRect && inlineDescSuggestions.length > 0 && (
+        <div
+          ref={inlineDescDropdownRef}
+          style={{
+            position: "fixed",
+            top: inlineDescRect.top,
+            left: inlineDescRect.left,
+            width: Math.min(inlineDescRect.width, window.innerWidth - inlineDescRect.left - 16),
+            maxWidth: "420px",
+            zIndex: 9999,
+          }}
+          className="bg-slate-950/98 backdrop-blur-md border border-cyan-500/70 rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.85),0_0_20px_rgba(34,211,238,0.2)] overflow-hidden max-h-60 overflow-y-auto animate-in fade-in zoom-in-95 duration-100"
+        >
+          <div className="px-3 py-1.5 bg-slate-900/95 border-b border-slate-800 text-[10px] font-black uppercase tracking-wider text-cyan-300 flex items-center justify-between">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="h-3 w-3 text-cyan-400" />
+              <span>Produtos da Gráfica</span>
+            </span>
+            <span className="text-slate-400 font-normal text-[9px]">Clique para preencher Custo e Venda</span>
+          </div>
+          {inlineDescSuggestions.map((prod) => (
+            <button
+              key={prod.id}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                handleSelectInlineSuggestion(activeInlineDescId, prod);
+              }}
+              className="w-full px-3 py-2 text-left hover:bg-cyan-950/60 border-b border-slate-800/60 last:border-b-0 flex items-center justify-between gap-3 cursor-pointer transition group"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-white group-hover:text-cyan-200 truncate">
+                  {prod.description}
+                </p>
+                <p className="text-[10px] text-slate-400 font-mono flex items-center gap-2 mt-0.5">
+                  <span className="text-rose-400/90 font-semibold">Custo: R$ {formatBRL(Number(prod.costPrice || 0))}</span>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-slate-400">Estoque: {prod.currentStock ?? 0}</span>
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <span className="text-xs font-mono font-black text-emerald-400">
+                  R$ {formatBRL(Number(prod.salePrice || 0))}
+                </span>
+                <span className="block text-[8px] font-mono text-slate-500 uppercase">Venda</span>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Dropdown Autocomplete do Seletor + Adicionar Produto Já Cadastrado */}
+      {isCatalogSearchOpen && catalogSearchRect && (
+        <div
+          ref={catalogSearchDropdownRef}
+          style={{
+            position: "fixed",
+            top: catalogSearchRect.top,
+            left: catalogSearchRect.left,
+            width: Math.min(catalogSearchRect.width, window.innerWidth - catalogSearchRect.left - 16),
+            maxWidth: "440px",
+            zIndex: 9999,
+          }}
+          className="bg-slate-950/98 backdrop-blur-md border border-cyan-500/70 rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.85),0_0_20px_rgba(34,211,238,0.2)] overflow-hidden max-h-60 overflow-y-auto animate-in fade-in zoom-in-95 duration-100"
+        >
+          <div className="px-3 py-1.5 bg-slate-900/95 border-b border-slate-800 text-[10px] font-black uppercase tracking-wider text-cyan-300 flex items-center justify-between">
+            <span className="flex items-center gap-1.5">
+              <Package className="h-3 w-3 text-cyan-400" />
+              <span>Produtos da Gráfica ({catalogSearchSuggestions.length})</span>
+            </span>
+            <span className="text-slate-400 font-normal text-[9px]">Clique para adicionar na linha</span>
+          </div>
+
+          {catalogSearchSuggestions.length === 0 ? (
+            <div className="px-3 py-3 text-center text-[10px] text-slate-400">
+              Nenhum produto da gráfica encontrado com &quot;{catalogSearchQuery}&quot;
+            </div>
+          ) : (
+            catalogSearchSuggestions.map((prod) => (
+              <button
+                key={prod.id}
+                type="button"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  handleSelectCatalogSearchProduct(prod);
+                }}
+                className="w-full px-3 py-2 text-left hover:bg-cyan-950/60 border-b border-slate-800/60 last:border-b-0 flex items-center justify-between gap-3 cursor-pointer transition group"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-bold text-white group-hover:text-cyan-200 truncate">
+                    {prod.description}
+                  </p>
+                  <p className="text-[10px] text-slate-400 font-mono flex items-center gap-2 mt-0.5">
+                    <span className="text-rose-400/90 font-semibold">Custo: R$ {formatBRL(Number(prod.costPrice || 0))}</span>
+                    <span className="text-slate-600">·</span>
+                    <span className="text-slate-400">Estoque: {prod.currentStock ?? 0}</span>
+                  </p>
+                </div>
+                <div className="text-right shrink-0">
+                  <span className="text-xs font-mono font-black text-emerald-400">
+                    R$ {formatBRL(Number(prod.salePrice || 0))}
+                  </span>
+                  <span className="block text-[8px] font-mono text-slate-500 uppercase">Venda</span>
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      )}
+
+      {/* Dropdown Autocomplete de Sugestões para Descrição no Modo Avulso */}
+      {isAvulsoDescOpen && avulsoDescRect && avulsoDescSuggestions.length > 0 && (
+        <div
+          ref={avulsoDropdownRef}
+          style={{
+            position: "fixed",
+            top: avulsoDescRect.top,
+            left: avulsoDescRect.left,
+            width: Math.min(avulsoDescRect.width, window.innerWidth - avulsoDescRect.left - 16),
+            maxWidth: "420px",
+            zIndex: 9999,
+          }}
+          className="bg-slate-950/98 backdrop-blur-md border border-amber-500/70 rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.85),0_0_20px_rgba(245,158,11,0.2)] overflow-hidden max-h-60 overflow-y-auto animate-in fade-in zoom-in-95 duration-100"
+        >
+          <div className="px-3 py-1.5 bg-slate-900/95 border-b border-slate-800 text-[10px] font-black uppercase tracking-wider text-amber-300 flex items-center justify-between">
+            <span className="flex items-center gap-1.5">
+              <Sparkles className="h-3 w-3 text-amber-400" />
+              <span>Produtos da Gráfica</span>
+            </span>
+            <span className="text-slate-400 font-normal text-[9px]">Clique para preencher</span>
+          </div>
+          {avulsoDescSuggestions.map((prod) => (
+            <button
+              key={prod.id}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                setAvulsoDesc(prod.description);
+                setAvulsoUnitPrice(String(Number(prod.salePrice || 0)));
+                setIsAvulsoDescOpen(false);
+                setAvulsoDescRect(null);
+                addToast(
+                  `"${prod.description}" selecionado! Venda: R$ ${formatBRL(Number(prod.salePrice || 0))} · Custo: R$ ${formatBRL(Number(prod.costPrice || 0))}`,
+                  "success"
+                );
+              }}
+              className="w-full px-3 py-2 text-left hover:bg-amber-950/40 border-b border-slate-800/60 last:border-b-0 flex items-center justify-between gap-3 cursor-pointer transition group"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-white group-hover:text-amber-200 truncate">
+                  {prod.description}
+                </p>
+                <p className="text-[10px] text-slate-400 font-mono flex items-center gap-2 mt-0.5">
+                  <span className="text-rose-400/90 font-semibold">Custo: R$ {formatBRL(Number(prod.costPrice || 0))}</span>
+                  <span className="text-slate-600">·</span>
+                  <span className="text-slate-400">Estoque: {prod.currentStock ?? 0}</span>
+                </p>
+              </div>
+              <div className="text-right shrink-0">
+                <span className="text-xs font-mono font-black text-amber-300">
+                  R$ {formatBRL(Number(prod.salePrice || 0))}
+                </span>
+                <span className="block text-[8px] font-mono text-slate-500 uppercase">Venda</span>
+              </div>
+            </button>
+          ))}
         </div>
       )}
     </div>

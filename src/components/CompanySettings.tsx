@@ -2110,7 +2110,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             <div
               onClick={() => !uploadingLogo && fileInputRef.current?.click()}
               style={{ background: "transparent" }}
-              className="border border-dashed border-slate-700/80 hover:border-brand-magenta/60 bg-transparent rounded-xl p-3 text-center cursor-pointer transition-all flex flex-col items-center justify-center min-h-[175px] max-h-[195px] flex-1"
+              className="border border-dashed border-slate-700/80 hover:border-brand-magenta/60 bg-transparent rounded-xl p-3 text-center cursor-pointer transition-all flex flex-col items-center justify-center min-h-[235px] flex-1"
             >
               {uploadingLogo ? (
                 <div className="space-y-2 py-3 bg-transparent">
@@ -2118,20 +2118,20 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                   <p className="text-xs font-semibold text-slate-300">Otimizando PNG e Enviando...</p>
                 </div>
               ) : logo ? (
-                <div className="space-y-2 w-full flex flex-col items-center justify-center bg-transparent" style={{ background: "transparent" }}>
-                  <div className="max-w-[170px] max-h-24 mx-auto flex items-center justify-center bg-transparent" style={{ background: "transparent" }}>
+                <div className="space-y-2.5 w-full flex flex-col items-center justify-center bg-transparent" style={{ background: "transparent" }}>
+                  <div className="w-full flex items-center justify-center bg-transparent" style={{ background: "transparent" }}>
                     <img
                       src={logo}
                       alt="Logo"
                       style={{ background: "transparent" }}
-                      className="max-h-20 max-w-full object-contain bg-transparent"
+                      className="w-full max-w-[92%] h-[200px] object-contain bg-transparent"
                       referrerPolicy="no-referrer"
                     />
                   </div>
                   <button
                     type="button"
                     onClick={(e) => { e.stopPropagation(); setLogo(null); }}
-                    className="text-[11px] text-red-400 hover:text-red-300 font-medium flex items-center justify-center gap-1 transition-colors"
+                    className="text-[11px] text-red-400 hover:text-red-300 font-medium flex items-center justify-center gap-1 mx-auto transition-colors"
                   >
                     <X className="h-3 w-3" /> Remover Logotipo
                   </button>

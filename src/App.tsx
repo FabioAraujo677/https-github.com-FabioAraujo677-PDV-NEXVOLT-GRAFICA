@@ -10097,6 +10097,30 @@ export default function App() {
         isOpen={isQuickAreaCalcOpen}
         onClose={() => setIsQuickAreaCalcOpen(false)}
         catalogProducts={catalogProducts}
+        onSaveCatalogProduct={async (newProd) => {
+          setProductSegmentInCache(companyOwnerId, newProd.id, "Gráfica");
+          if (isSuperDbConfigured()) {
+            try {
+              await dbSaveCatalogProduct(newProd, companyOwnerId);
+            } catch (err) {
+              console.error("Error saving catalog product from QuickAreaCalculator:", err);
+            }
+          }
+          setCatalogProducts((prev) => {
+            const updated = [newProd, ...prev.filter(p => String(p.id) !== String(newProd.id))];
+            try {
+              localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
+            } catch {}
+            return updated;
+          });
+          try {
+            const fresh = await dbGetCatalogProducts(companyOwnerId);
+            if (fresh) {
+              setCatalogProducts(fresh);
+              localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(fresh));
+            }
+          } catch {}
+        }}
         onSendToSale={(item) => {
           setPreselectedClient((prev) => ({
             name: prev?.name || "",

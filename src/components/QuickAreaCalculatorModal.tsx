@@ -6,12 +6,12 @@ import {
   ShoppingCart,
   X,
   Check,
-  Maximize2,
   Tag,
-  Layers,
-  Sparkles,
+  Search,
+  Save,
+  ChevronDown,
 } from "lucide-react";
-import { CatalogProduct } from "../types";
+import { CatalogProduct, inferProductSegment } from "../types";
 
 interface QuickAreaCalculatorModalProps {
   isOpen: boolean;
@@ -25,6 +25,7 @@ interface QuickAreaCalculatorModalProps {
     totalValue: number;
   }) => void;
   addToast: (msg: string, type?: "success" | "info" | "warning" | "error") => void;
+  onSaveCatalogProduct?: (product: CatalogProduct) => Promise<void> | void;
 }
 
 const parseBRLFloat = (val: string): number => {
@@ -54,6 +55,7 @@ export function QuickAreaCalculatorModal({
   catalogProducts,
   onSendToSale,
   addToast,
+  onSaveCatalogProduct,
 }: QuickAreaCalculatorModalProps) {
   const [selectedProductId, setSelectedProductId] = useState<string>("manual");
   const [materialName, setMaterialName] = useState<string>("Adesivo Vinil Brilho");
@@ -65,11 +67,40 @@ export function QuickAreaCalculatorModal({
   const [extrasInput, setExtrasInput] = useState<string>("30,00");
   const [salePerSqMInput, setSalePerSqMInput] = useState<string>("95,00");
   const [copiedSuccess, setCopiedSuccess] = useState<boolean>(false);
+  const [isDropdownOpen, setIsDropdownOpen] = useState<boolean>(false);
+  const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // When catalog products load or modal opens, if manual is selected, keep default or select first product if available
+  // 1. Lista Exclusiva da Gráfica (bloqueia Papelaria e Assistência Técnica)
+  const graficaProducts = useMemo(() => {
+    return (catalogProducts || []).filter((p) => {
+      const seg = inferProductSegment(p);
+      return seg === "Gráfica";
+    });
+  }, [catalogProducts]);
+
+  // Filtered list for autocomplete search
+  const filteredProducts = useMemo(() => {
+    const q = materialName.toLowerCase().trim();
+    if (!q || selectedProductId !== "manual") return graficaProducts;
+    return graficaProducts.filter((p) =>
+      String(p.description || "").toLowerCase().includes(q)
+    );
+  }, [graficaProducts, materialName, selectedProductId]);
+
+  // Close dropdown on outside click
   useEffect(() => {
-    if (isOpen && catalogProducts.length > 0 && selectedProductId === "manual") {
-      const first = catalogProducts[0];
+    const handleClickOutside = (e: MouseEvent) => {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
+        setIsDropdownOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    return () => document.removeEventListener("mousedown", handleClickOutside);
+  }, []);
+
+  useEffect(() => {
+    if (isOpen && graficaProducts.length > 0 && selectedProductId === "manual" && materialName === "Adesivo Vinil Brilho") {
+      const first = graficaProducts[0];
       if (first && first.salePrice && first.salePrice > 0) {
         setSelectedProductId(String(first.id));
         setMaterialName(first.description || "Material");
@@ -79,24 +110,52 @@ export function QuickAreaCalculatorModal({
         }
       }
     }
-  }, [isOpen, catalogProducts]);
+  }, [isOpen, graficaProducts]);
 
-  const handleProductSelect = (id: string) => {
-    setSelectedProductId(id);
-    if (id === "manual") {
-      setMaterialName("Personalizado / Digitar Manualmente");
+  const handleSelectProduct = (p: CatalogProduct | null) => {
+    if (!p) {
+      setSelectedProductId("manual");
+      setMaterialName("");
+      setIsDropdownOpen(false);
       return;
     }
-    const found = catalogProducts.find((p) => String(p.id) === id);
-    if (found) {
-      setMaterialName(found.description || "Material");
-      if (found.salePrice !== undefined && found.salePrice !== null) {
-        setSalePerSqMInput(String(found.salePrice).replace(".", ","));
-      }
-      if (found.costPrice !== undefined && found.costPrice !== null) {
-        setCostPerSqMInput(String(found.costPrice).replace(".", ","));
-      }
+    setSelectedProductId(String(p.id));
+    setMaterialName(p.description || "Material");
+    if (p.salePrice !== undefined && p.salePrice !== null) {
+      setSalePerSqMInput(String(p.salePrice).replace(".", ","));
     }
+    if (p.costPrice !== undefined && p.costPrice !== null) {
+      setCostPerSqMInput(String(p.costPrice).replace(".", ","));
+    }
+    setIsDropdownOpen(false);
+  };
+
+  const handleSaveToCatalogGráfica = async () => {
+    const nameTrim = materialName.trim();
+    if (!nameTrim || nameTrim === "Personalizado / Digitar Manualmente") {
+      addToast("Digite um nome válido para o material antes de salvar no catálogo.", "warning");
+      return;
+    }
+    const saleVal = parseBRLFloat(salePerSqMInput);
+    const costVal = parseBRLFloat(costPerSqMInput);
+
+    const newProd: CatalogProduct = {
+      id: `grafica_${Date.now()}_${Math.random().toString(36).substr(2, 5)}`,
+      description: nameTrim,
+      salePrice: saleVal,
+      costPrice: costVal,
+      unit: "m²",
+      segmento: "Gráfica",
+      segment: "Gráfica",
+      status: "ativo",
+      is_draft: false,
+    };
+
+    if (onSaveCatalogProduct) {
+      await onSaveCatalogProduct(newProd);
+    }
+    setSelectedProductId(String(newProd.id));
+    addToast(`Material "${nameTrim}" salvo com sucesso no catálogo da Gráfica! 🖨️`, "success");
   };
 
   // Calculations
@@ -176,7 +235,7 @@ export function QuickAreaCalculatorModal({
               <div>
                 <div className="flex items-center gap-2">
                   <h3 className="text-base font-black tracking-tight text-white">
-                    Calculadora Rápida de m²
+                    Calculadora Rápida de m² (Gráfica)
                   </h3>
                   <span className="px-2 py-0.5 rounded-full bg-cyan-500/20 border border-cyan-400/40 text-[10px] font-extrabold text-cyan-300">
                     Atalho F4
@@ -198,33 +257,79 @@ export function QuickAreaCalculatorModal({
 
           {/* Form Body */}
           <div className="space-y-3.5 relative z-10 text-xs">
-            {/* Material / Serviço */}
-            <div className="space-y-1">
-              <label className="font-bold text-slate-300 block">
-                Material / Serviço
-              </label>
-              <select
-                value={selectedProductId}
-                onChange={(e) => handleProductSelect(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs text-white font-semibold outline-none cursor-pointer"
-              >
-                <option value="manual" className="bg-slate-950">
-                  ✏️ Personalizado / Digitar Manualmente
-                </option>
-                {catalogProducts.map((p) => (
-                  <option key={p.id} value={p.id} className="bg-slate-950">
-                    {p.description} {p.salePrice ? `(R$ ${p.salePrice.toFixed(2)}/m²)` : ""}
-                  </option>
-                ))}
-              </select>
-              {selectedProductId === "manual" && (
+            {/* Material / Serviço with Autocomplete search & Save button */}
+            <div className="space-y-1 relative" ref={dropdownRef}>
+              <div className="flex items-center justify-between">
+                <label className="font-bold text-slate-300 block">
+                  Material / Serviço (Catálogo Gráfica)
+                </label>
+                <button
+                  type="button"
+                  onClick={handleSaveToCatalogGráfica}
+                  title="Salvar material atual direto na aba Produtos (Gráfica)"
+                  className="text-[10px] font-bold text-emerald-400 hover:text-emerald-300 flex items-center gap-1 cursor-pointer transition-colors"
+                >
+                  <Save className="h-3 w-3" />
+                  <span>+ Salvar no Catálogo Gráfica</span>
+                </button>
+              </div>
+
+              <div className="relative">
                 <input
                   type="text"
                   value={materialName}
-                  onChange={(e) => setMaterialName(e.target.value)}
-                  placeholder="Nome do material..."
-                  className="mt-1.5 w-full bg-slate-950 border border-slate-700 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs text-white outline-none font-semibold"
+                  onFocus={() => setIsDropdownOpen(true)}
+                  onChange={(e) => {
+                    setMaterialName(e.target.value);
+                    setSelectedProductId("manual");
+                    setIsDropdownOpen(true);
+                  }}
+                  placeholder="Digite ou selecione o material (ex: lona, adesivo, banner)..."
+                  className="w-full bg-slate-950 border border-slate-700 focus:border-cyan-400 rounded-xl pl-9 pr-8 py-2 text-xs text-white outline-none font-semibold transition-all"
                 />
+                <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400 pointer-events-none" />
+                <button
+                  type="button"
+                  onClick={() => setIsDropdownOpen(!isDropdownOpen)}
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <ChevronDown className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Autocomplete Dropdown */}
+              {isDropdownOpen && (
+                <div className="absolute top-full left-0 right-0 mt-1 max-h-52 overflow-y-auto rounded-xl bg-slate-900 border border-cyan-400/40 shadow-2xl z-50 divide-y divide-slate-800">
+                  <div
+                    onClick={() => {
+                      setSelectedProductId("manual");
+                      setMaterialName("Personalizado / Digitar Manualmente");
+                      setIsDropdownOpen(false);
+                    }}
+                    className="px-3 py-2 text-xs text-cyan-300 hover:bg-cyan-500/10 cursor-pointer flex items-center gap-2 font-semibold"
+                  >
+                    <span>✏️ Personalizado / Digitar Manualmente</span>
+                  </div>
+                  {filteredProducts.map((p) => (
+                    <div
+                      key={p.id}
+                      onClick={() => handleSelectProduct(p)}
+                      className={`px-3 py-2 text-xs hover:bg-slate-800 cursor-pointer flex items-center justify-between transition-colors ${
+                        String(selectedProductId) === String(p.id) ? "bg-cyan-500/15 text-cyan-300 font-bold" : "text-slate-200"
+                      }`}
+                    >
+                      <span>{p.description}</span>
+                      <span className="font-mono text-emerald-400 text-[11px]">
+                        {p.salePrice ? formatBRL(p.salePrice) + "/m²" : ""}
+                      </span>
+                    </div>
+                  ))}
+                  {filteredProducts.length === 0 && (
+                    <div className="px-3 py-3 text-center text-[11px] text-slate-500">
+                      Nenhum material de Gráfica encontrado com esse nome.
+                    </div>
+                  )}
+                </div>
               )}
             </div>
 

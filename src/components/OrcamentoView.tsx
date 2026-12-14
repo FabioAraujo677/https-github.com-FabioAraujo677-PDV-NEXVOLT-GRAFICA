@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect } from "react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
 import { Ruler, Plus, Minus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings, Type, Move, Maximize2, Minimize2, LayoutGrid, Palette, Package, Square, Circle } from "lucide-react";
 import { jsPDF } from "jspdf";
 import {

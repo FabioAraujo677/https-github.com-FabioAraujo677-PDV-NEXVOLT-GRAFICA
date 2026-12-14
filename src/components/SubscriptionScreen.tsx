@@ -51,6 +51,7 @@ interface SubscriptionScreenProps {
   currentUser: User | null;
   company: CompanyProfile;
   accessInfo: SubscriptionAccessInfo;
+  initialMethod?: "pix" | "card" | null;
   onSubscriptionVerified: (snapshot: CompanySubscriptionSnapshot) => void;
   onClose?: () => void;
   onLogout?: () => void;
@@ -98,11 +99,13 @@ export function SubscriptionScreen({
   currentUser,
   company,
   accessInfo,
+  initialMethod = null,
   onSubscriptionVerified,
   onClose,
   onLogout,
 }: SubscriptionScreenProps) {
-  const [selectedMethod, setSelectedMethod] = useState<PaymentMethod | null>(null);
+  const [selectedMethod, setSelectedMethod] = useState<PaymentMethod | null>(initialMethod);
+  const initialMethodHandledRef = useRef(false);
 
   // PIX state
   const [loadingPix, setLoadingPix] = useState(false);
@@ -382,6 +385,16 @@ export function SubscriptionScreen({
     },
     [cardCheckoutUrl, companyId, company.tradingName, currentUser?.email, currentUser?.name]
   );
+
+  useEffect(() => {
+    if (initialMethodHandledRef.current || !initialMethod) return;
+    initialMethodHandledRef.current = true;
+    if (initialMethod === "pix") {
+      void handleGeneratePix(false);
+    } else if (initialMethod === "card") {
+      void handleSelectCard(false);
+    }
+  }, [initialMethod, handleGeneratePix, handleSelectCard]);
 
   // Contagem regressiva de validade do PIX
   useEffect(() => {

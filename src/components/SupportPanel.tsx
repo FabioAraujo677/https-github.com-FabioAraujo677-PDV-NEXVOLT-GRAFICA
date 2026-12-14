@@ -17,11 +17,20 @@ import {
   Volume2,
   Sparkles,
   BookOpen,
+  CreditCard,
+  QrCode,
+  ShieldCheck,
 } from "lucide-react";
 import { generateSystemManualPdf } from "../utils/systemManualPdf";
 import { motion, AnimatePresence } from "motion/react";
 import { User, CompanyProfile } from "../types";
 import { resolveCompanyId } from "../superdb";
+import {
+  MONTHLY_PLAN_PRICE_LABEL,
+  SubscriptionAccessInfo,
+  evaluateCompanySubscriptionAccess,
+  formatSubscriptionDateBr,
+} from "../utils/subscriptionAccess";
 import {
   SupportMessageFormat,
   SupportMessageRecord,
@@ -34,6 +43,8 @@ import { dedupeById } from "../utils/dedupe";
 interface SupportPanelProps {
   currentUser: User;
   company?: CompanyProfile | null;
+  subscriptionAccess?: SubscriptionAccessInfo;
+  onOpenCheckout?: (method?: "pix" | "card") => void;
   addToast: (
     message: string,
     type: "success" | "error" | "info" | "warning"
@@ -43,6 +54,8 @@ interface SupportPanelProps {
 export function SupportPanel({
   currentUser,
   company,
+  subscriptionAccess,
+  onOpenCheckout,
   addToast,
 }: SupportPanelProps) {
   const companyId = resolveCompanyId(currentUser) || currentUser.id;
@@ -292,9 +305,58 @@ export function SupportPanel({
   const pendingCount = messages.filter((m) => m.status === "pending").length;
   const answeredCount = messages.filter((m) => m.status === "answered").length;
 
+  const resolvedAccess =
+    subscriptionAccess || evaluateCompanySubscriptionAccess(company);
+  const isLifetimePlan = Boolean(
+    company?.isLifetime ||
+      company?.is_lifetime ||
+      resolvedAccess.statusRaw === "lifetime" ||
+      resolvedAccess.statusRaw === "vitalicio"
+  );
+  const subscriptionStatusBadge = isLifetimePlan
+    ? {
+        label: "Ativa · Vitalícia",
+        detail: "Acesso permanente sem vencimento",
+        badgeClass:
+          "bg-purple-500/15 text-purple-300 border-purple-500/40",
+      }
+    : resolvedAccess.state === "active" || resolvedAccess.state === "master"
+    ? {
+        label: "Ativa",
+        detail: resolvedAccess.paidUntil
+          ? `Assinatura válida até ${formatSubscriptionDateBr(resolvedAccess.paidUntil) || ""}`
+          : "Mensalidade em dia",
+        badgeClass:
+          "bg-emerald-500/15 text-emerald-300 border-emerald-500/40",
+      }
+    : resolvedAccess.state === "trial" || resolvedAccess.state === "unconfigured"
+    ? {
+        label: "Em Teste",
+        detail:
+          resolvedAccess.daysRemaining !== null
+            ? `${resolvedAccess.daysRemaining} ${
+                resolvedAccess.daysRemaining === 1
+                  ? "dia restante"
+                  : "dias restantes"
+              }${
+                resolvedAccess.trialEndsAt
+                  ? ` (até ${formatSubscriptionDateBr(resolvedAccess.trialEndsAt) || ""})`
+                  : ""
+              }`
+            : "Período de avaliação gratuita",
+        badgeClass:
+          "bg-cyan-500/15 text-cyan-300 border-cyan-500/40",
+      }
+    : {
+        label: "Vencida",
+        detail: "Renove agora para manter ou liberar o acesso",
+        badgeClass:
+          "bg-rose-500/15 text-rose-300 border-rose-500/40",
+      };
+
   return (
     <div className="w-full max-w-[1440px] mx-auto px-2.5 sm:px-4 md:px-6 py-4 md:py-6 space-y-5">
-      {/* CABEÇALHO DO SUPORTE */}
+      {/* CABEÇALHO DO SUPORTE / PAGAMENTO */}
       <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-slate-900 via-slate-950 to-slate-900 border border-violet-500/25 p-5 md:p-6 shadow-2xl">
         <div className="pointer-events-none absolute -top-20 -right-20 w-64 h-64 rounded-full bg-violet-500/15 blur-[90px]" />
         <div className="pointer-events-none absolute -bottom-20 -left-20 w-64 h-64 rounded-full bg-cyan-500/10 blur-[90px]" />
@@ -306,11 +368,11 @@ export function SupportPanel({
             </div>
             <div>
               <h1 className="text-lg sm:text-xl md:text-2xl font-black text-white uppercase tracking-tight">
-                Suporte Técnico
+                Suporte / Pagamento
               </h1>
               <p className="text-xs sm:text-sm text-slate-400 mt-0.5">
-                Envie dúvidas, sugestões ou solicite ajuda por texto, áudio ou
-                imagem para <span className="text-violet-300 font-semibold">{companyDisplayName}</span>.
+                Envie dúvidas, sugestões ou gerencie sua assinatura de{" "}
+                <span className="text-violet-300 font-semibold">{companyDisplayName}</span>.
               </p>
             </div>
           </div>
@@ -349,6 +411,66 @@ export function SupportPanel({
             <span className="px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
               {answeredCount} {answeredCount === 1 ? "respondida" : "respondidas"}
             </span>
+          </div>
+        </div>
+      </div>
+
+      {/* CARD DE ASSINATURA / PAGAMENTO (PIX & CARTÃO) */}
+      <div className="relative overflow-hidden rounded-3xl bg-slate-900/75 backdrop-blur-xl border border-cyan-500/25 p-5 md:p-6 shadow-xl">
+        <div className="pointer-events-none absolute -top-16 right-10 w-52 h-52 rounded-full bg-emerald-500/10 blur-[80px]" />
+
+        <div className="relative z-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <div className="w-12 h-12 rounded-2xl bg-cyan-500/15 border border-cyan-400/35 flex items-center justify-center text-cyan-300 shadow-[0_0_18px_rgba(34,211,238,0.2)] shrink-0">
+              <ShieldCheck className="h-6 w-6" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-black text-white uppercase tracking-wide">
+                  Assinatura / Pagamento
+                </h2>
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full border text-[11px] font-black uppercase tracking-wider ${subscriptionStatusBadge.badgeClass}`}
+                >
+                  {subscriptionStatusBadge.label}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400">
+                {subscriptionStatusBadge.detail}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 lg:gap-4 shrink-0">
+            <div className="px-4 py-2 rounded-2xl bg-slate-950/90 border border-slate-800 flex items-baseline gap-1.5">
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                Mensalidade:
+              </span>
+              <span className="text-lg sm:text-xl font-black text-emerald-400 font-mono">
+                {MONTHLY_PLAN_PRICE_LABEL}
+              </span>
+              <span className="text-[11px] text-slate-500 font-mono">/mês</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => onOpenCheckout?.("pix")}
+                className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-[0_0_18px_rgba(16,185,129,0.28)] transition-all cursor-pointer active:scale-95 whitespace-nowrap"
+              >
+                <QrCode className="h-4 w-4 shrink-0" />
+                <span>Pagar com PIX</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onOpenCheckout?.("card")}
+                className="flex-1 sm:flex-none px-4 py-2.5 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-400 hover:to-indigo-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-[0_0_18px_rgba(6,182,212,0.28)] border border-cyan-300/30 transition-all cursor-pointer active:scale-95 whitespace-nowrap"
+              >
+                <CreditCard className="h-4 w-4 shrink-0" />
+                <span>Pagar com Cartão</span>
+              </button>
+            </div>
           </div>
         </div>
       </div>

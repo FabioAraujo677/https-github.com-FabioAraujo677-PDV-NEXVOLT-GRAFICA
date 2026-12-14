@@ -359,6 +359,7 @@ export default function App() {
   // Subscription & 15-day Trial logic
   const [isSubscribing, setIsSubscribing] = useState(false);
   const [showAsaasCheckoutModal, setShowAsaasCheckoutModal] = useState(false);
+  const [checkoutInitialMethod, setCheckoutInitialMethod] = useState<"pix" | "card" | null>(null);
   const [showExitBackupModal, setShowExitBackupModal] = useState(false);
   const [exportingOnExit, setExportingOnExit] = useState(false);
   const [showDailyBackupPrompt, setShowDailyBackupPrompt] = useState(false);
@@ -7734,7 +7735,10 @@ export default function App() {
         isCashRegisterOpen={isRegisterOpenForToday}
         onCashRegisterClick={() => setShowCashRegisterModal(true)}
         dbSyncing={dbSyncing}
-        onOpenCheckout={() => setShowAsaasCheckoutModal(true)}
+        onOpenCheckout={() => {
+          setCheckoutInitialMethod(null);
+          setShowAsaasCheckoutModal(true);
+        }}
         artQueueCount={artQueuePendingCount}
         onArtQueueClick={() => setShowArtQueueModal(true)}
         subscriptionAccess={companySubscriptionAccess}
@@ -7914,7 +7918,9 @@ export default function App() {
                             ? "DRE Financeira"
                             : activeTab === "gastosMeta"
                               ? "Gastos / Metas"
-                              : "Resultados"}
+                              : activeTab === "suporte"
+                                ? "Suporte / Pagamento"
+                                : "Resultados"}
                         </span>
                       </>
                     )}
@@ -8497,11 +8503,16 @@ export default function App() {
                   />
                 </React.Suspense>
               ) : activeTab === "suporte" ? (
-                /* Suporte Técnico conectado diretamente à tabela support_messages */
+                /* Suporte / Pagamento conectado diretamente à tabela support_messages e checkout de assinatura */
                 <React.Suspense fallback={<LazyLoader />}>
                   <SupportPanel
                     currentUser={currentUser}
                     company={company}
+                    subscriptionAccess={companySubscriptionAccess}
+                    onOpenCheckout={(method) => {
+                      setCheckoutInitialMethod(method || null);
+                      setShowAsaasCheckoutModal(true);
+                    }}
                     addToast={addToast}
                   />
                 </React.Suspense>
@@ -9992,8 +10003,12 @@ export default function App() {
           currentUser={currentUser}
           company={company}
           accessInfo={companySubscriptionAccess}
+          initialMethod={checkoutInitialMethod}
           onSubscriptionVerified={handleSubscriptionVerified}
-          onClose={() => setShowAsaasCheckoutModal(false)}
+          onClose={() => {
+            setShowAsaasCheckoutModal(false);
+            setCheckoutInitialMethod(null);
+          }}
           onLogout={executeActualLogout}
         />
       )}

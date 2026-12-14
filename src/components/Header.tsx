@@ -700,7 +700,7 @@ export function Header({
                 </button>
 
                 <button
-                  onClick={() => handleTabClick("suporte", "Acesso ao Suporte Técnico.")}
+                  onClick={() => handleTabClick("suporte", "Acesso ao Suporte / Pagamento.")}
                   className={`relative flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "suporte"
                       ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
@@ -708,7 +708,7 @@ export function Header({
                   }`}
                 >
                   <Headphones className={`h-4 w-4 shrink-0 ${activeTab === "suporte" ? "text-white" : "text-violet-400"}`} />
-                  <span>Suporte</span>
+                  <span>Suporte / Pagamento</span>
                   {isMasterUser && pendingSupportCount > 0 && (
                     <span
                       className="flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[9px] font-black text-white shadow-md shadow-rose-500/40 shrink-0"
@@ -751,7 +751,7 @@ export function Header({
                   </button>
                 )}
                 <button
-                  onClick={() => handleTabClick("suporte", "Acesso ao Suporte Técnico.")}
+                  onClick={() => handleTabClick("suporte", "Acesso ao Suporte / Pagamento.")}
                   className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
                     activeTab === "suporte"
                       ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
@@ -759,7 +759,7 @@ export function Header({
                   }`}
                 >
                   <Headphones className={`h-4 w-4 shrink-0 ${activeTab === "suporte" ? "text-white" : "text-violet-400"}`} />
-                  <span>Suporte</span>
+                  <span>Suporte / Pagamento</span>
                 </button>
               </>
             )}

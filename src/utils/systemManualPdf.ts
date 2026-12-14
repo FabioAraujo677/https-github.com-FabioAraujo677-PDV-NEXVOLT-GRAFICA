@@ -1,5 +1,5 @@
 import { jsPDF } from "jspdf";
-import type { CompanyProfile } from "../types";
+import { resolveCompanyModules, type CompanyProfile } from "../types";
 import { emitGlobalToast } from "./globalFeedback";
 
 // Official NEXVOLT ORA Dark Neon Palette
@@ -26,6 +26,7 @@ const C = {
   roseDark: [74, 20, 32] as RGB,
   teal: [20, 184, 166] as RGB,      // #14B8A6
   tealDark: [12, 58, 56] as RGB,
+  sky: [56, 189, 248] as RGB,       // #38BDF8
   white: [255, 255, 255] as RGB,    // #FFFFFF
   text: [203, 213, 225] as RGB,     // #CBD5E1
   muted: [148, 163, 184] as RGB,    // #94A3B8
@@ -35,7 +36,6 @@ const PAGE_W = 210;
 const PAGE_H = 297;
 const M = 14; // margin
 const CW = PAGE_W - M * 2; // 182mm content width
-const TOTAL_PAGES = 9;
 
 function setFill(doc: jsPDF, rgb: RGB) {
   doc.setFillColor(rgb[0], rgb[1], rgb[2]);
@@ -49,7 +49,7 @@ function setText(doc: jsPDF, rgb: RGB) {
   doc.setTextColor(rgb[0], rgb[1], rgb[2]);
 }
 
-/** Paints full #090D16 dark-mode background + subtle neon accents + footer */
+/** Paints full #090D16 dark-mode background + subtle neon accents + header/footer line */
 function paintDarkPageBase(
   doc: jsPDF,
   pageNum: number,
@@ -57,7 +57,6 @@ function paintDarkPageBase(
   chapterLabel?: string,
   accent: RGB = C.cyan
 ) {
-  // Full dark canvas
   setFill(doc, C.bg);
   doc.rect(0, 0, PAGE_W, PAGE_H, "F");
 
@@ -79,8 +78,6 @@ function paintDarkPageBase(
   doc.circle(PAGE_W + 10, -8, 62, "S");
 
   if (pageNum > 1) {
-    // Running header
-    setFill(doc, C.cardAlt);
     setStroke(doc, C.borderMuted);
     doc.setLineWidth(0.25);
     doc.line(M, 13.5, PAGE_W - M, 13.5);
@@ -100,7 +97,7 @@ function paintDarkPageBase(
     }
   }
 
-  // Footer
+  // Footer separator + company label (page badge is stamped dynamically at the end)
   setStroke(doc, C.borderMuted);
   doc.setLineWidth(0.25);
   doc.line(M, PAGE_H - 13, PAGE_W - M, PAGE_H - 13);
@@ -110,21 +107,28 @@ function paintDarkPageBase(
   setText(doc, C.muted);
   const safeName = (companyName || "NEXVOLT ORA").toUpperCase().slice(0, 48);
   doc.text(`NEXVOLT ORA — ${safeName}`, M, PAGE_H - 8);
+}
 
-  // Page pill
-  setFill(doc, C.card);
-  setStroke(doc, accent);
-  doc.setLineWidth(0.3);
-  doc.roundedRect(PAGE_W - M - 24, PAGE_H - 11.2, 24, 5.2, 1.8, 1.8, "FD");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7);
-  setText(doc, C.white);
-  doc.text(
-    `PÁG. ${String(pageNum).padStart(2, "0")} / ${String(TOTAL_PAGES).padStart(2, "0")}`,
-    PAGE_W - M - 12,
-    PAGE_H - 7.7,
-    { align: "center" }
-  );
+/** Stamps dynamic PÁG. XX / YY pills across every generated page */
+function stampFooterPageNumbers(doc: jsPDF, pageAccents: RGB[]) {
+  const total = doc.getNumberOfPages();
+  for (let i = 1; i <= total; i++) {
+    doc.setPage(i);
+    const accent = pageAccents[i - 1] || C.cyan;
+    setFill(doc, C.card);
+    setStroke(doc, accent);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(PAGE_W - M - 26, PAGE_H - 11.2, 26, 5.2, 1.8, 1.8, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7);
+    setText(doc, C.white);
+    doc.text(
+      `PÁG. ${String(i).padStart(2, "0")} / ${String(total).padStart(2, "0")}`,
+      PAGE_W - M - 13,
+      PAGE_H - 7.7,
+      { align: "center" }
+    );
+  }
 }
 
 /** Draws a glowing dark graphite card */
@@ -139,16 +143,14 @@ function drawNeonCard(
   radius = 3.2,
   lineWidth = 0.45
 ) {
-  // Outer soft halo line
   setStroke(doc, [
     Math.round(borderRgb[0] * 0.3),
     Math.round(borderRgb[1] * 0.3),
     Math.round(borderRgb[2] * 0.3),
   ]);
-  doc.setLineWidth(lineWidth + 0.7);
+  doc.setLineWidth(lineWidth + 0.65);
   doc.roundedRect(x - 0.2, y - 0.2, w + 0.4, h + 0.4, radius + 0.2, radius + 0.2, "S");
 
-  // Main card
   setFill(doc, fillRgb);
   setStroke(doc, borderRgb);
   doc.setLineWidth(lineWidth);
@@ -160,99 +162,198 @@ function drawPin(doc: jsPDF, cx: number, cy: number, num: string | number, rgb: 
   setFill(doc, rgb);
   setStroke(doc, C.bg);
   doc.setLineWidth(0.45);
-  doc.circle(cx, cy, 2.7, "FD");
+  doc.circle(cx, cy, 2.6, "FD");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.2);
+  doc.setFontSize(6.0);
   setText(doc, C.bg);
-  doc.text(String(num), cx, cy + 0.9, { align: "center" });
+  doc.text(String(num), cx, cy + 0.85, { align: "center" });
 }
 
-/** Draws a chapter hero banner at top of each chapter page */
+/** Draws a chapter hero banner at top of each page */
 function drawChapterHeader(
   doc: jsPDF,
-  chapterNum: string,
+  badgeText: string,
   title: string,
   subtitle: string,
   accent: RGB,
   accentDark: RGB
 ): number {
-  const y = 18;
-  drawNeonCard(doc, M, y, CW, 24, accent, C.card, 3.5, 0.55);
+  const y = 17.5;
+  drawNeonCard(doc, M, y, CW, 23, accent, C.card, 3.5, 0.55);
 
-  // Left vertical accent bar
   setFill(doc, accent);
-  doc.roundedRect(M + 2.2, y + 3.2, 2.2, 17.6, 1, 1, "F");
+  doc.roundedRect(M + 2.2, y + 3.0, 2.2, 17.0, 1, 1, "F");
 
-  // Chapter badge pill
   setFill(doc, accentDark);
   setStroke(doc, accent);
   doc.setLineWidth(0.35);
-  doc.roundedRect(M + 8, y + 3.5, 29, 5.4, 1.8, 1.8, "FD");
+  const badgeW = Math.max(29, badgeText.length * 1.9 + 8);
+  doc.roundedRect(M + 8, y + 3.2, badgeW, 5.2, 1.7, 1.7, "FD");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.8);
+  doc.setFontSize(6.6);
   setText(doc, accent);
-  doc.text(`CAPÍTULO ${chapterNum}`, M + 22.5, y + 7.1, { align: "center" });
+  doc.text(badgeText, M + 8 + badgeW / 2, y + 6.7, { align: "center" });
 
-  // Title
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(14.5);
+  doc.setFontSize(13.8);
   setText(doc, C.white);
-  doc.text(title, M + 8, y + 15.2);
+  doc.text(title, M + 8, y + 14.5);
 
-  // Subtitle
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.2);
+  doc.setFontSize(8.0);
   setText(doc, C.text);
-  doc.text(subtitle, M + 8, y + 20.6);
+  doc.text(subtitle, M + 8, y + 19.7);
 
-  return y + 29;
+  return y + 27.5;
 }
 
-/** Draws a step-by-step instruction list with colored numbered badges */
+/** Draws miniature browser/app window frame for screen diagrams */
+function drawMockWindow(
+  doc: jsPDF,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  windowTitle: string,
+  borderRgb: RGB
+) {
+  drawNeonCard(doc, x, y, w, h, borderRgb, C.bgDeep, 3.0, 0.5);
+  setFill(doc, C.card);
+  doc.roundedRect(x + 0.4, y + 0.4, w - 0.8, 6.0, 2.5, 2.5, "F");
+  doc.rect(x + 0.4, y + 3.8, w - 0.8, 2.6, "F");
+  setStroke(doc, C.borderMuted);
+  doc.setLineWidth(0.2);
+  doc.line(x + 0.4, y + 6.4, x + w - 0.4, y + 6.4);
+
+  setFill(doc, C.rose);
+  doc.circle(x + 4.0, y + 3.4, 0.95, "F");
+  setFill(doc, C.amber);
+  doc.circle(x + 6.9, y + 3.4, 0.95, "F");
+  setFill(doc, C.emerald);
+  doc.circle(x + 9.8, y + 3.4, 0.95, "F");
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.0);
+  setText(doc, C.muted);
+  doc.text(windowTitle.toUpperCase(), x + w / 2, y + 4.1, { align: "center" });
+
+  setText(doc, borderRgb);
+  doc.text("DIAGRAMA REAL", x + w - 4, y + 4.1, { align: "right" });
+}
+
+interface StepItem {
+  num: string | number;
+  title: string;
+  body: string;
+  color?: RGB;
+}
+
+/** Draws a single-column numbered explanation list */
 function drawStepsList(
   doc: jsPDF,
   x: number,
   y: number,
   w: number,
-  steps: Array<{ num: string | number; title: string; body: string; color?: RGB }>,
-  defaultColor: RGB = C.cyan
+  steps: StepItem[],
+  defaultColor: RGB = C.cyan,
+  compact = false
 ): number {
   let curY = y;
+  const bodyFont = compact ? 7.35 : 7.8;
+  const lineH = compact ? 3.25 : 3.55;
+  const titleFont = compact ? 8.1 : 8.6;
+  const gap = compact ? 2.0 : 2.5;
+
   for (const step of steps) {
     const col = step.color || defaultColor;
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.2);
-    const wrapped = doc.splitTextToSize(step.body, w - 16);
-    const cardH = Math.max(15.5, 9.5 + wrapped.length * 3.85);
+    doc.setFontSize(bodyFont);
+    const wrapped = doc.splitTextToSize(step.body, w - 15.5);
+    const cardH = Math.max(compact ? 12.6 : 14.5, (compact ? 7.6 : 8.6) + wrapped.length * lineH);
 
-    drawNeonCard(doc, x, curY, w, cardH, C.borderMuted, C.card, 2.6, 0.3);
+    drawNeonCard(doc, x, curY, w, cardH, C.borderMuted, C.card, 2.4, 0.3);
 
-    // Subtle colored left tab
     setFill(doc, col);
-    doc.roundedRect(x + 0.8, curY + 2.4, 1.5, cardH - 4.8, 0.7, 0.7, "F");
+    doc.roundedRect(x + 0.8, curY + 2.0, 1.4, cardH - 4.0, 0.7, 0.7, "F");
 
-    // Step number badge
     setFill(doc, col);
-    doc.circle(x + 7.8, curY + 6.5, 3.1, "F");
+    doc.circle(x + 7.2, curY + (compact ? 5.2 : 5.8), compact ? 2.7 : 2.9, "F");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.2);
+    doc.setFontSize(compact ? 6.6 : 7.0);
     setText(doc, C.bg);
-    doc.text(String(step.num), x + 7.8, curY + 7.5, { align: "center" });
+    doc.text(String(step.num), x + 7.2, curY + (compact ? 6.1 : 6.7), { align: "center" });
 
-    // Step title
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.9);
+    doc.setFontSize(titleFont);
     setText(doc, C.white);
-    doc.text(step.title, x + 13.2, curY + 6.9);
+    doc.text(step.title, x + 12.2, curY + (compact ? 5.6 : 6.2));
 
-    // Step body
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.0);
+    doc.setFontSize(bodyFont);
     setText(doc, C.text);
-    doc.text(wrapped, x + 13.2, curY + 11.4, { lineHeightFactor: 1.32 });
+    doc.text(wrapped, x + 12.2, curY + (compact ? 9.5 : 10.4), { lineHeightFactor: 1.24 });
 
-    curY += cardH + 2.8;
+    curY += cardH + gap;
   }
+  return curY;
+}
+
+/** Draws a 2-column grid of compact numbered cards (ideal for Header 12 items or dense screens) */
+function drawStepsGrid2Col(
+  doc: jsPDF,
+  x: number,
+  y: number,
+  w: number,
+  steps: StepItem[],
+  defaultColor: RGB = C.cyan,
+  gapX = 3.5,
+  gapY = 2.0
+): number {
+  const colW = (w - gapX) / 2;
+  let curY = y;
+
+  for (let i = 0; i < steps.length; i += 2) {
+    const left = steps[i];
+    const right = steps[i + 1];
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.9);
+    const leftLines = doc.splitTextToSize(left.body, colW - 13);
+    const rightLines = right ? doc.splitTextToSize(right.body, colW - 13) : [];
+    const maxLines = Math.max(leftLines.length, rightLines.length, 2);
+    const rowH = Math.max(15.2, 7.6 + maxLines * 3.05);
+
+    [left, right].forEach((item, colIdx) => {
+      if (!item) return;
+      const lines = colIdx === 0 ? leftLines : rightLines;
+      const cx = x + colIdx * (colW + gapX);
+      const col = item.color || defaultColor;
+
+      drawNeonCard(doc, cx, curY, colW, rowH, C.borderMuted, C.card, 2.2, 0.28);
+      setFill(doc, col);
+      doc.roundedRect(cx + 0.7, curY + 1.8, 1.3, rowH - 3.6, 0.6, 0.6, "F");
+
+      setFill(doc, col);
+      doc.circle(cx + 6.3, curY + 4.7, 2.45, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(6.1);
+      setText(doc, C.bg);
+      doc.text(String(item.num), cx + 6.3, curY + 5.55, { align: "center" });
+
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.4);
+      setText(doc, C.white);
+      doc.text(item.title, cx + 10.6, curY + 5.1);
+
+      doc.setFont("helvetica", "normal");
+      doc.setFontSize(6.9);
+      setText(doc, C.text);
+      doc.text(lines, cx + 10.6, curY + 8.6, { lineHeightFactor: 1.2 });
+    });
+
+    curY += rowH + gapY;
+  }
+
   return curY;
 }
 
@@ -268,69 +369,41 @@ function drawTipBox(
   accentDark: RGB = C.emeraldDark
 ): number {
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.9);
-  const lines = doc.splitTextToSize(text, w - 12);
-  const h = Math.max(15, 8.8 + lines.length * 3.7);
+  doc.setFontSize(7.5);
+  const lines = doc.splitTextToSize(text, w - 10);
+  const h = Math.max(13.5, 8.0 + lines.length * 3.4);
 
-  drawNeonCard(doc, x, y, w, h, accent, accentDark, 2.6, 0.4);
+  drawNeonCard(doc, x, y, w, h, accent, accentDark, 2.4, 0.4);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.4);
+  doc.setFontSize(7.1);
   setText(doc, accent);
-  doc.text(`*  ${label.toUpperCase()}`, x + 5, y + 5.6);
+  doc.text(`*  ${label.toUpperCase()}`, x + 4.5, y + 5.1);
 
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.9);
+  doc.setFontSize(7.5);
   setText(doc, C.white);
-  doc.text(lines, x + 5, y + 10.1, { lineHeightFactor: 1.3 });
+  doc.text(lines, x + 4.5, y + 9.2, { lineHeightFactor: 1.26 });
 
   return y + h;
 }
 
-/** Draws miniature browser/app window frame for screen diagrams */
-function drawMockWindow(
-  doc: jsPDF,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  windowTitle: string,
-  borderRgb: RGB
-) {
-  drawNeonCard(doc, x, y, w, h, borderRgb, C.bgDeep, 3.0, 0.5);
-  // Top bar of mockup
-  setFill(doc, C.card);
-  doc.roundedRect(x + 0.4, y + 0.4, w - 0.8, 6.2, 2.5, 2.5, "F");
-  doc.rect(x + 0.4, y + 4, w - 0.8, 2.6, "F");
-  setStroke(doc, C.borderMuted);
-  doc.setLineWidth(0.2);
-  doc.line(x + 0.4, y + 6.6, x + w - 0.4, y + 6.6);
-
-  // Window traffic dots
-  setFill(doc, C.rose);
-  doc.circle(x + 4.2, y + 3.5, 1.0, "F");
-  setFill(doc, C.amber);
-  doc.circle(x + 7.2, y + 3.5, 1.0, "F");
-  setFill(doc, C.emerald);
-  doc.circle(x + 10.2, y + 3.5, 1.0, "F");
-
-  // Window title
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.2);
-  setText(doc, C.muted);
-  doc.text(windowTitle.toUpperCase(), x + w / 2, y + 4.2, { align: "center" });
-
-  // Mini badge on right
-  setText(doc, borderRgb);
-  doc.text("DIAGRAMA DA TELA", x + w - 4, y + 4.2, { align: "right" });
+interface LoadedLogoInfo {
+  dataUrl: string;
+  width: number;
+  height: number;
 }
 
-/** Try loading a remote/data-URL company logo safely into a dataURL for jsPDF */
-async function loadLogoSafe(logo?: string | null): Promise<string | null> {
+/** Try loading a remote/data-URL company logo safely into a dataURL with dimensions */
+async function loadLogoSafe(logo?: string | null): Promise<LoadedLogoInfo | null> {
   if (!logo || typeof logo !== "string") return null;
-  if (logo.startsWith("data:image/")) return logo;
+  const trimmed = logo.trim();
+  if (!trimmed) return null;
+
   try {
     const img = new Image();
-    img.crossOrigin = "anonymous";
+    if (!trimmed.startsWith("data:image/")) {
+      img.crossOrigin = "anonymous";
+    }
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("timeout")), 2500);
       img.onload = () => {
@@ -341,18 +414,44 @@ async function loadLogoSafe(logo?: string | null): Promise<string | null> {
         clearTimeout(timer);
         reject(new Error("error"));
       };
-      img.src = logo;
+      img.src = trimmed;
     });
+
+    const w = img.naturalWidth || 160;
+    const h = img.naturalHeight || 160;
+    if (trimmed.startsWith("data:image/png") || trimmed.startsWith("data:image/jpeg")) {
+      return { dataUrl: trimmed, width: w, height: h };
+    }
     const canvas = document.createElement("canvas");
-    canvas.width = img.naturalWidth || 160;
-    canvas.height = img.naturalHeight || 160;
+    canvas.width = w;
+    canvas.height = h;
     const ctx = canvas.getContext("2d");
-    if (!ctx) return null;
+    if (!ctx) return trimmed.startsWith("data:image/") ? { dataUrl: trimmed, width: w, height: h } : null;
     ctx.drawImage(img, 0, 0);
-    return canvas.toDataURL("image/png");
+    return { dataUrl: canvas.toDataURL("image/png"), width: w, height: h };
   } catch {
+    if (trimmed.startsWith("data:image/")) {
+      return { dataUrl: trimmed, width: 160, height: 160 };
+    }
     return null;
   }
+}
+
+function drawLogoFitted(
+  doc: jsPDF,
+  logoInfo: LoadedLogoInfo,
+  boxX: number,
+  boxY: number,
+  boxW: number,
+  boxH: number
+) {
+  const ratio = Math.min(boxW / Math.max(1, logoInfo.width), boxH / Math.max(1, logoInfo.height));
+  const drawW = logoInfo.width * ratio;
+  const drawH = logoInfo.height * ratio;
+  const dx = boxX + (boxW - drawW) / 2;
+  const dy = boxY + (boxH - drawH) / 2;
+  const format = logoInfo.dataUrl.startsWith("data:image/jpeg") ? "JPEG" : "PNG";
+  doc.addImage(logoInfo.dataUrl, format, dx, dy, drawW, drawH, undefined, "FAST");
 }
 
 function buildAddressLine(company?: CompanyProfile | null): string {
@@ -398,649 +497,678 @@ export async function generateSystemManualPdf(
     compress: true,
   });
 
-  const companyName = company?.tradingName?.trim() || "Sua Gráfica";
+  const companyName = company?.tradingName?.trim() || "Sua Empresa";
+  const modules = resolveCompanyModules(company);
+  const rawLogo = (company as any)?.logo_url || company?.logo || null;
+  const logoInfo = await loadLogoSafe(rawLogo);
+
   const todayFormatted = new Date().toLocaleDateString("pt-BR", {
     day: "2-digit",
     month: "2-digit",
     year: "numeric",
   });
-  const logoData = await loadLogoSafe(company?.logo);
+
+  const pageAccents: RGB[] = [];
 
   // =========================================================================
-  // PÁGINA 1 — CAPA FUTURISTA NEXVOLT ORA + SUMÁRIO
+  // PÁGINA 01 — CAPA DINÂMICA
   // =========================================================================
+  pageAccents.push(C.cyan);
   paintDarkPageBase(doc, 1, companyName, undefined, C.cyan);
 
   // Subtle geometric dark neon grid behind hero
   setStroke(doc, [15, 24, 42]);
   doc.setLineWidth(0.2);
   for (let gx = 10; gx < PAGE_W; gx += 14) {
-    doc.line(gx, 4, gx, 130);
+    doc.line(gx, 4, gx, 138);
   }
-  for (let gy = 10; gy <= 130; gy += 14) {
+  for (let gy = 10; gy <= 138; gy += 14) {
     doc.line(0, gy, PAGE_W, gy);
   }
 
-  // Concentric neon rings on left/right
   setStroke(doc, [12, 68, 88]);
   doc.setLineWidth(0.5);
-  doc.circle(18, 62, 46, "S");
+  doc.circle(18, 60, 44, "S");
   setStroke(doc, [60, 26, 94]);
-  doc.circle(PAGE_W - 16, 78, 52, "S");
+  doc.circle(PAGE_W - 16, 78, 50, "S");
+
+  const cx = PAGE_W / 2;
 
   // Top brand pill
-  drawNeonCard(doc, PAGE_W / 2 - 42, 18, 84, 10, C.cyan, C.card, 5, 0.5);
+  drawNeonCard(doc, cx - 48, 17, 96, 10, C.cyan, C.card, 5, 0.5);
   setFill(doc, C.emerald);
-  doc.circle(PAGE_W / 2 - 35.5, 23, 1.5, "F");
+  doc.circle(cx - 41, 22, 1.5, "F");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.2);
+  doc.setFontSize(8.0);
   setText(doc, C.cyan);
-  doc.text("NEXVOLT ORA  •  EDIÇÃO MODO ESCURO", PAGE_W / 2 + 1.5, 24.1, { align: "center" });
+  doc.text("NEXVOLT ORA  •  EDIÇÃO COMPLETA NEON", cx + 2, 23.1, { align: "center" });
 
   // Vector NEXVOLT Logo Emblem
-  const cx = PAGE_W / 2;
-  drawNeonCard(doc, cx - 14, 34, 28, 28, C.purple, C.card, 6, 0.7);
+  drawNeonCard(doc, cx - 13, 32, 26, 26, C.purple, C.card, 5.5, 0.65);
   setStroke(doc, C.cyan);
-  doc.setLineWidth(1.2);
-  doc.roundedRect(cx - 10, 38, 20, 20, 4, 4, "S");
-  // Lightning bolt vector inside logo
+  doc.setLineWidth(1.1);
+  doc.roundedRect(cx - 9.2, 35.8, 18.4, 18.4, 3.6, 3.6, "S");
   setFill(doc, C.cyan);
-  doc.triangle(cx + 1, 41.2, cx - 5, 48.6, cx + 0.5, 48.6, "F");
+  doc.triangle(cx + 1, 38.8, cx - 4.6, 45.6, cx + 0.5, 45.6, "F");
   setFill(doc, C.magenta);
-  doc.triangle(cx - 1, 54.8, cx + 5, 47.4, cx - 0.5, 47.4, "F");
+  doc.triangle(cx - 1, 51.4, cx + 4.6, 44.6, cx - 0.5, 44.6, "F");
 
   // Brand Name
   doc.setFont("helvetica", "bold");
   doc.setFontSize(22);
   setText(doc, C.white);
-  doc.text("NEXVOLT", cx - 9, 73, { align: "center" });
+  doc.text("NEXVOLT", cx - 9, 70, { align: "center" });
   setFill(doc, C.cyanDark);
   setStroke(doc, C.cyan);
   doc.setLineWidth(0.45);
-  doc.roundedRect(cx + 12, 65.5, 19, 9, 2.2, 2.2, "FD");
+  doc.roundedRect(cx + 12, 62.5, 19, 9, 2.2, 2.2, "FD");
   doc.setFontSize(11);
   setText(doc, C.cyan);
-  doc.text("ORA", cx + 21.5, 71.7, { align: "center" });
+  doc.text("ORA", cx + 21.5, 68.7, { align: "center" });
 
   // Main Hero Title Box
-  drawNeonCard(doc, M, 81, CW, 42, C.cyan, C.card, 4.2, 0.65);
+  drawNeonCard(doc, M, 78, CW, 46, C.cyan, C.card, 4.2, 0.65);
   setFill(doc, C.purple);
-  doc.rect(M + 20, 81, CW - 40, 1.1, "F");
+  doc.rect(M + 20, 78, CW - 40, 1.2, "F");
 
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(18.5);
+  doc.setFontSize(19.5);
   setText(doc, C.white);
-  doc.text("MANUAL OFICIAL DE OPERAÇÃO", cx, 95.5, { align: "center" });
+  doc.text("MANUAL OFICIAL DE OPERAÇÃO", cx, 93, { align: "center" });
 
-  doc.setFontSize(11.8);
+  doc.setFontSize(11.4);
   setText(doc, C.cyan);
-  doc.text("SISTEMA PDV & GESTÃO PARA GRÁFICAS", cx, 104.5, { align: "center" });
+  doc.text("GUIA PRÁTICO TELA A TELA — BLOCOS NUMERADOS & CAMPOS", cx, 102, { align: "center" });
 
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(8.5);
+  doc.setFontSize(8.4);
   setText(doc, C.text);
   doc.text(
-    "Guia ilustrado passo a passo com diagramas das telas, fluxos de atendimento,",
+    "Documentação detalhada de todos os módulos ativos do sistema: Standby, Atalhos,",
     cx,
-    112.5,
+    110.5,
     { align: "center" }
   );
   doc.text(
-    "orçamentos em m², controle de lucro real (70/20/10), alertas sonoros e backup.",
+    "Vendas Gráfica, PDV Papelaria, O.S. Assistência Celular, Orçamentos, Caixa e Gestão.",
     cx,
-    117.2,
+    115.2,
     { align: "center" }
   );
 
-  // Company Identity Card
-  drawNeonCard(doc, M, 130, CW, 30, C.emerald, C.cardAlt, 3.5, 0.5);
-  let textStartX = M + 7;
-  if (logoData) {
+  // Company Identity Card (Dynamic Logo, Name, CNPJ, Phone, Address)
+  drawNeonCard(doc, M, 132, CW, 52, C.emerald, C.cardAlt, 4.0, 0.55);
+
+  // Logo frame on the left
+  const logoFrameX = M + 6;
+  const logoFrameY = 138;
+  const logoFrameSize = 38;
+  drawNeonCard(doc, logoFrameX, logoFrameY, logoFrameSize, logoFrameSize, C.borderMuted, C.bg, 3.5, 0.4);
+  if (logoInfo) {
     try {
-      drawNeonCard(doc, M + 5, 134, 22, 22, C.borderMuted, C.bg, 3, 0.35);
-      doc.addImage(logoData, "PNG", M + 6.5, 135.5, 19, 19, undefined, "FAST");
-      textStartX = M + 32;
+      drawLogoFitted(
+        doc,
+        logoInfo,
+        logoFrameX + 2.5,
+        logoFrameY + 2.5,
+        logoFrameSize - 5,
+        logoFrameSize - 5
+      );
     } catch {
-      textStartX = M + 7;
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(15);
+      setText(doc, C.emerald);
+      doc.text(companyName.slice(0, 2).toUpperCase(), logoFrameX + logoFrameSize / 2, logoFrameY + 21, {
+        align: "center",
+      });
     }
   } else {
-    drawNeonCard(doc, M + 5, 135, 20, 20, C.emerald, C.emeraldDark, 3.5, 0.4);
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(11);
+    doc.setFontSize(16);
     setText(doc, C.emerald);
-    doc.text(companyName.slice(0, 2).toUpperCase(), M + 15, 147, { align: "center" });
-    textStartX = M + 30;
+    doc.text(companyName.slice(0, 2).toUpperCase(), logoFrameX + logoFrameSize / 2, logoFrameY + 21, {
+      align: "center",
+    });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.2);
+    setText(doc, C.muted);
+    doc.text("SEM LOGO", logoFrameX + logoFrameSize / 2, logoFrameY + 28, { align: "center" });
   }
 
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.8);
-  setText(doc, C.emerald);
-  doc.text("LICENCIADO & CONFIGURADO PARA", textStartX, 136.5);
+  const infoX = M + 50;
+  const infoMaxW = CW - 56;
 
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(12.5);
-  setText(doc, C.white);
-  doc.text(companyName.toUpperCase().slice(0, 42), textStartX, 143.2);
+  doc.setFontSize(7.0);
+  setText(doc, C.emerald);
+  doc.text("LICENCIADO E CONFIGURADO PARA", infoX, 140.5);
 
   doc.setFont("helvetica", "normal");
-  doc.setFontSize(7.8);
-  setText(doc, C.text);
-  const metaBits: string[] = [];
-  if (company?.cnpjCpf) metaBits.push(`CNPJ/CPF: ${company.cnpjCpf}`);
-  if (company?.phone) metaBits.push(`Tel/WhatsApp: ${company.phone}`);
-  if (company?.openingTime || company?.closingTime) {
-    metaBits.push(`Expediente: ${company.openingTime || "08:00"} às ${company.closingTime || "18:00"}`);
-  }
-  doc.text(
-    metaBits.length > 0 ? metaBits.join("   •   ") : "Configure CNPJ, telefone e endereço na aba Empresa.",
-    textStartX,
-    149.2
-  );
-  const addrLine = buildAddressLine(company);
-  if (addrLine) {
-    setText(doc, C.muted);
-    doc.setFontSize(7.3);
-    doc.text(addrLine.slice(0, 88), textStartX, 154.2);
-  }
+  doc.setFontSize(7.0);
   setText(doc, C.muted);
-  doc.setFontSize(7);
-  doc.text(`Emitido em ${todayFormatted}`, PAGE_W - M - 5, 136.5, { align: "right" });
+  doc.text(`Emitido em ${todayFormatted}`, PAGE_W - M - 6, 140.5, { align: "right" });
 
-  // Table of Contents (Sumário)
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9.5);
+  doc.setFontSize(14.0);
   setText(doc, C.white);
-  doc.text("SUMÁRIO DOS CAPÍTULOS", M, 170.5);
-  setFill(doc, C.purple);
-  doc.rect(M, 172.3, 42, 0.9, "F");
+  const nameLines = doc.splitTextToSize(companyName.toUpperCase(), infoMaxW);
+  doc.text(nameLines.slice(0, 2), infoX, 148);
 
-  const tocItems: Array<{ num: string; title: string; desc: string; page: string; col: RGB }> = [
-    { num: "01", title: "Tela de Standby & Painel Superior", desc: "Atalho Enter, clima, meta do dia e mini-cards financeiros do topo.", page: "02", col: C.cyan },
-    { num: "02", title: "Abertura e Fechamento de Caixa", desc: "Troco inicial, sincronização em tempo real, turno e conferência.", page: "03", col: C.emerald },
-    { num: "03", title: "Nova Venda & Vendas Rápidas", desc: "Lançamento por m²/unidade, sinal 50%, motoboy e atalhos rápidos.", page: "04", col: C.magenta },
-    { num: "04", title: "Orçamentos, Medidas e Lousa de Desenho", desc: "Modo foco no tablet, acabamentos, cartão x PIX e PDF direto.", page: "05", col: C.amber },
-    { num: "05", title: "Fila de Artes & Retiradas / Entregas", desc: "Etapas de produção, baixa de saldos pendentes e recibo CMYK.", page: "06", col: C.purple },
-    { num: "06", title: "Clientes, Produtos e Despesas", desc: "Cadastro completo, custo operacional, lucro real e gastos.", page: "07", col: C.teal },
-    { num: "07", title: "Relatórios, Consultor 70/20/10 & Backup", desc: "Detector de riscos, notificações push/som e restauração.", page: "08", col: C.cyan },
-    { num: "08", title: "Atalhos, Pop-ups Sonoros & Rotina Diária", desc: "Teclas rápidas, legenda de toasts neon e checklist da gráfica.", page: "09", col: C.emerald },
+  const afterNameY = nameLines.length > 1 ? 159.5 : 155;
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(8.2);
+  setText(doc, C.text);
+  const cnpjText = company?.cnpjCpf?.trim()
+    ? `CNPJ / CPF: ${company.cnpjCpf.trim()}`
+    : "CNPJ / CPF: Não cadastrado (configure na aba Empresa)";
+  doc.text(cnpjText, infoX, afterNameY);
+
+  const contactBits: string[] = [];
+  if (company?.phone?.trim()) contactBits.push(`Tel/WhatsApp: ${company.phone.trim()}`);
+  if (company?.openingTime || company?.closingTime) {
+    contactBits.push(`Expediente: ${company.openingTime || "08:00"} às ${company.closingTime || "18:00"}`);
+  }
+  doc.setFontSize(7.8);
+  setText(doc, C.cyan);
+  doc.text(
+    contactBits.length > 0 ? contactBits.join("   •   ") : "Telefone e horário configuráveis na aba Empresa",
+    infoX,
+    afterNameY + 5.5
+  );
+
+  const addrLine = buildAddressLine(company);
+  doc.setFontSize(7.5);
+  setText(doc, C.muted);
+  const addrWrapped = doc.splitTextToSize(
+    addrLine || "Endereço completo ainda não preenchido na aba Empresa.",
+    infoMaxW
+  );
+  doc.text(addrWrapped.slice(0, 2), infoX, afterNameY + 11);
+
+  // Active Modules Card (Gráfica, Papelaria, Assistência Celular)
+  drawNeonCard(doc, M, 192, CW, 52, C.purple, C.card, 3.8, 0.55);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.5);
+  setText(doc, C.white);
+  doc.text("MÓDULOS OPERACIONAIS ATIVOS NESTA EMPRESA", M + 6, 200);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(7.2);
+  setText(doc, C.muted);
+  doc.text(
+    `${modules.activeCount} módulo(s) habilitado(s) no perfil atual — telas de Standby e catálogos adaptam-se automaticamente.`,
+    M + 6,
+    205.2
+  );
+
+  const modCards: Array<{
+    title: string;
+    desc: string;
+    active: boolean;
+    col: RGB;
+    dark: RGB;
+  }> = [
+    {
+      title: "GRÁFICA",
+      desc: "Medidas m², Lona/Banner, Fila de Artes, Motoboy e Recibo 2 Vias.",
+      active: modules.grafica,
+      col: C.magenta,
+      dark: C.magentaDark,
+    },
+    {
+      title: "PAPELARIA (PDV)",
+      desc: "Código de Barras, Grade Rápida, Troco Automático e Cupom.",
+      active: modules.papelaria,
+      col: C.cyan,
+      dark: C.cyanDark,
+    },
+    {
+      title: "ASSISTÊNCIA CELULAR",
+      desc: "Ordem de Serviço, IMEI, Padrão 9 Pontos, Checklist e Garantia.",
+      active: modules.celular,
+      col: C.purple,
+      dark: C.purpleDark,
+    },
   ];
 
-  let tocY = 176.5;
-  for (const item of tocItems) {
-    drawNeonCard(doc, M, tocY, CW, 11.2, C.borderMuted, C.card, 2.2, 0.3);
-    setFill(doc, item.col);
-    doc.roundedRect(M + 2.2, tocY + 2.1, 10, 7, 1.5, 1.5, "F");
+  const modW = (CW - 18) / 3;
+  modCards.forEach((mc, idx) => {
+    const mx = M + 6 + idx * (modW + 3);
+    const my = 209.5;
+    const border = mc.active ? mc.col : C.borderMuted;
+    const fill = mc.active ? mc.dark : C.bgDeep;
+    drawNeonCard(doc, mx, my, modW, 29, border, fill, 2.6, mc.active ? 0.5 : 0.25);
+
+    // Status pill
+    setFill(doc, mc.active ? C.emerald : C.card);
+    setStroke(doc, mc.active ? C.emerald : C.borderMuted);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(mx + 3.5, my + 3.2, 16, 4.6, 1.4, 1.4, "FD");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7.5);
-    setText(doc, C.bg);
-    doc.text(item.num, M + 7.2, tocY + 6.6, { align: "center" });
+    doc.setFontSize(5.6);
+    setText(doc, mc.active ? C.bg : C.muted);
+    doc.text(mc.active ? "ATIVO" : "INATIVO", mx + 11.5, my + 6.4, { align: "center" });
 
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(8.5);
-    setText(doc, C.white);
-    doc.text(item.title, M + 15.5, tocY + 5.2);
+    doc.setFontSize(8.2);
+    setText(doc, mc.active ? C.white : C.muted);
+    doc.text(mc.title, mx + 3.5, my + 13.0);
 
     doc.setFont("helvetica", "normal");
-    doc.setFontSize(7.0);
-    setText(doc, C.muted);
-    doc.text(item.desc, M + 15.5, tocY + 9.2);
+    doc.setFontSize(6.6);
+    setText(doc, mc.active ? C.text : C.muted);
+    const mLines = doc.splitTextToSize(mc.desc, modW - 7);
+    doc.text(mLines, mx + 3.5, my + 17.5, { lineHeightFactor: 1.24 });
+  });
 
+  // Cover Bottom Info Card
+  drawTipBox(
+    doc,
+    M,
+    252,
+    CW,
+    "Estrutura em Páginas Detalhadas (1 Tela por Página)",
+    "Cada capítulo traz o diagrama real da tela com blocos numerados (1, 2, 3, 4...) e a explicação prática de cada campo, inclusive o que o sistema faz quando algum campo é deixado em branco.",
+    C.cyan,
+    C.cyanDark
+  );
+
+  // =========================================================================
+  // PÁGINA 02 — SUMÁRIO COMPLETO (PÁGS. 03 A 17 — TODOS OS 15 CAPÍTULOS)
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.purple);
+  paintDarkPageBase(doc, 2, companyName, "Sumário Completo • Págs. 03 a 17", C.purple);
+  let y = drawChapterHeader(
+    doc,
+    "SUMÁRIO",
+    "Sumário Completo (Págs. 03 a 17)",
+    "Índice oficial de todos os 15 capítulos do sistema NEXVOLT ORA — 1 tela detalhada por página.",
+    C.purple,
+    C.purpleDark
+  );
+
+  const tocItems: Array<{
+    num: string;
+    title: string;
+    desc: string;
+    page: string;
+    col: RGB;
+    stage1: boolean;
+  }> = [
+    {
+      num: "01",
+      title: "Tela de Standby (Dinâmica conforme Módulos Ativos)",
+      desc: "Clima, relógio/data, meta do dia, logo central, botões de entrada, 4 cards e dock.",
+      page: "03",
+      col: C.cyan,
+      stage1: true,
+    },
+    {
+      num: "02",
+      title: "Cabeçalho Global & Barra de Atalhos",
+      desc: "Receitas, Despesas, Lucro Hoje, Meta e os 8 botões rápidos do topo.",
+      page: "04",
+      col: C.purple,
+      stage1: true,
+    },
+    {
+      num: "03",
+      title: "Nova Venda Gráfica — Parte 1 (Cadastro, Itens & Ajustes)",
+      desc: "Dados do cliente ('Cliente Consumidor'), motoboy, itens/custos, Modo Cliente e Calc m².",
+      page: "05",
+      col: C.magenta,
+      stage1: true,
+    },
+    {
+      num: "04",
+      title: "Nova Venda Gráfica — Parte 2 (Pagamento, Sinal, PDF & WhatsApp)",
+      desc: "Formas de pagamento, sinal p/ Retiradas, finalização, notinha 2 vias e WhatsApp.",
+      page: "06",
+      col: C.emerald,
+      stage1: true,
+    },
+    {
+      num: "05",
+      title: "Modo Venda Papelaria (PDV Rápido)",
+      desc: "Busca por código de barras/nome, grade balcão, troco automático e cupom rápido.",
+      page: "07",
+      col: C.sky,
+      stage1: true,
+    },
+    {
+      num: "06",
+      title: "Modo Assistência Celular (Ordem de Serviço)",
+      desc: "Aparelho, IMEI, senha/padrão 9 pontos, checklist, defeito, peças e O.S./garantia.",
+      page: "08",
+      col: C.purple,
+      stage1: true,
+    },
+    {
+      num: "07",
+      title: "Tela Orçamento (Lousa de Desenho, Medidas m² e Resumo)",
+      desc: "3 colunas: Lousa (Expandir no tablet), Medidas/Ilhós/Estrutura, Cartão x PIX e PDF.",
+      page: "09",
+      col: C.amber,
+      stage1: true,
+    },
+    {
+      num: "08",
+      title: "Aba Painel & Controle de Caixa",
+      desc: "Abertura com troco inicial, sincronização em tempo real, conferência e fechamento.",
+      page: "10",
+      col: C.emerald,
+      stage1: true,
+    },
+    {
+      num: "09",
+      title: "Fila de Artes & Materiais de Hoje",
+      desc: "Cadastro com alarme, troca de etapas, envio ao PDV e entregas do dia.",
+      page: "11",
+      col: C.magenta,
+      stage1: true,
+    },
+    {
+      num: "10",
+      title: "Retiradas & Buscar Cliente / Pedidos",
+      desc: "Localizar pedidos antigos ou pendentes, baixa parcial/total e 2ª via da notinha.",
+      page: "12",
+      col: C.amber,
+      stage1: true,
+    },
+    {
+      num: "11",
+      title: "Abas Despesas & Gastos e Meta",
+      desc: "Gastos avulsos diários em Despesas vs contas fixas e metas em Gastos & Meta.",
+      page: "13",
+      col: C.rose,
+      stage1: true,
+    },
+    {
+      num: "12",
+      title: "Abas Produtos & Clientes",
+      desc: "Catálogo custo x venda, importação por foto da notinha e histórico do cliente.",
+      page: "14",
+      col: C.teal,
+      stage1: true,
+    },
+    {
+      num: "13",
+      title: "Aba Relatórios & Consultor Financeiro (70/20/10)",
+      desc: "Filtros (Tudo, Hoje, 7 dias, Por Data), lucro líquido real e alertas de risco.",
+      page: "15",
+      col: C.purple,
+      stage1: true,
+    },
+    {
+      num: "14",
+      title: "Abas Empresa, Atendentes & Usuários",
+      desc: "Módulos Gráfica/Papelaria/Celular, logo/CNPJ, backup .json e permissões restritas.",
+      page: "16",
+      col: C.emerald,
+      stage1: true,
+    },
+    {
+      num: "15",
+      title: "Aba Suporte / Pagamento & Guia de Atalhos",
+      desc: "Chamados (texto, áudio ou imagem), renovação PIX/Cartão e teclas rápidas.",
+      page: "17",
+      col: C.cyan,
+      stage1: true,
+    },
+  ];
+
+  let tocY = y;
+  for (const item of tocItems) {
+    const rowH = 12.0;
+    drawNeonCard(
+      doc,
+      M,
+      tocY,
+      CW,
+      rowH,
+      item.stage1 ? item.col : C.borderMuted,
+      item.stage1 ? C.card : C.cardAlt,
+      2.2,
+      item.stage1 ? 0.35 : 0.25
+    );
+
+    // Chapter badge
+    setFill(doc, item.stage1 ? item.col : C.bgDeep);
+    if (!item.stage1) {
+      setStroke(doc, item.col);
+      doc.setLineWidth(0.25);
+    }
+    doc.roundedRect(M + 2.2, tocY + 2.2, 10.5, 7.6, 1.5, 1.5, item.stage1 ? "F" : "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(7.4);
+    setText(doc, item.stage1 ? C.bg : item.col);
+    doc.text(item.num, M + 7.45, tocY + 7.0, { align: "center" });
+
+    // Title
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(8.2);
+    setText(doc, item.stage1 ? C.white : C.text);
+    doc.text(item.title, M + 15.5, tocY + 5.2);
+
+    // Description
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.8);
+    setText(doc, C.muted);
+    doc.text(item.desc, M + 15.5, tocY + 9.4);
+
+    // Page pill
     setFill(doc, C.bgDeep);
     setStroke(doc, item.col);
     doc.setLineWidth(0.3);
-    doc.roundedRect(M + CW - 18, tocY + 2.5, 15, 6.2, 1.6, 1.6, "FD");
+    doc.roundedRect(M + CW - 20.5, tocY + 2.6, 17.5, 6.8, 1.6, 1.6, "FD");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(7);
+    doc.setFontSize(6.9);
     setText(doc, item.col);
-    doc.text(`Pág. ${item.page}`, M + CW - 10.5, tocY + 6.5, { align: "center" });
+    doc.text(`Pág. ${item.page}`, M + CW - 11.75, tocY + 6.9, { align: "center" });
 
-    tocY += 12.8;
+    tocY += rowH + 1.85;
   }
 
+  drawTipBox(
+    doc,
+    M,
+    tocY + 1.5,
+    CW,
+    "Manual Completo Ilustrado — 17 Páginas (15 Capítulos)",
+    "Todas as 17 páginas deste manual estão completas: da Capa Dinâmica ao Guia de Atalhos do Teclado, cobrindo vendas (Gráfica, Papelaria e Celular), Orçamentos em m², Caixa, Fila de Artes, Retiradas, Despesas, Produtos, Relatórios 70/20/10, Empresa e Suporte.",
+    C.purple,
+    C.purpleDark
+  );
+
   // =========================================================================
-  // PÁGINA 2 — CAPÍTULO 1: STANDBY & PAINEL SUPERIOR
+  // PÁGINA 03 — CAPÍTULO 01: TELA DE STANDBY (DINÂMICA CONFORME MÓDULOS ATIVOS)
   // =========================================================================
   doc.addPage();
-  paintDarkPageBase(doc, 2, companyName, "Cap. 01 • Standby & Painel", C.cyan);
-  let y = drawChapterHeader(
+  pageAccents.push(C.cyan);
+  paintDarkPageBase(doc, 3, companyName, "Cap. 01 • Tela de Standby", C.cyan);
+  y = drawChapterHeader(
     doc,
-    "01",
-    "Tela de Standby & Painel Superior",
-    "Inicie vendas com 1 tecla (Enter) e acompanhe clima, meta do dia e os indicadores financeiros ao vivo.",
+    "CAPÍTULO 01",
+    "Tela de Standby (Dinâmica conforme Módulos Ativos)",
+    "Tela de descanso interativa do balcão: clima ao vivo, relógio, meta do dia, atalhos e entrada rápida.",
     C.cyan,
     C.cyanDark
   );
 
-  // Diagram 1: Standby Screen
-  drawMockWindow(doc, M, y, CW, 62, "Tela de Descanso (Standby) — NEXVOLT ORA", C.cyan);
-  // Top row inside mockup: Logo + Clock + Weather
-  drawNeonCard(doc, M + 5, y + 10, 46, 16, C.purple, C.card, 2.2, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.5);
-  setText(doc, C.white);
-  doc.text("LOGO DA GRÁFICA", M + 28, y + 16.5, { align: "center" });
-  setText(doc, C.purple);
-  doc.setFontSize(5.5);
-  doc.text("Dinâmico • Aba Empresa", M + 28, y + 21.5, { align: "center" });
-
-  drawNeonCard(doc, M + 56, y + 10, 68, 16, C.cyan, C.card, 2.2, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(11);
-  setText(doc, C.cyan);
-  doc.text("09:42:18", M + 90, y + 18.2, { align: "center" });
-  doc.setFontSize(5.4);
-  setText(doc, C.muted);
-  doc.text("TERÇA • 08 DE DEZEMBRO", M + 90, y + 22.8, { align: "center" });
-
-  drawNeonCard(doc, M + 129, y + 10, 48, 16, C.amber, C.card, 2.2, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(8.2);
-  setText(doc, C.amber);
-  doc.text("27°C  SOL", M + 153, y + 17.5, { align: "center" });
-  doc.setFontSize(5.3);
-  setText(doc, C.muted);
-  doc.text("Clima em tempo real", M + 153, y + 22.2, { align: "center" });
-  drawPin(doc, M + 175, y + 11, 2, C.amber);
-
-  // 4 Quick Cards inside Standby
-  const sbCards: Array<{ t: string; v: string; c: RGB }> = [
-    { t: "CAIXA", v: "ABERTO", c: C.emerald },
-    { t: "PENDENTES", v: "4 PEDIDOS", c: C.amber },
-    { t: "ENTREGAS HOJE", v: "6 ITENS", c: C.cyan },
-    { t: "ORÇAMENTOS", v: "3 SALVOS", c: C.purple },
-  ];
-  sbCards.forEach((sc, idx) => {
-    const bx = M + 5 + idx * 44;
-    drawNeonCard(doc, bx, y + 30, 40, 14, sc.c, C.card, 2, 0.35);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.3);
-    setText(doc, sc.c);
-    doc.text(sc.t, bx + 20, y + 35.5, { align: "center" });
-    doc.setFontSize(7.2);
-    setText(doc, C.white);
-    doc.text(sc.v, bx + 20, y + 40.8, { align: "center" });
-  });
-  drawPin(doc, M + 137, y + 30, 3, C.purple);
-
-  // Meta bar + ENTER CTA
-  drawNeonCard(doc, M + 5, y + 47.5, 96, 10, C.emerald, C.card, 2, 0.3);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.5);
-  setText(doc, C.emerald);
-  doc.text("META DO DIA: R$ 800,00  (78%)", M + 9, y + 51.6);
-  setFill(doc, C.bg);
-  doc.roundedRect(M + 9, y + 53.4, 88, 2.3, 1, 1, "F");
-  setFill(doc, C.emerald);
-  doc.roundedRect(M + 9, y + 53.4, 68, 2.3, 1, 1, "F");
-  drawPin(doc, M + 99, y + 48, 4, C.emerald);
-
-  setFill(doc, C.magenta);
-  doc.roundedRect(M + 107, y + 47.5, 70, 10, 2.4, 2.4, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.9);
-  setText(doc, C.white);
-  doc.text("[ ENTER ]  INICIAR VENDAS", M + 142, y + 53.6, { align: "center" });
-  drawPin(doc, M + 175, y + 48, 1, C.magenta);
-
-  y += 67;
-
-  // Diagram 2: Top Header Financial Bar
-  drawMockWindow(doc, M, y, CW, 31, "Barra Superior — Indicadores Financeiros do Dia", C.purple);
-  const hdrCards: Array<{ t: string; v: string; c: RGB }> = [
-    { t: "RECEITAS HOJE", v: "R$ 1.240,00", c: C.emerald },
-    { t: "DESPESAS HOJE", v: "R$ 210,00", c: C.rose },
-    { t: "LUCRO HOJE", v: "R$ 1.030,00", c: C.cyan },
-    { t: "META DO DIA", v: "100% BATIDA", c: C.purple },
-  ];
-  hdrCards.forEach((hc, idx) => {
-    const bx = M + 5 + idx * 36.5;
-    drawNeonCard(doc, bx, y + 10, 34, 15.5, hc.c, C.card, 2, 0.35);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(4.9);
-    setText(doc, hc.c);
-    doc.text(hc.t, bx + 3, y + 15.2);
-    doc.setFontSize(6.9);
-    setText(doc, C.white);
-    doc.text(hc.v, bx + 3, y + 21.5);
-  });
-  // Utility icons (Sound / Fullscreen / Theme)
-  drawNeonCard(doc, M + 151.5, y + 10, 25.5, 15.5, C.emerald, C.emeraldDark, 2, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.4);
-  setText(doc, C.emerald);
-  doc.text("SOM ON/OFF", M + 164.2, y + 16.2, { align: "center" });
-  setText(doc, C.white);
-  doc.setFontSize(5.0);
-  doc.text("TELA  •  TEMA", M + 164.2, y + 21.8, { align: "center" });
-  drawPin(doc, M + 175, y + 10.5, 5, C.emerald);
-
-  y += 37;
-
-  y = drawStepsList(
+  // Diagram: Standby Screen (h = 84mm)
+  const sbH = 84;
+  drawMockWindow(
     doc,
     M,
     y,
     CW,
-    [
-      {
-        num: 1,
-        title: "Acesso Instantâneo às Vendas (Tecla ENTER)",
-        body: "Na tela de Standby, pressione a tecla ENTER ou clique em 'Iniciar Vendas' para entrar direto no PDV. A qualquer momento você pode voltar clicando no botão verde 'Tela de Descanso' no menu superior.",
-        color: C.magenta,
-      },
-      {
-        num: 2,
-        title: "Relógio Digital & Clima em Tempo Real",
-        body: "O cabeçalho da tela inicial exibe o logotipo cadastrado da sua gráfica, relógio digital sincronizado e previsão do tempo automática da sua cidade.",
-        color: C.amber,
-      },
-      {
-        num: 3,
-        title: "4 Cards Rápidos: Caixa, Pendentes, Entregas e Orçamentos",
-        body: "Clique em qualquer um dos 4 cartões para abrir diretamente a área desejada: verificar se o caixa está aberto, dar baixa em retiradas pendentes, ver entregas agendadas para hoje ou abrir os Orçamentos em m².",
-        color: C.purple,
-      },
-      {
-        num: 4,
-        title: "Meta de Lucro Líquido do Dia",
-        body: "A barra acompanha em tempo real quanto falta para bater a meta diária. Ao atingir 100%, o sistema dispara automaticamente o Modal Épico de Comemoração com troféu dourado, confetes e fanfarra.",
-        color: C.emerald,
-      },
-      {
-        num: 5,
-        title: "Indicadores do Topo & Botão Rápido de Som",
-        body: "Receitas, Despesas, Lucro e Meta do Dia atualizam a cada venda ou gasto lançado. No canto superior direito, clique no ícone de alto-falante para ativar ou silenciar os efeitos sonoros neste aparelho.",
-        color: C.cyan,
-      },
-    ],
+    sbH,
+    `Standby NEXVOLT ORA — ${
+      modules.activeCount > 1
+        ? `${modules.activeCount} Módulos Ativos`
+        : modules.grafica
+          ? "Modo Gráfica"
+          : modules.papelaria
+            ? "Modo Papelaria"
+            : "Modo Assistência Celular"
+    }`,
     C.cyan
   );
 
-  drawTipBox(
-    doc,
-    M,
-    y + 2,
-    CW,
-    "Dica de Segurança para Atendentes",
-    "Se desejar ocultar os valores financeiros no balcão enquanto atende clientes, utilize o modo de permissões de Atendente na aba Usuários/Atendentes — áreas sensíveis ficam protegidas por senha do Administrador.",
-    C.cyan,
-    C.cyanDark
-  );
-
-  // =========================================================================
-  // PÁGINA 3 — CAPÍTULO 2: ABERTURA E FECHAMENTO DE CAIXA
-  // =========================================================================
-  doc.addPage();
-  paintDarkPageBase(doc, 3, companyName, "Cap. 02 • Caixa", C.emerald);
-  y = drawChapterHeader(
-    doc,
-    "02",
-    "Abertura e Fechamento de Caixa",
-    "Controle diário obrigatório para proteger movimentações, conferir formas de pagamento e fechar o turno.",
-    C.emerald,
-    C.emeraldDark
-  );
-
-  // Diagram: Cash Register Modal
-  drawMockWindow(doc, M, y, CW, 76, "Gerenciamento de Caixa — Abertura, Turno & Fechamento", C.emerald);
-
-  // Left side: Opening Box
-  drawNeonCard(doc, M + 6, y + 11, 78, 59, C.emerald, C.card, 2.6, 0.4);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.2);
-  setText(doc, C.emerald);
-  doc.text("ABERTURA DO DIA", M + 11, y + 18);
-  setText(doc, C.muted);
-  doc.setFontSize(5.5);
-  doc.text("VALOR INICIAL / TROCO EM GAVETA", M + 11, y + 25);
-  drawNeonCard(doc, M + 11, y + 27, 68, 10, C.cyan, C.bgDeep, 1.8, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9.5);
-  setText(doc, C.white);
-  doc.text("R$ 150,00", M + 15, y + 33.8);
-  drawPin(doc, M + 79, y + 27.5, 1, C.cyan);
-
-  setText(doc, C.muted);
-  doc.setFontSize(5.4);
-  doc.text("OPERADOR: Administrador", M + 11, y + 43.5);
-  doc.text("SINCRONIZAÇÃO: SuperDB (Todos os PCs)", M + 11, y + 48);
-
-  setFill(doc, C.emerald);
-  doc.roundedRect(M + 11, y + 53, 68, 11, 2.2, 2.2, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.2);
-  setText(doc, C.bg);
-  doc.text("ABRIR CAIXA AGORA", M + 45, y + 59.8, { align: "center" });
-  drawPin(doc, M + 79, y + 54, 2, C.emerald);
-
-  // Right side: Closing & Summary
-  drawNeonCard(doc, M + 90, y + 11, 86, 59, C.purple, C.card, 2.6, 0.4);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.2);
-  setText(doc, C.purple);
-  doc.text("RESUMO DO TURNO & FECHAMENTO", M + 95, y + 18);
-
-  const payRows: Array<{ l: string; v: string; c: RGB }> = [
-    { l: "PIX Recebido", v: "R$ 680,00", c: C.emerald },
-    { l: "Cartão (Créd / Déb)", v: "R$ 420,00", c: C.cyan },
-    { l: "Dinheiro + Troco", v: "R$ 290,00", c: C.amber },
-    { l: "Despesas / Saídas", v: "- R$ 110,00", c: C.rose },
-  ];
-  payRows.forEach((pr, i) => {
-    const ry = y + 22 + i * 7.8;
-    setFill(doc, C.bgDeep);
-    doc.roundedRect(M + 95, ry, 76, 6.2, 1.4, 1.4, "F");
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(5.9);
-    setText(doc, C.text);
-    doc.text(pr.l, M + 98, ry + 4.1);
-    doc.setFont("helvetica", "bold");
-    setText(doc, pr.c);
-    doc.text(pr.v, M + 168, ry + 4.1, { align: "right" });
-  });
-  drawPin(doc, M + 171, y + 23, 3, C.purple);
-
-  setFill(doc, C.rose);
-  doc.roundedRect(M + 95, y + 55.5, 48, 9.5, 2, 2, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.3);
-  setText(doc, C.white);
-  doc.text("ENCERRAR / FECHAR CAIXA", M + 119, y + 61.3, { align: "center" });
-  drawPin(doc, M + 143, y + 56, 4, C.rose);
-
+  // Thin top bar inside Standby mockup
   setFill(doc, C.cardAlt);
-  setStroke(doc, C.cyan);
-  doc.setLineWidth(0.3);
-  doc.roundedRect(M + 146, y + 55.5, 25, 9.5, 2, 2, "FD");
-  setText(doc, C.cyan);
-  doc.setFontSize(5.6);
-  doc.text("HISTÓRICO", M + 158.5, y + 61.2, { align: "center" });
-
-  y += 84;
-
-  y = drawStepsList(
-    doc,
-    M,
-    y,
-    CW,
-    [
-      {
-        num: 1,
-        title: "Informe o Valor Inicial (Troco da Gaveta)",
-        body: "No início do expediente, clique no botão 'Caixa Fechado' no topo (ou na tela de bloqueio). Digite o valor físico em dinheiro disponível na gaveta para troco (pode ser R$ 0,00 se não houver).",
-        color: C.cyan,
-      },
-      {
-        num: 2,
-        title: "Clique em 'Abrir Caixa Agora' (Sincronização Multi-Terminal)",
-        body: "Assim que você abre o caixa em um computador ou celular, todos os outros aparelhos da sua gráfica são liberados automaticamente em tempo real via SuperDB para registrar vendas e despesas.",
-        color: C.emerald,
-      },
-      {
-        num: 3,
-        title: "Acompanhe as Entradas por Forma de Pagamento",
-        body: "Durante o dia, clique em 'Caixa Aberto' para conferir o total exato recebido em PIX, Cartão e Dinheiro, além de eventuais sinais recebidos em retiradas e despesas lançadas no turno.",
-        color: C.purple,
-      },
-      {
-        num: 4,
-        title: "Feche o Turno ao Final do Expediente",
-        body: "Conte o dinheiro físico da gaveta, compare com o resumo na tela e clique em 'Encerrar / Fechar Caixa'. O relatório consolidado fica gravado no histórico de turnos para auditoria futura.",
-        color: C.rose,
-      },
-    ],
-    C.emerald
-  );
-
-  y += 4;
-  drawTipBox(
-    doc,
-    M,
-    y,
-    CW,
-    "Lembrete Automático de Fechamento & Backup",
-    "Na aba Empresa você pode configurar o horário de encerramento da gráfica para receber um aviso sonoro automático lembrando de fechar o caixa e baixar o backup diário em arquivo .json.",
-    C.emerald,
-    C.emeraldDark
-  );
-
-  // =========================================================================
-  // PÁGINA 4 — CAPÍTULO 3: NOVA VENDA & VENDAS RÁPIDAS
-  // =========================================================================
-  doc.addPage();
-  paintDarkPageBase(doc, 4, companyName, "Cap. 03 • Nova Venda", C.magenta);
-  y = drawChapterHeader(
-    doc,
-    "03",
-    "Nova Venda & Vendas Rápidas",
-    "Lance serviços por m² ou unidade, use atalhos de balcão, registre sinal/entrada e entrega por motoboy.",
-    C.magenta,
-    C.magentaDark
-  );
-
-  // Diagram: SaleForm
-  drawMockWindow(doc, M, y, CW, 82, "Tela Nova Venda (PDV) & Botões de Venda Rápida", C.magenta);
-
-  // Quick Sales Strip
-  drawNeonCard(doc, M + 5, y + 9.5, CW - 10, 15.5, C.amber, C.card, 2.2, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.3);
-  setText(doc, C.amber);
-  doc.text("VENDAS RÁPIDAS (1 CLIQUE)", M + 9, y + 14);
-  const qsBtns = ["XEROX P&B R$ 1,00", "IMP. COR R$ 2,50", "PLASTIF. R$ 5,00", "FOTO 3x4 R$ 15,00", "+ NOVO ATALHO"];
-  qsBtns.forEach((lbl, i) => {
-    const qx = M + 9 + i * 33;
-    setFill(doc, i === 4 ? C.purpleDark : C.bgDeep);
-    setStroke(doc, i === 4 ? C.purple : C.amber);
-    doc.setLineWidth(0.28);
-    doc.roundedRect(qx, y + 15.8, 30.8, 6.8, 1.4, 1.4, "FD");
-    doc.setFontSize(4.7);
-    setText(doc, C.white);
-    doc.text(lbl, qx + 15.4, y + 20.1, { align: "center" });
-  });
-  drawPin(doc, M + 174, y + 10.5, 1, C.amber);
-
-  // Main 2 columns inside SaleForm
-  // Left: Client + Items
-  drawNeonCard(doc, M + 5, y + 28, 108, 49, C.cyan, C.card, 2.4, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.8);
-  setText(doc, C.cyan);
-  doc.text("DADOS DO CLIENTE & ENTREGA", M + 9, y + 33.5);
-  setFill(doc, C.bgDeep);
-  doc.roundedRect(M + 9, y + 35.5, 58, 6.5, 1.2, 1.2, "F");
-  doc.roundedRect(M + 69, y + 35.5, 40, 6.5, 1.2, 1.2, "F");
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(5.2);
-  setText(doc, C.muted);
-  doc.text("Nome: Maria Silva (Buscar/Novo)", M + 11, y + 39.7);
-  doc.text("WhatsApp: (11) 99999-0000", M + 71, y + 39.7);
-
-  // Motoboy toggle pill
-  setFill(doc, C.purpleDark);
-  setStroke(doc, C.purple);
-  doc.roundedRect(M + 9, y + 44, 48, 6, 1.4, 1.4, "FD");
+  doc.roundedRect(M + 4, y + 7.5, CW - 8, 5.8, 1.4, 1.4, "F");
   doc.setFont("helvetica", "bold");
   doc.setFontSize(4.9);
   setText(doc, C.white);
-  doc.text("[X] ENTREGA MOTOBOY  R$ 15,00", M + 33, y + 47.8, { align: "center" });
-  setFill(doc, C.bgDeep);
-  doc.roundedRect(M + 59, y + 44, 50, 6, 1.4, 1.4, "F");
-  doc.setFont("helvetica", "normal");
-  setText(doc, C.muted);
-  doc.text("End.: Rua das Flores, 120 - Centro", M + 61, y + 47.8);
-  drawPin(doc, M + 57, y + 44, 4, C.purple);
-
-  // Items mini table
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.5);
-  setText(doc, C.white);
-  doc.text("ITENS DO PEDIDO (DESCRIÇÃO / QTD / CUSTO / VENDA)", M + 9, y + 55);
-  const sItems = [
-    "Banner Lona 440g 1,50x1,00m (Ilhós)   |  Qtd 2  |  R$ 240,00",
-    "Cartão de Visita 1000un Couchê 300g   |  Qtd 1  |  R$ 120,00",
-  ];
-  sItems.forEach((line, i) => {
-    setFill(doc, C.bgDeep);
-    doc.roundedRect(M + 9, y + 57.5 + i * 8, 100, 6.6, 1.2, 1.2, "F");
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(5.1);
-    setText(doc, C.text);
-    doc.text(line, M + 11.5, y + 61.7 + i * 8);
+  doc.text(companyName.toUpperCase().slice(0, 26), M + 7, y + 11.2);
+  setText(doc, C.cyan);
+  doc.text("Atendente: Operador  |  Fundo  |  Tela Cheia  |  Sair", M + CW - 7, y + 11.2, {
+    align: "right",
   });
-  drawPin(doc, M + 109, y + 58, 2, C.cyan);
 
-  // Right: Payment summary
-  drawNeonCard(doc, M + 117, y + 28, 60, 49, C.emerald, C.card, 2.4, 0.4);
+  // Row 1 inside Standby: (1) Clima | (2) Relógio/Data | (3) Meta do Dia
+  const row1Y = y + 15.2;
+  drawNeonCard(doc, M + 4, row1Y, 46, 15.5, C.sky, C.card, 2.0, 0.35);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.8);
-  setText(doc, C.emerald);
-  doc.text("RESUMO & PAGAMENTO", M + 121, y + 33.5);
+  doc.setFontSize(7.6);
+  setText(doc, C.white);
+  doc.text("27°C", M + 8, row1Y + 7.2);
+  doc.setFontSize(4.8);
+  setText(doc, C.sky);
+  doc.text(company?.city ? `${company.city}` : "Cidade - UF", M + 22, row1Y + 6.4);
+  setText(doc, C.muted);
+  doc.text("Céu limpo", M + 22, row1Y + 10.6);
+  drawPin(doc, M + 48, row1Y + 2, 1, C.sky);
+
+  drawNeonCard(doc, M + 53, row1Y, 74, 15.5, C.cyan, C.card, 2.0, 0.4);
+  doc.setFont("helvetica", "bold");
   doc.setFontSize(10.5);
   setText(doc, C.white);
-  doc.text("R$ 375,00", M + 121, y + 42);
-  setText(doc, C.muted);
-  doc.setFontSize(4.9);
-  doc.text("Total c/ Motoboy • Lucro est. R$ 285,00", M + 121, y + 46);
-
-  // Sinal + 50% button
-  setFill(doc, C.amberDark);
-  setStroke(doc, C.amber);
-  doc.roundedRect(M + 121, y + 49, 36, 7, 1.4, 1.4, "FD");
-  setText(doc, C.white);
-  doc.setFontSize(5.1);
-  doc.text("Sinal: R$ 187,50", M + 123.5, y + 53.5);
-  setFill(doc, C.amber);
-  doc.roundedRect(M + 159, y + 49, 14, 7, 1.4, 1.4, "F");
-  doc.setFont("helvetica", "bold");
-  setText(doc, C.bg);
-  doc.text("50%", M + 166, y + 53.5, { align: "center" });
-  drawPin(doc, M + 172, y + 49, 3, C.amber);
-
-  // Save + PDF buttons
-  setFill(doc, C.emerald);
-  doc.roundedRect(M + 121, y + 59, 52, 7.2, 1.6, 1.6, "F");
-  setText(doc, C.bg);
-  doc.setFontSize(5.7);
-  doc.text("FINALIZAR & SALVAR VENDA", M + 147, y + 63.6, { align: "center" });
-
-  setFill(doc, C.cyanDark);
-  setStroke(doc, C.cyan);
-  doc.roundedRect(M + 121, y + 68, 25, 6.2, 1.4, 1.4, "FD");
+  doc.text("09:42:18", M + 90, row1Y + 7.8, { align: "center" });
+  doc.setFontSize(4.8);
   setText(doc, C.cyan);
-  doc.setFontSize(4.9);
-  doc.text("RECIBO PDF", M + 133.5, y + 72, { align: "center" });
+  doc.text("Quarta-feira, 14 de Dezembro", M + 90, row1Y + 12.6, { align: "center" });
+  drawPin(doc, M + 125, row1Y + 2, 2, C.cyan);
 
-  setFill(doc, C.emeraldDark);
-  setStroke(doc, C.emerald);
-  doc.roundedRect(M + 148, y + 68, 25, 6.2, 1.4, 1.4, "FD");
+  drawNeonCard(doc, M + 130, row1Y, 48, 15.5, C.magenta, C.card, 2.0, 0.35);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(5.0);
+  setText(doc, C.magenta);
+  doc.text("META DO DIA", M + 134, row1Y + 5.2);
+  setText(doc, C.white);
+  doc.setFontSize(6.6);
+  doc.text("R$ 800,00", M + 134, row1Y + 9.8);
   setText(doc, C.emerald);
-  doc.text("WHATSAPP", M + 160.5, y + 72, { align: "center" });
-  drawPin(doc, M + 173, y + 61, 5, C.emerald);
+  doc.setFontSize(4.7);
+  doc.text("78% atingida", M + 134, row1Y + 13.6);
+  setStroke(doc, C.emerald);
+  doc.setLineWidth(0.9);
+  doc.circle(M + 170.5, row1Y + 8.5, 4.2, "S");
+  drawPin(doc, M + 176, row1Y + 2, 3, C.magenta);
 
-  y += 89;
+  // Row 2 inside Standby: (4) Logo Central
+  const row2Y = y + 32.8;
+  drawNeonCard(doc, M + 52, row2Y, 78, 14.5, C.cyan, C.bg, 2.6, 0.35);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7.0);
+  setText(doc, C.white);
+  doc.text(
+    logoInfo ? "[ LOGO CENTRAL DA EMPRESA ]" : companyName.toUpperCase().slice(0, 22),
+    M + 91,
+    row2Y + 7.6,
+    { align: "center" }
+  );
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.6);
+  setText(doc, C.cyan);
+  doc.text("Pedestal luminoso com halo neon", M + 91, row2Y + 12.0, { align: "center" });
+  drawPin(doc, M + 128, row2Y + 2, 4, C.amber);
 
-  y = drawStepsList(
+  // Row 3 inside Standby: (5) Dynamic Primary CTA Buttons
+  const ctaY = y + 49.5;
+  if (modules.activeCount === 1) {
+    const singleLabel = modules.grafica
+      ? "INICIAR NOVA VENDA"
+      : modules.papelaria
+        ? "VENDA PAPELARIA"
+        : "ASSISTÊNCIA CELULAR";
+    const singleSub = modules.grafica
+      ? "CLIQUE AQUI OU PRESSIONE ENTER"
+      : modules.papelaria
+        ? "CLIQUE OU ENTER P/ PDV BALCÃO"
+        : "CLIQUE OU ENTER P/ ABRIR O.S.";
+    const singleCol = modules.grafica ? C.emerald : modules.papelaria ? C.cyan : C.purple;
+    setFill(doc, singleCol);
+    doc.roundedRect(M + 36, ctaY, 110, 9.5, 4.5, 4.5, "F");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.6);
+    setText(doc, C.bg);
+    doc.text(singleLabel, M + 91, ctaY + 4.5, { align: "center" });
+    doc.setFontSize(4.4);
+    doc.text(singleSub, M + 91, ctaY + 7.8, { align: "center" });
+  } else {
+    const activeBtns: Array<{ t: string; sub: string; col: RGB }> = [];
+    if (modules.grafica) activeBtns.push({ t: "VENDA GRÁFICA", sub: "MEDIDAS M² & PRODUÇÃO", col: C.emerald });
+    if (modules.papelaria) activeBtns.push({ t: "VENDA PAPELARIA", sub: "PDV RÁPIDO • BALCÃO", col: C.cyan });
+    if (modules.celular) activeBtns.push({ t: "ASSISTÊNCIA CELULAR", sub: "ORDEM DE SERVIÇO", col: C.purple });
+    const bw = (CW - 12 - (activeBtns.length - 1) * 3) / activeBtns.length;
+    activeBtns.forEach((b, idx) => {
+      const bx = M + 6 + idx * (bw + 3);
+      setFill(doc, b.col);
+      doc.roundedRect(bx, ctaY, bw, 9.5, 4.2, 4.2, "F");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(5.7);
+      setText(doc, C.bg);
+      doc.text(b.t, bx + bw / 2, ctaY + 4.4, { align: "center" });
+      doc.setFontSize(4.1);
+      doc.text(b.sub, bx + bw / 2, ctaY + 7.7, { align: "center" });
+    });
+  }
+  drawPin(doc, M + 174, ctaY + 1.5, 5, C.emerald);
+
+  // Row 4: (6) 4 Cards Inferiores
+  const cardsY = y + 61.2;
+  const sbCards: Array<{ t: string; v: string; c: RGB }> = [
+    { t: "CAIXA", v: "ABERTO", c: C.emerald },
+    { t: "PENDENTES", v: "4", c: C.cyan },
+    { t: "ENTREGAS", v: "6", c: C.magenta },
+    { t: "ORÇAMENTOS", v: "3", c: C.amber },
+  ];
+  sbCards.forEach((sc, idx) => {
+    const bx = M + 4 + idx * 44;
+    drawNeonCard(doc, bx, cardsY, 41, 10.5, sc.c, C.card, 1.8, 0.35);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(4.6);
+    setText(doc, C.muted);
+    doc.text(sc.t, bx + 4, cardsY + 4.3);
+    doc.setFontSize(6.2);
+    setText(doc, sc.c);
+    doc.text(sc.v, bx + 4, cardsY + 8.6);
+  });
+  drawPin(doc, M + 178, cardsY + 2, 6, C.amber);
+
+  // Row 5: (7) Barra Inferior do Atendente (Dock)
+  const dockY = y + 73.6;
+  drawNeonCard(doc, M + 4, dockY, CW - 8, 8.2, C.cyan, C.cardAlt, 1.6, 0.3);
+  const dockLabels = ["Início", "Vendas", "Orçam.", "Clientes", "Fila Artes", "Entregas", "Relatórios", "Empresa"];
+  dockLabels.forEach((dl, idx) => {
+    const dx = M + 6 + idx * 21.3;
+    if (idx === 0) {
+      setFill(doc, C.cyanDark);
+      doc.roundedRect(dx - 1, dockY + 1.2, 19.5, 5.8, 1.1, 1.1, "F");
+    }
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(4.6);
+    setText(doc, idx === 0 ? C.white : C.text);
+    doc.text(dl, dx + 8.7, dockY + 5.2, { align: "center" });
+  });
+  drawPin(doc, M + 176, dockY + 2, 7, C.purple);
+
+  y += sbH + 4;
+
+  // 7 Practical Steps on Page 03 (2-column grid for crisp readability + tip box)
+  y = drawStepsGrid2Col(
     doc,
     M,
     y,
@@ -1048,36 +1176,50 @@ export async function generateSystemManualPdf(
     [
       {
         num: 1,
-        title: "Use os Botões de Venda Rápida para Serviços de Balcão",
-        body: "Clique nos atalhos (xerox, impressão, plastificação, foto 3x4) para lançar itens instantaneamente sem digitar. O Administrador pode criar, editar ou excluir atalhos clicando em '+ Novo Atalho'.",
-        color: C.amber,
+        title: "Clima em Tempo Real",
+        body: "Exibe temperatura e previsão da cidade cadastrada na aba Empresa. Se o endereço estiver em branco, usa a localização do navegador ou padrão São Paulo - SP.",
+        color: C.sky,
       },
       {
         num: 2,
-        title: "Adicione Itens Personalizados ou do Catálogo",
-        body: "Selecione um produto cadastrado ou digite a descrição do serviço (ex: Banner 1,50x1,00m), quantidade, valor unitário e custo operacional para que o sistema calcule seu lucro líquido real automaticamente.",
+        title: "Relógio Digital & Data",
+        body: "Mostra hora oficial com segundos ao vivo e data completa por extenso para conferência rápida do operador no balcão.",
         color: C.cyan,
       },
       {
         num: 3,
-        title: "Registre Sinal / Entrada (com Botão Rápido 50%)",
-        body: "Quando o cliente pagar parte do pedido na encomenda, digite o valor no campo 'Sinal / Entrada' ou clique em '50%'. O saldo restante vai automaticamente para a fila de Retiradas Pendentes.",
-        color: C.amber,
+        title: "Meta do Dia (Lucro Líquido)",
+        body: "Acompanha o % atingido com anel circular e valor de lucro hoje. Se nenhuma meta diária foi definida em Gastos & Meta, exibe 'Não definida'.",
+        color: C.magenta,
       },
       {
         num: 4,
-        title: "Configure Retirada na Loja ou Entrega com Motoboy",
-        body: "Ative a opção 'Motoboy' para informar taxa de entrega e endereço (com busca automática por CEP). O PDF do recibo exibe automaticamente o selo colorido de ENTREGA e o bloco com o endereço completo.",
-        color: C.purple,
+        title: "Logo Central Flutuante",
+        body: "Exibe a logo real da empresa (aba Empresa). Se não houver logo enviada, gera emblema automático com o nome; use o ícone no topo para trocar o fundo.",
+        color: C.amber,
       },
       {
         num: 5,
-        title: "Finalize, Baixe o Recibo CMYK ou Envie no WhatsApp",
-        body: "Ao salvar, um pop-up verde esmeralda exibe o valor da venda com som de caixa registradora. Gere o PDF em 2 vias (Via do Cliente + Via da Empresa) ou envie o resumo pelo WhatsApp com 1 clique.",
+        title: "Botões Centrais Dinâmicos",
+        body: "Com 1 módulo ativo exibe o botão único 'INICIAR NOVA VENDA' (atalho ENTER). Com 2 ou 3 ativos mostra 'VENDA GRÁFICA', 'VENDA PAPELARIA' e 'ASSISTÊNCIA CELULAR'.",
         color: C.emerald,
       },
+      {
+        num: 6,
+        title: "4 Cards Inferiores Rápidos",
+        body: "CAIXA (abre/fecha gaveta), PENDENTES (baixa em Retiradas), ENTREGAS (agendadas p/ hoje) e ORÇAMENTOS (orçamentos guardados no banco).",
+        color: C.amber,
+      },
+      {
+        num: 7,
+        title: "Barra Inferior do Atendente (Dock)",
+        body: "8 atalhos diretos no rodapé para pular sem rodeios para Vendas, Orçamentos, Clientes, Fila de Artes, Entregas, Relatórios ou Empresa.",
+        color: C.purple,
+      },
     ],
-    C.magenta
+    C.cyan,
+    3.5,
+    2.2
   );
 
   drawTipBox(
@@ -1085,794 +1227,2485 @@ export async function generateSystemManualPdf(
     M,
     y + 1,
     CW,
-    "Atalho de Calculadora Flutuante",
-    "Precisa fazer uma conta rápida durante a venda? Pressione F2 ou Alt+C (ou clique no ícone flutuante da calculadora) em qualquer tela para abrir e arrastar a calculadora sem perder o que digitou.",
+    "Atalho de Entrada Instantânea & Segurança de Caixa",
+    "Pressione ENTER ou ESPAÇO na tela de Standby para iniciar o atendimento imediatamente. Se o Caixa do Dia ainda estiver fechado, o sistema abre direto a janela de Abertura de Caixa para liberar as vendas.",
+    C.cyan,
+    C.cyanDark
+  );
+
+  // =========================================================================
+  // PÁGINA 04 — CAPÍTULO 02: CABEÇALHO GLOBAL & BARRA DE ATALHOS
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.purple);
+  paintDarkPageBase(doc, 4, companyName, "Cap. 02 • Cabeçalho & Atalhos", C.purple);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 02",
+    "Cabeçalho Global & Barra de Atalhos",
+    "Indicadores financeiros em Regime de Caixa Real no topo e os 8 botões de acesso rápido do sistema.",
+    C.purple,
+    C.purpleDark
+  );
+
+  // Diagram: Global Header (h = 64mm)
+  const hdrH = 64;
+  drawMockWindow(doc, M, y, CW, hdrH, "Cabeçalho Fixo Global — Indicadores & Barra de Atalhos", C.purple);
+
+  // Row 1 inside Header mockup: Brand + 4 KPI Cards (1..4)
+  drawNeonCard(doc, M + 4, y + 8.5, 42, 16, C.borderMuted, C.card, 1.8, 0.3);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(5.4);
+  setText(doc, C.white);
+  doc.text(companyName.toUpperCase().slice(0, 16), M + 7, y + 14.5);
+  doc.setFontSize(4.4);
+  setText(doc, C.cyan);
+  doc.text("09:42:18  •  QUA 14 DEZ", M + 7, y + 20.5);
+
+  const kpiTop: Array<{ num: number; t: string; v: string; c: RGB }> = [
+    { num: 1, t: "RECEITAS HOJE", v: "R$ 1.240,00", c: C.emerald },
+    { num: 2, t: "DESPESAS HOJE", v: "R$ 210,00", c: C.magenta },
+    { num: 3, t: "LUCRO HOJE", v: "R$ 785,00", c: C.cyan },
+    { num: 4, t: "META DO DIA", v: "98%  R$ 800", c: C.purple },
+  ];
+  kpiTop.forEach((k, idx) => {
+    const kx = M + 48 + idx * 32.5;
+    drawNeonCard(doc, kx, y + 8.5, 30.8, 16, k.c, C.card, 1.8, 0.35);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(4.2);
+    setText(doc, k.c);
+    doc.text(k.t, kx + 2.5, y + 13.5);
+    doc.setFontSize(5.6);
+    setText(doc, C.white);
+    doc.text(k.v, kx + 2.5, y + 19.8);
+    drawPin(doc, kx + 28.5, y + 9.5, k.num, k.c);
+  });
+
+  // Middle menu strip (tabs preview)
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 4, y + 26.5, CW - 8, 9.5, 1.6, 1.6, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.6);
+  setText(doc, C.muted);
+  doc.text(
+    "ABAS:  Tela de Descanso  |  Nova Venda  |  Orçamento  |  Painel  |  Despesas  |  Produtos  |  Clientes  |  Suporte / Pagamento  |  Relatórios  |  Empresa",
+    M + 7,
+    y + 30.8
+  );
+  setText(doc, C.emerald);
+  doc.setFontSize(4.3);
+  doc.text(
+    "Cartão do Usuário (Direita):  Nuvem SuperDB  •  Som ON/OFF  •  Tela Cheia  •  Tema Claro/Escuro  •  Sair",
+    M + 7,
+    y + 34.4
+  );
+
+  // Row 3: 8 Quick Action Buttons (5..12) in 2 rows of 4 for clean legibility inside diagram
+  const quickHdrBtns: Array<{ num: number; label: string; col: RGB }> = [
+    { num: 5, label: "MATERIAIS DE HOJE", col: C.cyan },
+    { num: 6, label: "BUSCAR CLIENTE & PEDIDOS", col: C.sky },
+    { num: 7, label: "RETIRADAS: 4", col: C.amber },
+    { num: 8, label: "ORÇAMENTOS: 3", col: C.cyan },
+    { num: 9, label: "FILA DE ARTES: 2", col: C.magenta },
+    { num: 10, label: "METAS DA SEMANA", col: C.emerald },
+    { num: 11, label: "CAIXA ABERTO", col: C.emerald },
+    { num: 12, label: "CALCULADORA", col: C.purple },
+  ];
+  quickHdrBtns.forEach((qb, idx) => {
+    const colIdx = idx % 4;
+    const rowIdx = Math.floor(idx / 4);
+    const bx = M + 4 + colIdx * 43.8;
+    const by = y + 38.5 + rowIdx * 11.5;
+    drawNeonCard(doc, bx, by, 41.6, 9.2, qb.col, C.card, 1.8, 0.35);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(4.3);
+    setText(doc, C.white);
+    doc.text(qb.label, bx + 19.5, by + 5.7, { align: "center" });
+    drawPin(doc, bx + 39.2, by + 2.2, qb.num, qb.col);
+  });
+
+  y += hdrH + 3.5;
+
+  // 2-Column Grid for all 12 items (1..4 Indicators + 5..12 Shortcut Buttons)
+  y = drawStepsGrid2Col(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Receitas Hoje",
+        body: "Soma tudo que entrou em dinheiro/PIX/cartão hoje (vendas pagas, sinais recebidos e baixas de Retiradas).",
+        color: C.emerald,
+      },
+      {
+        num: 2,
+        title: "Despesas Hoje",
+        body: "Soma as despesas avulsas registradas com a data de hoje na aba Despesas (tintas, frete, insumos).",
+        color: C.magenta,
+      },
+      {
+        num: 3,
+        title: "Lucro Hoje (Regime de Caixa)",
+        body: "Receitas Hoje - 100% do Custo das vendas de hoje - Despesas Hoje. Pode ficar negativo em vermelho se houve prejuízo.",
+        color: C.cyan,
+      },
+      {
+        num: 4,
+        title: "Meta do Dia",
+        body: "Percentual alcançado do alvo diário de lucro líquido. Ao bater 100%, exibe o excedente e toca fanfarra.",
+        color: C.purple,
+      },
+      {
+        num: 5,
+        title: "MATERIAIS DE HOJE",
+        body: "Lista pedidos e produções com data de entrega agendada para hoje. Mostra 0 se nenhum prazo cair hoje.",
+        color: C.cyan,
+      },
+      {
+        num: 6,
+        title: "BUSCAR CLIENTE & PEDIDOS",
+        body: "Pesquisa instantânea por nome ou telefone em todo o histórico, permitindo baixar recibo ou quitar saldo.",
+        color: C.sky,
+      },
+      {
+        num: 7,
+        title: "RETIRADAS",
+        body: "Abre a fila de pedidos pendentes de entrega ou com saldo a receber (sinais). Clique para dar baixa.",
+        color: C.amber,
+      },
+      {
+        num: 8,
+        title: "ORÇAMENTOS",
+        body: "Acesso direto aos orçamentos guardados (Nova Venda e Orçamentos & Medidas) para editar ou faturar.",
+        color: C.cyan,
+      },
+      {
+        num: 9,
+        title: "FILA DE ARTES",
+        body: "Painel visual das artes em criação/aprovação, com prioridade, prazo e lembretes para a equipe.",
+        color: C.magenta,
+      },
+      {
+        num: 10,
+        title: "METAS DA SEMANA",
+        body: "Mostra o gráfico semanal de lucro líquido dia a dia comparado à meta configurada na aba Gastos & Meta.",
+        color: C.emerald,
+      },
+      {
+        num: 11,
+        title: "CAIXA ABERTO / FECHADO",
+        body: "Abre o gerenciamento da gaveta para iniciar o dia, conferir PIX/Cartão/Dinheiro ou fechar o turno.",
+        color: C.emerald,
+      },
+      {
+        num: 12,
+        title: "CALCULADORA",
+        body: "Abre a calculadora flutuante arrastável sem sair da tela atual (também via F2 ou Alt+C no teclado).",
+        color: C.purple,
+      },
+    ],
+    C.purple,
+    3.5,
+    1.8
+  );
+
+  // =========================================================================
+  // PÁGINA 05 — CAPÍTULO 03: NOVA VENDA GRÁFICA (PARTE 1)
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.magenta);
+  paintDarkPageBase(doc, 5, companyName, "Cap. 03 • Venda Gráfica (Parte 1)", C.magenta);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 03",
+    "Nova Venda Gráfica — Parte 1 (Blocos & Ajustes)",
+    "Preenchimento do cliente, entrega por motoboy, lançamento de itens/custos, Modo Cliente e Calc m².",
+    C.magenta,
+    C.magentaDark
+  );
+
+  // Diagram: SaleForm Parte 1 (h = 78mm)
+  const sf1H = 78;
+  drawMockWindow(doc, M, y, CW, sf1H, "Nova Venda Gráfica — Estrutura Principal dos 4 Blocos", C.magenta);
+
+  // Left Column (108mm): (1) Dados do Cliente + (3) Itens e Serviços Adicionados
+  drawNeonCard(doc, M + 4, y + 8.5, 108, 30, C.cyan, C.card, 2.2, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(5.4);
+  setText(doc, C.cyan);
+  doc.text("DADOS DO CLIENTE", M + 7, y + 13.2);
+  setFill(doc, C.cyan);
+  doc.roundedRect(M + 77, y + 10.2, 27, 4.5, 1.1, 1.1, "F");
+  setText(doc, C.bg);
+  doc.setFontSize(4.2);
+  doc.text("Localizar Cliente", M + 90.5, y + 13.3, { align: "center" });
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 15.8, 52, 5.6, 1.1, 1.1, "F");
+  doc.roundedRect(M + 61, y + 15.8, 46, 5.6, 1.1, 1.1, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.5);
+  setText(doc, C.text);
+  doc.text("Nome (Opcional -> Cliente Consumidor)", M + 8.5, y + 19.5);
+  doc.text("Telefone / WhatsApp", M + 63, y + 19.5);
+
+  doc.roundedRect(M + 7, y + 22.8, 48, 5.0, 1.1, 1.1, "F");
+  doc.roundedRect(M + 57, y + 22.8, 50, 5.0, 1.1, 1.1, "F");
+  setText(doc, C.muted);
+  doc.text("Data Pedido | Previsão Entrega", M + 8.5, y + 26.2);
+  doc.text("Imagens do Cliente / Orçamento", M + 59, y + 26.2);
+
+  doc.setFontSize(4.3);
+  setText(doc, C.magenta);
+  doc.text("Ctrl+V ou Anexar imagens/artes de referência (opcional)", M + 7, y + 34.5);
+  drawPin(doc, M + 109.5, y + 10, 1, C.cyan);
+
+  // (3) Itens e Serviços Adicionados
+  drawNeonCard(doc, M + 4, y + 40.5, 108, 34, C.sky, C.card, 2.2, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(5.4);
+  setText(doc, C.white);
+  doc.text("ITENS E SERVIÇOS ADICIONADOS", M + 7, y + 45.2);
+  setFill(doc, C.cyanDark);
+  setStroke(doc, C.cyan);
+  doc.roundedRect(M + 76, y + 42.2, 31, 4.6, 1.1, 1.1, "FD");
+  setText(doc, C.cyan);
+  doc.setFontSize(4.3);
+  doc.text("+ Adicionar Linha", M + 91.5, y + 45.4, { align: "center" });
+
+  // Item row header + line
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 48.5, 100, 7.2, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.4);
+  setText(doc, C.text);
+  doc.text("1  Banner Lona 440g", M + 9, y + 53.0);
+  setText(doc, C.muted);
+  doc.text("Qtd: 2", M + 44, y + 53.0);
+  setText(doc, C.rose);
+  doc.text("Custo Unit", M + 58, y + 53.0);
+  setText(doc, C.emerald);
+  doc.text("Preço Venda", M + 78, y + 53.0);
+  setText(doc, C.white);
+  doc.text("Total", M + 104, y + 53.0, { align: "right" });
+
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 7, y + 57.5, 100, 5.5, 1.0, 1.0, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.3);
+  setText(doc, C.cyan);
+  doc.text("Catálogo Gráfica + Autocomplete (digite 2+ letras na descrição)", M + 9, y + 61.1);
+
+  // Vendas Rápidas strip inside box 3
+  setFill(doc, C.magentaDark);
+  doc.roundedRect(M + 7, y + 65, 100, 6.8, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.3);
+  setText(doc, C.magenta);
+  doc.text("VENDAS RÁPIDAS:  [Xerox]  [Impr. Cor]  [Plastif.]  [Foto 3x4]  (+Configurar)", M + 9, y + 69.3);
+  drawPin(doc, M + 109.5, y + 42, 3, C.sky);
+
+  // Right Column (64mm): (2) Serviço de Motoboy + (4) Ajustes Financeiros
+  drawNeonCard(doc, M + 115, y + 8.5, 63, 25, C.purple, C.card, 2.2, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(5.3);
+  setText(doc, C.white);
+  doc.text("SERVIÇO DE MOTOBOY", M + 118, y + 13.2);
+  setFill(doc, C.bgDeep);
+  setStroke(doc, C.cyan);
+  doc.roundedRect(M + 118, y + 15.5, 57, 6.0, 1.1, 1.1, "FD");
+  setText(doc, C.cyan);
+  doc.setFontSize(4.6);
+  doc.text("[X] Ativar Motoboy  |  Frete R$ 15,00", M + 120.5, y + 19.4);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.3);
+  setText(doc, C.muted);
+  doc.text("CEP automático + Endereço + Rota GPS", M + 118, y + 26.2);
+  doc.text("Botão enviar trajeto no WhatsApp", M + 118, y + 30.2);
+  drawPin(doc, M + 175.5, y + 10, 2, C.purple);
+
+  drawNeonCard(doc, M + 115, y + 35.5, 63, 39, C.emerald, C.card, 2.2, 0.4);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(5.3);
+  setText(doc, C.white);
+  doc.text("AJUSTES FINANCEIROS", M + 118, y + 40.2);
+
+  setFill(doc, C.emeraldDark);
+  setStroke(doc, C.emerald);
+  doc.roundedRect(M + 118, y + 42.5, 57, 5.8, 1.2, 1.2, "FD");
+  setText(doc, C.emerald);
+  doc.setFontSize(4.5);
+  doc.text("Modo Cliente: ATIVO (Esconde Custos)", M + 146.5, y + 46.3, { align: "center" });
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 118, y + 50, 57, 5.5, 1.1, 1.1, "F");
+  setText(doc, C.rose);
+  doc.text("Custo de Compra / Venda (Oculto)", M + 120.5, y + 53.6);
+
+  doc.roundedRect(M + 118, y + 57, 57, 5.5, 1.1, 1.1, "F");
+  setText(doc, C.text);
+  doc.text("Desconto Final Concedido (R$)", M + 120.5, y + 60.6);
+
+  setFill(doc, C.cyan);
+  doc.roundedRect(M + 118, y + 64.5, 57, 6.8, 1.6, 1.6, "F");
+  setText(doc, C.bg);
+  doc.setFontSize(4.8);
+  doc.text("Calc m² (F4)  •  Largura x Altura", M + 146.5, y + 69.0, { align: "center" });
+  drawPin(doc, M + 175.5, y + 37, 4, C.emerald);
+
+  y += sf1H + 4;
+
+  // Detailed explanations of the 4 blocks + blank field behavior
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Dados do Cliente, Localizar Cliente & Imagens do Orçamento",
+        body: "Preenche os dados que vão sair na notinha PDF. Se deixar o Nome em branco, o sistema salva automaticamente como 'Cliente Consumidor' e gera o recibo normalmente. Telefone em branco apenas não preenche o destinatário do WhatsApp; Previsão de Entrega em branco não inclui o pedido em 'Materiais de Hoje'. Use 'Localizar Cliente' para puxar cadastros antigos e 'Imagens do Cliente / Orçamento' (Anexar ou Ctrl+V) para salvar artes/croquis junto ao pedido.",
+        color: C.cyan,
+      },
+      {
+        num: 2,
+        title: "Serviço de Motoboy (Ativar Motoboy)",
+        body: "Marque 'Ativar Motoboy' para somar a taxa de frete ao total do pedido e habilitar o endereço de entrega (com busca automática por CEP ou texto livre), gerando link de trajeto no Google Maps e botão 'WhatsApp Motoboy'. Se deixar desmarcado, o pedido é tratado como retirada no balcão (frete R$ 0,00).",
+        color: C.purple,
+      },
+      {
+        num: 3,
+        title: "Itens e Serviços Adicionados (Custo Unit, Preço Venda, + Adicionar Linha)",
+        body: "Digite a descrição (a partir de 2 letras abre sugestões do catálogo Gráfica), Qtd, Custo Unit e Preço Venda, ou clique em '+ Adicionar Linha' para mais itens (ou use os botões coloridos de Vendas Rápidas). Se deixar 'Custo Unit' em branco, o sistema considera custo R$ 0,00 — atenção para não inflar o lucro. É obrigatório ter ao menos 1 item com descrição para salvar.",
+        color: C.sky,
+      },
+      {
+        num: 4,
+        title: "Ajustes Financeiros (Modo Cliente: ATIVO, Desconto Final e Calc m² F4)",
+        body: "Ative 'Modo Cliente: ATIVO' quando houver cliente olhando o monitor do balcão: ele esconde imediatamente Custo de Compra, Custo da Venda e Lucro do Pedido. 'Desconto Final' em branco assume R$ 0,00. Pressione F4 (ou clique no botão flutuante 'Calc m² (F4)') para calcular Largura x Altura x Valor do m² e lançar o preço direto na venda.",
+        color: C.emerald,
+      },
+    ],
+    C.magenta,
+    true
+  );
+
+  drawTipBox(
+    doc,
+    M,
+    y + 1,
+    CW,
+    "Permissão de Atendente no Formulário de Venda",
+    "Quando o usuário logado é Atendente (sem desbloqueio do Administrador), os campos de Custo Unitário e Lucro ficam ocultos por padrão e os preços de catálogo ficam travados contra alteração acidental.",
     C.magenta,
     C.magentaDark
   );
 
   // =========================================================================
-  // PÁGINA 5 — CAPÍTULO 4: ORÇAMENTOS, MEDIDAS E LOUSA DE DESENHO
+  // PÁGINA 06 — CAPÍTULO 04: NOVA VENDA GRÁFICA (PARTE 2)
   // =========================================================================
   doc.addPage();
-  paintDarkPageBase(doc, 5, companyName, "Cap. 04 • Orçamentos & m²", C.amber);
+  pageAccents.push(C.emerald);
+  paintDarkPageBase(doc, 6, companyName, "Cap. 04 • Venda Gráfica (Parte 2)", C.emerald);
   y = drawChapterHeader(
     doc,
-    "04",
-    "Orçamentos, Medidas e Lousa de Desenho",
-    "Calcule m² com acabamentos, rabisque croquis em tela cheia no tablet e gere PDFs profissionais.",
-    C.amber,
-    C.amberDark
-  );
-
-  // Diagram: 3-column OrcamentoView
-  drawMockWindow(doc, M, y, CW, 80, "Orçamentos & Medidas — 3 Divisórias com Modo Foco Individual", C.amber);
-
-  // Col 1: Canvas / Lousa
-  drawNeonCard(doc, M + 4.5, y + 10, 56, 65, C.cyan, C.card, 2.2, 0.4);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.2);
-  setText(doc, C.cyan);
-  doc.text("1. LOUSA DE DESENHO", M + 7.5, y + 15);
-  // Expand icon button
-  setFill(doc, C.cyanDark);
-  setStroke(doc, C.cyan);
-  doc.roundedRect(M + 45.5, y + 11.8, 12.5, 4.5, 1, 1, "FD");
-  doc.setFontSize(4.1);
-  setText(doc, C.white);
-  doc.text("[ ] EXP.", M + 51.7, y + 14.8, { align: "center" });
-  drawPin(doc, M + 58, y + 12, 1, C.cyan);
-
-  // Materials pills
-  setFill(doc, C.amber);
-  doc.roundedRect(M + 7.5, y + 18, 16, 5, 1.1, 1.1, "F");
-  setText(doc, C.bg);
-  doc.setFontSize(4.2);
-  doc.text("Banner", M + 15.5, y + 21.3, { align: "center" });
-  setFill(doc, C.bgDeep);
-  setStroke(doc, C.borderMuted);
-  doc.roundedRect(M + 25, y + 18, 16, 5, 1.1, 1.1, "FD");
-  setText(doc, C.text);
-  doc.text("Adesivo", M + 33, y + 21.3, { align: "center" });
-  doc.roundedRect(M + 42.5, y + 18, 15, 5, 1.1, 1.1, "FD");
-  doc.text("Lona", M + 50, y + 21.3, { align: "center" });
-
-  // Drawing canvas grid inside col 1
-  setFill(doc, C.bgDeep);
-  setStroke(doc, C.purple);
-  doc.setLineWidth(0.35);
-  doc.roundedRect(M + 7.5, y + 25.5, 50, 41, 1.6, 1.6, "FD");
-  setStroke(doc, [22, 34, 58]);
-  doc.setLineWidth(0.15);
-  for (let gx = M + 12.5; gx < M + 57; gx += 6) doc.line(gx, y + 26, gx, y + 66);
-  for (let gy = y + 30.5; gy < y + 66; gy += 6) doc.line(M + 8, gy, M + 57, gy);
-  // Sample vector sketch of a sign/banner
-  setStroke(doc, C.amber);
-  doc.setLineWidth(0.6);
-  doc.rect(M + 16, y + 36, 33, 18, "S");
-  doc.setFontSize(4.6);
-  setText(doc, C.cyan);
-  doc.text("2,50 m", M + 32.5, y + 34.5, { align: "center" });
-  doc.text("1,20 m", M + 50.5, y + 46);
-  setText(doc, C.white);
-  doc.text("FACHADA LOJA", M + 32.5, y + 46, { align: "center" });
-  doc.setFontSize(4.2);
-  setText(doc, C.muted);
-  doc.text("Touch & Mouse • Texto 'T'", M + 32.5, y + 71.2, { align: "center" });
-
-  // Col 2: Medidas & Acabamentos
-  drawNeonCard(doc, M + 63, y + 10, 56, 65, C.purple, C.card, 2.2, 0.4);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.2);
-  setText(doc, C.purple);
-  doc.text("2. MEDIDAS & ACAB.", M + 66, y + 15);
-  const flds = [
-    { l: "Largura", v: "2,50 m", x: M + 66, yy: y + 19 },
-    { l: "Altura", v: "1,20 m", x: M + 92, yy: y + 19 },
-    { l: "Valor m²", v: "R$ 80,00", x: M + 66, yy: y + 30 },
-    { l: "Qtd", v: "1 un", x: M + 92, yy: y + 30 },
-  ];
-  flds.forEach((f) => {
-    doc.setFontSize(4.2);
-    setText(doc, C.muted);
-    doc.text(f.l, f.x, f.yy);
-    setFill(doc, C.bgDeep);
-    setStroke(doc, C.borderMuted);
-    doc.roundedRect(f.x, f.yy + 1.2, 23.5, 6.2, 1.1, 1.1, "FD");
-    doc.setFontSize(5.4);
-    setText(doc, C.white);
-    doc.text(f.v, f.x + 2, f.yy + 5.2);
-  });
-  // Ilhós / Estrutura toggles
-  setFill(doc, C.amber);
-  doc.roundedRect(M + 66, y + 40.5, 23.5, 5.2, 1.1, 1.1, "F");
-  setText(doc, C.bg);
-  doc.setFontSize(4.4);
-  doc.text("Ilhós: SIM", M + 77.7, y + 44, { align: "center" });
-  setFill(doc, C.cyanDark);
-  setStroke(doc, C.cyan);
-  doc.roundedRect(M + 92, y + 40.5, 23.5, 5.2, 1.1, 1.1, "FD");
-  setText(doc, C.cyan);
-  doc.text("Estrutura: NÃO", M + 103.7, y + 44, { align: "center" });
-
-  // Preview price
-  drawNeonCard(doc, M + 66, y + 48.5, 49.5, 13, C.purple, C.purpleDark, 1.8, 0.35);
-  doc.setFontSize(4.3);
-  setText(doc, C.text);
-  doc.text("ÁREA: 3,00 m² • PREVISÃO", M + 90.7, y + 53, { align: "center" });
-  doc.setFontSize(9.2);
-  setText(doc, C.amber);
-  doc.text("R$ 240,00", M + 90.7, y + 59.5, { align: "center" });
-
-  setFill(doc, C.amber);
-  doc.roundedRect(M + 66, y + 64, 49.5, 7.5, 1.6, 1.6, "F");
-  doc.setFontSize(5.1);
-  setText(doc, C.bg);
-  doc.text("+ ADICIONAR AO ORÇAMENTO", M + 90.7, y + 68.7, { align: "center" });
-  drawPin(doc, M + 115.5, y + 64.5, 2, C.amber);
-
-  // Col 3: Itens & Pagamento
-  drawNeonCard(doc, M + 121.5, y + 10, 56, 65, C.emerald, C.card, 2.2, 0.4);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.2);
-  setText(doc, C.emerald);
-  doc.text("3. ITENS & RESUMO", M + 124.5, y + 15);
-
-  setFill(doc, C.purpleDark);
-  setStroke(doc, C.magenta);
-  doc.roundedRect(M + 124.5, y + 18.5, 50, 8.5, 1.5, 1.5, "FD");
-  doc.setFontSize(4.2);
-  setText(doc, C.text);
-  doc.text("TOTAL DO ORÇAMENTO", M + 127, y + 22);
-  doc.setFontSize(6.8);
-  setText(doc, C.white);
-  doc.text("R$ 449,60", M + 172, y + 24.8, { align: "right" });
-
-  // 1st: Cartão
-  setFill(doc, C.cyanDark);
-  setStroke(doc, C.cyan);
-  doc.roundedRect(M + 124.5, y + 29.5, 50, 9.5, 1.4, 1.4, "FD");
-  doc.setFontSize(4.2);
-  setText(doc, C.cyan);
-  doc.text("1º CARTÃO (PARCELADO)", M + 127, y + 33.2);
-  setText(doc, C.white);
-  doc.setFontSize(5.0);
-  doc.text("3x R$ 166,67 (Tot. 500,00)", M + 127, y + 37.2);
-  drawPin(doc, M + 174, y + 30.5, 3, C.cyan);
-
-  // Sinal box
-  setFill(doc, C.amberDark);
-  setStroke(doc, C.amber);
-  doc.roundedRect(M + 124.5, y + 41, 50, 7.5, 1.4, 1.4, "FD");
-  doc.setFontSize(4.3);
-  setText(doc, C.amber);
-  doc.text("Sinal: R$ 160,00 • Resta: 289,60", M + 127, y + 45.8);
-
-  // 2nd: PIX full total
-  setFill(doc, C.emeraldDark);
-  setStroke(doc, C.emerald);
-  doc.roundedRect(M + 124.5, y + 50.5, 50, 8.2, 1.4, 1.4, "FD");
-  doc.setFontSize(4.0);
-  setText(doc, C.emerald);
-  doc.text("2º COM DESCONTO NO PIX:", M + 127, y + 54);
-  doc.setFontSize(6.2);
-  setText(doc, C.white);
-  doc.text("R$ 449,60 (Valor Cheio)", M + 127, y + 57.5);
-  drawPin(doc, M + 174, y + 51.5, 4, C.emerald);
-
-  // Bottom action buttons
-  setFill(doc, C.amber);
-  doc.roundedRect(M + 124.5, y + 61.5, 15.5, 9, 1.4, 1.4, "F");
-  setText(doc, C.bg);
-  doc.setFontSize(4.0);
-  doc.text("GUARDAR", M + 132.2, y + 67, { align: "center" });
-
-  setFill(doc, C.purple);
-  doc.roundedRect(M + 141.8, y + 61.5, 15.5, 9, 1.4, 1.4, "F");
-  setText(doc, C.white);
-  doc.text("BAIXAR PDF", M + 149.5, y + 67, { align: "center" });
-
-  setFill(doc, C.emerald);
-  doc.roundedRect(M + 159, y + 61.5, 15.5, 9, 1.4, 1.4, "F");
-  setText(doc, C.bg);
-  doc.text("P/ VENDA", M + 166.7, y + 67, { align: "center" });
-  drawPin(doc, M + 150, y + 71, 5, C.purple);
-
-  y += 87;
-
-  y = drawStepsList(
-    doc,
-    M,
-    y,
-    CW,
-    [
-      {
-        num: 1,
-        title: "Modo Foco / Tela Cheia no Tablet (Botão Expandir)",
-        body: "Cada uma das 3 divisórias possui um botão 'Expandir' no canto superior direito. No tablet, expanda a Lousa para desenhar em 100% da tela com o dedo ou caneta sem perder seu rascunho. Pressione ESC ou 'Restaurar' para voltar às 3 colunas.",
-        color: C.cyan,
-      },
-      {
-        num: 2,
-        title: "Cálculo Automático de m² & Acabamentos",
-        body: "Escolha o material (ou cadastre novos materiais na nuvem), preencha Largura × Altura, marque Ilhós ou Estrutura e clique em '+ Adicionar ao Orçamento'. Você também pode incluir itens avulsos.",
-        color: C.amber,
-      },
-      {
-        num: 3,
-        title: "Valor no Cartão Independente (Sem Subtrair o Sinal)",
-        body: "O campo 'VALOR P/ CARTÃO (R$)' divide exatamente o valor digitado de 1x a 12x, sem subtrair o sinal. Se ficar vazio ou R$ 0,00, a linha de cartão é ocultada automaticamente na tela e no PDF.",
-        color: C.cyan,
-      },
-      {
-        num: 4,
-        title: "Desconto no PIX Sempre com o Valor Total",
-        body: "A ordem comercial destaca primeiro o parcelamento no cartão e logo abaixo a linha verde 'Com Desconto no PIX ou Dinheiro' exibindo sempre o valor cheio do orçamento (sinal e saldo restante ficam no quadro amarelo separado).",
-        color: C.emerald,
-      },
-      {
-        num: 5,
-        title: "Guardar, Baixar PDF Real ou Enviar para Venda",
-        body: "Clique em 'Guardar Orçamento' para salvar na nuvem com nome e telefone do cliente, 'Baixar PDF' para download imediato do arquivo .pdf no celular/PC, ou 'Enviar para Venda' quando o cliente aprovar.",
-        color: C.purple,
-      },
-    ],
-    C.amber
-  );
-
-  // =========================================================================
-  // PÁGINA 6 — CAPÍTULO 5: FILA DE ARTES & RETIRADAS / ENTREGAS
-  // =========================================================================
-  doc.addPage();
-  paintDarkPageBase(doc, 6, companyName, "Cap. 05 • Artes & Retiradas", C.purple);
-  y = drawChapterHeader(
-    doc,
-    "05",
-    "Fila de Artes & Retiradas / Entregas",
-    "Acompanhe cada arte da criação até a aprovação, dê baixa em saldos pendentes e emita recibos.",
-    C.purple,
-    C.purpleDark
-  );
-
-  // Left Diagram: Fila de Artes
-  drawMockWindow(doc, M, y, 88, 74, "Fila de Artes & Produção", C.rose);
-  const stages: Array<{ s: string; cli: string; col: RGB }> = [
-    { s: "PENDENTE", cli: "João • Banner Promoção", col: C.rose },
-    { s: "ARTE ENVIADA", cli: "Padaria Sol • Cardápio", col: C.amber },
-    { s: "APROVADA", cli: "Clínica Vida • Adesivo", col: C.cyan },
-    { s: "FINALIZADA", cli: "Studio K • Cartões", col: C.emerald },
-  ];
-  stages.forEach((st, i) => {
-    const sy = y + 11 + i * 14.5;
-    drawNeonCard(doc, M + 4.5, sy, 79, 11.8, st.col, C.card, 1.8, 0.35);
-    setFill(doc, st.col);
-    doc.roundedRect(M + 6.8, sy + 2.8, 22, 6, 1.2, 1.2, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(4.4);
-    setText(doc, C.bg);
-    doc.text(st.s, M + 17.8, sy + 6.7, { align: "center" });
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.5);
-    setText(doc, C.white);
-    doc.text(st.cli, M + 31.5, sy + 5.8);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(4.4);
-    setText(doc, C.muted);
-    doc.text("Avançar etapa  •  Enviar ao PDV", M + 31.5, sy + 9.6);
-  });
-  drawPin(doc, M + 83, y + 12, 1, C.rose);
-  drawPin(doc, M + 83, y + 41, 2, C.cyan);
-
-  // Right Diagram: Retiradas & Pendências
-  const rx = M + 94;
-  drawMockWindow(doc, rx, y, 88, 74, "Retiradas & Saldos a Receber", C.amber);
-  drawNeonCard(doc, rx + 4.5, y + 11, 79, 32, C.amber, C.card, 2, 0.4);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(6.2);
-  setText(doc, C.white);
-  doc.text("PEDIDO #00984 — MARIA SILVA", rx + 8, y + 17);
-  setText(doc, C.muted);
-  doc.setFontSize(4.9);
-  doc.text("Total: R$ 360,00  |  Sinal Pago: R$ 180,00", rx + 8, y + 22);
-  setText(doc, C.amber);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(7.5);
-  doc.text("SALDO PENDENTE: R$ 180,00", rx + 8, y + 28.5);
-
-  setFill(doc, C.emerald);
-  doc.roundedRect(rx + 8, y + 32.5, 42, 7.2, 1.4, 1.4, "F");
-  setText(doc, C.bg);
-  doc.setFontSize(4.9);
-  doc.text("DAR BAIXA & ENTREGAR", rx + 29, y + 37, { align: "center" });
-
-  setFill(doc, C.cyanDark);
-  setStroke(doc, C.cyan);
-  doc.roundedRect(rx + 52, y + 32.5, 28, 7.2, 1.4, 1.4, "FD");
-  setText(doc, C.cyan);
-  doc.text("RECIBO PDF", rx + 66, y + 37, { align: "center" });
-  drawPin(doc, rx + 48, y + 33, 3, C.emerald);
-  drawPin(doc, rx + 79, y + 33, 4, C.cyan);
-
-  // Second card: CMYK Receipt mini preview
-  drawNeonCard(doc, rx + 4.5, y + 46, 79, 23, C.cyan, C.cardAlt, 2, 0.35);
-  // CMYK top bar inside mini receipt
-  const cs = 75 / 4;
-  setFill(doc, C.cyan); doc.rect(rx + 6.5, y + 48, cs, 2, "F");
-  setFill(doc, C.magenta); doc.rect(rx + 6.5 + cs, y + 48, cs, 2, "F");
-  setFill(doc, C.amber); doc.rect(rx + 6.5 + cs * 2, y + 48, cs, 2, "F");
-  setFill(doc, C.purple); doc.rect(rx + 6.5 + cs * 3, y + 48, cs, 2, "F");
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.5);
-  setText(doc, C.white);
-  doc.text("RECIBO CMYK EM 2 VIAS (A4)", rx + 8, y + 55.2);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(4.7);
-  setText(doc, C.text);
-  doc.text("• Selo RETIRADA NA LOJA ou ENTREGA", rx + 8, y + 60);
-  doc.text("• Via do Cliente + Via da Empresa atualizadas", rx + 8, y + 64.5);
-
-  y += 82;
-
-  y = drawStepsList(
-    doc,
-    M,
-    y,
-    CW,
-    [
-      {
-        num: 1,
-        title: "Cadastre Artes e Programe Horário de Aviso",
-        body: "Abra o botão 'Fila de Artes' na barra inferior do topo. Informe cliente, serviço, observação e horário de alarme. O contador vermelho pulsante mostra quantas artes aguardam ação.",
-        color: C.rose,
-      },
-      {
-        num: 2,
-        title: "Avance Etapas e Envie Direto ao PDV",
-        body: "Clique para alterar o status entre Pendente, Arte Enviada, Aprovada e Finalizada (cada troca toca um acorde agradável e exibe um pop-up violeta). Quando aprovada, clique em 'Enviar ao PDV' para abrir a venda preenchida.",
-        color: C.cyan,
-      },
-      {
-        num: 3,
-        title: "Dê Baixa Parcial ou Total em 'Retiradas'",
-        body: "No botão 'Retiradas', digite o valor pago na hora (ou mantenha o saldo completo), escolha a forma de pagamento (PIX, Cartão ou Dinheiro) e confirme. A baixa entra automaticamente no caixa de hoje!",
-        color: C.emerald,
-      },
-      {
-        num: 4,
-        title: "Emita o Recibo Atualizado ou Reagende Entregas",
-        body: "Após a baixa, baixe o Recibo de Venda atualizado em PDF (padrão CMYK moderno com 2 vias e endereço de entrega) ou compartilhe a confirmação pelo WhatsApp do cliente.",
-        color: C.amber,
-      },
-    ],
-    C.purple
-  );
-
-  drawTipBox(
-    doc,
-    M,
-    y + 2,
-    CW,
-    "Materiais de Hoje",
-    "Use o botão 'Materiais de Hoje' no cabeçalho para visualizar todos os pedidos com entrega agendada para a data atual, evitando atrasos na produção e nas rotas de motoboy.",
-    C.purple,
-    C.purpleDark
-  );
-
-  // =========================================================================
-  // PÁGINA 7 — CAPÍTULO 6: CLIENTES, PRODUTOS E DESPESAS
-  // =========================================================================
-  doc.addPage();
-  paintDarkPageBase(doc, 7, companyName, "Cap. 06 • Cadastros & Gastos", C.teal);
-  y = drawChapterHeader(
-    doc,
-    "06",
-    "Clientes, Produtos e Despesas",
-    "Mantenha a base organizada, defina custos para lucro real exato e registre todas as saídas.",
-    C.teal,
-    C.tealDark
-  );
-
-  // Triple miniature cards
-  const colW = (CW - 8) / 3;
-
-  // Card A: Clientes
-  drawMockWindow(doc, M, y, colW, 66, "Clientes", C.cyan);
-  drawNeonCard(doc, M + 4, y + 10.5, colW - 8, 9, C.borderMuted, C.card, 1.4, 0.25);
-  doc.setFontSize(4.7);
-  setText(doc, C.muted);
-  doc.text("Buscar nome, telefone ou CPF...", M + 7, y + 16);
-  ["Maria Silva • 12 pedidos", "Gráfica Parceira • 8 ped.", "Carlos Auto • 5 pedidos"].forEach((c, i) => {
-    drawNeonCard(doc, M + 4, y + 22 + i * 11, colW - 8, 9, C.cyan, C.cardAlt, 1.4, 0.25);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(4.8);
-    setText(doc, C.white);
-    doc.text(c, M + 7, y + 27.5 + i * 11);
-  });
-  setFill(doc, C.cyan);
-  doc.roundedRect(M + 4, y + 56, colW - 8, 6.5, 1.4, 1.4, "F");
-  setText(doc, C.bg);
-  doc.setFontSize(4.7);
-  doc.text("+ NOVO CLIENTE", M + colW / 2, y + 60.2, { align: "center" });
-  drawPin(doc, M + colW - 4, y + 11, 1, C.cyan);
-
-  // Card B: Produtos
-  const bx2 = M + colW + 4;
-  drawMockWindow(doc, bx2, y, colW, 66, "Catálogo Produtos", C.emerald);
-  const pDemo = [
-    { n: "Banner 440g m²", c: "Custo R$ 22", v: "Venda R$ 80", l: "+R$ 58" },
-    { n: "Cartão 1000un", c: "Custo R$ 38", v: "Venda R$ 120", l: "+R$ 82" },
-    { n: "Adesivo Vinil m²", c: "Custo R$ 18", v: "Venda R$ 65", l: "+R$ 47" },
-  ];
-  pDemo.forEach((p, i) => {
-    const py = y + 11 + i * 14;
-    drawNeonCard(doc, bx2 + 4, py, colW - 8, 12, C.emerald, C.cardAlt, 1.5, 0.3);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(5.0);
-    setText(doc, C.white);
-    doc.text(p.n, bx2 + 6.5, py + 4.8);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(4.2);
-    setText(doc, C.muted);
-    doc.text(`${p.c}  •  ${p.v}`, bx2 + 6.5, py + 9.4);
-    doc.setFont("helvetica", "bold");
-    setText(doc, C.emerald);
-    doc.text(p.l, bx2 + colW - 6.5, py + 5.5, { align: "right" });
-  });
-  setFill(doc, C.emerald);
-  doc.roundedRect(bx2 + 4, y + 55.5, colW - 8, 6.8, 1.4, 1.4, "F");
-  setText(doc, C.bg);
-  doc.setFontSize(4.5);
-  doc.text("IMPORTAR NOTA POR FOTO", bx2 + colW / 2, y + 60, { align: "center" });
-  drawPin(doc, bx2 + colW - 4, y + 11, 2, C.emerald);
-
-  // Card C: Despesas
-  const bx3 = M + (colW + 4) * 2;
-  drawMockWindow(doc, bx3, y, colW, 66, "Despesas & Saídas", C.rose);
-  const eDemo = [
-    { n: "Bobina Lona 440g", v: "- R$ 320,00" },
-    { n: "Tinta Eco-Solvente", v: "- R$ 185,00" },
-    { n: "Energia / Internet", v: "- R$ 240,00" },
-  ];
-  eDemo.forEach((e, i) => {
-    const ey = y + 11 + i * 12;
-    drawNeonCard(doc, bx3 + 4, ey, colW - 8, 9.8, C.rose, C.cardAlt, 1.5, 0.3);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(4.5);
-    setText(doc, C.text);
-    doc.text(e.n, bx3 + 6.5, ey + 6);
-    doc.setFont("helvetica", "bold");
-    setText(doc, C.rose);
-    doc.text(e.v, bx3 + colW - 6.5, ey + 6, { align: "right" });
-  });
-  drawNeonCard(doc, bx3 + 4, y + 48, colW - 8, 14, C.amber, C.amberDark, 1.5, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(4.5);
-  setText(doc, C.amber);
-  doc.text("SOMA COM CUSTO DOS PEDIDOS", bx3 + colW / 2, y + 53.5, { align: "center" });
-  setText(doc, C.white);
-  doc.setFontSize(4.3);
-  doc.text("= Gasto Total Real do Mês", bx3 + colW / 2, y + 58.2, { align: "center" });
-  drawPin(doc, bx3 + colW - 4, y + 11, 3, C.rose);
-
-  y += 74;
-
-  y = drawStepsList(
-    doc,
-    M,
-    y,
-    CW,
-    [
-      {
-        num: 1,
-        title: "Cadastro e Histórico de Clientes",
-        body: "Na aba Clientes, cadastre nome, WhatsApp, CPF/CNPJ e endereço completo. Clique em qualquer cliente para ver todo o histórico de compras, baixar 2ª via de recibos, dar baixa em saldos ou iniciar um novo pedido já preenchido.",
-        color: C.cyan,
-      },
-      {
-        num: 2,
-        title: "Produtos com Custo Operacional & Margem Real",
-        body: "Na aba Produtos, informe o Preço de Custo (insumo/terceirização) e o Preço de Venda. O sistema calcula a margem automaticamente, controla estoque mínimo e ainda permite importar itens a partir da foto de uma nota/cupom.",
-        color: C.emerald,
-      },
-      {
-        num: 3,
-        title: "Lançamento de Despesas & Contas Fixas",
-        body: "Na aba Despesas, registre gastos avulsos (tintas, bobinas, manutenção, combustível). Na aba 'Gastos & Meta', planeje contas fixas mensais (aluguel, energia, salários) para acompanhar a meta ideal de lucratividade.",
-        color: C.rose,
-      },
-      {
-        num: 4,
-        title: "Fórmula do Lucro Líquido Real no Sistema",
-        body: "Lucro Líquido = Entradas Recebidas - (Custo Operacional dos Pedidos + Despesas Avulsas). Manter custos e despesas sempre preenchidos garante relatórios 100% confiáveis no Consultor Financeiro.",
-        color: C.amber,
-      },
-    ],
-    C.teal
-  );
-
-  drawTipBox(
-    doc,
-    M,
-    y + 3,
-    CW,
-    "Busca Rápida de Cliente em Qualquer Tela",
-    "Use o botão azul 'Buscar Cliente & Pedidos' no topo do sistema para localizar rapidamente uma notinha pelo nome ou telefone do cliente, conferir saldos pendentes e dar baixa sem sair da tela atual.",
-    C.teal,
-    C.tealDark
-  );
-
-  // =========================================================================
-  // PÁGINA 8 — CAPÍTULO 7: RELATÓRIOS, CONSULTOR 70/20/10, NOTIFICAÇÕES & BACKUP
-  // =========================================================================
-  doc.addPage();
-  paintDarkPageBase(doc, 8, companyName, "Cap. 07 • Consultor & Backup", C.cyan);
-  y = drawChapterHeader(
-    doc,
-    "07",
-    "Relatórios, Consultor 70/20/10 & Backup",
-    "Detecte riscos financeiros automaticamente, ative alertas no celular e proteja seus dados.",
-    C.cyan,
-    C.cyanDark
-  );
-
-  // Diagram: Financial Consultant 70/20/10
-  drawMockWindow(doc, M, y, CW, 76, "Consultor Financeiro & Detector de Riscos (Aba Relatórios)", C.purple);
-
-  // Period filter pills
-  const periods = ["Este Mês", "Mês Passado", "Últimos 3 Meses", "Ano Todo", "ANALISAR SAÚDE"];
-  periods.forEach((p, i) => {
-    const px = M + 6 + i * 34;
-    setFill(doc, i === 4 ? C.purple : i === 0 ? C.cyanDark : C.card);
-    setStroke(doc, i === 4 ? C.magenta : C.cyan);
-    doc.setLineWidth(0.28);
-    doc.roundedRect(px, y + 10, 31.5, 6.2, 1.4, 1.4, "FD");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(4.7);
-    setText(doc, C.white);
-    doc.text(p, px + 15.7, y + 14.1, { align: "center" });
-  });
-  drawPin(doc, M + 173, y + 10.5, 1, C.magenta);
-
-  // 70 / 20 / 10 bar
-  drawNeonCard(doc, M + 6, y + 19.5, CW - 12, 22, C.cyan, C.card, 2, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.7);
-  setText(doc, C.white);
-  doc.text("DIVISÃO IDEAL DA GRÁFICA (REGRA 70% / 20% / 10%)", M + 10, y + 25);
-
-  const barW = CW - 20;
-  setFill(doc, C.emerald);
-  doc.roundedRect(M + 10, y + 28, barW * 0.7, 7, 1.2, 1.2, "F");
-  setFill(doc, C.rose);
-  doc.rect(M + 10 + barW * 0.7, y + 28, barW * 0.2, 7, "F");
-  setFill(doc, C.amber);
-  doc.roundedRect(M + 10 + barW * 0.9, y + 28, barW * 0.1, 7, 1.2, 1.2, "F");
-
-  doc.setFontSize(5.0);
-  setText(doc, C.bg);
-  doc.text("70% LUCRO LÍQUIDO", M + 10 + barW * 0.35, y + 32.6, { align: "center" });
-  setText(doc, C.white);
-  doc.text("20% GASTOS", M + 10 + barW * 0.8, y + 32.6, { align: "center" });
-  setText(doc, C.bg);
-  doc.text("10%", M + 10 + barW * 0.95, y + 32.6, { align: "center" });
-
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(4.5);
-  setText(doc, C.muted);
-  doc.text("Lucro Real  •  Custo + Despesas (teto 20%)  •  Margem de Segurança / Reserva (10%)", M + 10, y + 39);
-  drawPin(doc, M + 170, y + 21, 2, C.emerald);
-
-  // Two lower mini boxes: Risks + Backup/Notifications
-  drawNeonCard(doc, M + 6, y + 44.5, 82, 26, C.rose, C.roseDark, 2, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.4);
-  setText(doc, C.rose);
-  doc.text("!  DETECTOR DE RISCOS AUTOMÁTICO", M + 10, y + 50);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(4.7);
-  setText(doc, C.white);
-  doc.text("• Estouro de gastos acima de 20% do faturamento", M + 10, y + 55.2);
-  doc.text("• Queda de lucro comparada ao mês anterior", M + 10, y + 59.8);
-  doc.text("• Dinheiro parado em retiradas pendentes", M + 10, y + 64.4);
-  drawPin(doc, M + 86, y + 46, 3, C.rose);
-
-  drawNeonCard(doc, M + 93, y + 44.5, 83, 26, C.emerald, C.cardAlt, 2, 0.35);
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(5.4);
-  setText(doc, C.emerald);
-  doc.text("NOTIFICAÇÕES & BACKUP (ABA EMPRESA)", M + 97, y + 50);
-  doc.setFont("helvetica", "normal");
-  doc.setFontSize(4.7);
-  setText(doc, C.text);
-  doc.text("• Push no celular / PC + Lembretes na nuvem", M + 97, y + 55.2);
-  doc.text("• Backup completo .JSON com 1 clique", M + 97, y + 59.8);
-  doc.text("• Cópia diária automática + Restauração segura", M + 97, y + 64.4);
-  drawPin(doc, M + 174, y + 46, 4, C.emerald);
-
-  y += 83;
-
-  y = drawStepsList(
-    doc,
-    M,
-    y,
-    CW,
-    [
-      {
-        num: 1,
-        title: "Escolha o Período e Execute a Varredura Inteligente",
-        body: "Na aba Relatórios, abra o Consultor Financeiro & Detector de Riscos. Selecione datas personalizadas ou use os atalhos ('Este Mês', 'Mês Passado', '3 Meses', 'Ano Todo') e clique em 'Analisar Saúde Financeira'.",
-        color: C.magenta,
-      },
-      {
-        num: 2,
-        title: "Compare sua Gráfica com a Meta 70% / 20% / 10%",
-        body: "As barras animadas mostram se o seu lucro está acima de 70%, se os gastos (operacionais + despesas avulsas) estão controlados até 20% e qual é o comparativo percentual frente ao período anterior.",
-        color: C.emerald,
-      },
-      {
-        num: 3,
-        title: "Alertas Sonoros & Recomendações de Risco",
-        body: "Sempre que os gastos ultrapassarem 20% ou houver queda brusca de vendas, o detector toca um alerta sonoro distinto e lista ações práticas para corrigir margem, cobrar saldos pendentes ou reduzir custos.",
-        color: C.rose,
-      },
-      {
-        num: 4,
-        title: "Notificações Push, Lembretes & Backup Seguro",
-        body: "Na aba Empresa, ative as notificações do aparelho para receber lembretes e avisos mesmo com a tela minimizada. Faça backups periódicos em .json (local ou na nuvem SuperDB) e restaure quando precisar.",
-        color: C.cyan,
-      },
-    ],
-    C.cyan
-  );
-
-  drawTipBox(
-    doc,
-    M,
-    y + 2,
-    CW,
-    "Boas Práticas de Backup",
-    "Ative o 'Backup Diário Automático' na aba Empresa e guarde uma cópia mensal do arquivo .json no Google Drive ou pen drive. A restauração recupera vendas, clientes, produtos, despesas e dados da empresa.",
-    C.amber,
-    C.amberDark
-  );
-
-  // =========================================================================
-  // PÁGINA 9 — GUIA RÁPIDO: ATALHOS, POP-UPS SONOROS & ROTINA DIÁRIA
-  // =========================================================================
-  doc.addPage();
-  paintDarkPageBase(doc, 9, companyName, "Guia Rápido & Atalhos", C.emerald);
-  y = drawChapterHeader(
-    doc,
-    "08",
-    "Atalhos, Pop-ups Sonoros & Rotina Diária",
-    "Referência rápida para operar a gráfica com velocidade máxima no dia a dia.",
+    "CAPÍTULO 04",
+    "Nova Venda Gráfica — Parte 2 (Pagamento, PDF & WhatsApp)",
+    "Formas de pagamento, lançamento de Sinal/Entrada para Retiradas, notinha PDF em 2 vias e WhatsApp.",
     C.emerald,
     C.emeraldDark
   );
 
-  // Shortcuts Table
-  doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  setText(doc, C.white);
-  doc.text("ATALHOS DE TECLADO & CONTROLES RÁPIDOS", M, y + 3);
-  y += 6;
+  // Diagram: Checkout + Receipt 2-Vias + WhatsApp (h = 78mm)
+  const sf2H = 78;
+  drawMockWindow(doc, M, y, CW, sf2H, "Finalização da Venda Gráfica — Checkout, Notinha 2 Vias & WhatsApp", C.emerald);
 
-  const shortcuts: Array<{ key: string; desc: string; col: RGB }> = [
-    { key: "ENTER", desc: "Na tela de Standby, entra imediatamente na tela de Nova Venda.", col: C.magenta },
-    { key: "F2  ou  ALT + C", desc: "Abre ou fecha a Calculadora Flutuante arrastável em qualquer tela.", col: C.cyan },
-    { key: "ESC", desc: "Sai do Modo Foco / Tela Cheia da lousa ou fecha janelas abertas.", col: C.amber },
-    { key: "ÍCONE DE SOM", desc: "No canto superior direito, ativa ou silencia os efeitos sonoros do aparelho.", col: C.emerald },
-    { key: "BOTÃO 50%", desc: "Calcula e preenche automaticamente metade do valor como Sinal / Entrada.", col: C.purple },
+  // Left: Payment & Save controls (90mm)
+  drawNeonCard(doc, M + 4, y + 8.5, 90, 65.5, C.cyan, C.card, 2.2, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(5.0);
+  setText(doc, C.text);
+  doc.text("FORMA DE PAGAMENTO DA ENTRADA / SINAL", M + 7, y + 13.5);
+
+  ["DINHEIRO", "CARTÃO", "PIX"].forEach((pm, idx) => {
+    const px = M + 7 + idx * 28.5;
+    setFill(doc, idx === 2 ? C.magentaDark : C.bgDeep);
+    setStroke(doc, idx === 2 ? C.magenta : C.borderMuted);
+    doc.roundedRect(px, y + 15.5, 26.5, 7.5, 1.4, 1.4, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(4.7);
+    setText(doc, idx === 2 ? C.magenta : C.text);
+    doc.text(pm, px + 13.25, y + 20.3, { align: "center" });
+  });
+  drawPin(doc, M + 91.5, y + 15, 1, C.magenta);
+
+  // Sinal / Entrada Recebida
+  setFill(doc, C.emeraldDark);
+  setStroke(doc, C.emerald);
+  doc.roundedRect(M + 7, y + 25.5, 84, 9.5, 1.4, 1.4, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.6);
+  setText(doc, C.emerald);
+  doc.text("SINAL / ENTRADA RECEBIDA (R$)", M + 9.5, y + 29.4);
+  setText(doc, C.white);
+  doc.setFontSize(5.8);
+  doc.text("R$ 150,00  (Saldo p/ Retiradas: R$ 150,00)", M + 9.5, y + 33.4);
+  drawPin(doc, M + 91.5, y + 26.5, 2, C.emerald);
+
+  // Totais live box
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 37, 84, 12.5, 1.4, 1.4, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(5.4);
+  setText(doc, C.cyan);
+  doc.text("Total Cobrado: R$ 300,00", M + 10, y + 42.0);
+  doc.setFontSize(4.6);
+  setText(doc, C.emerald);
+  doc.text("Pago (Sinal): R$ 150,00", M + 10, y + 46.8);
+  setText(doc, C.amber);
+  doc.text("Saldo a Receber: R$ 150,00", M + 88, y + 46.8, { align: "right" });
+
+  // Main save buttons
+  setFill(doc, C.magenta);
+  doc.roundedRect(M + 7, y + 51.8, 41, 7.5, 1.5, 1.5, "F");
+  setText(doc, C.white);
+  doc.setFontSize(4.9);
+  doc.text("Salvar no Sistema", M + 27.5, y + 56.5, { align: "center" });
+
+  setFill(doc, C.cyan);
+  doc.roundedRect(M + 50, y + 51.8, 41, 7.5, 1.5, 1.5, "F");
+  setText(doc, C.bg);
+  doc.text("Orçamento", M + 70.5, y + 56.5, { align: "center" });
+  drawPin(doc, M + 91.5, y + 53, 3, C.cyan);
+
+  // Bottom 4 output buttons
+  const outBtns: Array<{ t: string; c: RGB }> = [
+    { t: "Emissão PDF", c: C.cyan },
+    { t: "Imprimir Cupom", c: C.amber },
+    { t: "Faturar Whats", c: C.emerald },
+    { t: "Limpar", c: C.muted },
   ];
-  shortcuts.forEach((sc) => {
-    drawNeonCard(doc, M, y, CW, 10.5, C.borderMuted, C.card, 2, 0.28);
+  outBtns.forEach((ob, idx) => {
+    const ox = M + 7 + idx * 21.2;
     setFill(doc, C.bgDeep);
-    setStroke(doc, sc.col);
-    doc.setLineWidth(0.35);
-    doc.roundedRect(M + 3, y + 2, 36, 6.5, 1.4, 1.4, "FD");
+    setStroke(doc, ob.c);
+    doc.roundedRect(ox, y + 61.5, 20.0, 9.0, 1.2, 1.2, "FD");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.6);
-    setText(doc, sc.col);
-    doc.text(sc.key, M + 21, y + 6.3, { align: "center" });
-
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(8.0);
-    setText(doc, C.text);
-    doc.text(sc.desc, M + 44, y + 6.4);
-    y += 12.2;
+    doc.setFontSize(4.0);
+    setText(doc, ob.c);
+    doc.text(ob.t, ox + 10, y + 66.8, { align: "center" });
   });
 
-  // Toast & Sound Legend
-  y += 4;
+  // Right: (4) Notinha PDF 2 Vias + (5) WhatsApp Preview (81mm)
+  drawNeonCard(doc, M + 97, y + 8.5, 81, 37, C.amber, C.cardAlt, 2.2, 0.38);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
-  setText(doc, C.white);
-  doc.text("LEGENDA DOS POP-UPS ANIMADOS & EFEITOS SONOROS", M, y + 2);
-  y += 5.5;
+  doc.setFontSize(5.1);
+  setText(doc, C.amber);
+  doc.text("NOTINHA PDF EM 2 VIAS (FOLHA A4)", M + 100, y + 13.5);
 
-  const toastLegend: Array<{ title: string; sound: string; when: string; col: RGB }> = [
-    { title: "VERDE ESMERALDA", sound: "Caixa registradora / moeda", when: "Venda salva ou baixa recebida (com destaque de R$).", col: C.emerald },
-    { title: "AZUL CIANO", sound: "Duplo bipe suave", when: "Orçamento salvo/copiado ou PDF gerado e baixado.", col: C.cyan },
-    { title: "VERDE-ÁGUA (TEAL)", sound: "Tom limpo positivo", when: "Cliente, produto, material, lembrete ou empresa salvo.", col: C.teal },
-    { title: "ROXO / VIOLETA", sound: "Acorde curto agradável", when: "Status atualizado na Fila de Artes, entrega ou lembrete.", col: C.purple },
-    { title: "ÂMBAR / LARANJA", sound: "Som curto de remoção", when: "Registro excluído com segurança do banco de dados.", col: C.amber },
-    { title: "VERMELHO (SHAKE)", sound: "Som grave de atenção", when: "Campo obrigatório faltando, caixa fechado ou alerta.", col: C.rose },
-  ];
+  // Mini 2-copy sheet inside card
+  setFill(doc, C.white);
+  doc.roundedRect(M + 101, y + 16, 73, 12, 1.0, 1.0, "F");
+  setFill(doc, C.cyan);
+  doc.rect(M + 101, y + 16, 73, 1.5, "F");
+  doc.setFontSize(4.2);
+  setText(doc, C.bg);
+  doc.text("1ª VIA DO CLIENTE  •  Logo + Itens + Chave PIX + Sinal/Saldo", M + 103.5, y + 22.8);
 
-  const halfW = (CW - 5) / 2;
-  toastLegend.forEach((tl, idx) => {
-    const colIdx = idx % 2;
-    const rowIdx = Math.floor(idx / 2);
-    const tx = M + colIdx * (halfW + 5);
-    const ty = y + rowIdx * 20;
-    drawNeonCard(doc, tx, ty, halfW, 17.5, tl.col, C.card, 2.2, 0.4);
-    setFill(doc, tl.col);
-    doc.roundedRect(tx + 2.5, ty + 3, 1.8, 11.5, 0.8, 0.8, "F");
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.9);
-    setText(doc, tl.col);
-    doc.text(tl.title, tx + 7, ty + 6.2);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.1);
-    setText(doc, C.white);
-    doc.text(`Som: ${tl.sound}`, tx + 7, ty + 10.4);
-    setText(doc, C.muted);
-    doc.text(tl.when, tx + 7, ty + 14.3);
-  });
+  setStroke(doc, C.muted);
+  doc.setLineDashPattern([1.2, 1.2], 0);
+  doc.line(M + 101, y + 29.8, M + 174, y + 29.8);
+  doc.setLineDashPattern([], 0);
 
-  y += 66;
+  setFill(doc, C.white);
+  doc.roundedRect(M + 101, y + 31.5, 73, 11.5, 1.0, 1.0, "F");
+  setFill(doc, C.magenta);
+  doc.rect(M + 101, y + 31.5, 73, 1.5, "F");
+  setText(doc, C.bg);
+  doc.text("2ª VIA DA EMPRESA  •  Mesmos dados p/ conferência/produção", M + 103.5, y + 38.2);
+  drawPin(doc, M + 175.5, y + 10, 4, C.amber);
 
-  // Daily Routine Checklist
+  drawNeonCard(doc, M + 97, y + 48, 81, 26, C.emerald, C.emeraldDark, 2.2, 0.38);
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(9);
+  doc.setFontSize(5.1);
+  setText(doc, C.emerald);
+  doc.text("ENVIO DIRETO NO WHATSAPP", M + 100, y + 53.2);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.4);
   setText(doc, C.white);
-  doc.text("CHECKLIST DE ROTINA DIÁRIA RECOMENDADA", M, y + 2);
-  y += 5.5;
+  doc.text("* Resumo do pedido + quantidade e itens", M + 100, y + 58.2);
+  doc.text("* Total, Sinal pago, Saldo restante e Chave PIX", M + 100, y + 62.6);
+  doc.text("* Link direto para o número cadastrado do cliente", M + 100, y + 67.0);
+  drawPin(doc, M + 175.5, y + 49.5, 5, C.emerald);
 
-  const routine: Array<{ phase: string; items: string[]; col: RGB }> = [
-    {
-      phase: "MANHÃ (INÍCIO)",
-      items: ["[ ] Abrir o Caixa com o troco", "[ ] Conferir Materiais de Hoje", "[ ] Revisar Fila de Artes"],
-      col: C.cyan,
-    },
-    {
-      phase: "DURANTE O DIA",
-      items: ["[ ] Lançar vendas e custos", "[ ] Registrar sinais e baixas", "[ ] Anotar despesas na hora"],
-      col: C.purple,
-    },
-    {
-      phase: "FIM DO EXPEDIENTE",
-      items: ["[ ] Conferir PIX/Cartão/Dinheiro", "[ ] Fechar o Caixa do turno", "[ ] Garantir backup do dia"],
-      col: C.emerald,
-    },
-  ];
-  routine.forEach((r, i) => {
-    const rxCard = M + i * (colW + 4);
-    drawNeonCard(doc, rxCard, y, colW, 31, r.col, C.cardAlt, 2.4, 0.4);
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.8);
-    setText(doc, r.col);
-    doc.text(r.phase, rxCard + 5, y + 7);
-    doc.setFont("helvetica", "normal");
-    doc.setFontSize(6.8);
-    setText(doc, C.text);
-    r.items.forEach((it, j) => {
-      doc.text(it, rxCard + 5, y + 13.8 + j * 5.6);
-    });
-  });
+  y += sf2H + 4;
 
-  y += 37;
-  drawTipBox(
+  y = drawStepsList(
     doc,
     M,
     y,
     CW,
-    "Precisa de Ajuda? Fale com o Suporte Técnico",
-    "Acesse a aba 'Suporte' no menu principal para enviar dúvidas, sugestões ou solicitações por texto, áudio gravado ou imagem diretamente para nossa equipe. Você acompanha todas as respostas no mesmo painel!",
+    [
+      {
+        num: 1,
+        title: "Formas de Pagamento (Dinheiro, Cartão ou PIX)",
+        body: "Escolha como o cliente está pagando a entrada ou o valor total. Essa informação separa as entradas no Fechamento de Caixa. Se não clicar em outra opção, o padrão selecionado é 'Dinheiro'.",
+        color: C.magenta,
+      },
+      {
+        num: 2,
+        title: "Sinal / Entrada Recebida (Envia o Restante para Retiradas)",
+        body: "Digite o valor recebido hoje. Se for menor que o Total Cobrado, a diferença vai para 'Saldo a Receber' e o pedido entra automaticamente na fila de 'Retiradas' para cobrança futura — e o Lucro Hoje considera apenas o que efetivamente entrou agora (Regime de Caixa). Se deixar em branco (R$ 0,00), o pedido inteiro fica pendente em Retiradas.",
+        color: C.emerald,
+      },
+      {
+        num: 3,
+        title: "Finalização: 'Salvar no Sistema' vs 'Orçamento'",
+        body: "'Salvar no Sistema' grava a venda definitiva no caixa, histórico, Retiradas e relatórios (com som de caixa registradora). Já 'Orçamento' salva apenas uma proposta que pode ser editada ou convertida em venda depois sem afetar o caixa.",
+        color: C.cyan,
+      },
+      {
+        num: 4,
+        title: "Emissão da Notinha PDF em 2 Vias & Cupom Térmico",
+        body: "Clique em 'Emissão PDF' para gerar a folha A4 em 2 vias (Via do Cliente + Via da Empresa separadas por linha de corte) com logo, chave PIX, endereço de entrega e saldo. Se preferir bobina 58mm/80mm, clique em 'Imprimir Cupom'.",
+        color: C.amber,
+      },
+      {
+        num: 5,
+        title: "Envio Rápido pelo WhatsApp ('Faturar Whats')",
+        body: "Gera automaticamente a mensagem formatada com todos os itens, valor total, sinal pago, saldo pendente e chave PIX. Se o telefone do cliente foi deixado em branco, o WhatsApp abre pedindo para escolher o contato manualmente.",
+        color: C.emerald,
+      },
+    ],
+    C.emerald,
+    true
+  );
+
+  // =========================================================================
+  // PÁGINA 07 — CAPÍTULO 05: MODO VENDA PAPELARIA (PDV RÁPIDO)
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.sky);
+  paintDarkPageBase(doc, 7, companyName, "Cap. 05 • PDV Papelaria", C.sky);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 05",
+    "Modo Venda Papelaria (PDV Rápido)",
+    "Busca ágil por nome ou código de barras, lançamento em 1 clique no balcão, troco automático e cupom.",
+    C.sky,
+    C.cyanDark
+  );
+
+  // Diagram: PapelariaPdvView (h = 80mm)
+  const papH = 80;
+  drawMockWindow(doc, M, y, CW, papH, "Venda Papelaria (PDV Rápido) — Busca, Grade Colorida & Troco", C.sky);
+
+  // Top bar inside PDV
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 4, y + 7.5, CW - 8, 6.2, 1.4, 1.4, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.6);
+  setText(doc, C.cyan);
+  doc.text("<- Voltar p/ Vendas e Caixa", M + 7, y + 11.4);
+  setText(doc, C.white);
+  doc.text("PDV PAPELARIA  •  F2 Buscar  •  F10 Finalizar", M + 88, y + 11.4, { align: "center" });
+  setText(doc, C.amber);
+  doc.text("80mm / 58mm / A4", M + CW - 7, y + 11.4, { align: "right" });
+
+  // Left Column (106mm): (1) Search + Categories + (2) Product Tiles
+  drawNeonCard(doc, M + 4, y + 15.5, 106, 60.5, C.cyan, C.card, 2.2, 0.38);
+  setFill(doc, C.bgDeep);
+  setStroke(doc, C.cyan);
+  doc.roundedRect(M + 7, y + 18, 100, 7.2, 1.4, 1.4, "FD");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.6);
+  setText(doc, C.white);
+  doc.text("Digite o nome do produto ou bipe o código de barras... (Leitor / Enter)", M + 10, y + 22.6);
+  drawPin(doc, M + 105, y + 18.5, 1, C.cyan);
+
+  // Category pills + "+ Novo Produto"
+  const papCats = ["Todas", "Escolar", "Escritório", "+ Categoria"];
+  papCats.forEach((cat, idx) => {
+    const cxP = M + 7 + idx * 17.5;
+    setFill(doc, idx === 0 ? C.cyan : C.bgDeep);
+    doc.roundedRect(cxP, y + 27.2, 16, 4.8, 1.1, 1.1, "F");
+    doc.setFontSize(4.1);
+    setText(doc, idx === 0 ? C.bg : C.text);
+    doc.text(cat, cxP + 8, y + 30.4, { align: "center" });
+  });
+  setFill(doc, C.emerald);
+  doc.roundedRect(M + 79, y + 27.2, 28, 4.8, 1.1, 1.1, "F");
+  setText(doc, C.bg);
+  doc.text("+ Novo Produto", M + 93, y + 30.4, { align: "center" });
+
+  // 2 rows x 4 cols of colorful product tiles
+  const tiles: Array<{ name: string; price: string; est: string; c: RGB }> = [
+    { name: "Caderno 10 Mat.", price: "R$ 24,90", est: "Est: 18", c: C.cyan },
+    { name: "Caneta Azul BIC", price: "R$ 2,50", est: "Est: 84", c: C.purple },
+    { name: "Resma A4 500fl", price: "R$ 32,00", est: "Est: 12", c: C.amber },
+    { name: "Borracha Branca", price: "R$ 2,00", est: "Est: 40", c: C.emerald },
+    { name: "Lápis Preto HB", price: "R$ 1,80", est: "Est: 60", c: C.magenta },
+    { name: "Cola Bastão", price: "R$ 6,50", est: "Est: 15", c: C.sky },
+    { name: "Pasta Catálogo", price: "R$ 19,00", est: "Est: 9", c: C.purple },
+    { name: "Marca Texto", price: "R$ 4,50", est: "Est: 22", c: C.amber },
+  ];
+  tiles.forEach((tl, idx) => {
+    const colIdx = idx % 4;
+    const rowIdx = Math.floor(idx / 4);
+    const tx = M + 7 + colIdx * 25.2;
+    const ty = y + 34.5 + rowIdx * 19.5;
+    drawNeonCard(doc, tx, ty, 23.6, 17.5, tl.c, C.bgDeep, 1.6, 0.35);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(4.2);
+    setText(doc, C.white);
+    doc.text(tl.name, tx + 2, ty + 5.5);
+    setText(doc, tl.c);
+    doc.setFontSize(4.7);
+    doc.text(tl.price, tx + 2, ty + 11.2);
+    setText(doc, C.muted);
+    doc.setFontSize(3.9);
+    doc.text(tl.est, tx + 2, ty + 15.2);
+  });
+  drawPin(doc, M + 105, y + 35, 2, C.amber);
+
+  // Right Column (65mm): (3) Carrinho Balcão + Troco + (4) Finalizar F10
+  drawNeonCard(doc, M + 113, y + 15.5, 65, 60.5, C.magenta, C.card, 2.2, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(5.2);
+  setText(doc, C.amber);
+  doc.text("CARRINHO BALCÃO (3)", M + 116, y + 20.5);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 116, y + 22.5, 59, 5.2, 1.0, 1.0, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.2);
+  setText(doc, C.muted);
+  doc.text("Cliente (vazio -> 'Venda Balcão')", M + 118, y + 25.9);
+
+  doc.roundedRect(M + 116, y + 29, 59, 10.5, 1.0, 1.0, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.4);
+  setText(doc, C.white);
+  doc.text("2x  Caneta Azul BIC       R$ 5,00", M + 118, y + 33.2);
+  doc.text("1x  Caderno 10 Mat.      R$ 24,90", M + 118, y + 37.5);
+
+  // Payment + Amount Received + Change
+  doc.setFontSize(4.6);
+  setText(doc, C.amber);
+  doc.text("TOTAL: R$ 29,90  (PIX | Dinheiro | Cartão)", M + 116, y + 43.8);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 116, y + 45.8, 59, 5.5, 1.0, 1.0, "F");
+  setText(doc, C.white);
+  doc.setFontSize(4.4);
+  doc.text("Valor Recebido: R$ 50,00  [Exato][20][50]", M + 118, y + 49.4);
+
+  setFill(doc, C.emeraldDark);
+  setStroke(doc, C.emerald);
+  doc.roundedRect(M + 116, y + 52.8, 59, 6.2, 1.2, 1.2, "FD");
+  setText(doc, C.emerald);
+  doc.setFontSize(5.0);
+  doc.text("TROCO AUTOMÁTICO:  R$ 20,10", M + 145.5, y + 57.0, { align: "center" });
+  drawPin(doc, M + 175.5, y + 46, 3, C.emerald);
+
+  setFill(doc, C.emerald);
+  doc.roundedRect(M + 116, y + 61.2, 59, 6.8, 1.6, 1.6, "F");
+  setText(doc, C.bg);
+  doc.setFontSize(5.0);
+  doc.text("FINALIZAR VENDA (F10)", M + 145.5, y + 65.7, { align: "center" });
+
+  doc.setFontSize(4.0);
+  setText(doc, C.cyan);
+  doc.text("Cupom imediato: [Térmico 80mm] [58mm] [Cupom A4]", M + 145.5, y + 72.2, { align: "center" });
+  drawPin(doc, M + 175.5, y + 62, 4, C.sky);
+
+  y += papH + 4;
+
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Busca Ágil de Itens Unitários & Leitor de Código de Barras (F2)",
+        body: "O cursor já inicia pronto na barra de busca (ou aperte F2 a qualquer momento). Digite o nome/categoria ou bipe o código de barras: ao pressionar ENTER, o sistema soma +1 unidade direto no carrinho. Mostra apenas produtos do segmento Papelaria; se não achar, oferece botão para cadastrar na hora.",
+        color: C.cyan,
+      },
+      {
+        num: 2,
+        title: "Lançamento no Balcão & Controle Automático de Estoque",
+        body: "Clique nos cartões coloridos da grade para lançar itens com 1 toque ou ajuste quantidades com os botões '-' e '+' no carrinho. Ao finalizar, o estoque é baixado no SuperDB e um alerta sonoro avisa caso algum item zere ou atinja o estoque mínimo.",
+        color: C.amber,
+      },
+      {
+        num: 3,
+        title: "Cliente Opcional, Desconto & Cálculo Automático de Troco",
+        body: "Se deixar o campo 'Cliente' em branco, a venda é salva automaticamente como 'Venda Balcão'. Desconto em branco = R$ 0,00. Escolha PIX, Dinheiro ou Cartão. No campo 'Valor Recebido', clique nos atalhos (Exato, R$ 10, 20, 50, 100, 200) ou digite o valor: o Troco aparece em verde na hora. Se deixar 'Valor Recebido' em branco, assume pagamento exato.",
+        color: C.emerald,
+      },
+      {
+        num: 4,
+        title: "Finalização (F10) & Emissão Rápida de Comprovante",
+        body: "Clique em 'FINALIZAR VENDA (F10)' ou pressione F10 no teclado para registrar como venda entregue na hora. Na janela de confirmação, imprima o cupom em Térmico 80mm, Térmico 58mm ou baixe a Folha A4 (PDF) com chave PIX e troco; ou use 'Reimprimir Último' no topo.",
+        color: C.sky,
+      },
+    ],
+    C.sky,
+    true
+  );
+
+  drawTipBox(
+    doc,
+    M,
+    y + 1,
+    CW,
+    "Importação em Lote por Foto da Notinha no PDV Papelaria",
+    "Ao clicar em '+ Novo Produto' dentro da tela de Papelaria, você também pode fotografar ou enviar a foto da nota de compra para cadastrar dezenas de itens de papelaria automaticamente.",
+    C.sky,
+    C.cyanDark
+  );
+
+  // =========================================================================
+  // PÁGINA 08 — CAPÍTULO 06: MODO ASSISTÊNCIA CELULAR (ORDEM DE SERVIÇO)
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.purple);
+  paintDarkPageBase(doc, 8, companyName, "Cap. 06 • Assistência Celular (O.S.)", C.purple);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 06",
+    "Modo Assistência Celular (Ordem de Serviço)",
+    "Ficha completa do aparelho (modelo, IMEI, senha/padrão 9 pontos), checklist físico, defeito, peças e O.S./garantia.",
+    C.purple,
+    C.purpleDark
+  );
+
+  // Diagram: CelularAssistenciaView (h = 78mm)
+  const celH = 78;
+  drawMockWindow(doc, M, y, CW, celH, "Assistência Técnica & Celular — Ordem de Serviço (O.S.)", C.purple);
+
+  // Top mode bar: O.S. Oficial vs Orçamento O.S. + Garantia
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 4, y + 7.5, CW - 8, 5.8, 1.4, 1.4, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.5);
+  setText(doc, C.purple);
+  doc.text("[ O.S. Oficial ]   [ Orçamento O.S. ]", M + 7, y + 11.3);
+  setText(doc, C.emerald);
+  doc.text("Garantia do Serviço: 90 dias  |  80mm / 58mm / A4", M + CW - 7, y + 11.3, { align: "right" });
+
+  // (1) Dados do Cliente + Aparelho (Modelo, IMEI, NF, Garantia)
+  drawNeonCard(doc, M + 4, y + 15.2, 114, 21.5, C.cyan, C.card, 2.0, 0.35);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.9);
+  setText(doc, C.cyan);
+  doc.text("1. CLIENTE & FICHA DO APARELHO", M + 7, y + 19.5);
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 21.2, 52, 5.2, 1.0, 1.0, "F");
+  doc.roundedRect(M + 61, y + 21.2, 54, 5.2, 1.0, 1.0, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.3);
+  setText(doc, C.white);
+  doc.text("Cliente / WhatsApp / Previsão", M + 9, y + 24.7);
+  doc.text("Modelo (ex: iPhone 13) + IMEI / Serial", M + 63, y + 24.7);
+
+  doc.roundedRect(M + 7, y + 28, 108, 5.6, 1.0, 1.0, "F");
+  setText(doc, C.text);
+  doc.text("Tem Nota Fiscal? [Sim/Não]  |  Na Garantia? [Sim/Não]  |  Senha Numérica / PIN", M + 9, y + 31.8);
+  drawPin(doc, M + 116, y + 16.5, 1, C.cyan);
+
+  // (2) Padrão 9 Pontos on top right (60mm)
+  drawNeonCard(doc, M + 121, y + 15.2, 57, 37, C.purple, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.9);
+  setText(doc, C.purple);
+  doc.text("PADRÃO 9 PONTOS", M + 124, y + 19.5);
+  // 3x3 interactive dots
+  for (let r = 0; r < 3; r++) {
+    for (let cIdx = 0; cIdx < 3; cIdx++) {
+      const px = M + 138 + cIdx * 11;
+      const py = y + 25.5 + r * 7.2;
+      const activeDot = (r === 0 && cIdx === 0) || (r === 0 && cIdx === 1) || (r === 1 && cIdx === 1) || (r === 2 && cIdx === 1);
+      setFill(doc, activeDot ? C.purple : C.bgDeep);
+      setStroke(doc, activeDot ? C.cyan : C.borderMuted);
+      doc.setLineWidth(0.35);
+      doc.circle(px, py, 2.3, "FD");
+    }
+  }
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.2);
+  setText(doc, C.text);
+  doc.text("Sequência: 1 -> 2 -> 5 -> 8", M + 149.5, y + 48.2, { align: "center" });
+  drawPin(doc, M + 175.5, y + 16.5, 2, C.purple);
+
+  // (3) Checklist Físico & Defeito Relatado
+  drawNeonCard(doc, M + 4, y + 38.5, 114, 14.5, C.amber, C.card, 2.0, 0.35);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.7);
+  setText(doc, C.amber);
+  doc.text("CHECKLIST DE ENTRADA & DEFEITO RELATADO", M + 7, y + 42.8);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.2);
+  setText(doc, C.white);
+  doc.text("[v] Tela Trincada  [v] Sem Chip  [ ] Molhado  [ ] Não Liga  |  + Bateria  + Conector", M + 7, y + 47.2);
+  setText(doc, C.muted);
+  doc.text("Obs. física + Defeito relatado pelo cliente antes de abrir o aparelho", M + 7, y + 51.0);
+  drawPin(doc, M + 116, y + 40, 3, C.amber);
+
+  // (4) Peças, Serviços & Atalhos + (5) Fechamento / O.S.
+  drawNeonCard(doc, M + 4, y + 54.8, 114, 19.8, C.sky, C.card, 2.0, 0.35);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.8);
+  setText(doc, C.sky);
+  doc.text("3. PEÇAS, SERVIÇOS & ACESSÓRIOS  (+ Novo Atalho / Editar)", M + 7, y + 59.0);
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 60.8, 108, 5.2, 1.0, 1.0, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.2);
+  setText(doc, C.text);
+  doc.text("Atalhos + Busca Estoque Celular + Autocomplete (2+ letras)", M + 9, y + 64.3);
+  doc.setFont("helvetica", "bold");
+  setText(doc, C.white);
+  doc.text("Qtd | Descrição | Custo Peça (R$) | Valor Unit. | Total  ->  Lucro Previsto", M + 7, y + 71.0);
+  drawPin(doc, M + 116, y + 56, 4, C.sky);
+
+  drawNeonCard(doc, M + 121, y + 54.8, 57, 19.8, C.emerald, C.emeraldDark, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.8);
+  setText(doc, C.emerald);
+  doc.text("4. FECHAMENTO & O.S.", M + 124, y + 59.0);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.1);
+  setText(doc, C.white);
+  doc.text("Pago Integral ou Sinal/Retirada", M + 124, y + 63.6);
+  doc.text("Salvar O.S. -> Imprimir Cupom", M + 124, y + 67.6);
+  doc.text("ou Baixar PDF O.S. (3 Vias)", M + 124, y + 71.4);
+  drawPin(doc, M + 175.5, y + 56, 5, C.emerald);
+
+  y += celH + 3.5;
+
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Dados do Cliente, Modelo do Aparelho, IMEI & Garantia",
+        body: "Informe Cliente/WhatsApp (se deixar em branco, salva como 'Cliente Balcão'), Modelo do Aparelho (se vazio, preenche 'Aparelho não informado'), IMEI/Serial, se tem Nota Fiscal, se está na garantia de fábrica e o prazo de Garantia do Serviço (padrão: 90 dias).",
+        color: C.cyan,
+      },
+      {
+        num: 2,
+        title: "Senha Numérica / PIN & Padrão 9 Pontos",
+        body: "Digite a senha numérica ou clique na sequência dos 9 pontos para registrar o desenho exato de desbloqueio (a sequência aparece numerada para conferência). Se o aparelho não tiver senha, deixe os dois campos em branco.",
+        color: C.purple,
+      },
+      {
+        num: 3,
+        title: "Checklist de Estado Físico & Defeito Relatado",
+        body: "Marque as condições na entrada ('Sem Chip', 'Tela Trincada', 'Não Liga', 'Molhado', etc.) e use os botões rápidos ('+ Tela Quebrada', '+ Bateria Viciada', '+ Conector') para registrar o defeito. Esses registros protegem a loja na devolução.",
+        color: C.amber,
+      },
+      {
+        num: 4,
+        title: "Peças, Serviços, Atalhos Rápidos & Custo da Peça",
+        body: "Use os atalhos gerenciáveis ('+ Novo Atalho' / 'Editar Atalhos'), busque no estoque do segmento 'Celular' ou digite na tabela (autocomplete a partir de 2 letras). Preencha 'Custo Peça' para o sistema calcular o lucro real líquido da O.S.; se em branco, assume custo R$ 0,00.",
+        color: C.sky,
+      },
+      {
+        num: 5,
+        title: "Pagamento, Sinal & Impressão da O.S. / Termo de Garantia",
+        body: "Escolha 'Pago Integral' ou 'Sinal / Retirada' (o saldo restante vai para Retiradas) e defina se o aparelho já foi entregue na hora. Ao salvar, imprima em Térmico 80mm/58mm ou baixe o PDF da O.S. em 3 Vias com senha, checklist e termo de garantia.",
+        color: C.emerald,
+      },
+    ],
+    C.purple,
+    true
+  );
+
+  // =========================================================================
+  // PÁGINA 09 — CAPÍTULO 07: TELA ORÇAMENTO (LOUSA, MEDIDAS m² E RESUMO)
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.amber);
+  paintDarkPageBase(doc, 9, companyName, "Cap. 07 • Tela Orçamento (m²)", C.amber);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 07",
+    "Tela Orçamento (Lousa, Medidas m² e Resumo)",
+    "As 3 colunas lado a lado: Lousa de Desenho para tablet/mouse, Medidas & Acabamentos e Resumo PIX/Cartão.",
+    C.amber,
+    C.amberDark
+  );
+
+  const orcH = 82;
+  drawMockWindow(doc, M, y, CW, orcH, "Orçamento Inteligente — Visão das 3 Colunas (ESC alterna Tela Cheia)", C.amber);
+
+  // Top mode switcher pills
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 4, y + 7.5, CW - 8, 5.8, 1.3, 1.3, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.4);
+  setText(doc, C.amber);
+  doc.text("[ 3 Colunas ]  [ Expandir Lousa ]  [ Expandir Medidas ]  [ Expandir Itens ]", M + 7, y + 11.2);
+  setText(doc, C.muted);
+  doc.text("ESC volta às 3 colunas", M + CW - 7, y + 11.2, { align: "right" });
+
+  // Coluna 1 (57mm): (1) Lousa de Desenho
+  drawNeonCard(doc, M + 4, y + 15.2, 57, 63, C.cyan, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.8);
+  setText(doc, C.cyan);
+  doc.text("1. LOUSA DE DESENHO", M + 6.5, y + 19.6);
+  setFill(doc, C.cyan);
+  doc.roundedRect(M + 41, y + 16.6, 17, 4.4, 1.0, 1.0, "F");
+  setText(doc, C.bg);
+  doc.setFontSize(4.0);
+  doc.text("Expandir", M + 49.5, y + 19.6, { align: "center" });
+
+  // Mini tablet drawing canvas inside Lousa
+  setFill(doc, C.bgDeep);
+  setStroke(doc, C.borderMuted);
+  doc.roundedRect(M + 6.5, y + 22.2, 52, 41, 1.4, 1.4, "FD");
+  setStroke(doc, C.cyan);
+  doc.setLineWidth(0.5);
+  doc.rect(M + 14, y + 29, 36, 20, "S");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.8);
+  setText(doc, C.white);
+  doc.text("FACHADA 3,00m x 1,20m", M + 32, y + 40, { align: "center" });
+  setText(doc, C.amber);
+  doc.setFontSize(4.1);
+  doc.text("Lona + Metalon + Ilhós", M + 32, y + 45.5, { align: "center" });
+  // Palette dots
+  [C.white, C.cyan, C.magenta, C.amber, C.emerald].forEach((dc, idx) => {
+    setFill(doc, dc);
+    doc.circle(M + 10 + idx * 5.2, y + 66.5, 1.35, "F");
+  });
+  setText(doc, C.muted);
+  doc.setFontSize(4.0);
+  doc.text("Caneta | Borracha | Limpar", M + 6.5, y + 73.5);
+  drawPin(doc, M + 58.5, y + 16.5, 1, C.cyan);
+
+  // Coluna 2 (57mm): (2) Medidas & Acabamentos
+  drawNeonCard(doc, M + 63, y + 15.2, 57, 63, C.amber, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.8);
+  setText(doc, C.amber);
+  doc.text("2. MEDIDAS & ACABAMENTOS", M + 65.5, y + 19.6);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 65.5, y + 22, 52, 5.2, 1.0, 1.0, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.2);
+  setText(doc, C.white);
+  doc.text("Material: Lona 440g (R$ 85/m²)", M + 67.5, y + 25.4);
+
+  doc.roundedRect(M + 65.5, y + 28.6, 25, 5.2, 1.0, 1.0, "F");
+  doc.roundedRect(M + 92.5, y + 28.6, 25, 5.2, 1.0, 1.0, "F");
+  setText(doc, C.cyan);
+  doc.text("Largura: 3.00m", M + 67, y + 32.0);
+  doc.text("Altura: 1.20m", M + 94, y + 32.0);
+
+  // Ilhós & Estrutura pills
+  setFill(doc, C.emeraldDark);
+  setStroke(doc, C.emerald);
+  doc.roundedRect(M + 65.5, y + 35.5, 25, 5.5, 1.0, 1.0, "FD");
+  setText(doc, C.emerald);
+  doc.setFont("helvetica", "bold");
+  doc.text("Ilhós? [Sim]", M + 78, y + 39.0, { align: "center" });
+
+  setFill(doc, C.amberDark);
+  setStroke(doc, C.amber);
+  doc.roundedRect(M + 92.5, y + 35.5, 25, 5.5, 1.0, 1.0, "FD");
+  setText(doc, C.amber);
+  doc.text("Estrutura? [Sim]", M + 105, y + 39.0, { align: "center" });
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 65.5, y + 42.5, 52, 5.2, 1.0, 1.0, "F");
+  setText(doc, C.text);
+  doc.setFont("helvetica", "normal");
+  doc.text("Valor Estrutura (R$ 120) | Qtd: 1", M + 67.5, y + 46.0);
+
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 65.5, y + 49.5, 52, 5.2, 1.0, 1.0, "F");
+  setText(doc, C.purple);
+  doc.setFont("helvetica", "bold");
+  doc.text("+ Adicionar Item Avulso (sem m²)", M + 91.5, y + 53.0, { align: "center" });
+
+  setFill(doc, C.amber);
+  doc.roundedRect(M + 65.5, y + 66.5, 52, 7.5, 1.4, 1.4, "F");
+  setText(doc, C.bg);
+  doc.setFontSize(4.6);
+  doc.text("+ ADICIONAR AO ORÇAMENTO", M + 91.5, y + 71.3, { align: "center" });
+  drawPin(doc, M + 117.5, y + 16.5, 2, C.amber);
+
+  // Coluna 3 (56mm): (3)(4)(5)(6) Itens & Resumo
+  drawNeonCard(doc, M + 122, y + 15.2, 56, 63, C.emerald, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.8);
+  setText(doc, C.emerald);
+  doc.text("3. ITENS & RESUMO", M + 124.5, y + 19.6);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 124.5, y + 21.8, 51, 10.5, 1.0, 1.0, "F");
+  doc.setFontSize(4.1);
+  setText(doc, C.white);
+  doc.text("1. Lona 440g 3.00x1.20 (3,60m²)", M + 126.5, y + 25.8);
+  setText(doc, C.muted);
+  doc.text("Ilhós: Sim | Estrut.: +R$ 120", M + 126.5, y + 29.8);
+
+  // Cartão Parcelado vs Desconto PIX
+  setFill(doc, C.purpleDark);
+  setStroke(doc, C.purple);
+  doc.roundedRect(M + 124.5, y + 34, 51, 7.6, 1.1, 1.1, "FD");
+  setText(doc, C.white);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.2);
+  doc.text("Cartão 1x a 12x: R$ 450,00", M + 126.5, y + 38.8);
+
+  setFill(doc, C.emeraldDark);
+  setStroke(doc, C.emerald);
+  doc.roundedRect(M + 124.5, y + 43, 51, 8.2, 1.1, 1.1, "FD");
+  setText(doc, C.emerald);
+  doc.text("Desconto no PIX: R$ 410,00", M + 126.5, y + 48.1);
+  drawPin(doc, M + 175.5, y + 35, 3, C.purple);
+
+  // Action buttons: Guardar | Baixar PDF | Enviar p/ Venda
+  setFill(doc, C.cyanDark);
+  setStroke(doc, C.cyan);
+  doc.roundedRect(M + 124.5, y + 53.5, 24.5, 6.2, 1.1, 1.1, "FD");
+  setText(doc, C.cyan);
+  doc.setFontSize(4.0);
+  doc.text("Guardar", M + 136.75, y + 57.5, { align: "center" });
+  drawPin(doc, M + 125.5, y + 53.5, 4, C.sky);
+
+  setFill(doc, C.amberDark);
+  setStroke(doc, C.amber);
+  doc.roundedRect(M + 151, y + 53.5, 24.5, 6.2, 1.1, 1.1, "FD");
+  setText(doc, C.amber);
+  doc.text("Baixar PDF", M + 163.25, y + 57.5, { align: "center" });
+  drawPin(doc, M + 175.5, y + 53.5, 5, C.amber);
+
+  setFill(doc, C.emerald);
+  doc.roundedRect(M + 124.5, y + 61.8, 51, 8.5, 1.4, 1.4, "F");
+  setText(doc, C.bg);
+  doc.setFontSize(4.6);
+  doc.text("ENVIAR PARA VENDA", M + 150, y + 67.0, { align: "center" });
+  drawPin(doc, M + 175.5, y + 62.5, 6, C.emerald);
+
+  y += orcH + 4;
+
+  y = drawStepsGrid2Col(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Coluna 1: Lousa de Desenho & Botão Expandir (Tablet)",
+        body: "Desenhe esboços da arte ou fachada com dedo, caneta ou mouse. No tablet, clique em 'Expandir' para abrir a lousa em tela cheia e ter mais precisão (ESC volta às 3 colunas). Se não desenhar, o orçamento salva sem croqui.",
+        color: C.cyan,
+      },
+      {
+        num: 2,
+        title: "Coluna 2: Medidas (Largura x Altura), Ilhós & Estrutura",
+        body: "Selecione o material, informe Largura x Altura em metros e marque Ilhós (Sim/Não) e Estrutura (Sim habilita o Valor da Estrutura; se vazio, soma R$ 0,00). Use 'Item Avulso' para serviços cobrados por unidade.",
+        color: C.amber,
+      },
+      {
+        num: 3,
+        title: "Coluna 3: Cartão Parcelado (1x–12x) vs Desconto PIX",
+        body: "Compara automaticamente o valor cheio parcelado no cartão (1x a 12x) contra o valor com desconto especial à vista no PIX/Dinheiro, facilitando o fechamento imediato no balcão.",
+        color: C.purple,
+      },
+      {
+        num: 4,
+        title: "Botão 'Guardar Orçamento'",
+        body: "Salva a cotação e os desenhos da lousa no banco (botão 'ORÇAMENTOS' no cabeçalho) para consultar, editar ou reabrir dias depois sem ocupar a fila do caixa.",
+        color: C.sky,
+      },
+      {
+        num: 5,
+        title: "Botão 'Baixar PDF'",
+        body: "Gera proposta comercial em PDF moderno com logo da empresa, tabela detalhada de medidas/acabamentos, imagens da lousa e os valores de Cartão vs PIX.",
+        color: C.amber,
+      },
+      {
+        num: 6,
+        title: "Botão 'Enviar para Venda'",
+        body: "Converte o orçamento aprovado em venda real na hora: transfere itens, custos, medidas e croquis direto para a tela 'Nova Venda Gráfica' sem redigitar nada.",
+        color: C.emerald,
+      },
+    ],
+    C.amber,
+    3.5,
+    2.2
+  );
+
+  drawTipBox(
+    doc,
+    M,
+    y + 1,
+    CW,
+    "Atalho de Tela Cheia para Tablets & Monitores Menores",
+    "Em qualquer uma das 3 colunas, clique no ícone de expandir no canto superior do painel para trabalhar em tela cheia; pressione ESC no teclado ou toque em '3 Colunas' no topo para restaurar a visualização completa.",
+    C.amber,
+    C.amberDark
+  );
+
+  // =========================================================================
+  // PÁGINA 10 — CAPÍTULO 08: ABA PAINEL & CONTROLE DE CAIXA
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.emerald);
+  paintDarkPageBase(doc, 10, companyName, "Cap. 08 • Painel & Controle de Caixa", C.emerald);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 08",
+    "Aba Painel & Controle de Caixa",
+    "Resumo gerencial no Painel, abertura com troco inicial, sincronização em tempo real e fechamento de turno.",
+    C.emerald,
+    C.emeraldDark
+  );
+
+  const cshH = 74;
+  drawMockWindow(doc, M, y, CW, cshH, "Aba Painel & Modal de Controle da Gaveta (Caixa)", C.emerald);
+
+  // Left (85mm): (1) Aba Painel + Período Global + Gráficos
+  drawNeonCard(doc, M + 4, y + 8.5, 85, 61.5, C.cyan, C.card, 2.0, 0.35);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.9);
+  setText(doc, C.cyan);
+  doc.text("ABA PAINEL (RESUMO & GRÁFICOS)", M + 7, y + 13.5);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 15.5, 79, 5.8, 1.1, 1.1, "F");
+  doc.setFontSize(4.2);
+  setText(doc, C.white);
+  doc.text("Período:  [Tudo]  [Hoje]  [7 dias]  [Por Data]", M + 9.5, y + 19.3);
+
+  // Mini KPI boxes inside Painel
+  drawNeonCard(doc, M + 7, y + 23.2, 38, 13.5, C.emerald, C.bgDeep, 1.4, 0.3);
+  doc.setFontSize(4.1);
+  setText(doc, C.muted);
+  doc.text("VENDAS NO PERÍODO", M + 9.5, y + 27.6);
+  setText(doc, C.emerald);
+  doc.setFontSize(5.4);
+  doc.text("R$ 4.820,00", M + 9.5, y + 33.4);
+
+  drawNeonCard(doc, M + 48, y + 23.2, 38, 13.5, C.purple, C.bgDeep, 1.4, 0.3);
+  doc.setFontSize(4.1);
+  setText(doc, C.muted);
+  doc.text("LUCRO REAL", M + 50.5, y + 27.6);
+  setText(doc, C.purple);
+  doc.setFontSize(5.4);
+  doc.text("R$ 2.910,00", M + 50.5, y + 33.4);
+
+  // Mini bars chart + sales table preview
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 39, 79, 28, 1.4, 1.4, "F");
+  [14, 21, 17, 24, 19, 25].forEach((bh, idx) => {
+    setFill(doc, idx % 2 === 0 ? C.cyan : C.magenta);
+    doc.roundedRect(M + 12 + idx * 11.8, y + 63 - bh * 0.7, 7.5, bh * 0.7, 0.8, 0.8, "F");
+  });
+  doc.setFontSize(4.1);
+  setText(doc, C.text);
+  doc.text("Gráficos por Modalidade + Lista Recente", M + 9.5, y + 43.2);
+  drawPin(doc, M + 86.5, y + 10, 1, C.cyan);
+
+  // Right (86mm): (2) Abertura, (3) Sincronização Tempo Real, (4) Conferência & Fechamento
+  drawNeonCard(doc, M + 92, y + 8.5, 86, 61.5, C.emerald, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.9);
+  setText(doc, C.emerald);
+  doc.text("CONTROLE DE CAIXA (GAVETA & TURNOS)", M + 95, y + 13.5);
+
+  // Abertura box
+  setFill(doc, C.bgDeep);
+  setStroke(doc, C.amber);
+  doc.roundedRect(M + 95, y + 15.8, 80, 11.5, 1.2, 1.2, "FD");
+  setText(doc, C.amber);
+  doc.setFontSize(4.4);
+  doc.text("ABERTURA: Troco Inicial na Gaveta: R$ 100,00", M + 97.5, y + 20.4);
+  setText(doc, C.white);
+  doc.setFontSize(4.1);
+  doc.text("Status: CAIXA ABERTO  •  Operador: João  •  [Abrir Caixa]", M + 97.5, y + 24.8);
+  drawPin(doc, M + 175.5, y + 17, 2, C.amber);
+
+  // Sync pill
+  setFill(doc, C.emeraldDark);
+  setStroke(doc, C.emerald);
+  doc.roundedRect(M + 95, y + 29, 80, 7.0, 1.2, 1.2, "FD");
+  setText(doc, C.emerald);
+  doc.setFontSize(4.3);
+  doc.text("SINCRONIZADO EM TEMPO REAL ENTRE PC / TABLET / CELULAR", M + 135, y + 33.5, { align: "center" });
+  drawPin(doc, M + 175.5, y + 29.5, 3, C.sky);
+
+  // Conferência por modalidade
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 95, y + 37.8, 80, 18.2, 1.2, 1.2, "F");
+  doc.setFontSize(4.3);
+  setText(doc, C.white);
+  doc.text("CONFERÊNCIA DO TURNO POR PAGAMENTO:", M + 97.5, y + 42.2);
+  setText(doc, C.emerald);
+  doc.text("* Dinheiro (c/ Troco): R$ 420,00   * PIX: R$ 580,00", M + 97.5, y + 47.0);
+  setText(doc, C.cyan);
+  doc.text("* Cartão: R$ 340,00   * Saídas/Despesas: R$ 65,00", M + 97.5, y + 51.8);
+  drawPin(doc, M + 175.5, y + 39, 4, C.purple);
+
+  // Fechamento button
+  setFill(doc, C.rose);
+  doc.roundedRect(M + 95, y + 58.2, 80, 8.8, 1.5, 1.5, "F");
+  setText(doc, C.white);
+  doc.setFontSize(4.8);
+  doc.text("FECHAR CAIXA DO TURNO  |  HISTÓRICO", M + 135, y + 63.7, { align: "center" });
+  drawPin(doc, M + 175.5, y + 59, 5, C.rose);
+
+  y += cshH + 3.5;
+
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Aba Painel & Seletor de Período (Tudo, Hoje, 7 dias, Por Data)",
+        body: "Mostra o painel visual com faturamento, lucro líquido, gráficos e últimas movimentações. Se selecionar 'Por Data' e deixar as datas em branco, o sistema aguarda preencher De/Até; os botões 'Tudo', 'Hoje' e '7 dias' aplicam na hora.",
+        color: C.cyan,
+      },
+      {
+        num: 2,
+        title: "Abertura de Caixa com Troco Inicial",
+        body: "Antes de iniciar as vendas do dia, informe o dinheiro físico presente na gaveta no campo 'Troco Inicial' e clique em 'Abrir Caixa'. Se deixar em branco, o sistema abre com R$ 0,00 de fundo de troco.",
+        color: C.amber,
+      },
+      {
+        num: 3,
+        title: "Sincronização em Tempo Real entre Aparelhos",
+        body: "Quando o caixa é aberto ou fechado no computador principal, tablets e celulares logados na mesma empresa recebem a atualização automaticamente via nuvem SuperDB, evitando vendas fora de turno.",
+        color: C.sky,
+      },
+      {
+        num: 4,
+        title: "Conferência por Forma de Pagamento",
+        body: "Separa em tempo real o total recebido em Dinheiro (somado ao Troco Inicial e descontando saídas), PIX e Cartão, facilitando a contagem física das notas na gaveta antes de encerrar.",
+        color: C.purple,
+      },
+      {
+        num: 5,
+        title: "Fechamento de Turno ('Fechar Caixa') & Histórico",
+        body: "Salva o relatório definitivo do turno com operador, data/hora e valores por pagamento no Histórico de Caixa, liberando a troca de turno ou usando 'Fechar Caixa e Sair' ao final do expediente.",
+        color: C.rose,
+      },
+    ],
+    C.emerald,
+    true
+  );
+
+  drawTipBox(
+    doc,
+    M,
+    y + 1,
+    CW,
+    "Bloqueio Automático de Segurança com Caixa Fechado",
+    "Enquanto o caixa estiver FECHADO, os formulários de venda exibem uma tela protetora impedindo lançamentos perdidos. Basta clicar em 'Abrir Caixa Agora' para liberar o atendimento em segundos.",
+    C.emerald,
+    C.emeraldDark
+  );
+
+  // =========================================================================
+  // PÁGINA 11 — CAPÍTULO 09: FILA DE ARTES & MATERIAIS DE HOJE
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.magenta);
+  paintDarkPageBase(doc, 11, companyName, "Cap. 09 • Fila de Artes & Materiais de Hoje", C.magenta);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 09",
+    "Fila de Artes & Materiais de Hoje",
+    "Controle visual das artes com alarme, troca de etapas, envio ao PDV e entregas agendadas para hoje.",
+    C.magenta,
+    C.magentaDark
+  );
+
+  const artH = 74;
+  drawMockWindow(doc, M, y, CW, artH, "Fila de Artes & Lembretes  |  Materiais de Hoje (Entregas)", C.magenta);
+
+  // Left (106mm): Fila de Artes
+  drawNeonCard(doc, M + 4, y + 8.5, 106, 61.5, C.magenta, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.9);
+  setText(doc, C.magenta);
+  doc.text("FILA DE ARTES & LEMBRETES", M + 7, y + 13.5);
+  setFill(doc, C.emerald);
+  doc.roundedRect(M + 75, y + 10.2, 32, 4.8, 1.0, 1.0, "F");
+  setText(doc, C.bg);
+  doc.setFontSize(4.1);
+  doc.text("+ Nova Arte / Alarme", M + 91, y + 13.5, { align: "center" });
+
+  // Form bar
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 16.2, 100, 7.2, 1.1, 1.1, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.1);
+  setText(doc, C.text);
+  doc.text("Cliente  |  Serviço / Arte  |  Data & Hora Alarme (Opcional)", M + 9, y + 20.6);
+  drawPin(doc, M + 107.5, y + 16, 1, C.cyan);
+
+  // Stage badges bar
+  const stages: Array<{ t: string; c: RGB }> = [
+    { t: "Pendente", c: C.amber },
+    { t: "Arte Enviada", c: C.sky },
+    { t: "Aprovada", c: C.emerald },
+    { t: "Finalizada", c: C.purple },
+  ];
+  stages.forEach((st, idx) => {
+    const sx = M + 7 + idx * 25.2;
+    setFill(doc, C.bgDeep);
+    setStroke(doc, st.c);
+    doc.roundedRect(sx, y + 25.2, 23.6, 5.2, 1.0, 1.0, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(3.9);
+    setText(doc, st.c);
+    doc.text(st.t, sx + 11.8, y + 28.6, { align: "center" });
+  });
+  drawPin(doc, M + 107.5, y + 26, 2, C.magenta);
+
+  // Sample art card
+  drawNeonCard(doc, M + 7, y + 32.5, 100, 17, C.amber, C.bgDeep, 1.4, 0.32);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.5);
+  setText(doc, C.white);
+  doc.text("Padaria Estrela  •  Cartão de Visita 1.000un", M + 9.5, y + 37.5);
+  setText(doc, C.amber);
+  doc.setFontSize(4.0);
+  doc.text("Alarme: Hoje 14:30  |  Etapa atual: Arte Enviada", M + 9.5, y + 42.0);
+  setFill(doc, C.cyan);
+  doc.roundedRect(M + 68, y + 43.2, 36, 4.6, 1.0, 1.0, "F");
+  setText(doc, C.bg);
+  doc.text("Enviar p/ Venda (PDV)", M + 86, y + 46.3, { align: "center" });
+  drawPin(doc, M + 107.5, y + 44, 3, C.emerald);
+
+  // Second compact card
+  drawNeonCard(doc, M + 7, y + 51.5, 100, 15.5, C.emerald, C.bgDeep, 1.4, 0.32);
+  doc.setFontSize(4.4);
+  setText(doc, C.white);
+  doc.text("Clínica Vida  •  Adesivo Vitrine 2,5m x 1,0m", M + 9.5, y + 56.8);
+  setText(doc, C.emerald);
+  doc.setFontSize(4.0);
+  doc.text("Status: Já Foi / Aprovada  ->  Pronta p/ Impressão", M + 9.5, y + 61.5);
+
+  // Right (65mm): (4)(5) Materiais de Hoje
+  drawNeonCard(doc, M + 113, y + 8.5, 65, 61.5, C.cyan, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.9);
+  setText(doc, C.cyan);
+  doc.text("MATERIAIS DE HOJE (ENTREGAS)", M + 116, y + 13.5);
+  setText(doc, C.muted);
+  doc.setFontSize(4.1);
+  doc.text("Pedidos c/ entrega prevista p/ hoje", M + 116, y + 17.8);
+
+  const matList = [
+    { cli: "Loja Center", item: "Banner 1,5x1,0m", st: "Pendente", col: C.amber },
+    { cli: "Auto Peças", item: "100 Panfletos A5", st: "Pronto", col: C.emerald },
+    { cli: "Maria Silva", item: "Troca Tela A32", st: "Hoje 17h", col: C.purple },
+  ];
+  matList.forEach((mt, idx) => {
+    const my = y + 21 + idx * 14.5;
+    drawNeonCard(doc, M + 116, my, 59, 12.2, mt.col, C.bgDeep, 1.2, 0.28);
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(4.3);
+    setText(doc, C.white);
+    doc.text(`${mt.cli} — ${mt.item}`, M + 118.5, my + 5.0);
+    setText(doc, mt.col);
+    doc.setFontSize(4.0);
+    doc.text(`Status: ${mt.st}  •  [Entregar] [Whats]`, M + 118.5, my + 9.5);
+  });
+  drawPin(doc, M + 175.5, y + 10, 4, C.amber);
+
+  y += artH + 3.5;
+
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Cadastro de Artes & Lembretes com Alarme",
+        body: "Na Fila de Artes, registre o cliente, descrição do arquivo e agende Data/Hora do Alarme. Quando chega a hora marcada, o sistema toca um aviso sonoro e destaca o card; se deixar a hora em branco, salva como tarefa sem alarme.",
+        color: C.cyan,
+      },
+      {
+        num: 2,
+        title: "Troca de Etapas (Pendente -> Arte Enviada -> Aprovada -> Finalizada)",
+        body: "Acompanhe visualmente cada arte clicando nos botões de etapa dentro do cartão. Assim toda a equipe do balcão e da produção sabe exatamente se a arte já foi enviada para o cliente aprovar ou se já foi finalizada.",
+        color: C.magenta,
+      },
+      {
+        num: 3,
+        title: "Envio Direto ao PDV ('Enviar para Venda')",
+        body: "Com a arte aprovada pelo cliente, clique no botão de envio para abrir a tela 'Nova Venda Gráfica' já preenchida com o nome do cliente e a descrição do serviço.",
+        color: C.emerald,
+      },
+      {
+        num: 4,
+        title: "Botão 'MATERIAIS DE HOJE' (Entregas do Dia)",
+        body: "No cabeçalho superior, mostra quantos pedidos têm 'Previsão de Entrega' marcada para a data de hoje. Clique para ver a lista separada do dia, avisar o cliente no WhatsApp ou marcar como entregue.",
+        color: C.amber,
+      },
+      {
+        num: 5,
+        title: "Contadores Dinâmicos & Sincronização em Equipe",
+        body: "Qualquer mudança feita em um computador ou tablet (arte aprovada ou entrega concluída) atualiza na hora o contador no topo da tela dos demais atendentes.",
+        color: C.purple,
+      },
+    ],
+    C.magenta,
+    true
+  );
+
+  drawTipBox(
+    doc,
+    M,
+    y + 1,
+    CW,
+    "Evite Atrasos: Preencha Sempre a Previsão de Entrega",
+    "Pedidos gravados sem preencher a 'Previsão de Entrega' continuam no histórico e em Retiradas, mas não entram nos alertas automáticos de 'Materiais de Hoje'.",
+    C.magenta,
+    C.magentaDark
+  );
+
+  // =========================================================================
+  // PÁGINA 12 — CAPÍTULO 10: RETIRADAS & BUSCAR CLIENTE / PEDIDOS
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.amber);
+  paintDarkPageBase(doc, 12, companyName, "Cap. 10 • Retiradas & Buscar Cliente", C.amber);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 10",
+    "Retiradas & Buscar Cliente / Pedidos",
+    "Localize pedidos antigos ou com saldo pendente, faça baixa parcial ou total na retirada e reemita a 2ª via.",
+    C.amber,
+    C.amberDark
+  );
+
+  const retH = 74;
+  drawMockWindow(doc, M, y, CW, retH, "Fila de Retiradas (Saldos)  &  Busca Rápida de Clientes/Pedidos", C.amber);
+
+  // Left (85mm): (1) Buscar Cliente & Pedidos
+  drawNeonCard(doc, M + 4, y + 8.5, 85, 61.5, C.sky, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.9);
+  setText(doc, C.sky);
+  doc.text("BUSCAR CLIENTE & PEDIDOS", M + 7, y + 13.5);
+
+  setFill(doc, C.bgDeep);
+  setStroke(doc, C.sky);
+  doc.roundedRect(M + 7, y + 15.8, 79, 5.8, 1.1, 1.1, "FD");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.2);
+  setText(doc, C.white);
+  doc.text("Pesquisar nome, WhatsApp ou #Notinha...", M + 9.5, y + 19.6);
+  drawPin(doc, M + 86.5, y + 16, 1, C.sky);
+
+  // Result card
+  drawNeonCard(doc, M + 7, y + 23.5, 79, 25, C.cyan, C.bgDeep, 1.4, 0.32);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.5);
+  setText(doc, C.white);
+  doc.text("Carlos Eduardo  •  (11) 99999-0000", M + 9.5, y + 28.2);
+  setText(doc, C.amber);
+  doc.setFontSize(4.1);
+  doc.text("Notinha #408  |  Total: R$ 200  |  Pendente: R$ 100", M + 9.5, y + 32.8);
+  setFill(doc, C.cyanDark);
+  setStroke(doc, C.cyan);
+  doc.roundedRect(M + 9.5, y + 35.5, 36, 5.2, 1.0, 1.0, "FD");
+  setText(doc, C.cyan);
+  doc.text("2ª Via PDF / Cupom", M + 27.5, y + 39.0, { align: "center" });
+  setFill(doc, C.emerald);
+  doc.roundedRect(M + 47.5, y + 35.5, 35.5, 5.2, 1.0, 1.0, "F");
+  setText(doc, C.bg);
+  doc.text("Dar Baixa Aqui", M + 65.25, y + 39.0, { align: "center" });
+  drawPin(doc, M + 86.5, y + 36, 5, C.cyan);
+
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 7, y + 51, 79, 16, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.1);
+  setText(doc, C.muted);
+  doc.text("* Mostra todas as compras antigas, pagas ou em aberto", M + 9.5, y + 56.2);
+  doc.text("* Filtros: [Todos os Pedidos]  [Apenas Pendentes]", M + 9.5, y + 61.2);
+
+  // Right (86mm): (2)(3)(4) Modal Retiradas
+  drawNeonCard(doc, M + 92, y + 8.5, 86, 61.5, C.amber, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.9);
+  setText(doc, C.amber);
+  doc.text("RETIRADAS & RECEBIMENTO DE SALDOS", M + 95, y + 13.5);
+  setText(doc, C.muted);
+  doc.setFontSize(4.1);
+  doc.text("Total Pendente na Rua: R$ 640,00 (4 clientes)", M + 95, y + 17.8);
+  drawPin(doc, M + 175.5, y + 10, 2, C.amber);
+
+  drawNeonCard(doc, M + 95, y + 20.5, 80, 35.5, C.emerald, C.bgDeep, 1.4, 0.34);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.4);
+  setText(doc, C.white);
+  doc.text("Notinha #408  —  Carlos Eduardo", M + 98, y + 25.2);
+  setText(doc, C.text);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.0);
+  doc.text("Total: R$ 200,00  |  Sinal Pago: R$ 100,00", M + 98, y + 29.6);
+  setText(doc, C.amber);
+  doc.setFont("helvetica", "bold");
+  doc.text("Saldo Faltante: R$ 100,00", M + 98, y + 34.0);
+
+  // Baixa input & payment
+  setFill(doc, C.card);
+  setStroke(doc, C.emerald);
+  doc.roundedRect(M + 98, y + 36.2, 46, 5.8, 1.0, 1.0, "FD");
+  setText(doc, C.white);
+  doc.text("Valor Baixa: R$ 100,00", M + 100, y + 40.0);
+  setFill(doc, C.cyanDark);
+  doc.roundedRect(M + 146, y + 36.2, 26, 5.8, 1.0, 1.0, "F");
+  setText(doc, C.cyan);
+  doc.text("PIX / Din.", M + 159, y + 40.0, { align: "center" });
+
+  setFill(doc, C.emerald);
+  doc.roundedRect(M + 98, y + 44, 74, 8.2, 1.2, 1.2, "F");
+  setText(doc, C.bg);
+  doc.setFontSize(4.5);
+  doc.text("CONFIRMAR BAIXA & MARCAR RETIRADO", M + 135, y + 49.2, { align: "center" });
+  drawPin(doc, M + 175.5, y + 38, 3, C.emerald);
+
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 95, y + 58.2, 80, 8.5, 1.2, 1.2, "F");
+  setText(doc, C.purple);
+  doc.setFontSize(4.1);
+  doc.text("Se já pago: botão 'Marcar Entregue' sem cobrar de novo", M + 135, y + 63.4, { align: "center" });
+  drawPin(doc, M + 175.5, y + 59, 4, C.purple);
+
+  y += retH + 3.5;
+
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Localizar Pedidos Antigos ou Pendentes ('BUSCAR CLIENTE & PEDIDOS')",
+        body: "Digite nome, telefone ou número da notinha para acessar todo o histórico do cliente, inclusive vendas já quitadas de meses atrás. Se deixar a busca vazia, exibe os clientes mais recentes.",
+        color: C.sky,
+      },
+      {
+        num: 2,
+        title: "Botão 'RETIRADAS' (Fila de Saldos & Pendentes)",
+        body: "Mostra somente quem ainda deve parte do pagamento (vendas com sinal) ou quem ainda não retirou o material/aparelho pronto, exibindo o montante total pendente a receber.",
+        color: C.amber,
+      },
+      {
+        num: 3,
+        title: "Dar Baixa Parcial ou Total na Retirada",
+        body: "Informe o valor que o cliente está pagando agora (pode ser parcial, ex: R$ 50 de R$ 100, ou o total restante), escolha Dinheiro/PIX/Cartão e confirme. O valor entra no 'LUCRO HOJE' exatamente no dia da baixa (Regime de Caixa).",
+        color: C.emerald,
+      },
+      {
+        num: 4,
+        title: "Marcar Material / O.S. como Entregue",
+        body: "Para pedidos pagos integralmente que ficaram aguardando retirada do cliente, clique em confirmar entrega/retirada para arquivar a pendência sem lançar receita duplicada.",
+        color: C.purple,
+      },
+      {
+        num: 5,
+        title: "Reemitir 2ª Via da Notinha (PDF, Cupom ou WhatsApp)",
+        body: "Tanto em 'Buscar Cliente' quanto em 'Retiradas', gere novamente a notinha A4 em 2 vias ou cupom térmico atualizado com o novo saldo pago e envie o comprovante por WhatsApp.",
+        color: C.cyan,
+      },
+    ],
+    C.amber,
+    true
+  );
+
+  drawTipBox(
+    doc,
+    M,
+    y + 1,
+    CW,
+    "Baixa em Dia Posterior Atualiza o Caixa de Hoje",
+    "Quando o cliente deu um sinal ontem e volta hoje para quitar o restante em 'Retiradas', a diferença paga entra automaticamente nas Receitas Hoje e no Lucro Hoje da data atual da baixa.",
+    C.amber,
+    C.amberDark
+  );
+
+  // =========================================================================
+  // PÁGINA 13 — CAPÍTULO 11: ABAS DESPESAS & GASTOS E META
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.rose);
+  paintDarkPageBase(doc, 13, companyName, "Cap. 11 • Despesas & Gastos e Meta", C.rose);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 11",
+    "Abas Despesas & Gastos e Meta",
+    "Diferença prática entre lançamentos avulsos diários (Despesas) e contas fixas mensais + meta diária (Gastos & Meta).",
+    C.rose,
+    C.roseDark
+  );
+
+  const expH = 74;
+  drawMockWindow(doc, M, y, CW, expH, "Aba Despesas (Avulsas Diárias)  &  Gastos Fixos / Meta Diária", C.rose);
+
+  // Left (85mm): (1)(2) Despesas Avulsas
+  drawNeonCard(doc, M + 4, y + 8.5, 85, 61.5, C.rose, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.9);
+  setText(doc, C.rose);
+  doc.text("1. DESPESAS AVULSAS DO DIA", M + 7, y + 13.5);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 15.8, 79, 5.5, 1.0, 1.0, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.1);
+  setText(doc, C.white);
+  doc.text("Descrição: Compra Tinta Cyan  |  R$ 85,00", M + 9, y + 19.4);
+
+  doc.roundedRect(M + 7, y + 22.8, 79, 5.5, 1.0, 1.0, "F");
+  setText(doc, C.cyan);
+  doc.text("Segmento: [Geral] [Gráfica] [Papelaria] [Celular]", M + 9, y + 26.4);
+
+  setFill(doc, C.rose);
+  doc.roundedRect(M + 7, y + 30.2, 79, 6.2, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "bold");
+  setText(doc, C.white);
+  doc.text("+ REGISTRAR DESPESA AVULSA", M + 46.5, y + 34.2, { align: "center" });
+  drawPin(doc, M + 86.5, y + 16, 1, C.rose);
+  drawPin(doc, M + 86.5, y + 25, 2, C.cyan);
+
+  // Lista despesas + filtro
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 38.5, 79, 28, 1.2, 1.2, "F");
+  doc.setFontSize(4.2);
+  setText(doc, C.amber);
+  doc.text("Histórico: [Hoje] [7 dias] [Por Data]", M + 9.5, y + 43.2);
+  setText(doc, C.text);
+  doc.setFont("helvetica", "normal");
+  doc.text("14/12  Tinta Cyan (Gráfica)        - R$ 85,00", M + 9.5, y + 49.0);
+  doc.text("14/12  Motoboy Extra (Geral)       - R$ 25,00", M + 9.5, y + 54.0);
+  doc.setFont("helvetica", "bold");
+  setText(doc, C.rose);
+  doc.text("Abate direto do LUCRO HOJE no topo", M + 9.5, y + 61.5);
+
+  // Right (86mm): (3)(4)(5) Gastos Fixos & Meta Diária
+  drawNeonCard(doc, M + 92, y + 8.5, 86, 61.5, C.purple, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.9);
+  setText(doc, C.purple);
+  doc.text("GASTOS FIXOS & META DIÁRIA", M + 95, y + 13.5);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 95, y + 15.8, 80, 21.5, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.1);
+  setText(doc, C.white);
+  doc.text("* Aluguel Loja: R$ 1.800,00 / mês", M + 98, y + 20.4);
+  doc.text("* Energia + Internet: R$ 420,00 / mês", M + 98, y + 25.0);
+  doc.text("* Pró-labore / Equipe: R$ 3.500,00 / mês", M + 98, y + 29.6);
+  doc.setFont("helvetica", "bold");
+  setText(doc, C.amber);
+  doc.text("Total Fixo Mensal: R$ 5.720,00  (/ 22 dias)", M + 98, y + 34.4);
+  drawPin(doc, M + 175.5, y + 17, 3, C.amber);
+
+  // Meta Diária Progress Box
+  setFill(doc, C.emeraldDark);
+  setStroke(doc, C.emerald);
+  doc.roundedRect(M + 95, y + 39.5, 80, 17, 1.2, 1.2, "FD");
+  setText(doc, C.emerald);
+  doc.setFontSize(4.5);
+  doc.text("META DIÁRIA CALCULADA: R$ 260,00 / dia", M + 98, y + 44.5);
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 98, y + 46.8, 74, 3.8, 1.0, 1.0, "F");
+  setFill(doc, C.emerald);
+  doc.roundedRect(M + 98, y + 46.8, 58, 3.8, 1.0, 1.0, "F");
+  setText(doc, C.white);
+  doc.setFontSize(4.0);
+  doc.text("Progresso Hoje: 78% da Meta Diária", M + 98, y + 54.0);
+  drawPin(doc, M + 175.5, y + 41, 4, C.emerald);
+
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 95, y + 58.2, 80, 8.5, 1.2, 1.2, "F");
+  setText(doc, C.purple);
+  doc.setFontSize(4.1);
+  doc.text("METAS DA SEMANA: Gráfico Seg a Sáb + Fanfarra 100%", M + 135, y + 63.4, { align: "center" });
+  drawPin(doc, M + 175.5, y + 59, 5, C.purple);
+
+  y += expH + 3.5;
+
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Lançamento de Gastos Avulsos Diários (Aba 'Despesas')",
+        body: "Use para saídas pontuais do dia a dia (tinta, papel, entrega avulsa, manutenção, lanche). Toda despesa salva com a data de hoje é abatida automaticamente de 'LUCRO HOJE' no cabeçalho. Data em branco assume hoje.",
+        color: C.rose,
+      },
+      {
+        num: 2,
+        title: "Vínculo por Segmento & Comprovante",
+        body: "Escolha se a despesa pertence a 'Geral', 'Gráfica', 'Papelaria' ou 'Celular' (e anexe foto do recibo se desejar). Se não escolher segmento, salva como 'Geral' para rateio nos relatórios.",
+        color: C.cyan,
+      },
+      {
+        num: 3,
+        title: "Contas Fixas Mensais ('Gastos & Meta')",
+        body: "Cadastre aluguel, luz, água, internet e salários em um único lugar. Eles formam o seu custo fixo mensal e não precisam ser relançados todos os dias na aba Despesas.",
+        color: C.amber,
+      },
+      {
+        num: 4,
+        title: "Meta Diária Automática vs Meta Manual",
+        body: "O sistema divide suas contas fixas pelos dias trabalhados para sugerir quanto de lucro líquido você precisa fazer por dia para pagar as contas. Você também pode digitar uma meta diária personalizada.",
+        color: C.emerald,
+      },
+      {
+        num: 5,
+        title: "Metas da Semana & Fanfarra de Meta Batida",
+        body: "Clique em 'METAS DA SEMANA' no topo para acompanhar o lucro dia a dia. Ao bater 100% da meta diária pelo Regime de Caixa, o sistema dispara celebração visual na tela.",
+        color: C.purple,
+      },
+    ],
+    C.rose,
+    true
+  );
+
+  drawTipBox(
+    doc,
+    M,
+    y + 1,
+    CW,
+    "Regra de Ouro: Não Duplique Contas Fixas em Despesas Avulsas",
+    "Contas fixas cadastradas em 'Gastos & Meta' já compõem a sua Meta Diária. Lance na aba 'Despesas' apenas compras e gastos variáveis reais conforme o dinheiro sai do caixa.",
+    C.rose,
+    C.roseDark
+  );
+
+  // =========================================================================
+  // PÁGINA 14 — CAPÍTULO 12: ABAS PRODUTOS & CLIENTES
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.teal);
+  paintDarkPageBase(doc, 14, companyName, "Cap. 12 • Produtos & Clientes", C.teal);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 12",
+    "Abas Produtos & Clientes",
+    "Catálogo completo com custo x venda, filtro por segmento, importação por foto da notinha e histórico de clientes.",
+    C.teal,
+    C.tealDark
+  );
+
+  const prdH = 74;
+  drawMockWindow(doc, M, y, CW, prdH, "Catálogo de Produtos (Segmentos & Foto)  &  Gestão de Clientes", C.teal);
+
+  // Left (96mm): (1)(2)(3) Aba Produtos
+  drawNeonCard(doc, M + 4, y + 8.5, 96, 61.5, C.teal, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.8);
+  setText(doc, C.teal);
+  doc.text("ABA PRODUTOS (CATÁLOGO)", M + 7, y + 13.5);
+
+  // Segment filter pills
+  const segBtns: Array<{ t: string; c: RGB }> = [
+    { t: "Todas", c: C.cyan },
+    { t: "Gráfica", c: C.magenta },
+    { t: "Papelaria", c: C.amber },
+    { t: "Assist. Técnica", c: C.purple },
+  ];
+  segBtns.forEach((sb, idx) => {
+    const sx = M + 7 + idx * 22.8;
+    setFill(doc, idx === 0 ? sb.c : C.bgDeep);
+    setStroke(doc, sb.c);
+    doc.roundedRect(sx, y + 15.6, 21.5, 4.8, 2.2, 2.2, "FD");
+    doc.setFontSize(3.8);
+    setText(doc, idx === 0 ? C.bg : sb.c);
+    doc.text(sb.t, sx + 10.75, y + 18.8, { align: "center" });
+  });
+  drawPin(doc, M + 97.5, y + 16, 2, C.magenta);
+
+  // Import by photo button
+  setFill(doc, C.purpleDark);
+  setStroke(doc, C.cyan);
+  doc.roundedRect(M + 7, y + 22.4, 90, 6.2, 1.3, 1.3, "FD");
+  setText(doc, C.white);
+  doc.setFontSize(4.3);
+  doc.text("Importar Produtos por Foto da Notinha (Pré-Cadastro em Lote)", M + 52, y + 26.5, { align: "center" });
+  drawPin(doc, M + 97.5, y + 23.5, 3, C.purple);
+
+  // Product form preview
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 30.5, 90, 15.5, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.0);
+  setText(doc, C.white);
+  doc.text("Nome  |  Segmento (Gráfica / Papelaria / Celular)  |  Cód. Barras", M + 9, y + 35.0);
+  setText(doc, C.emerald);
+  doc.text("Custo (R$): 12,00   |   Venda (R$): 35,00   |   Estoque / Mínimo", M + 9, y + 40.0);
+  setText(doc, C.cyan);
+  doc.text("Margem calculada automática  •  [+ Salvar Produto]", M + 9, y + 44.2);
+  drawPin(doc, M + 97.5, y + 33, 1, C.teal);
+
+  // Catalog table rows
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 7, y + 48, 90, 19, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.0);
+  setText(doc, C.magenta);
+  doc.text("[Gráfica]  Banner Lona 440g   Custo R$ 22  |  Venda R$ 85", M + 9, y + 53.2);
+  setText(doc, C.amber);
+  doc.text("[Papelaria] Caderno 10 Mat.   Custo R$ 11  |  Venda R$ 25 (Est: 18)", M + 9, y + 58.2);
+  setText(doc, C.purple);
+  doc.text("[Celular]   Tela iPhone 11    Custo R$ 95  |  Venda R$ 280 (Est: 4)", M + 9, y + 63.2);
+
+  // Right (75mm): (4)(5) Aba Clientes
+  drawNeonCard(doc, M + 103, y + 8.5, 75, 61.5, C.cyan, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.8);
+  setText(doc, C.cyan);
+  doc.text("ABA CLIENTES (FICHA & HISTÓRICO)", M + 106, y + 13.5);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 106, y + 16, 69, 16, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.4);
+  setText(doc, C.white);
+  doc.text("Gráfica Express LTDA", M + 108.5, y + 21.0);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.0);
+  setText(doc, C.text);
+  doc.text("WhatsApp: (11) 98888-7777  •  CNPJ/CPF", M + 108.5, y + 25.4);
+  doc.text("Endereço completo p/ Motoboy e Recibo", M + 108.5, y + 29.6);
+  drawPin(doc, M + 175.5, y + 17, 4, C.cyan);
+
+  // Client complete history
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 106, y + 34, 69, 33, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.2);
+  setText(doc, C.emerald);
+  doc.text("HISTÓRICO COMPLETO DO CLIENTE:", M + 108.5, y + 38.8);
+  setText(doc, C.white);
+  doc.setFont("helvetica", "normal");
+  doc.text("Total Comprado: R$ 1.840,00 (7 pedidos)", M + 108.5, y + 43.8);
+  setText(doc, C.amber);
+  doc.text("Saldo Pendente: R$ 150,00 (Notinha #412)", M + 108.5, y + 48.5);
+  setText(doc, C.cyan);
+  doc.text("Últimos Itens + O.S. Celular + Orçamentos", M + 108.5, y + 53.5);
+  doc.text("[Reimprimir 2ª Via]  [Cobrar no WhatsApp]", M + 108.5, y + 61.5);
+  drawPin(doc, M + 175.5, y + 36, 5, C.emerald);
+
+  y += prdH + 3.5;
+
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Cadastro de Produtos com Custo x Venda & Estoque",
+        body: "Informe Nome, Segmento, Preço de Custo e Preço de Venda para o sistema calcular sua margem automaticamente. Se deixar Custo em branco, assume R$ 0,00; se deixar Estoque em branco, salva como 0 (ideal para serviços sob demanda).",
+        color: C.teal,
+      },
+      {
+        num: 2,
+        title: "Filtros por Segmento (Todas, Gráfica, Papelaria, Assist. Técnica)",
+        body: "Filtra a visualização do catálogo geral sem perder nada. Cada tela de venda (Gráfica, PDV Papelaria e Assistência Celular) exibe automaticamente no autocompletar apenas os produtos do seu segmento.",
+        color: C.magenta,
+      },
+      {
+        num: 3,
+        title: "Importar Produtos por Foto da Notinha",
+        body: "Fotografe ou envie a imagem da nota de compra do fornecedor: o leitor inteligente identifica os produtos, quantidades e custos unitários para você revisar e salvar dezenas de itens de uma vez.",
+        color: C.purple,
+      },
+      {
+        num: 4,
+        title: "Aba Clientes: Cadastro Completo & Busca Rápida",
+        body: "Guarde WhatsApp, CPF/CNPJ e endereço dos clientes frequentes para preencher vendas e entregas de motoboy em 1 clique via botão 'Localizar Cliente'. Telefone em branco apenas impede disparo direto no WhatsApp.",
+        color: C.cyan,
+      },
+      {
+        num: 5,
+        title: "Histórico Completo na Aba Clientes",
+        body: "Ao abrir um cliente, confira todas as compras feitas, ordens de serviço de celular, valores já pagos, saldo pendente em aberto e botões para reemitir PDF/cupom ou iniciar cobrança.",
+        color: C.emerald,
+      },
+    ],
+    C.teal,
+    true
+  );
+
+  drawTipBox(
+    doc,
+    M,
+    y + 1,
+    CW,
+    "Auto-Cadastro Inteligente nas Telas de Venda",
+    "Ao digitar um serviço novo na Venda Gráfica ou criar um atalho na O.S. de Celular, o sistema já cadastra o item automaticamente na aba Produtos dentro do segmento correto.",
+    C.teal,
+    C.tealDark
+  );
+
+  // =========================================================================
+  // PÁGINA 15 — CAPÍTULO 13: ABA RELATÓRIOS & CONSULTOR FINANCEIRO (70/20/10)
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.purple);
+  paintDarkPageBase(doc, 15, companyName, "Cap. 13 • Relatórios & Consultor 70/20/10", C.purple);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 13",
+    "Aba Relatórios & Consultor Financeiro (70/20/10)",
+    "Filtros de período e segmento, lucro líquido real no Regime de Caixa, regra 70/20/10 e alertas de risco.",
+    C.purple,
+    C.purpleDark
+  );
+
+  const repH = 74;
+  drawMockWindow(doc, M, y, CW, repH, "Relatórios Gerenciais  &  Consultor Financeiro Inteligente 70/20/10", C.purple);
+
+  // Top filter bar inside Relatórios
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 4, y + 7.5, CW - 8, 12.2, 1.3, 1.3, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.2);
+  setText(doc, C.cyan);
+  doc.text("Segmento: [Tudo Junto] [Gráfica] [Papelaria] [Celular]    |    Modo: [Relatório Geral] [Só Entradas] [Só Gastos]", M + 7, y + 11.8);
+  setText(doc, C.amber);
+  doc.text("Período: [Tudo] [Hoje / Do Dia] [7 dias / Da Semana] [Do Mês] [Por Data: De -> Até]    [Gerar PDF] [Imprimir]", M + 7, y + 16.8);
+  drawPin(doc, M + 175.5, y + 9.5, 1, C.cyan);
+
+  // Left (85mm): (2)(3) Indicadores & Lucro Líquido Real
+  drawNeonCard(doc, M + 4, y + 21.8, 85, 48.2, C.emerald, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.7);
+  setText(doc, C.emerald);
+  doc.text("INDICADORES & LUCRO LÍQUIDO REAL", M + 7, y + 26.6);
+
+  drawNeonCard(doc, M + 7, y + 28.8, 79, 11.5, C.cyan, C.bgDeep, 1.2, 0.3);
+  doc.setFontSize(4.2);
+  setText(doc, C.text);
+  doc.text("Entradas Efetivamente Recebidas:  R$ 8.450,00", M + 9.5, y + 33.4);
+  setText(doc, C.rose);
+  doc.text("(-) Custos Op. + Despesas Segmento: R$ 3.620,00", M + 9.5, y + 38.0);
+
+  drawNeonCard(doc, M + 7, y + 42.2, 79, 12.5, C.emerald, C.emeraldDark, 1.2, 0.35);
+  setText(doc, C.emerald);
+  doc.setFontSize(4.6);
+  doc.text("LUCRO LÍQUIDO REAL:  R$ 4.830,00", M + 9.5, y + 47.4);
+  setText(doc, C.white);
+  doc.setFontSize(4.0);
+  doc.text("Margem Líquida: 57,1%  •  Pendente Rua: R$ 490", M + 9.5, y + 52.2);
+  drawPin(doc, M + 86.5, y + 43, 2, C.emerald);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 56.5, 79, 11, 1.2, 1.2, "F");
+  setText(doc, C.purple);
+  doc.setFontSize(4.1);
+  doc.text("Ranking Mais Vendidos + Auditoria Anti-Fraude PDF", M + 9.5, y + 63.0);
+  drawPin(doc, M + 86.5, y + 58, 3, C.sky);
+
+  // Right (86mm): (4)(5) Consultor Financeiro 70/20/10 & Alertas
+  drawNeonCard(doc, M + 92, y + 21.8, 86, 48.2, C.purple, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.7);
+  setText(doc, C.purple);
+  doc.text("CONSULTOR FINANCEIRO (REGRA 70/20/10)", M + 95, y + 26.6);
+
+  // 70/20/10 bars
+  const bars702010: Array<{ label: string; pct: number; col: RGB }> = [
+    { label: "70% Custos & Operação (Ideal <= 70%)", pct: 58, col: C.cyan },
+    { label: "20% Reserva & Reinvestimento", pct: 20, col: C.emerald },
+    { label: "10% Lucro Livre / Retirada", pct: 22, col: C.purple },
+  ];
+  bars702010.forEach((br, idx) => {
+    const by = y + 29 + idx * 7.2;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(3.9);
+    setText(doc, C.white);
+    doc.text(br.label, M + 95, by + 2.5);
+    setFill(doc, C.bgDeep);
+    doc.roundedRect(M + 95, by + 3.4, 80, 2.5, 0.8, 0.8, "F");
+    setFill(doc, br.col);
+    doc.roundedRect(M + 95, by + 3.4, Math.min(80, br.pct * 0.9), 2.5, 0.8, 0.8, "F");
+  });
+  drawPin(doc, M + 175.5, y + 29, 4, C.purple);
+
+  // Alertas de risco
+  drawNeonCard(doc, M + 95, y + 51.8, 80, 15.5, C.rose, C.roseDark, 1.2, 0.35);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.2);
+  setText(doc, C.rose);
+  doc.text("ALERTAS DE RISCO DETECTADOS:", M + 98, y + 56.2);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(3.9);
+  setText(doc, C.white);
+  doc.text("* Dinheiro Preso na Rua: R$ 490,00 em Retiradas", M + 98, y + 60.5);
+  doc.text("* Alerta se Gastos > 70% ou Item com Margem Baixa", M + 98, y + 64.5);
+  drawPin(doc, M + 175.5, y + 53, 5, C.rose);
+
+  y += repH + 3.5;
+
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Filtros de Período (Tudo, Hoje, 7 dias, Por Data) & Segmento",
+        body: "Filtre pelo seletor global ('Tudo', 'Hoje', '7 dias', 'Por Data') ou nos atalhos internos ('Do Dia', 'Da Semana', 'Do Mês', 'De/Até') combinados com o segmento ('Tudo Junto', 'Gráfica', 'Papelaria' ou 'Celular').",
+        color: C.cyan,
+      },
+      {
+        num: 2,
+        title: "Lucro Líquido Real (Regime de Caixa)",
+        body: "Calcula o lucro real somando o que efetivamente entrou (sinais, vendas quitadas e baixas de Retiradas) e descontando 100% dos custos de compra/peças e as despesas administrativas do período.",
+        color: C.emerald,
+      },
+      {
+        num: 3,
+        title: "Modos de Visualização, PDF Gerencial & Auditoria",
+        body: "Alterne entre 'Relatório Geral', 'Só Entradas' e 'Só Gastos', consulte os produtos mais vendidos e gere PDF completo ou relatório de auditoria anti-fraude por atendente.",
+        color: C.sky,
+      },
+      {
+        num: 4,
+        title: "Consultor Financeiro (Método 70/20/10)",
+        body: "Analisa se custos e despesas estão dentro de 70% da receita e orienta automaticamente a separação de 20% para reserva/equipamentos e 10%+ de lucro saudável da empresa.",
+        color: C.purple,
+      },
+      {
+        num: 5,
+        title: "Alertas de Risco Automáticos",
+        body: "Avisa em destaque vermelho quando o gasto supera a faixa de segurança, aponta quanto há de dinheiro parado na rua em 'Retiradas' e identifica produtos vendidos abaixo da margem ideal.",
+        color: C.rose,
+      },
+    ],
+    C.purple,
+    true
+  );
+
+  drawTipBox(
+    doc,
+    M,
+    y + 1,
+    CW,
+    "Análise Isolada ou Tudo Junto em 1 Clique",
+    "Quer saber se a Papelaria ou a Assistência Celular está dando mais lucro que a Gráfica? Basta clicar no filtro de segmento no topo da aba Relatórios para isolar custos, vendas e lucro líquido daquela área.",
+    C.purple,
+    C.purpleDark
+  );
+
+  // =========================================================================
+  // PÁGINA 16 — CAPÍTULO 14: ABAS EMPRESA, ATENDENTES & USUÁRIOS
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.emerald);
+  paintDarkPageBase(doc, 16, companyName, "Cap. 14 • Empresa, Atendentes & Usuários", C.emerald);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 14",
+    "Abas Empresa, Atendentes & Usuários",
+    "Ativação dos módulos Gráfica/Papelaria/Celular, logo/CNPJ, backup .json e permissões restritas para atendentes.",
+    C.emerald,
+    C.emeraldDark
+  );
+
+  const empH = 74;
+  drawMockWindow(doc, M, y, CW, empH, "Configurações da Empresa  |  Backup .JSON  |  Atendentes & Usuários", C.emerald);
+
+  // Left (92mm): (1)(2) Dados Empresa + Módulos
+  drawNeonCard(doc, M + 4, y + 8.5, 92, 61.5, C.cyan, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.8);
+  setText(doc, C.cyan);
+  doc.text("ABA EMPRESA: IDENTIDADE & MÓDULOS", M + 7, y + 13.5);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 15.8, 86, 20.5, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.0);
+  setText(doc, C.white);
+  doc.text("Logo da Empresa (PNG/JPG)  |  Nome Fantasia  |  CNPJ/CPF", M + 9.5, y + 20.4);
+  doc.text("WhatsApp  |  Endereço + CEP  |  Horário de Expediente", M + 9.5, y + 25.2);
+  setText(doc, C.emerald);
+  doc.text("Chave PIX da Empresa (exibida nos PDFs e Cupons)", M + 9.5, y + 30.0);
+  setText(doc, C.muted);
+  doc.text("Formato Padrão Impressora: A4 2 Vias / 80mm / 58mm", M + 9.5, y + 34.4);
+  drawPin(doc, M + 93.5, y + 17, 2, C.cyan);
+
+  // Módulos toggles box
+  drawNeonCard(doc, M + 7, y + 38.2, 86, 29, C.purple, C.bgDeep, 1.3, 0.35);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.4);
+  setText(doc, C.purple);
+  doc.text("ATIVAR / DESATIVAR MÓDULOS DO NEGÓCIO:", M + 9.5, y + 43.0);
+  const modToggles: Array<{ t: string; on: boolean; c: RGB }> = [
+    { t: "Gráfica", on: true, c: C.magenta },
+    { t: "Papelaria", on: true, c: C.cyan },
+    { t: "Celular", on: true, c: C.purple },
+  ];
+  modToggles.forEach((mt, idx) => {
+    const mx = M + 9.5 + idx * 27.5;
+    setFill(doc, mt.on ? mt.c : C.card);
+    doc.roundedRect(mx, y + 45.8, 25.5, 7.2, 1.1, 1.1, "F");
+    setText(doc, mt.on ? C.bg : C.muted);
+    doc.setFontSize(4.2);
+    doc.text(`${mt.t}: ON`, mx + 12.75, y + 50.4, { align: "center" });
+  });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(3.9);
+  setText(doc, C.text);
+  doc.text("Adapta Standby, Vendas, Produtos e Relatórios na hora.", M + 9.5, y + 59.5);
+  doc.text("[Salvar Configurações da Empresa]", M + 9.5, y + 64.2);
+  drawPin(doc, M + 93.5, y + 39, 1, C.purple);
+
+  // Right (79mm): (3) Backup .JSON + (4)(5) Atendentes & Usuários
+  drawNeonCard(doc, M + 99, y + 8.5, 79, 26, C.amber, C.card, 2.0, 0.35);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.7);
+  setText(doc, C.amber);
+  doc.text("BACKUP COMPLETO (.JSON) & NUVEM", M + 102, y + 13.5);
+  setFill(doc, C.emerald);
+  doc.roundedRect(M + 102, y + 16, 36, 5.8, 1.0, 1.0, "F");
+  setText(doc, C.bg);
+  doc.setFontSize(4.0);
+  doc.text("Exportar .json", M + 120, y + 19.8, { align: "center" });
+  setFill(doc, C.bgDeep);
+  setStroke(doc, C.cyan);
+  doc.roundedRect(M + 140, y + 16, 35, 5.8, 1.0, 1.0, "FD");
+  setText(doc, C.cyan);
+  doc.text("Restaurar .json", M + 157.5, y + 19.8, { align: "center" });
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(3.9);
+  setText(doc, C.text);
+  doc.text("Backup Diário Automático no fim do expediente + 7 dias locais", M + 102, y + 27.0);
+  doc.text("Salva vendas, clientes, produtos, despesas, caixa e logo", M + 102, y + 31.2);
+  drawPin(doc, M + 175.5, y + 10, 3, C.amber);
+
+  drawNeonCard(doc, M + 99, y + 36.5, 79, 33.5, C.emerald, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.7);
+  setText(doc, C.emerald);
+  doc.text("ATENDENTES & USUÁRIOS (PERMISSÕES)", M + 102, y + 41.5);
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 102, y + 43.8, 73, 12.5, 1.1, 1.1, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.0);
+  setText(doc, C.white);
+  doc.text("+ Cadastrar Novo Atendente (Nome, E-mail e Senha)", M + 104, y + 48.2);
+  setText(doc, C.amber);
+  doc.text("Log completo: vendas, baixas e horário de cada operador", M + 104, y + 53.0);
+  drawPin(doc, M + 175.5, y + 38, 4, C.emerald);
+
+  setFill(doc, C.roseDark);
+  setStroke(doc, C.rose);
+  doc.roundedRect(M + 102, y + 58, 73, 9.5, 1.1, 1.1, "FD");
+  setText(doc, C.rose);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.0);
+  doc.text("MODO RESTRITO ATENDENTE: Oculta Custos, Lucros,", M + 104, y + 62.0);
+  doc.text("Relatórios, Despesas e Configurações da Empresa.", M + 104, y + 65.8);
+  drawPin(doc, M + 175.5, y + 59, 5, C.rose);
+
+  y += empH + 3.5;
+
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Ativar / Desativar Modos (Gráfica, Papelaria e Assistência Celular)",
+        body: "Na aba 'Empresa', ligue apenas os módulos que a loja opera (mínimo de 1 ativo). Ao salvar, a tela de Standby, o catálogo e os relatórios adaptam-se na hora sem apagar dados antigos.",
+        color: C.purple,
+      },
+      {
+        num: 2,
+        title: "Cadastrar Logo, CNPJ, Endereço & Chave PIX",
+        body: "Os dados preenchidos aparecem no cabeçalho de todos os PDFs, cupons térmicos e neste Manual. Se deixar Chave PIX ou CNPJ em branco, esses campos são simplesmente omitidos nos comprovantes.",
+        color: C.cyan,
+      },
+      {
+        num: 3,
+        title: "Backup Único .JSON, Restauração & Backup Diário",
+        body: "Clique em 'Exportar Backup (.json)' para baixar toda a base de dados em um arquivo único seguro, ou selecione um .json salvo para restaurar clientes, vendas, produtos e logo instantaneamente.",
+        color: C.amber,
+      },
+      {
+        num: 4,
+        title: "Aba Atendentes & Usuários (Login Individual)",
+        body: "Crie usuários separados para sua equipe com e-mail e senha próprios, permitindo auditar exatamente quem abriu o caixa, quem emitiu cada pedido e quais baixas realizou.",
+        color: C.emerald,
+      },
+      {
+        num: 5,
+        title: "Permissões Restritas para Atendentes (Segurança)",
+        body: "Contas com perfil Atendente operam normalmente Standby, Vendas, Orçamentos, Fila de Artes, Retiradas e Caixa, mas têm custos unitários, lucros, Relatórios, Despesas e Empresa bloqueados.",
+        color: C.rose,
+      },
+    ],
+    C.emerald,
+    true
+  );
+
+  drawTipBox(
+    doc,
+    M,
+    y + 1,
+    CW,
+    "Desbloqueio Temporário pelo Administrador",
+    "Caso precise liberar momentaneamente a visualização de um custo ou edição de preço no computador de um atendente, clique no cadeado de desbloqueio e informe a senha do Administrador.",
+    C.emerald,
+    C.emeraldDark
+  );
+
+  // =========================================================================
+  // PÁGINA 17 — CAPÍTULO 15: ABA SUPORTE / PAGAMENTO & GUIA DE ATALHOS
+  // =========================================================================
+  doc.addPage();
+  pageAccents.push(C.cyan);
+  paintDarkPageBase(doc, 17, companyName, "Cap. 15 • Suporte, Pagamento & Atalhos", C.cyan);
+  y = drawChapterHeader(
+    doc,
+    "CAPÍTULO 15",
+    "Aba Suporte / Pagamento & Guia de Atalhos",
+    "Envio de chamados por texto, áudio ou imagem, renovação da assinatura (PIX/Cartão) e tabela de teclas rápidas.",
     C.cyan,
     C.cyanDark
   );
+
+  const supH = 66;
+  drawMockWindow(doc, M, y, CW, supH, "Suporte Técnico (Texto / Áudio / Imagem)  &  Renovação de Assinatura", C.cyan);
+
+  // Left (85mm): (1) Assinatura PIX/Cartão + Manual PDF
+  drawNeonCard(doc, M + 4, y + 8.5, 85, 53.5, C.emerald, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.7);
+  setText(doc, C.emerald);
+  doc.text("ASSINATURA & RENOVAÇÃO DO SISTEMA", M + 7, y + 13.5);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 7, y + 15.8, 79, 14, 1.2, 1.2, "F");
+  doc.setFontSize(4.3);
+  setText(doc, C.white);
+  doc.text("Plano Mensal NEXVOLT ORA  •  R$ 24,99 / mês", M + 9.5, y + 20.6);
+  setText(doc, C.emerald);
+  doc.setFontSize(4.0);
+  doc.text("Status: ATIVO  •  Liberação automática após pagamento", M + 9.5, y + 25.5);
+
+  setFill(doc, C.cyan);
+  doc.roundedRect(M + 7, y + 32, 38, 7.5, 1.2, 1.2, "F");
+  setText(doc, C.bg);
+  doc.setFontSize(4.4);
+  doc.text("Pagar com PIX", M + 26, y + 36.8, { align: "center" });
+
+  setFill(doc, C.purple);
+  doc.roundedRect(M + 48, y + 32, 38, 7.5, 1.2, 1.2, "F");
+  setText(doc, C.white);
+  doc.text("Pagar com Cartão", M + 67, y + 36.8, { align: "center" });
+  drawPin(doc, M + 86.5, y + 33, 2, C.emerald);
+
+  setFill(doc, C.cardAlt);
+  setStroke(doc, C.cyan);
+  doc.roundedRect(M + 7, y + 42, 79, 17, 1.2, 1.2, "FD");
+  setText(doc, C.cyan);
+  doc.setFontSize(4.3);
+  doc.text("Botão 'Baixar Manual do Sistema (PDF)'", M + 46.5, y + 48.0, { align: "center" });
+  doc.setFont("helvetica", "normal");
+  setText(doc, C.text);
+  doc.setFontSize(3.9);
+  doc.text("Gera este guia completo de 17 páginas com a logo", M + 46.5, y + 52.8, { align: "center" });
+  doc.text("e os módulos reais da sua empresa.", M + 46.5, y + 56.5, { align: "center" });
+
+  // Right (86mm): (2) Chamados Texto / Áudio / Imagem
+  drawNeonCard(doc, M + 92, y + 8.5, 86, 53.5, C.cyan, C.card, 2.0, 0.38);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(4.7);
+  setText(doc, C.cyan);
+  doc.text("CHAMADOS DE SUPORTE (3 FORMATOS)", M + 95, y + 13.5);
+
+  const supModes: Array<{ t: string; c: RGB }> = [
+    { t: "Texto", c: C.cyan },
+    { t: "Gravar Áudio", c: C.magenta },
+    { t: "Anexar Imagem", c: C.amber },
+  ];
+  supModes.forEach((sm, idx) => {
+    const sx = M + 95 + idx * 27.2;
+    setFill(doc, idx === 0 ? sm.c : C.bgDeep);
+    setStroke(doc, sm.c);
+    doc.roundedRect(sx, y + 16, 25.5, 5.5, 1.0, 1.0, "FD");
+    doc.setFontSize(3.9);
+    setText(doc, idx === 0 ? C.bg : sm.c);
+    doc.text(sm.t, sx + 12.75, y + 19.7, { align: "center" });
+  });
+  drawPin(doc, M + 175.5, y + 17, 1, C.cyan);
+
+  setFill(doc, C.bgDeep);
+  doc.roundedRect(M + 95, y + 23.5, 80, 14.5, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(4.0);
+  setText(doc, C.text);
+  doc.text("Descreva sua dúvida, grave áudio pelo microfone ou", M + 97.5, y + 28.5);
+  doc.text("anexe print da tela (observação opcional em áudio/foto).", M + 97.5, y + 33.2);
+
+  setFill(doc, C.cyan);
+  doc.roundedRect(M + 95, y + 40, 80, 6.2, 1.2, 1.2, "F");
+  doc.setFont("helvetica", "bold");
+  setText(doc, C.bg);
+  doc.setFontSize(4.3);
+  doc.text("ENVIAR CHAMADO AO SUPORTE", M + 135, y + 44.1, { align: "center" });
+
+  setFill(doc, C.cardAlt);
+  doc.roundedRect(M + 95, y + 48, 80, 11.5, 1.2, 1.2, "F");
+  setText(doc, C.emerald);
+  doc.setFontSize(4.0);
+  doc.text("Histórico de Chamados: Pendente -> Em Análise -> Respondido", M + 97.5, y + 54.5);
+
+  y += supH + 3.5;
+
+  y = drawStepsList(
+    doc,
+    M,
+    y,
+    CW,
+    [
+      {
+        num: 1,
+        title: "Envio de Chamados de Suporte (Texto, Áudio ou Imagem)",
+        body: "Escolha o formato ideal: digite sua dúvida em 'Texto', grave uma explicação rápida em 'Áudio' (libere o microfone no navegador) ou envie um print em 'Imagem'. Em Áudio/Imagem, a mensagem escrita é opcional.",
+        color: C.cyan,
+      },
+      {
+        num: 2,
+        title: "Renovação da Assinatura (PIX Instantâneo ou Cartão)",
+        body: "Acompanhe o vencimento no card verde e clique em 'Pagar com PIX' (QR Code com liberação imediata em segundos) ou 'Pagar com Cartão'. Aqui também fica o botão para baixar este Manual PDF sempre atualizado.",
+        color: C.emerald,
+      },
+    ],
+    C.cyan,
+    true
+  );
+
+  // Dedicated Keyboard Shortcuts Reference Table
+  y += 1.5;
+  drawNeonCard(doc, M, y, CW, 8.2, C.purple, C.purpleDark, 2.0, 0.4);
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7.8);
+  setText(doc, C.white);
+  doc.text("3. GUIA OFICIAL DE TECLAS RÁPIDAS DO SISTEMA (ATALHOS DE TECLADO)", M + 5, y + 5.5);
+  y += 10.2;
+
+  const shortcutsList: Array<{ key: string; where: string; action: string; col: RGB }> = [
+    {
+      key: "ENTER / ESPAÇO",
+      where: "Standby & PDV Papelaria",
+      action: "Na tela de Standby inicia uma Nova Venda imediatamente; na busca por código de barras do PDV Papelaria soma +1 unidade direto no carrinho.",
+      col: C.emerald,
+    },
+    {
+      key: "F2  (ou Alt + C)",
+      where: "Todo o Sistema & Papelaria",
+      action: "Abre ou fecha a Calculadora Flutuante arrastável de qualquer tela; dentro do PDV Papelaria posiciona o cursor no campo de busca / leitor de código de barras.",
+      col: C.cyan,
+    },
+    {
+      key: "F4",
+      where: "Atalho Global (Qualquer Tela)",
+      action: "Abre a Calculadora Rápida de Metro Quadrado (Calc m²): informe Largura x Altura x Valor do m² para calcular e lançar direto na venda.",
+      col: C.amber,
+    },
+    {
+      key: "F10",
+      where: "PDV Papelaria",
+      action: "Finaliza a venda de balcão instantaneamente, calcula o troco, atualiza o estoque e abre as opções de impressão (80mm / 58mm / A4).",
+      col: C.sky,
+    },
+    {
+      key: "ESC",
+      where: "Orçamento, Calculadora & Modais",
+      action: "Sai do modo Tela Cheia na Lousa/Medidas do Orçamento (volta às 3 colunas), fecha a calculadora flutuante ou fecha janelas abertas.",
+      col: C.magenta,
+    },
+  ];
+
+  for (const sc of shortcutsList) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.1);
+    const wrapped = doc.splitTextToSize(sc.action, CW - 44);
+    const rowH = Math.max(12.2, 6.2 + wrapped.length * 3.15);
+
+    drawNeonCard(doc, M, y, CW, rowH, C.borderMuted, C.card, 2.0, 0.28);
+
+    // Key cap badge
+    setFill(doc, C.bgDeep);
+    setStroke(doc, sc.col);
+    doc.setLineWidth(0.38);
+    doc.roundedRect(M + 2.5, y + 2.3, 35, rowH - 4.6, 1.5, 1.5, "FD");
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.6);
+    setText(doc, sc.col);
+    doc.text(sc.key, M + 20, y + (rowH / 2) - 0.6, { align: "center" });
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(5.4);
+    setText(doc, C.muted);
+    doc.text(sc.where, M + 20, y + (rowH / 2) + 3.0, { align: "center" });
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.1);
+    setText(doc, C.text);
+    doc.text(wrapped, M + 40.5, y + 5.1, { lineHeightFactor: 1.22 });
+
+    y += rowH + 1.8;
+  }
+
+  drawTipBox(
+    doc,
+    M,
+    y + 0.5,
+    CW,
+    "Manual NEXVOLT ORA Finalizado — Bom Trabalho no Balcão!",
+    "Guarde este PDF nos favoritos da loja ou imprima para treinar novos atendentes em poucos minutos. Em caso de dúvida, envie um chamado em Texto, Áudio ou Imagem pela aba Suporte / Pagamento.",
+    C.cyan,
+    C.cyanDark
+  );
+
+  // Stamp dynamic page counter across all 17 generated pages
+  stampFooterPageNumbers(doc, pageAccents);
 
   const safeFileSlug = companyName
     .normalize("NFD")
@@ -1884,8 +3717,8 @@ export async function generateSystemManualPdf(
 
   triggerPdfDownload(doc, fileName);
 
-  emitGlobalToast(`Manual do Sistema baixado: ${fileName}`, "quote", {
-    title: "Manual PDF Gerado",
+  emitGlobalToast(`Manual Completo (17 páginas) baixado: ${fileName}`, "quote", {
+    title: "Manual Oficial PDF Gerado",
     duration: 5000,
   });
 

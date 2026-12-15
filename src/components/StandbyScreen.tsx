@@ -198,11 +198,12 @@ export function StandbyScreen({
     currentUser?.company_id ||
     currentUser?.owner_id ||
     currentUser?.id ||
-    "default";
+    "";
   const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}`;
 
   // Custom configurable background image (per company in localStorage)
   const [customBgUrl, setCustomBgUrl] = useState<string | null>(() => {
+    if (!tenantId) return null;
     try {
       return localStorage.getItem(`${CUSTOM_BG_PREFIX}${tenantId}`);
     } catch {
@@ -211,6 +212,11 @@ export function StandbyScreen({
   });
 
   useEffect(() => {
+    if (!tenantId) {
+      setCustomBgUrl(null);
+      setBgError(false);
+      return;
+    }
     try {
       setCustomBgUrl(localStorage.getItem(`${CUSTOM_BG_PREFIX}${tenantId}`));
       setBgError(false);
@@ -221,7 +227,7 @@ export function StandbyScreen({
 
   const handleSelectCustomBg = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || !tenantId) return;
     if (!file.type.startsWith("image/")) return;
 
     const reader = new FileReader();
@@ -254,9 +260,11 @@ export function StandbyScreen({
   };
 
   const handleResetCustomBg = () => {
-    try {
-      localStorage.removeItem(`${CUSTOM_BG_PREFIX}${tenantId}`);
-    } catch {}
+    if (tenantId) {
+      try {
+        localStorage.removeItem(`${CUSTOM_BG_PREFIX}${tenantId}`);
+      } catch {}
+    }
     setCustomBgUrl(null);
     setBgError(false);
   };

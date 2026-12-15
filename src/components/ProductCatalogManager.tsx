@@ -77,7 +77,9 @@ export function ProductCatalogManager({
   currentUser
 }: ProductCatalogManagerProps) {
   const companyOwnerId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
-  const categoryScopeId = companyOwnerId || "global";
+  const categoryScopeId = companyOwnerId;
+  const productsCacheKey = companyOwnerId ? `NUCLEO_PRODUCTS_${companyOwnerId}` : "";
+  const deletedProductsCacheKey = companyOwnerId ? `NUCLEO_DELETED_PRODUCTS_${companyOwnerId}` : "";
 
   // Form Fields State
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -111,8 +113,9 @@ export function ProductCatalogManager({
 
   // Deleted products log local state
   const [deletedProducts, setDeletedProducts] = useState<CatalogProduct[]>(() => {
+    if (!deletedProductsCacheKey) return [];
     try {
-      const saved = localStorage.getItem("NUCLEO_DELETED_PRODUCTS");
+      const saved = localStorage.getItem(deletedProductsCacheKey);
       const parsed = saved ? JSON.parse(saved) : [];
       return Array.isArray(parsed) ? parsed : [];
     } catch {
@@ -149,8 +152,10 @@ export function ProductCatalogManager({
   };
 
   const syncLocalCatalogCache = (items: CatalogProduct[]) => {
+    if (!productsCacheKey) return;
     try {
-      localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(items));
+      localStorage.setItem(productsCacheKey, JSON.stringify(items));
+      localStorage.removeItem("NUCLEO_PRODUCTS");
     } catch {}
   };
 
@@ -198,7 +203,8 @@ export function ProductCatalogManager({
         }
         return;
       }
-      const localStr = localStorage.getItem("NUCLEO_PRODUCTS");
+      if (!productsCacheKey) return;
+      const localStr = localStorage.getItem(productsCacheKey);
       if (localStr) {
         try {
           const parsedLocal = JSON.parse(localStr);
@@ -501,7 +507,9 @@ export function ProductCatalogManager({
         });
         setDeletedProducts(prev => {
           const next = prev.filter(p => p.id !== editingId);
-          localStorage.setItem("NUCLEO_DELETED_PRODUCTS", JSON.stringify(next));
+          if (deletedProductsCacheKey) {
+            try { localStorage.setItem(deletedProductsCacheKey, JSON.stringify(next)); } catch {}
+          }
           return next;
         });
         setShowDeletedLog(false);
@@ -546,7 +554,9 @@ export function ProductCatalogManager({
 
     setDeletedProducts(prev => {
       const next = prev.filter(p => p.id !== product.id);
-      localStorage.setItem("NUCLEO_DELETED_PRODUCTS", JSON.stringify(next));
+      if (deletedProductsCacheKey) {
+        try { localStorage.setItem(deletedProductsCacheKey, JSON.stringify(next)); } catch {}
+      }
       return next;
     });
 
@@ -1373,7 +1383,9 @@ export function ProductCatalogManager({
                                     if (deletedProduct) {
                                       setDeletedProducts(prev => {
                                         const next = [deletedProduct, ...prev.filter(x => x.id !== deletedId)];
-                                        localStorage.setItem("NUCLEO_DELETED_PRODUCTS", JSON.stringify(next));
+                                        if (deletedProductsCacheKey) {
+                                          try { localStorage.setItem(deletedProductsCacheKey, JSON.stringify(next)); } catch {}
+                                        }
                                         return next;
                                       });
 

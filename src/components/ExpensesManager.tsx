@@ -177,7 +177,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     currentUser.role === "seller" ||
     (currentUser.owner_id && currentUser.owner_id !== currentUser.id && currentUser.role !== "administrador" && !currentUser.is_admin)
   ) && !adminUnlocked;
-  const companyScopeId = resolveCompanyId(currentUser) || "global";
+  const companyScopeId = resolveCompanyId(currentUser);
   const [expenseSegMap, setExpenseSegMap] = useState<Record<string, ExpenseSegment>>(() =>
     loadExpenseSegmentMap(companyScopeId)
   );

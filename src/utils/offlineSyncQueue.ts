@@ -69,9 +69,26 @@ export function isLikelyNetworkError(errOrMsg?: unknown): boolean {
 // SILENT BACKGROUND MIRROR (non-blocking localStorage backup copy)
 // =========================================================================
 
-function getMirrorKey(entity: OfflineMirrorEntity, companyId?: string): string {
-  const scope = (companyId || "default").trim() || "default";
-  return `offline_mirror_${entity}_${scope}`;
+const INVALID_SCOPE_TOKENS = new Set([
+  "",
+  "default",
+  "global",
+  "general",
+  "null",
+  "undefined",
+  "none",
+  "nan",
+]);
+
+function isValidScopeId(companyId?: string | null): companyId is string {
+  if (typeof companyId !== "string") return false;
+  const trimmed = companyId.trim();
+  return trimmed.length > 0 && !INVALID_SCOPE_TOKENS.has(trimmed.toLowerCase());
+}
+
+function getMirrorKey(entity: OfflineMirrorEntity, companyId?: string): string | null {
+  if (!isValidScopeId(companyId)) return null;
+  return `offline_mirror_${entity}_${companyId.trim()}`;
 }
 
 export function saveOfflineMirror<T>(
@@ -81,6 +98,7 @@ export function saveOfflineMirror<T>(
 ): void {
   if (typeof window === "undefined" || !Array.isArray(data)) return;
   const key = getMirrorKey(entity, companyId);
+  if (!key) return;
 
   const write = () => {
     try {
@@ -106,8 +124,10 @@ export function loadOfflineMirror<T>(
   companyId: string | undefined
 ): T[] {
   if (typeof window === "undefined") return [];
+  const key = getMirrorKey(entity, companyId);
+  if (!key) return [];
   try {
-    const raw = localStorage.getItem(getMirrorKey(entity, companyId));
+    const raw = localStorage.getItem(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? (parsed as T[]) : [];
@@ -120,18 +140,25 @@ export function loadOfflineMirror<T>(
 // OFFLINE SYNC QUEUE (offline_sync_queue) — ONLY USED ON NETWORK DROP
 // =========================================================================
 
-export function getOfflineSyncQueue(companyId?: string): OfflineSyncQueueItem[] {
+function readAllOfflineSyncQueue(): OfflineSyncQueueItem[] {
   if (typeof window === "undefined") return [];
   try {
     const raw = localStorage.getItem(OFFLINE_QUEUE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    const list: OfflineSyncQueueItem[] = Array.isArray(parsed) ? parsed : [];
-    if (!companyId) return list;
-    return list.filter((it) => !it.companyId || it.companyId === companyId);
+    return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
+}
+
+export function getOfflineSyncQueue(companyId?: string): OfflineSyncQueueItem[] {
+  if (typeof window === "undefined") return [];
+  if (!isValidScopeId(companyId)) return [];
+  const targetScope = companyId.trim();
+  return readAllOfflineSyncQueue().filter(
+    (it) => isValidScopeId(it?.companyId) && it.companyId.trim() === targetScope
+  );
 }
 
 function persistOfflineSyncQueue(items: OfflineSyncQueueItem[]): void {
@@ -162,25 +189,29 @@ export function enqueueOfflineSync(params: {
   companyId: string;
   payload: any;
 }): OfflineSyncQueueItem {
-  const existing = getOfflineSyncQueue();
+  const safeCompanyId = isValidScopeId(params.companyId) ? params.companyId.trim() : "";
+  const entry: OfflineSyncQueueItem = {
+    id: `off_${params.kind}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    kind: params.kind,
+    recordId: params.recordId,
+    companyId: safeCompanyId,
+    payload: params.payload,
+    queuedAt: new Date().toISOString(),
+    retries: 0,
+  };
+  if (!safeCompanyId) {
+    return entry;
+  }
+
+  const existing = readAllOfflineSyncQueue().filter((it) => isValidScopeId(it?.companyId));
   const deduped = existing.filter(
     (it) =>
       !(
         it.kind === params.kind &&
         it.recordId === params.recordId &&
-        it.companyId === params.companyId
+        it.companyId.trim() === safeCompanyId
       )
   );
-
-  const entry: OfflineSyncQueueItem = {
-    id: `off_${params.kind}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-    kind: params.kind,
-    recordId: params.recordId,
-    companyId: params.companyId,
-    payload: params.payload,
-    queuedAt: new Date().toISOString(),
-    retries: 0,
-  };
 
   persistOfflineSyncQueue([...deduped, entry]);
   return entry;
@@ -219,7 +250,7 @@ export async function flushOfflineSyncQueue(
   companyId: string,
   handlers: OfflineFlushHandlers
 ): Promise<{ synced: number; failed: number; remaining: number }> {
-  if (!isBrowserOnline() || flushInFlight) {
+  if (!isValidScopeId(companyId) || !isBrowserOnline() || flushInFlight) {
     return {
       synced: 0,
       failed: 0,
@@ -227,9 +258,10 @@ export async function flushOfflineSyncQueue(
     };
   }
 
-  const allItems = getOfflineSyncQueue();
+  const targetScope = companyId.trim();
+  const allItems = readAllOfflineSyncQueue();
   const targetItems = allItems.filter(
-    (it) => !companyId || !it.companyId || it.companyId === companyId
+    (it) => isValidScopeId(it?.companyId) && it.companyId.trim() === targetScope
   );
 
   if (targetItems.length === 0) {
@@ -245,7 +277,7 @@ export async function flushOfflineSyncQueue(
   try {
     for (const item of targetItems) {
       if (!isBrowserOnline()) break;
-      const scope = item.companyId || companyId;
+      const scope = item.companyId.trim();
       try {
         let ok = false;
         if (item.kind === "sale" || item.kind === "budget") {
@@ -275,9 +307,9 @@ export async function flushOfflineSyncQueue(
     }
 
     // Re-read queue in case new items were enqueued during flush
-    const latest = getOfflineSyncQueue();
+    const latest = readAllOfflineSyncQueue();
     const remainingList = latest
-      .filter((it) => !succeededIds.has(it.id))
+      .filter((it) => isValidScopeId(it?.companyId) && !succeededIds.has(it.id))
       .map((it) =>
         retriedMap.has(it.id)
           ? { ...it, retries: retriedMap.get(it.id)! }
@@ -290,7 +322,7 @@ export async function flushOfflineSyncQueue(
       synced,
       failed,
       remaining: remainingList.filter(
-        (it) => !companyId || !it.companyId || it.companyId === companyId
+        (it) => isValidScopeId(it?.companyId) && it.companyId.trim() === targetScope
       ).length,
     };
   } finally {

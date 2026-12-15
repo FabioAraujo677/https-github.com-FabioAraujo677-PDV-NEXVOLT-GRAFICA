@@ -44,17 +44,35 @@ function saveAllSalesWal(entries: SalesWalEntry[]): void {
   }
 }
 
+const INVALID_WAL_TOKENS = new Set([
+  "",
+  "global",
+  "default",
+  "general",
+  "null",
+  "undefined",
+  "none",
+  "nan",
+]);
+
+function normalizeValidWalScope(raw?: string | null): string {
+  if (!raw || typeof raw !== "string") return "";
+  const resolved = resolveCompanyId(raw) || raw.trim();
+  if (!resolved || INVALID_WAL_TOKENS.has(resolved.toLowerCase())) return "";
+  return resolved;
+}
+
 /**
- * Returns only pending/uncommitted WAL log entries (optionally scoped by company).
+ * Returns only pending/uncommitted WAL log entries (strictly scoped by company).
  */
 export function getPendingSalesWal(companyOwnerId?: string): SalesWalEntry[] {
-  const scopeId = companyOwnerId ? (resolveCompanyId(companyOwnerId) || companyOwnerId) : "";
+  const scopeId = normalizeValidWalScope(companyOwnerId);
+  if (!scopeId) return [];
   return getAllSalesWal().filter((e) => {
     const isPending = e.status === "pending" || e.status === "failed";
     if (!isPending) return false;
-    if (!scopeId) return true;
-    const entryScope = resolveCompanyId(e.companyOwnerId) || e.companyOwnerId;
-    return entryScope === scopeId;
+    const entryScope = normalizeValidWalScope(e.companyOwnerId);
+    return Boolean(entryScope) && entryScope === scopeId;
   });
 }
 
@@ -74,15 +92,19 @@ export function writeToSalesWal(
   payload: Sale | string,
   companyOwnerId: string
 ): SalesWalEntry {
+  const safeScope = normalizeValidWalScope(companyOwnerId);
   const newEntry: SalesWalEntry = {
     id: `wal_${action.toLowerCase()}_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
     timestamp: new Date().toISOString(),
     action,
     payload,
-    companyOwnerId: companyOwnerId || "global",
+    companyOwnerId: safeScope,
     status: "pending",
     retries: 0
   };
+  if (!safeScope) {
+    return newEntry;
+  }
 
   const currentWal = getAllSalesWal();
 
@@ -161,7 +183,10 @@ export async function flushSalesWalQueue(
   dbSaveSaleFn: (companyId: string, sale: Sale) => Promise<boolean>,
   dbDeleteSaleFn: (id: string, userId?: string) => Promise<boolean>
 ): Promise<{ synced: number; failed: number }> {
-  const scopeId = resolveCompanyId(companyOwnerId) || companyOwnerId;
+  const scopeId = normalizeValidWalScope(companyOwnerId);
+  if (!scopeId) {
+    return { synced: 0, failed: 0 };
+  }
   const pendingEntries = getPendingSalesWal(scopeId);
   if (pendingEntries.length === 0) {
     return { synced: 0, failed: 0 };
@@ -173,7 +198,7 @@ export async function flushSalesWalQueue(
 
   for (const entry of pendingEntries) {
     updateSalesWalEntryStatus(entry.id, "syncing");
-    const effectiveCompanyId = entry.companyOwnerId || companyOwnerId;
+    const effectiveCompanyId = normalizeValidWalScope(entry.companyOwnerId) || scopeId;
 
     try {
       if (entry.action === "SAVE_SALE" && typeof entry.payload === "object" && entry.payload) {

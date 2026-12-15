@@ -38,7 +38,7 @@ import {
   setExpenseSegmentInCache,
   setProductSegmentInCache,
 } from "./utils/segmentStorage";
-import { broadcastRealtime } from "./realtime";
+import { broadcastRealtime, realtimeManager } from "./realtime";
 import { extractSettingsFromBusinessHours, packBusinessHoursWithSettings } from "./utils/companySettingsSerializer";
 import { dedupeById } from "./utils/dedupe";
 
@@ -60,6 +60,114 @@ export type SuperDBClient = any;
 const MASTER_ADMIN_EMAIL = "vendas.impactodigital2@gmail.com";
 const AUTH_EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+const INVALID_TENANT_TOKENS = new Set([
+  "",
+  "global",
+  "default",
+  "general",
+  "null",
+  "undefined",
+  "none",
+  "nan",
+]);
+
+export function isValidTenantToken(val: unknown): val is string {
+  if (typeof val !== "string") return false;
+  const trimmed = val.trim();
+  return trimmed.length > 0 && !INVALID_TENANT_TOKENS.has(trimmed.toLowerCase());
+}
+
+function buildTenantAllowedSet(
+  userOrId?: User | string | null,
+  extraIds: Array<string | null | undefined> = []
+): Set<string> {
+  const allowed = new Set<string>();
+  const cid = resolveCompanyId(userOrId);
+  const oid = getAuthenticatedOwnerUserId(userOrId);
+  if (isValidTenantToken(cid)) allowed.add(cid.trim());
+  if (isValidTenantToken(oid)) allowed.add(oid.trim());
+  if (typeof userOrId === "string" && isValidTenantToken(userOrId)) {
+    allowed.add(userOrId.trim());
+  } else if (userOrId && typeof userOrId === "object") {
+    if (isValidTenantToken(userOrId.id)) allowed.add(userOrId.id.trim());
+    if (isValidTenantToken(userOrId.company_id)) allowed.add(userOrId.company_id.trim());
+    if (isValidTenantToken(userOrId.owner_id)) allowed.add(userOrId.owner_id.trim());
+  }
+  for (const extra of extraIds) {
+    if (isValidTenantToken(extra)) allowed.add(extra.trim());
+  }
+  return allowed;
+}
+
+export function doesClientRowBelongToTenant(
+  row: any,
+  allowedIds: Set<string> | string[],
+  options?: { allowMatchingRowId?: boolean }
+): boolean {
+  const allowed = allowedIds instanceof Set ? allowedIds : new Set(allowedIds.filter(isValidTenantToken));
+  if (allowed.size === 0 || !row || typeof row !== "object") return false;
+
+  const tenantCandidates: string[] = [];
+  const rawCols = [
+    row.company_id,
+    row.companyId,
+    row.empresa_id,
+    row.tenant_id,
+    row.tenantId,
+    row.owner_id,
+    row.ownerId,
+    row.usuario_principal_id,
+    row.usuario_id,
+  ];
+  for (const c of rawCols) {
+    if (c !== null && c !== undefined && String(c).trim() !== "") {
+      tenantCandidates.push(String(c).trim());
+    }
+  }
+
+  let parsedJsonObj: any = null;
+  const rawUid = row.user_id ?? row.userId;
+  if (rawUid !== null && rawUid !== undefined && String(rawUid).trim() !== "") {
+    const uidStr = String(rawUid).trim();
+    if (uidStr.startsWith("{")) {
+      try {
+        const cleanJson = uidStr.substring(uidStr.indexOf("{"), uidStr.lastIndexOf("}") + 1);
+        parsedJsonObj = JSON.parse(cleanJson || uidStr);
+      } catch {}
+      if (parsedJsonObj && typeof parsedJsonObj === "object") {
+        const jsonCols = [
+          parsedJsonObj.company_id,
+          parsedJsonObj.companyId,
+          parsedJsonObj.empresa_id,
+          parsedJsonObj.tenant_id,
+          parsedJsonObj.tenantId,
+          parsedJsonObj.owner_id,
+          parsedJsonObj.ownerId,
+          parsedJsonObj.user_id,
+          parsedJsonObj.userId,
+        ];
+        for (const jc of jsonCols) {
+          if (jc !== null && jc !== undefined && String(jc).trim() !== "") {
+            tenantCandidates.push(String(jc).trim());
+          }
+        }
+      }
+    } else {
+      tenantCandidates.push(uidStr);
+    }
+  }
+
+  if (options?.allowMatchingRowId && row.id && allowed.has(String(row.id).trim())) {
+    if (tenantCandidates.length === 0) return true;
+  }
+
+  if (tenantCandidates.length === 0) {
+    return false;
+  }
+
+  return tenantCandidates.some((c) => isValidTenantToken(c) && allowed.has(c));
+}
+
 export function generateTenantUUID(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -77,7 +185,7 @@ export function getCurrentUserFromStorage(): User | null {
     const raw = localStorage.getItem("NUCLEO_CURRENT_USER");
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed.id === "string" && parsed.id.trim().length > 0) {
+    if (parsed && isValidTenantToken(parsed.id)) {
       return parsed;
     }
   } catch {}
@@ -91,54 +199,50 @@ export function getAuthenticatedUserIdFromStorage(): string | null {
 
 export function getAuthenticatedOwnerUserId(userOrId?: User | string | null): string {
   if (userOrId && typeof userOrId === "object") {
-    return (
-      (userOrId.owner_id && userOrId.owner_id.trim()) ||
-      (userOrId.id && userOrId.id.trim()) ||
-      ""
-    );
+    if (isValidTenantToken(userOrId.owner_id)) return userOrId.owner_id.trim();
+    if (isValidTenantToken(userOrId.id)) return userOrId.id.trim();
+    return "";
   }
   const stored = getCurrentUserFromStorage();
-  if (typeof userOrId === "string" && userOrId.trim()) {
+  if (typeof userOrId === "string" && isValidTenantToken(userOrId)) {
     const idTrimmed = userOrId.trim();
     if (
       stored &&
       (stored.id === idTrimmed || stored.owner_id === idTrimmed || stored.company_id === idTrimmed)
     ) {
-      return (
-        (stored.owner_id && stored.owner_id.trim()) ||
-        (stored.id && stored.id.trim()) ||
-        idTrimmed
-      );
+      if (isValidTenantToken(stored.owner_id)) return stored.owner_id.trim();
+      if (isValidTenantToken(stored.id)) return stored.id.trim();
+      return idTrimmed;
     }
     return idTrimmed;
   }
   if (stored) {
-    return (
-      (stored.owner_id && stored.owner_id.trim()) ||
-      (stored.id && stored.id.trim()) ||
-      ""
-    );
+    if (isValidTenantToken(stored.owner_id)) return stored.owner_id.trim();
+    if (isValidTenantToken(stored.id)) return stored.id.trim();
   }
   return "";
 }
 
 export function resolveCompanyId(userOrId?: User | string | null): string {
   if (userOrId && typeof userOrId === "object") {
-    return (userOrId.company_id || userOrId.owner_id || userOrId.id || "").trim();
+    const candidate = userOrId.company_id || userOrId.owner_id || userOrId.id || "";
+    return isValidTenantToken(candidate) ? candidate.trim() : "";
   }
   const stored = getCurrentUserFromStorage();
-  if (typeof userOrId === "string" && userOrId.trim()) {
+  if (typeof userOrId === "string" && isValidTenantToken(userOrId)) {
     const idTrimmed = userOrId.trim();
     if (
       stored &&
       (stored.id === idTrimmed || stored.owner_id === idTrimmed || stored.company_id === idTrimmed)
     ) {
-      return (stored.company_id || stored.owner_id || idTrimmed).trim();
+      const candidate = stored.company_id || stored.owner_id || idTrimmed;
+      return isValidTenantToken(candidate) ? candidate.trim() : "";
     }
     return idTrimmed;
   }
   if (stored) {
-    return (stored.company_id || stored.owner_id || stored.id || "").trim();
+    const candidate = stored.company_id || stored.owner_id || stored.id || "";
+    return isValidTenantToken(candidate) ? candidate.trim() : "";
   }
   return "";
 }
@@ -148,10 +252,11 @@ export function getActiveCompanyIdFromStorage(): string | null {
   try {
     const u = getCurrentUserFromStorage();
     if (u) {
-      return (u.company_id || u.owner_id || u.id || "").trim() || null;
+      const resolved = u.company_id || u.owner_id || u.id || "";
+      return isValidTenantToken(resolved) ? resolved.trim() : null;
     }
     const stored = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
-    return stored && stored.trim() ? stored.trim() : null;
+    return isValidTenantToken(stored) ? stored.trim() : null;
   } catch {
     return null;
   }
@@ -161,21 +266,53 @@ let memoryCashCloseCooldownUntil = 0;
 let memoryCashOpenCooldownUntil = 0;
 let memoryLastCashActionAt = 0;
 
+export async function clearTenantIndexedDbCache(): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    const { setIndexedDbItem } = await import("./utils/indexedDb");
+    await Promise.allSettled([
+      setIndexedDbItem("NUCLEO_COMPANY_LOGO", null),
+      setIndexedDbItem("NUCLEO_COMPANY_PROFILE", null),
+      setIndexedDbItem("NUCLEO_DAILY_BACKUP_FILE", null),
+      setIndexedDbItem("NUCLEO_DAILY_BACKUP_HISTORY", []),
+      setIndexedDbItem("NUCLEO_SAVED_ORCAMENTOS_V1", []),
+      setIndexedDbItem("NUCLEO_CARTS_V1", []),
+    ]);
+  } catch {}
+}
+
 export function clearAllTenantBrowserCache(options?: { keepAuthSession?: boolean }): void {
   if (typeof window === "undefined") return;
+  const preservedAuthKeys = new Set([
+    "NUCLEO_CURRENT_USER",
+    "NUCLEO_ACTIVE_COMPANY_ID",
+    "NUCLEO_ACTIVE_USER_ID",
+    "NUCLEO_SOUND_ENABLED",
+    "NUCLEO_PRINTER_FORMAT",
+    "superdb.auth.session",
+  ]);
   try {
     const keysToRemove: string[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (!key) continue;
-      if (options?.keepAuthSession && (key === "NUCLEO_CURRENT_USER" || key === "NUCLEO_ACTIVE_COMPANY_ID" || key.startsWith("sb-") || key === "superdb.auth.session")) {
+      if (options?.keepAuthSession && (preservedAuthKeys.has(key) || key.startsWith("sb-"))) {
         continue;
       }
+      const lower = key.toLowerCase();
       if (
         key.startsWith("NUCLEO_") ||
         key.startsWith("nexvolt_") ||
         key.startsWith("DAILY_BACKUP_") ||
-        (!options?.keepAuthSession && (key.startsWith("sb-") || key.includes("superdb")))
+        key.startsWith("offline_mirror_") ||
+        key === "offline_sync_queue" ||
+        lower.startsWith("quick_sales") ||
+        lower.startsWith("quicksales") ||
+        lower.startsWith("vendas_rapidas") ||
+        key.startsWith("product_meta_") ||
+        key.startsWith("WAL_") ||
+        key.startsWith("app_orcamentos_count_") ||
+        (!options?.keepAuthSession && (key.startsWith("sb-") || lower.includes("superdb")))
       ) {
         keysToRemove.push(key);
       }
@@ -185,6 +322,7 @@ export function clearAllTenantBrowserCache(options?: { keepAuthSession?: boolean
     });
     if (!options?.keepAuthSession) {
       try { sessionStorage.clear(); } catch {}
+      try { realtimeManager.resetCompanyId(); } catch {}
     } else {
       try {
         sessionStorage.removeItem("NUCLEO_STANDBY_ACTIVE");
@@ -198,14 +336,7 @@ export function clearAllTenantBrowserCache(options?: { keepAuthSession?: boolean
   memoryCashCloseCooldownUntil = 0;
   memoryCashOpenCooldownUntil = 0;
   memoryLastCashActionAt = 0;
-  import("./utils/indexedDb")
-    .then(async ({ setIndexedDbItem }) => {
-      await setIndexedDbItem("NUCLEO_COMPANY_LOGO", null).catch(() => {});
-      await setIndexedDbItem("NUCLEO_COMPANY_PROFILE", null).catch(() => {});
-      await setIndexedDbItem("NUCLEO_DAILY_BACKUP_FILE", null).catch(() => {});
-      await setIndexedDbItem("NUCLEO_DAILY_BACKUP_HISTORY", []).catch(() => {});
-    })
-    .catch(() => {});
+  clearTenantIndexedDbCache().catch(() => {});
 }
 
 export function isMissingColumnError(error: any, columnName = "company_id"): boolean {
@@ -1514,11 +1645,12 @@ const extractMissingColFromErr = (err: any): string | null => {
 
 const safeTableUpsert = async (client: any, table: string, initialPayload: Record<string, any>) => {
   const payload = { ...initialPayload };
-  for (let i = 0; i < 16; i++) {
+  const protectedKeys = new Set(["id", "user_id", "usuario_id"]);
+  for (let i = 0; i < 18; i++) {
     const res = await client.from(table).upsert(payload, { onConflict: "id" });
     if (!res.error) return res;
     const missing = extractMissingColFromErr(res.error);
-    if (missing && Object.prototype.hasOwnProperty.call(payload, missing)) {
+    if (missing && !protectedKeys.has(missing) && Object.prototype.hasOwnProperty.call(payload, missing)) {
       delete payload[missing];
       continue;
     }
@@ -1585,6 +1717,8 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
   if (!client) return [];
   const companyId = resolveCompanyId(userId);
   if (!companyId) return [];
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
 
   try {
     let { data, error } = await client
@@ -1604,7 +1738,6 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
     }
 
     if (error && isMissingColumnError(error, "company_id")) {
-      const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
       const retry = await client
         .from("sales")
         .select("*")
@@ -1629,6 +1762,7 @@ export async function dbGetSales(userId?: string): Promise<Sale[]> {
       };
 
       const filtered = data.filter((row: any) => {
+        if (!doesClientRowBelongToTenant(row, allowedIds)) return false;
         const idStr = String(row?.id || "");
         const cname = String(row?.client_name || row?.clientName || "").trim().toUpperCase();
         return (
@@ -1816,6 +1950,8 @@ export async function dbSaveSale(arg1: Sale | string, arg2?: string | Sale): Pro
       id: sale.id,
       user_id: ownerUserId,
       company_id: companyId,
+      tenant_id: companyId,
+      owner_id: ownerUserId,
       client_name: sale.clientName || "Cliente",
       client_phone: clientPhoneWithMeta,
       items: Array.isArray(sale.items) ? sale.items : [],
@@ -1864,27 +2000,28 @@ export async function dbDeleteSaleDetailed(
   }
   const companyId = resolveCompanyId(userId);
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  if (!companyId) {
+    return { success: false, error: "Empresa não identificada para exclusão." };
+  }
 
   try {
     let deletedCount = 0;
     let lastError: any = null;
 
     // 1. Delete scoped by id + company_id
-    if (companyId) {
-      const resByComp = await client
-        .from("sales")
-        .delete()
-        .eq("id", cleanId)
-        .eq("company_id", companyId)
-        .select("id");
+    const resByComp = await client
+      .from("sales")
+      .delete()
+      .eq("id", cleanId)
+      .eq("company_id", companyId)
+      .select("id");
 
-      if (resByComp.error) {
-        if (!isMissingColumnError(resByComp.error, "company_id")) {
-          lastError = resByComp.error;
-        }
-      } else if (Array.isArray(resByComp.data)) {
-        deletedCount += resByComp.data.length;
+    if (resByComp.error) {
+      if (!isMissingColumnError(resByComp.error, "company_id")) {
+        lastError = resByComp.error;
       }
+    } else if (Array.isArray(resByComp.data)) {
+      deletedCount += resByComp.data.length;
     }
 
     // 2. Fallback for legacy rows scoped by user_id when 0 rows matched company_id
@@ -1905,18 +2042,16 @@ export async function dbDeleteSaleDetailed(
       }
     }
 
-    // 3. Fallback: direct delete by primary key id (respects DB RLS policies)
-    if (deletedCount === 0 && !lastError) {
-      const resById = await client
+    if (deletedCount === 0 && !lastError && companyId && companyId !== ownerUserId) {
+      const resByCompUser = await client
         .from("sales")
         .delete()
         .eq("id", cleanId)
+        .eq("user_id", companyId)
         .select("id");
 
-      if (resById.error) {
-        lastError = resById.error;
-      } else if (Array.isArray(resById.data)) {
-        deletedCount += resById.data.length;
+      if (!resByCompUser.error && Array.isArray(resByCompUser.data)) {
+        deletedCount += resByCompUser.data.length;
       }
     }
 
@@ -1926,13 +2061,23 @@ export async function dbDeleteSaleDetailed(
       return { success: false, error: msg };
     }
 
-    // 4. Verify the row is actually gone if PostgREST returned 0 rows (e.g. silent RLS block on DELETE)
+    // 3. Verify the row is actually gone within tenant scope if PostgREST returned 0 rows
     if (deletedCount === 0) {
-      const checkRes = await client
+      let checkRes = await client
         .from("sales")
         .select("id")
         .eq("id", cleanId)
+        .eq("company_id", companyId)
         .limit(1);
+
+      if (checkRes.error && isMissingColumnError(checkRes.error, "company_id") && ownerUserId) {
+        checkRes = await client
+          .from("sales")
+          .select("id")
+          .eq("id", cleanId)
+          .eq("user_id", ownerUserId)
+          .limit(1);
+      }
 
       if (!checkRes.error && Array.isArray(checkRes.data) && checkRes.data.length > 0) {
         const rlsMsg =
@@ -1965,6 +2110,8 @@ export async function dbGetExpenses(userId?: string): Promise<Expense[]> {
   if (!client) return [];
   const companyId = resolveCompanyId(userId);
   if (!companyId) return [];
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
 
   try {
     let { data, error } = await client
@@ -1984,7 +2131,6 @@ export async function dbGetExpenses(userId?: string): Promise<Expense[]> {
     }
 
     if (error && isMissingColumnError(error, "company_id")) {
-      const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
       const retry = await client
         .from("expenses")
         .select("*")
@@ -1996,26 +2142,28 @@ export async function dbGetExpenses(userId?: string): Promise<Expense[]> {
 
     if (!error && Array.isArray(data)) {
       const expSegMap = loadExpenseSegmentMap(companyId);
-      const mapped = data.map((row: any) => {
-        const rowId = row.id || `exp_${Date.now()}`;
-        const rawSeg = normalizeExpenseSegment(row.segmento ?? row.segment ?? row.modulo ?? expSegMap[rowId]);
-        const resolvedSeg = rawSeg || "Geral";
-        return {
-          id: rowId,
-          description: row.description || row.descricao || "",
-          category: row.category || row.categoria || "Geral",
-          value: toSafeNum(row.value ?? row.amount ?? row.valor, 0),
-          date: row.date || row.created_at || new Date().toISOString(),
-          created_at: row.created_at || row.date || new Date().toISOString(),
-          paymentMethod: row.payment_method || row.paymentMethod || "dinheiro",
-          tipo_gasto: row.tipo_gasto || undefined,
-          itens_detalhados: Array.isArray(row.itens_detalhados) ? row.itens_detalhados : undefined,
-          segmento: resolvedSeg,
-          segment: resolvedSeg,
-          userId: row.user_id || row.userId || userId,
-          companyId: row.company_id || row.companyId || companyId
-        };
-      });
+      const mapped = data
+        .filter((row: any) => doesClientRowBelongToTenant(row, allowedIds))
+        .map((row: any) => {
+          const rowId = row.id || `exp_${Date.now()}`;
+          const rawSeg = normalizeExpenseSegment(row.segmento ?? row.segment ?? row.modulo ?? expSegMap[rowId]);
+          const resolvedSeg = rawSeg || "Geral";
+          return {
+            id: rowId,
+            description: row.description || row.descricao || "",
+            category: row.category || row.categoria || "Geral",
+            value: toSafeNum(row.value ?? row.amount ?? row.valor, 0),
+            date: row.date || row.created_at || new Date().toISOString(),
+            created_at: row.created_at || row.date || new Date().toISOString(),
+            paymentMethod: row.payment_method || row.paymentMethod || "dinheiro",
+            tipo_gasto: row.tipo_gasto || undefined,
+            itens_detalhados: Array.isArray(row.itens_detalhados) ? row.itens_detalhados : undefined,
+            segmento: resolvedSeg,
+            segment: resolvedSeg,
+            userId: row.user_id || row.userId || userId,
+            companyId: row.company_id || row.companyId || companyId
+          };
+        });
 
       mapped.sort((a: any, b: any) => {
         const ta = new Date(a.created_at || a.date || 0).getTime() || 0;
@@ -2065,6 +2213,8 @@ export async function dbSaveExpense(arg1: Expense | string, arg2?: string | Expe
       segment: expSeg,
       user_id: ownerUserId,
       company_id: companyId,
+      tenant_id: companyId,
+      owner_id: ownerUserId,
       created_at: (expense as any).created_at || expense.date || nowIso
     };
 
@@ -2153,6 +2303,7 @@ export async function dbGetClientes(userId?: string): Promise<any[]> {
   const companyId = resolveCompanyId(userId);
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
   if (!companyId) return [];
+  const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
 
   try {
     let { data, error } = await client
@@ -2182,6 +2333,7 @@ export async function dbGetClientes(userId?: string): Promise<any[]> {
     if (!error && Array.isArray(data)) {
       return dedupeById(
         data
+          .filter((row: any) => doesClientRowBelongToTenant(row, allowedIds))
           .map((row: any) => ({
             ...row,
             id: row.id,
@@ -2226,6 +2378,7 @@ export async function dbSaveCliente(clientObj: any, userId?: string): Promise<{ 
       observacoes: notesVal,
       user_id: ownerUserId,
       company_id: companyId,
+      tenant_id: companyId,
       owner_id: ownerUserId,
       updated_at: new Date().toISOString()
     };
@@ -2276,6 +2429,7 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
   const companyId = resolveCompanyId(userId);
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
   if (!companyId) return [];
+  const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
 
   try {
     let { data, error } = await client
@@ -2306,6 +2460,7 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
       const prodSegMap = loadProductSegmentMap(companyId);
       return dedupeById(
         data
+          .filter((row: any) => doesClientRowBelongToTenant(row, allowedIds))
           .map((row: any) => {
             const prodId = row.id || `prod_${Date.now()}`;
             const st = Number(row.current_stock ?? row.currentStock ?? row.estoque_atual ?? row.stock ?? 0);
@@ -2404,6 +2559,7 @@ export async function dbSaveCatalogProduct(
       id: prodId,
       user_id: ownerUserId || companyId,
       company_id: companyId,
+      tenant_id: companyId,
       owner_id: ownerUserId || companyId,
       description: pDesc,
       descricao: pDesc,
@@ -2607,6 +2763,7 @@ export async function dbGetCompanyProfile(userId?: string): Promise<CompanyProfi
   const companyId = resolveCompanyId(userId);
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
   if (!companyId) return null;
+  const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
 
   try {
     let row: any = null;
@@ -2635,7 +2792,7 @@ export async function dbGetCompanyProfile(userId?: string): Promise<CompanyProfi
       }
     }
 
-    if (Array.isArray(data) && data[0]) {
+    if (Array.isArray(data) && data[0] && doesClientRowBelongToTenant(data[0], allowedIds, { allowMatchingRowId: true })) {
       row = data[0];
     }
 
@@ -2644,7 +2801,7 @@ export async function dbGetCompanyProfile(userId?: string): Promise<CompanyProfi
       if ((cfg.error || !Array.isArray(cfg.data) || cfg.data.length === 0) && ownerUserId) {
         cfg = await client.from("empresa_config").select("*").eq("user_id", ownerUserId).limit(1);
       }
-      if (!cfg.error && Array.isArray(cfg.data) && cfg.data[0]) {
+      if (!cfg.error && Array.isArray(cfg.data) && cfg.data[0] && doesClientRowBelongToTenant(cfg.data[0], allowedIds, { allowMatchingRowId: true })) {
         row = cfg.data[0];
       }
     }
@@ -2889,6 +3046,7 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
   const companyId = resolveCompanyId(userId || (profile as any).companyId || (profile as any).company_id);
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
   if (!companyId) return false;
+  const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
 
   try {
     const nowISO = new Date().toISOString();
@@ -2898,7 +3056,7 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
       .select("*")
       .eq("company_id", companyId)
       .limit(1);
-    if (Array.isArray(exByComp.data) && exByComp.data[0]) {
+    if (Array.isArray(exByComp.data) && exByComp.data[0] && doesClientRowBelongToTenant(exByComp.data[0], allowedIds, { allowMatchingRowId: true })) {
       existingRow = exByComp.data[0];
     } else if (ownerUserId) {
       const exByUser = await client
@@ -2906,18 +3064,17 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
         .select("*")
         .eq("user_id", ownerUserId)
         .limit(1);
-      if (Array.isArray(exByUser.data) && exByUser.data[0]) {
+      if (Array.isArray(exByUser.data) && exByUser.data[0] && doesClientRowBelongToTenant(exByUser.data[0], allowedIds, { allowMatchingRowId: true })) {
         existingRow = exByUser.data[0];
       }
     }
     if (!existingRow) {
-      const candidateId = (profile as any).id || companyId;
       const exById = await client
         .from("company_profile")
         .select("*")
-        .eq("id", candidateId)
+        .eq("id", companyId)
         .limit(1);
-      if (Array.isArray(exById.data) && exById.data[0]) {
+      if (Array.isArray(exById.data) && exById.data[0] && doesClientRowBelongToTenant(exById.data[0], allowedIds, { allowMatchingRowId: true })) {
         existingRow = exById.data[0];
       }
     }
@@ -3034,6 +3191,8 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
         id: companyId,
         user_id: ownerUserId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: ownerUserId,
         ...formFieldsPayload,
         subscription_status: preservedSubStatus || (preservedIsLifetime ? "active" : "trial"),
         trial_ends_at:
@@ -3164,7 +3323,10 @@ export async function dbSaveCompanyLogoUrl(arg1: string, arg2?: string): Promise
 
 export async function dbUploadLogoDetailed(fileOrBlob: File | Blob, userId?: string): Promise<{ success: boolean; url?: string; error?: string }> {
   const client = getSuperdb();
-  const companyId = resolveCompanyId(userId) || "general";
+  const companyId = resolveCompanyId(userId);
+  if (!companyId) {
+    return { success: false, error: "Empresa não identificada para upload do logo." };
+  }
 
   try {
     if (client?.storage) {
@@ -3396,39 +3558,60 @@ export async function dbGetQuickSales(
 ): Promise<any[]> {
   const client = getSuperdb();
   const companyId = resolveCompanyId(userId);
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || (userId ? String(userId) : "") || companyId;
-  const queryIds = Array.from(new Set([companyId, ownerUserId, userId].filter(Boolean))) as string[];
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  const queryIds = Array.from(
+    new Set([companyId, ownerUserId, userId].filter(isValidTenantToken).map((id) => id.trim()))
+  );
+  if (queryIds.length === 0 || !companyId) return [];
+  const allowedIds = buildTenantAllowedSet(userId, queryIds);
 
   const rawRows: any[] = [];
 
   // 1. Fetch from server-side endpoint /api/quick-sales (has admin access and merges all tables)
-  if (typeof window !== "undefined" && queryIds.length > 0) {
+  if (typeof window !== "undefined") {
     try {
-      const qUser = queryIds[0];
-      const res = await fetch(`/api/quick-sales?userId=${encodeURIComponent(qUser)}`, {
-        headers: { Accept: "application/json" },
-      });
+      const qUser = ownerUserId || companyId;
+      const res = await fetch(
+        `/api/quick-sales?userId=${encodeURIComponent(qUser)}&companyId=${encodeURIComponent(companyId)}`,
+        {
+          headers: { Accept: "application/json" },
+        }
+      );
       if (res.ok) {
         const json = await res.json();
         if (json?.success && Array.isArray(json.data)) {
           for (const item of json.data) {
-            if (item) rawRows.push(item);
+            if (item && doesClientRowBelongToTenant(item, allowedIds)) {
+              rawRows.push(item);
+            }
           }
         }
       }
     } catch {}
   }
 
-  // 2. Direct Supabase queries across produtos, quick_sales, and vendas_rapidas_itens without filtering by modulo in SQL
-  if (client && queryIds.length > 0) {
+  // 2. Direct Supabase queries across produtos, quick_sales, and vendas_rapidas_itens strictly scoped by tenant
+  if (client) {
     try {
-      // Query produtos table (where user_id contains packed JSON for quick sales)
+      // Query produtos table
       for (const qId of queryIds) {
         try {
           const prodComp = await client.from("produtos").select("*").eq("company_id", qId);
           if (Array.isArray(prodComp.data)) {
             for (const r of prodComp.data) {
-              rawRows.push({ ...r, _table: "produtos" });
+              if (doesClientRowBelongToTenant(r, allowedIds)) {
+                rawRows.push({ ...r, _table: "produtos" });
+              }
+            }
+          }
+        } catch {}
+        try {
+          const prodUser = await client.from("produtos").select("*").eq("user_id", qId);
+          if (Array.isArray(prodUser.data)) {
+            for (const r of prodUser.data) {
+              if (doesClientRowBelongToTenant(r, allowedIds)) {
+                rawRows.push({ ...r, _table: "produtos" });
+              }
             }
           }
         } catch {}
@@ -3440,7 +3623,9 @@ export async function dbGetQuickSales(
           const byComp = await client.from("quick_sales").select("*").eq("company_id", qId);
           if (Array.isArray(byComp.data)) {
             for (const r of byComp.data) {
-              rawRows.push({ ...r, _table: "quick_sales" });
+              if (doesClientRowBelongToTenant(r, allowedIds)) {
+                rawRows.push({ ...r, _table: "quick_sales" });
+              }
             }
           }
         } catch {}
@@ -3448,7 +3633,9 @@ export async function dbGetQuickSales(
           const byUser = await client.from("quick_sales").select("*").eq("user_id", qId);
           if (Array.isArray(byUser.data)) {
             for (const r of byUser.data) {
-              rawRows.push({ ...r, _table: "quick_sales" });
+              if (doesClientRowBelongToTenant(r, allowedIds)) {
+                rawRows.push({ ...r, _table: "quick_sales" });
+              }
             }
           }
         } catch {}
@@ -3460,7 +3647,9 @@ export async function dbGetQuickSales(
           const vrComp = await client.from("vendas_rapidas_itens").select("*").eq("company_id", qId);
           if (Array.isArray(vrComp.data)) {
             for (const r of vrComp.data) {
-              rawRows.push({ ...r, _table: "vendas_rapidas_itens" });
+              if (doesClientRowBelongToTenant(r, allowedIds)) {
+                rawRows.push({ ...r, _table: "vendas_rapidas_itens" });
+              }
             }
           }
         } catch {}
@@ -3468,7 +3657,9 @@ export async function dbGetQuickSales(
           const vrUser = await client.from("vendas_rapidas_itens").select("*").eq("user_id", qId);
           if (Array.isArray(vrUser.data)) {
             for (const r of vrUser.data) {
-              rawRows.push({ ...r, _table: "vendas_rapidas_itens" });
+              if (doesClientRowBelongToTenant(r, allowedIds)) {
+                rawRows.push({ ...r, _table: "vendas_rapidas_itens" });
+              }
             }
           }
         } catch {}
@@ -3714,13 +3905,14 @@ export async function dbSaveAllQuickSales(
     : (typeof userIdOrItems === "string" ? userIdOrItems : undefined);
   const companyId = resolveCompanyId(userId);
   if (!companyId) return false;
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || (userId ? String(userId) : "") || companyId;
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
   const resolvedScopeSeg = normalizeBusinessSegment(segmentoScope) || undefined;
 
   try {
     const currentIds = items.map((i: any) => String(i.id)).filter(Boolean);
 
-    // 1. Reconcile deleted items from database tables
+    // 1. Reconcile deleted items from database tables strictly scoped to this tenant
     if (client) {
       try {
         const existing = await client
@@ -3729,8 +3921,9 @@ export async function dbSaveAllQuickSales(
           .eq("company_id", companyId);
         if (Array.isArray(existing?.data)) {
           for (const ex of existing.data) {
+            if (!doesClientRowBelongToTenant(ex, allowedIds)) continue;
             if (!currentIds.includes(String(ex.id))) {
-              await client.from("quick_sales").delete().eq("id", ex.id);
+              await client.from("quick_sales").delete().eq("id", ex.id).eq("company_id", companyId);
             }
           }
         }
@@ -3743,15 +3936,16 @@ export async function dbSaveAllQuickSales(
           .eq("company_id", companyId);
         if (Array.isArray(existingVr?.data)) {
           for (const ex of existingVr.data) {
+            if (!doesClientRowBelongToTenant(ex, allowedIds)) continue;
             if (!currentIds.includes(String(ex.id))) {
-              await client.from("vendas_rapidas_itens").delete().eq("id", ex.id);
+              await client.from("vendas_rapidas_itens").delete().eq("id", ex.id).eq("company_id", companyId);
             }
           }
         }
       } catch {}
     }
 
-    // 2. Upsert each quick sale item into database tables WITHOUT sending non-existent columns (like modulo) to SQL
+    // 2. Upsert each quick sale item into database tables strictly stamped with tenant IDs
     for (const item of items) {
       const desc = String(item.description || item.name || item.nome || "").trim();
       const itemId = String(item.id || `qs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`);
@@ -3760,7 +3954,6 @@ export async function dbSaveAllQuickSales(
       const gradVal = String(item.gradient || "from-purple-600 via-fuchsia-600 to-pink-500");
 
       if (client) {
-        // Safe payload for quick_sales (only real columns)
         const qsPayload = {
           id: itemId,
           description: desc,
@@ -3769,11 +3962,11 @@ export async function dbSaveAllQuickSales(
           gradient: gradVal,
           user_id: ownerUserId,
           company_id: companyId,
+          tenant_id: companyId,
           owner_id: ownerUserId,
         };
         await safeTableUpsert(client, "quick_sales", qsPayload);
 
-        // Safe payload for vendas_rapidas_itens (only real columns)
         const vrPayload = {
           id: itemId,
           description: desc,
@@ -3786,19 +3979,22 @@ export async function dbSaveAllQuickSales(
           cor: gradVal,
           user_id: ownerUserId,
           company_id: companyId,
+          tenant_id: companyId,
           owner_id: ownerUserId,
         };
         await safeTableUpsert(client, "vendas_rapidas_itens", vrPayload);
       }
     }
 
-    // 3. Persist full metadata (including modulo: 'grafica') in sales table config and via server endpoint
+    // 3. Persist full metadata in tenant-scoped sales config row and via server endpoint
     if (client) {
       try {
         await safeTableUpsert(client, "sales", {
           id: `quick_sales_config_${companyId}`,
           user_id: ownerUserId,
           company_id: companyId,
+          tenant_id: companyId,
+          owner_id: ownerUserId,
           client_name: "QUICK_SALES_CONFIG",
           client_phone: "CONFIG",
           items: items.map((it: any) => ({
@@ -3815,7 +4011,6 @@ export async function dbSaveAllQuickSales(
       } catch {}
     }
 
-    // Call server API for centralized server-side sync & broadcast
     if (typeof window !== "undefined") {
       try {
         await fetch("/api/quick-sales", {
@@ -3823,6 +4018,7 @@ export async function dbSaveAllQuickSales(
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             userId: ownerUserId,
+            companyId,
             items: items.map((it: any) => ({
               id: String(it.id),
               description: String(it.description || it.name || ""),
@@ -3849,7 +4045,7 @@ export async function dbSaveQuickSale(item: any, userId?: string): Promise<boole
   const client = getSuperdb();
   const companyId = resolveCompanyId(userId);
   if (!companyId) return false;
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || (userId ? String(userId) : "") || companyId;
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
 
   try {
     const desc = String(item.description || item.name || item.nome || "").trim();
@@ -3867,6 +4063,7 @@ export async function dbSaveQuickSale(item: any, userId?: string): Promise<boole
         gradient: gradVal,
         user_id: ownerUserId,
         company_id: companyId,
+        tenant_id: companyId,
         owner_id: ownerUserId,
       };
       await safeTableUpsert(client, "quick_sales", qsPayload);
@@ -3883,6 +4080,7 @@ export async function dbSaveQuickSale(item: any, userId?: string): Promise<boole
         cor: gradVal,
         user_id: ownerUserId,
         company_id: companyId,
+        tenant_id: companyId,
         owner_id: ownerUserId,
       };
       await safeTableUpsert(client, "vendas_rapidas_itens", vrPayload);
@@ -3895,6 +4093,7 @@ export async function dbSaveQuickSale(item: any, userId?: string): Promise<boole
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             userId: ownerUserId,
+            companyId,
             item: {
               id: itemId,
               description: desc,
@@ -3924,26 +4123,33 @@ export async function dbDeleteQuickSale(
 ): Promise<{ success: boolean; error?: string }> {
   const client = getSuperdb();
   const companyId = resolveCompanyId(userId);
-  const ownerUserId = getAuthenticatedOwnerUserId(userId) || (userId ? String(userId) : "") || companyId;
-  const queryIds = Array.from(new Set([companyId, ownerUserId, userId].filter(Boolean))) as string[];
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
+  const queryIds = Array.from(
+    new Set([companyId, ownerUserId, userId].filter(isValidTenantToken).map((id) => id.trim()))
+  );
+  if (!companyId || queryIds.length === 0) {
+    return { success: false, error: "Empresa ou usuário autenticado não identificado para exclusão." };
+  }
+  const allowedIds = buildTenantAllowedSet(userId, queryIds);
   const realDbId = dbRowId || itemId;
 
   let dbError: string | null = null;
   let deletedAny = false;
 
-  // 1. Try server-side deletion via /api/quick-sales/:id (uses server admin privileges)
-  if (typeof window !== "undefined" && queryIds.length > 0) {
+  // 1. Try server-side deletion via /api/quick-sales/:id (uses server admin privileges, tenant-scoped)
+  if (typeof window !== "undefined") {
     try {
-      const qUser = queryIds[0];
+      const qUser = ownerUserId || companyId;
       const params = new URLSearchParams({
         userId: qUser,
+        companyId,
         dbId: realDbId,
         table: tableName || "",
       });
       const res = await fetch(`/api/quick-sales/${encodeURIComponent(itemId)}?${params.toString()}`, {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: qUser, dbId: realDbId, table: tableName }),
+        body: JSON.stringify({ userId: qUser, companyId, dbId: realDbId, table: tableName }),
       });
       if (res.ok) {
         deletedAny = true;
@@ -3958,74 +4164,65 @@ export async function dbDeleteQuickSale(
     }
   }
 
-  // 2. Direct client deletion from produtos, quick_sales, vendas_rapidas_itens, and sales
+  // 2. Direct client deletion strictly scoped by tenant across produtos, quick_sales, vendas_rapidas_itens, and sales
   if (client) {
-    // A. Delete from produtos table (by id, realDbId, or user_id JSON substring)
-    try {
-      const delProd = await client.from("produtos").delete().eq("id", realDbId);
-      if (!delProd.error) deletedAny = true;
-    } catch {}
-    if (itemId !== realDbId) {
+    const deleteScopedFromTable = async (tbl: string, targetId: string) => {
+      if (!targetId) return;
       try {
-        const delProd2 = await client.from("produtos").delete().eq("id", itemId);
-        if (!delProd2.error) deletedAny = true;
-      } catch {}
-    }
-    try {
-      await client.from("produtos").delete().like("user_id", `%"id":"${itemId}"%`);
-    } catch {}
-    if (realDbId !== itemId) {
-      try {
-        await client.from("produtos").delete().like("user_id", `%"id":"${realDbId}"%`);
-      } catch {}
-    }
-
-    // B. Delete from quick_sales table
-    try {
-      const del1 = await client.from("quick_sales").delete().eq("id", realDbId);
-      if (!del1.error) {
-        deletedAny = true;
-      } else {
-        dbError = del1.error.message || String(del1.error);
+        const delComp = await client.from(tbl).delete().eq("id", targetId).eq("company_id", companyId);
+        if (!delComp.error) {
+          deletedAny = true;
+        } else if (isMissingColumnError(delComp.error, "company_id")) {
+          for (const qId of queryIds) {
+            const delUser = await client.from(tbl).delete().eq("id", targetId).eq("user_id", qId);
+            if (!delUser.error) deletedAny = true;
+          }
+        } else {
+          dbError = delComp.error.message || String(delComp.error);
+        }
+      } catch (err: any) {
+        dbError = err?.message || String(err);
       }
-    } catch (err: any) {
-      dbError = err?.message || String(err);
-    }
-    if (itemId !== realDbId) {
-      try {
-        const del1Alt = await client.from("quick_sales").delete().eq("id", itemId);
-        if (!del1Alt.error) deletedAny = true;
-      } catch {}
-    }
-    try {
-      await client.from("quick_sales").delete().like("user_id", `%"id":"${itemId}"%`);
-    } catch {}
-    if (realDbId !== itemId) {
-      try {
-        await client.from("quick_sales").delete().like("user_id", `%"id":"${realDbId}"%`);
-      } catch {}
-    }
+      for (const qId of queryIds) {
+        try {
+          const delU = await client.from(tbl).delete().eq("id", targetId).eq("user_id", qId);
+          if (!delU.error) deletedAny = true;
+        } catch {}
+      }
+    };
 
-    // C. Delete from vendas_rapidas_itens table
+    await deleteScopedFromTable("produtos", realDbId);
+    if (itemId !== realDbId) await deleteScopedFromTable("produtos", itemId);
     try {
-      const del2 = await client.from("vendas_rapidas_itens").delete().eq("id", realDbId);
-      if (!del2.error) {
-        deletedAny = true;
+      await client.from("produtos").delete().eq("company_id", companyId).like("user_id", `%"id":"${itemId}"%`);
+      if (realDbId !== itemId) {
+        await client.from("produtos").delete().eq("company_id", companyId).like("user_id", `%"id":"${realDbId}"%`);
       }
     } catch {}
-    if (itemId !== realDbId) {
-      try {
-        const del2Alt = await client.from("vendas_rapidas_itens").delete().eq("id", itemId);
-        if (!del2Alt.error) deletedAny = true;
-      } catch {}
-    }
 
-    // D. Remove from sales table quick_sales_config
+    await deleteScopedFromTable("quick_sales", realDbId);
+    if (itemId !== realDbId) await deleteScopedFromTable("quick_sales", itemId);
+    try {
+      await client.from("quick_sales").delete().eq("company_id", companyId).like("user_id", `%"id":"${itemId}"%`);
+      if (realDbId !== itemId) {
+        await client.from("quick_sales").delete().eq("company_id", companyId).like("user_id", `%"id":"${realDbId}"%`);
+      }
+    } catch {}
+
+    await deleteScopedFromTable("vendas_rapidas_itens", realDbId);
+    if (itemId !== realDbId) await deleteScopedFromTable("vendas_rapidas_itens", itemId);
+
+    // D. Remove from sales table quick_sales_config strictly matching this tenant
     try {
       for (const qId of queryIds) {
         const configId = `quick_sales_config_${qId}`;
-        const existingCfg = await client.from("sales").select("id, items").eq("id", configId).maybeSingle();
-        if (existingCfg?.data?.items) {
+        const existingCfg = await client
+          .from("sales")
+          .select("id, items, company_id, user_id")
+          .eq("id", configId)
+          .eq("company_id", companyId)
+          .maybeSingle();
+        if (existingCfg?.data?.items && doesClientRowBelongToTenant(existingCfg.data, allowedIds)) {
           let items = existingCfg.data.items;
           if (typeof items === "string") {
             try {
@@ -4042,16 +4239,14 @@ export async function dbDeleteQuickSale(
                 String(it?.dbId) !== String(itemId) &&
                 String(it?.dbId) !== String(realDbId)
             );
-            await client.from("sales").update({ items: filtered }).eq("id", configId);
+            await client.from("sales").update({ items: filtered }).eq("id", configId).eq("company_id", companyId);
           }
         }
       }
     } catch {}
   }
 
-  if (companyId) {
-    broadcastRealtime(companyId, "quick_sales_updated", { deletedId: itemId, dbId: realDbId });
-  }
+  broadcastRealtime(companyId, "quick_sales_updated", { deletedId: itemId, dbId: realDbId });
 
   if (!deletedAny && dbError) {
     return { success: false, error: dbError };
@@ -4753,6 +4948,7 @@ export async function dbUpsertCaixaStatus(userIdOrCompanyId: string, status: str
   const companyId = resolveCompanyId(userIdOrCompanyId);
   const ownerUserId = getAuthenticatedOwnerUserId(userIdOrCompanyId) || companyId;
   if (!companyId) return false;
+  const allowedIds = buildTenantAllowedSet(userIdOrCompanyId, [companyId, ownerUserId]);
 
   try {
     const nowISO = new Date().toISOString();
@@ -4768,7 +4964,8 @@ export async function dbUpsertCaixaStatus(userIdOrCompanyId: string, status: str
       .order("created_at", { ascending: false })
       .limit(5);
     if (Array.isArray(ex.data) && ex.data.length > 0) {
-      existingRow = pickNewestCaixaStatusRow(ex.data);
+      const scopedRows = ex.data.filter((r: any) => doesClientRowBelongToTenant(r, allowedIds));
+      if (scopedRows.length > 0) existingRow = pickNewestCaixaStatusRow(scopedRows);
     }
 
     const incomingState = stateData?.currentSession !== undefined ? stateData : undefined;
@@ -4784,6 +4981,8 @@ export async function dbUpsertCaixaStatus(userIdOrCompanyId: string, status: str
         id: validRowId,
         user_id: ownerUserId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: ownerUserId,
         date: todayStr,
         status: "FECHADO",
         aberto: false,
@@ -4807,7 +5006,10 @@ export async function dbUpsertCaixaStatus(userIdOrCompanyId: string, status: str
         await safeTableUpsert(client, "historico_caixas", {
           id: closingData.id || generateTenantUUID(),
           usuario_id: ownerUserId,
+          user_id: ownerUserId,
           company_id: companyId,
+          tenant_id: companyId,
+          owner_id: ownerUserId,
           data_fechamento: closingDate,
           total_vendas: Number(closingData.totalVendas || 0) || 0,
           total_despesas: Number(closingData.totalDespesas || 0) || 0,
@@ -4828,6 +5030,8 @@ export async function dbUpsertCaixaStatus(userIdOrCompanyId: string, status: str
       id: validRowId,
       user_id: ownerUserId,
       company_id: companyId,
+      tenant_id: companyId,
+      owner_id: ownerUserId,
       date: openDate.substring(0, 10) || todayStr,
       status: "ABERTO",
       aberto: true,
@@ -4848,6 +5052,8 @@ export async function dbUpsertCaixaStatus(userIdOrCompanyId: string, status: str
         empresa_id: companyId,
         user_id: ownerUserId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: ownerUserId,
         operador: operatorName,
         status: "aberto",
         valor_abertura: openVal,
@@ -4868,6 +5074,7 @@ export async function dbGetCashRegister(userId?: string): Promise<any> {
   const companyId = resolveCompanyId(userId);
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
   if (!companyId) return null;
+  const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
 
   try {
     let { data, error } = await client
@@ -4886,7 +5093,8 @@ export async function dbGetCashRegister(userId?: string): Promise<any> {
       data = retry.data;
     }
 
-    const newestRow = Array.isArray(data) && data.length > 0 ? pickNewestCaixaStatusRow(data) : null;
+    const scopedCaixaRows = Array.isArray(data) ? data.filter((r: any) => doesClientRowBelongToTenant(r, allowedIds)) : [];
+    const newestRow = scopedCaixaRows.length > 0 ? pickNewestCaixaStatusRow(scopedCaixaRows) : null;
     let history: any[] = [];
     try {
       const histRes = await client
@@ -4896,7 +5104,9 @@ export async function dbGetCashRegister(userId?: string): Promise<any> {
         .order("data_fechamento", { ascending: false })
         .limit(30);
       if (Array.isArray(histRes.data)) {
-        history = histRes.data.map((h: any) => h.dados_completos_json || h);
+        history = histRes.data
+          .filter((h: any) => doesClientRowBelongToTenant(h, allowedIds))
+          .map((h: any) => h.dados_completos_json || h);
       }
     } catch {}
 
@@ -5004,14 +5214,22 @@ export function isCashSessionExplicitlyClosed(state: any): boolean {
   return st === "fechado" || st === "closed";
 }
 
-export async function dbPublishSystemStructure(_email?: string, snapshot?: any): Promise<{ success: boolean; countPublished: number }> {
+export async function dbPublishSystemStructure(_emailOrTenantId?: string, snapshot?: any): Promise<{ success: boolean; countPublished: number }> {
+  const companyId = resolveCompanyId(_emailOrTenantId);
+  const ownerUserId = getAuthenticatedOwnerUserId(_emailOrTenantId) || companyId;
+  if (!companyId) {
+    return { success: false, countPublished: 0 };
+  }
   const countPublished = Array.isArray(snapshot?.produtos) ? snapshot.produtos.length : 0;
   try {
     const client = getSuperdb();
     if (client && snapshot) {
       await safeTableUpsert(client, "configuracoes_sistema", {
-        id: "global_system_structure",
-        dados_estrutura: snapshot,
+        id: `system_structure_${companyId}`,
+        company_id: companyId,
+        user_id: ownerUserId,
+        tenant_id: companyId,
+        dados_estrutura: { ...snapshot, company_id: companyId },
         updated_at: new Date().toISOString()
       });
     }
@@ -5135,14 +5353,16 @@ export function notifyRealtimeSync(): void {}
 
 // --- Fila de Artes & Lembretes (tabela artes_fila via proxy /api/superdb/rest/artes_fila) ---
 
-const getArtQueueCacheKey = (companyId: string) => `NUCLEO_ARTES_FILA_${companyId || "default"}`;
+const getArtQueueCacheKey = (companyId: string) =>
+  isValidTenantToken(companyId) ? `NUCLEO_ARTES_FILA_${companyId.trim()}` : "";
 
 export function getLocalArtQueueCache(companyId?: string): ArtQueueItem[] {
   if (typeof window === "undefined") return [];
   const cid = resolveCompanyId(companyId);
-  if (!cid) return [];
+  const key = getArtQueueCacheKey(cid);
+  if (!cid || !key) return [];
   try {
-    const raw = localStorage.getItem(getArtQueueCacheKey(cid));
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed) ? dedupeById(parsed) : [];
   } catch {
@@ -5151,9 +5371,11 @@ export function getLocalArtQueueCache(companyId?: string): ArtQueueItem[] {
 }
 
 export function setLocalArtQueueCache(companyId: string, items: ArtQueueItem[]): void {
-  if (typeof window === "undefined" || !companyId) return;
+  if (typeof window === "undefined") return;
+  const key = getArtQueueCacheKey(companyId);
+  if (!key) return;
   try {
-    localStorage.setItem(getArtQueueCacheKey(companyId), JSON.stringify(Array.isArray(items) ? dedupeById(items) : []));
+    localStorage.setItem(key, JSON.stringify(Array.isArray(items) ? dedupeById(items) : []));
   } catch {}
 }
 
@@ -5188,7 +5410,9 @@ export function sortArtQueueItems(items: ArtQueueItem[]): ArtQueueItem[] {
 
 export async function dbGetArtQueue(userId?: string): Promise<ArtQueueItem[]> {
   const companyId = resolveCompanyId(userId);
+  const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
   if (!companyId) return [];
+  const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
   const localCached = getLocalArtQueueCache(companyId);
 
   const client = getSuperdb();
@@ -5211,7 +5435,6 @@ export async function dbGetArtQueue(userId?: string): Promise<ArtQueueItem[]> {
     }
 
     if (error && isMissingColumnError(error, "company_id")) {
-      const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
       const retryUser = await client
         .from("artes_fila")
         .select("*")
@@ -5221,7 +5444,13 @@ export async function dbGetArtQueue(userId?: string): Promise<ArtQueueItem[]> {
     }
 
     if (!error && Array.isArray(data)) {
-      const normalized = dedupeById(sortArtQueueItems(data.map((r: any) => normalizeArtQueueRow(r, companyId))));
+      const normalized = dedupeById(
+        sortArtQueueItems(
+          data
+            .filter((r: any) => doesClientRowBelongToTenant(r, allowedIds))
+            .map((r: any) => normalizeArtQueueRow(r, companyId))
+        )
+      );
       setLocalArtQueueCache(companyId, normalized);
       return normalized;
     }
@@ -5448,12 +5677,16 @@ export interface DbSavedOrcamento {
   downPayment?: number;
 }
 
-const ORC_DOWN_PAYMENT_CACHE_KEY = "NUCLEO_ORCAMENTO_DOWN_PAYMENTS";
+function getOrcDownPaymentCacheKey(companyId: string): string {
+  return isValidTenantToken(companyId) ? `NUCLEO_ORCAMENTO_DOWN_PAYMENTS_${companyId.trim()}` : "";
+}
 
-function readCachedOrcamentoDownPayments(): Record<string, number> {
+function readCachedOrcamentoDownPayments(companyId: string): Record<string, number> {
   if (typeof window === "undefined") return {};
+  const key = getOrcDownPaymentCacheKey(companyId);
+  if (!key) return {};
   try {
-    const raw = localStorage.getItem(ORC_DOWN_PAYMENT_CACHE_KEY);
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : {};
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
@@ -5461,16 +5694,18 @@ function readCachedOrcamentoDownPayments(): Record<string, number> {
   }
 }
 
-function writeCachedOrcamentoDownPayment(id: string, amount: number): void {
+function writeCachedOrcamentoDownPayment(companyId: string, id: string, amount: number): void {
   if (typeof window === "undefined" || !id) return;
+  const key = getOrcDownPaymentCacheKey(companyId);
+  if (!key) return;
   try {
-    const map = readCachedOrcamentoDownPayments();
+    const map = readCachedOrcamentoDownPayments(companyId);
     if (amount > 0) {
       map[id] = amount;
     } else {
       delete map[id];
     }
-    localStorage.setItem(ORC_DOWN_PAYMENT_CACHE_KEY, JSON.stringify(map));
+    localStorage.setItem(key, JSON.stringify(map));
   } catch {}
 }
 
@@ -5511,6 +5746,7 @@ export async function dbGetOrcamentos(
   if (!client) return { data: [], error: "SuperDB não conectado" };
   const { companyId, ownerUserId } = resolveOrcamentoTenantIds(userOrId);
   if (!companyId) return { data: [], error: "Empresa não identificada" };
+  const allowedIds = buildTenantAllowedSet(userOrId, [companyId, ownerUserId]);
 
   try {
     let { data, error } = await client
@@ -5546,52 +5782,54 @@ export async function dbGetOrcamentos(
     }
 
     if (Array.isArray(data)) {
-      const cachedDeposits = readCachedOrcamentoDownPayments();
-      const mapped: DbSavedOrcamento[] = data.map((row: any) => {
-        let parsedItems: any[] = [];
-        if (Array.isArray(row.items)) {
-          parsedItems = row.items;
-        } else if (typeof row.items === "string") {
-          try {
-            const p = JSON.parse(row.items);
-            if (Array.isArray(p)) parsedItems = p;
-          } catch {}
-        }
-        const rowId = String(row.id);
-        const dbDepositRaw = row.down_payment ?? row.downPayment ?? row.sinal ?? row.entrada;
-        const dbDeposit =
-          dbDepositRaw !== null && dbDepositRaw !== undefined && Number.isFinite(Number(dbDepositRaw))
-            ? Math.max(0, Number(dbDepositRaw))
-            : undefined;
-        const cachedDeposit =
-          dbDeposit === undefined && Number.isFinite(Number(cachedDeposits[rowId]))
-            ? Math.max(0, Number(cachedDeposits[rowId]))
-            : undefined;
-        const resolvedDeposit = dbDeposit !== undefined ? dbDeposit : cachedDeposit;
+      const cachedDeposits = readCachedOrcamentoDownPayments(companyId);
+      const mapped: DbSavedOrcamento[] = data
+        .filter((row: any) => doesClientRowBelongToTenant(row, allowedIds))
+        .map((row: any) => {
+          let parsedItems: any[] = [];
+          if (Array.isArray(row.items)) {
+            parsedItems = row.items;
+          } else if (typeof row.items === "string") {
+            try {
+              const p = JSON.parse(row.items);
+              if (Array.isArray(p)) parsedItems = p;
+            } catch {}
+          }
+          const rowId = String(row.id);
+          const dbDepositRaw = row.down_payment ?? row.downPayment ?? row.sinal ?? row.entrada;
+          const dbDeposit =
+            dbDepositRaw !== null && dbDepositRaw !== undefined && Number.isFinite(Number(dbDepositRaw))
+              ? Math.max(0, Number(dbDepositRaw))
+              : undefined;
+          const cachedDeposit =
+            dbDeposit === undefined && Number.isFinite(Number(cachedDeposits[rowId]))
+              ? Math.max(0, Number(cachedDeposits[rowId]))
+              : undefined;
+          const resolvedDeposit = dbDeposit !== undefined ? dbDeposit : cachedDeposit;
 
-        const itemOrigin = parsedItems.find((it: any) => it && typeof it.origin === "string" && it.origin.trim())?.origin;
-        const resolvedOrigin = String(row.origin || itemOrigin || "Orçamentos e Medidas");
+          const itemOrigin = parsedItems.find((it: any) => it && typeof it.origin === "string" && it.origin.trim())?.origin;
+          const resolvedOrigin = String(row.origin || itemOrigin || "Orçamentos e Medidas");
 
-        return {
-          id: rowId,
-          clientName: String(row.client_name || row.clientName || "Sem identificação"),
-          clientPhone: row.client_phone || row.clientPhone || undefined,
-          notes: row.notes || undefined,
-          origin: resolvedOrigin,
-          createdAt: row.created_at || row.createdAt || new Date().toISOString(),
-          items: sanitizeOrcamentoItems(parsedItems),
-          totalAmount: Number(row.total_amount ?? row.totalAmount ?? 0) || 0,
-          cardTotal:
-            row.card_total !== null && row.card_total !== undefined
-              ? Number(row.card_total)
-              : undefined,
-          installments:
-            row.installments !== null && row.installments !== undefined
-              ? Math.max(1, Math.min(12, parseInt(String(row.installments), 10) || 1))
-              : undefined,
-          downPayment: resolvedDeposit && resolvedDeposit > 0 ? resolvedDeposit : undefined,
-        };
-      });
+          return {
+            id: rowId,
+            clientName: String(row.client_name || row.clientName || "Sem identificação"),
+            clientPhone: row.client_phone || row.clientPhone || undefined,
+            notes: row.notes || undefined,
+            origin: resolvedOrigin,
+            createdAt: row.created_at || row.createdAt || new Date().toISOString(),
+            items: sanitizeOrcamentoItems(parsedItems),
+            totalAmount: Number(row.total_amount ?? row.totalAmount ?? 0) || 0,
+            cardTotal:
+              row.card_total !== null && row.card_total !== undefined
+                ? Number(row.card_total)
+                : undefined,
+            installments:
+              row.installments !== null && row.installments !== undefined
+                ? Math.max(1, Math.min(12, parseInt(String(row.installments), 10) || 1))
+                : undefined,
+            downPayment: resolvedDeposit && resolvedDeposit > 0 ? resolvedDeposit : undefined,
+          };
+        });
       return { data: dedupeById(mapped) };
     }
     return { data: [] };
@@ -5659,7 +5897,7 @@ export async function dbSaveOrcamento(
         error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao salvar orçamento no SuperDB"),
       };
     }
-    writeCachedOrcamentoDownPayment(recordId, safeDownPayment);
+    writeCachedOrcamentoDownPayment(companyId, recordId, safeDownPayment);
     broadcastRealtime(companyId, "orcamentos_updated", { id: payload.id });
     if (typeof window !== "undefined") {
       window.dispatchEvent(new CustomEvent("orcamentos_updated", { detail: { id: payload.id } }));
@@ -5746,13 +5984,22 @@ export async function dbDeleteOrcamento(
       };
     }
 
-    // 4. Confirma se o registro realmente deixou de existir caso nenhuma linha tenha sido retornada
+    // 4. Confirma se o registro realmente deixou de existir dentro do escopo da empresa
     if (!deletedRows || deletedRows.length === 0) {
-      const checkRemaining = await client
+      let checkRemaining = await client
         .from("orcamentos")
         .select("id")
         .eq("id", orcamentoId)
+        .eq("company_id", companyId)
         .maybeSingle();
+      if (checkRemaining.error && isMissingColumnError(checkRemaining.error, "company_id") && ownerUserId) {
+        checkRemaining = await client
+          .from("orcamentos")
+          .select("id")
+          .eq("id", orcamentoId)
+          .eq("user_id", ownerUserId)
+          .maybeSingle();
+      }
       if (checkRemaining.data?.id) {
         return {
           success: false,
@@ -5762,10 +6009,11 @@ export async function dbDeleteOrcamento(
     }
 
     try {
-      const cached = readCachedOrcamentoDownPayments();
-      if (orcamentoId in cached) {
+      const cacheKey = getOrcDownPaymentCacheKey(companyId);
+      const cached = readCachedOrcamentoDownPayments(companyId);
+      if (cacheKey && orcamentoId in cached) {
         delete cached[orcamentoId];
-        localStorage.setItem(ORC_DOWN_PAYMENT_CACHE_KEY, JSON.stringify(cached));
+        localStorage.setItem(cacheKey, JSON.stringify(cached));
       }
     } catch {
       // ignore local cache cleanup error
@@ -5823,13 +6071,16 @@ export async function dbGetOrcamentoMateriais(
     }
 
     if (Array.isArray(data)) {
+      const allowedIds = buildTenantAllowedSet(userOrId, [companyId, ownerUserId]);
       return {
         data: dedupeById(
-          data.map((row: any) => ({
-            id: String(row.id),
-            name: String(row.name || row.nome || ""),
-            pricePerM2: Number(row.price_per_m2 ?? row.pricePerM2 ?? 0) || 0,
-          }))
+          data
+            .filter((row: any) => doesClientRowBelongToTenant(row, allowedIds))
+            .map((row: any) => ({
+              id: String(row.id),
+              name: String(row.name || row.nome || ""),
+              pricePerM2: Number(row.price_per_m2 ?? row.pricePerM2 ?? 0) || 0,
+            }))
         ),
       };
     }
@@ -6219,8 +6470,11 @@ export async function dbGetLembretes(
       };
     }
 
+    const allowedIds = buildTenantAllowedSet(userOrId, [companyId, ownerUserId]);
     return {
-      data: Array.isArray(data) ? dedupeById(data.map(mapLembreteRow)) : [],
+      data: Array.isArray(data)
+        ? dedupeById(data.filter((r: any) => doesClientRowBelongToTenant(r, allowedIds)).map(mapLembreteRow))
+        : [],
     };
   } catch (err: any) {
     return { data: [], error: err?.message || "Erro ao carregar lembretes" };

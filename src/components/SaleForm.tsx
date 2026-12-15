@@ -52,7 +52,7 @@ import {
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { ProductSaleItem, Sale, CompanyProfile, CostItem, CatalogProduct, User, CashRegisterState, SaleAuditEntry, formatSaleReceiptNumber, getSaleSequenceNumber } from "../types";
 import { jsPDF } from "jspdf";
-import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, parsePriceInput, resolveCompanyId } from "../superdb";
+import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, parsePriceInput, resolveCompanyId, isValidTenantToken, doesClientRowBelongToTenant } from "../superdb";
 import { loadProductMetaMap, resolveProductSegment } from "../utils/productCategories";
 
 const formatCurrency = (val: number) => {
@@ -332,7 +332,7 @@ const getQuickSaleScopeIds = (currentUser: User | null, company?: CompanyProfile
   const out: string[] = [];
   for (const c of candidates) {
     const clean = String(c || "").trim();
-    if (clean && clean !== "global" && !seen.has(clean)) {
+    if (isValidTenantToken(clean) && !seen.has(clean)) {
       seen.add(clean);
       out.push(clean);
     }
@@ -340,13 +340,76 @@ const getQuickSaleScopeIds = (currentUser: User | null, company?: CompanyProfile
   return out;
 };
 
+const getQuickSaleScopedStorageKeys = (scopeIds: string[]): string[] => {
+  const keys: string[] = [];
+  const seen = new Set<string>();
+  for (const id of scopeIds) {
+    if (!isValidTenantToken(id)) continue;
+    const candidates = [
+      `NUCLEO_QUICK_SALES_${id}`,
+      `NUCLEO_VENDAS_RAPIDAS_${id}`,
+      `quick_sales_${id}`,
+      `vendas_rapidas_itens_${id}`,
+      `offline_mirror_produtos_${id}`,
+    ];
+    for (const k of candidates) {
+      if (!seen.has(k)) {
+        seen.add(k);
+        keys.push(k);
+      }
+    }
+  }
+  return keys;
+};
+
+const doesLocalQuickSaleBelongToScope = (rawItem: any, scopeIds: string[]): boolean => {
+  if (!rawItem || typeof rawItem !== "object" || scopeIds.length === 0) return false;
+  const scopeSet = new Set(scopeIds);
+  const directFields = [
+    rawItem.company_id,
+    rawItem.companyId,
+    rawItem.empresa_id,
+    rawItem.tenant_id,
+    rawItem.tenantId,
+    rawItem.owner_id,
+    rawItem.ownerId,
+  ];
+  let hasExplicitTenantField = false;
+  for (const val of directFields) {
+    const clean = String(val || "").trim();
+    if (!clean) continue;
+    hasExplicitTenantField = true;
+    if (scopeSet.has(clean)) return true;
+  }
+  const rawUid = String(rawItem.user_id || "").trim();
+  if (rawUid) {
+    if (rawUid.startsWith("{")) {
+      try {
+        const cleanJson = rawUid.substring(rawUid.indexOf("{"), rawUid.lastIndexOf("}") + 1);
+        const parsed = JSON.parse(cleanJson || rawUid);
+        if (parsed && typeof parsed === "object") {
+          for (const jf of [parsed.company_id, parsed.owner_id, parsed.tenant_id, parsed.user_id]) {
+            const c = String(jf || "").trim();
+            if (c) {
+              hasExplicitTenantField = true;
+              if (scopeSet.has(c)) return true;
+            }
+          }
+        }
+      } catch {}
+    } else {
+      hasExplicitTenantField = true;
+      if (scopeSet.has(rawUid)) return true;
+    }
+  }
+  // If stored inside a strictly scoped tenant key without explicit owner fields, accept it
+  return !hasExplicitTenantField;
+};
+
 const getDeletedQuickSaleIds = (scopeIds: string[]): Set<string> => {
   const deleted = new Set<string>();
-  if (typeof window === "undefined") return deleted;
-  const keys = [
-    ...scopeIds.map((id) => `NUCLEO_QUICK_SALES_DELETED_${id}`),
-    "NUCLEO_QUICK_SALES_DELETED",
-  ];
+  if (typeof window === "undefined" || scopeIds.length === 0) return deleted;
+  const keys = scopeIds.filter(isValidTenantToken).map((id) => `NUCLEO_QUICK_SALES_DELETED_${id}`);
   for (const key of keys) {
     try {
       const raw = localStorage.getItem(key);
@@ -364,11 +427,8 @@ const getDeletedQuickSaleIds = (scopeIds: string[]): Set<string> => {
 };
 
 const markQuickSaleIdDeleted = (scopeIds: string[], deletedId: string) => {
-  if (typeof window === "undefined" || !deletedId) return;
-  const keys = [
-    ...scopeIds.map((id) => `NUCLEO_QUICK_SALES_DELETED_${id}`),
-    "NUCLEO_QUICK_SALES_DELETED",
-  ];
+  if (typeof window === "undefined" || !deletedId || scopeIds.length === 0) return;
+  const keys = scopeIds.filter(isValidTenantToken).map((id) => `NUCLEO_QUICK_SALES_DELETED_${id}`);
   for (const key of keys) {
     try {
       const raw = localStorage.getItem(key);
@@ -391,57 +451,13 @@ const collectQuickSalesFromAllLocalStorage = (
   }
 
   const scopeIds = getQuickSaleScopeIds(currentUser, company);
-  const primaryOwnerId = scopeIds[0] || "";
-  const primaryKey = primaryOwnerId ? `NUCLEO_QUICK_SALES_${primaryOwnerId}` : "NUCLEO_QUICK_SALES";
-  const deletedIds = getDeletedQuickSaleIds(scopeIds);
-
-  const candidateKeys: string[] = [];
-  const seenKeys = new Set<string>();
-  const addKey = (k: string) => {
-    if (k && !seenKeys.has(k)) {
-      seenKeys.add(k);
-      candidateKeys.push(k);
-    }
-  };
-
-  for (const id of scopeIds) {
-    addKey(`NUCLEO_QUICK_SALES_${id}`);
-    addKey(`NUCLEO_VENDAS_RAPIDAS_${id}`);
-    addKey(`quick_sales_${id}`);
-    addKey(`vendas_rapidas_itens_${id}`);
-    addKey(`offline_mirror_produtos_${id}`);
+  if (scopeIds.length === 0) {
+    return { items: [], hadLegacyOrUnmigrated: false };
   }
-  addKey("NUCLEO_QUICK_SALES");
-  addKey("NUCLEO_VENDAS_RAPIDAS");
-  addKey("quick_sales");
-  addKey("quickSales");
-  addKey("vendas_rapidas_itens");
-  addKey("vendas_rapidas");
-  addKey("QUICK_SALES");
-  addKey("offline_mirror_produtos_default");
-  addKey("offline_mirror_produtos");
-
-  // Discover any other legacy localStorage keys used for quick sales or product mirrors (excluding Celular/Papelaria/Deleted)
-  try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const key = localStorage.key(i);
-      if (!key) continue;
-      const upper = key.toUpperCase();
-      if (
-        (upper.includes("QUICK_SALES") ||
-          upper.includes("VENDAS_RAPIDAS") ||
-          upper.includes("QUICKSALES") ||
-          upper.includes("OFFLINE_MIRROR_PRODUTOS") ||
-          (upper.includes("OFFLINE_MIRROR") && upper.includes("PRODUTOS"))) &&
-        !upper.includes("DELETED") &&
-        !upper.includes("CELULAR") &&
-        !upper.includes("PAPELARIA") &&
-        !upper.includes("CART_")
-      ) {
-        addKey(key);
-      }
-    }
-  } catch {}
+  const primaryOwnerId = scopeIds[0];
+  const primaryKey = `NUCLEO_QUICK_SALES_${primaryOwnerId}`;
+  const deletedIds = getDeletedQuickSaleIds(scopeIds);
+  const candidateKeys = getQuickSaleScopedStorageKeys(scopeIds);
 
   const byId = new Map<string, QuickSaleButtonItem>();
   const bySignature = new Set<string>();
@@ -454,17 +470,9 @@ const collectQuickSalesFromAllLocalStorage = (
       const parsed = JSON.parse(raw);
       if (!Array.isArray(parsed) || parsed.length === 0) continue;
 
-      // If key has a scoped suffix for a different tenant, only allow if items match current tenant or have no tenant bound
-      const suffixMatch = key.match(/^NUCLEO_QUICK_SALES_(.+)$/);
-      const keyTenant = suffixMatch?.[1];
-      const keyBelongsToCurrentTenant = !keyTenant || scopeIds.length === 0 || scopeIds.includes(keyTenant);
-
       for (const rawItem of parsed) {
         if (!rawItem || typeof rawItem !== "object") continue;
-        if (!keyBelongsToCurrentTenant) {
-          const itemOwner = String(rawItem.company_id || rawItem.owner_id || rawItem.user_id || "").trim();
-          if (itemOwner && !scopeIds.includes(itemOwner)) continue;
-        }
+        if (!doesLocalQuickSaleBelongToScope(rawItem, scopeIds)) continue;
         if (!isGraficaOrLegacyQuickSale(rawItem)) continue;
 
         const norm = normalizeToGraficaQuickSale(rawItem);
@@ -479,19 +487,8 @@ const collectQuickSalesFromAllLocalStorage = (
         }
         if (bySignature.has(sig)) continue;
 
-        const isStandardSyncedKey = key === primaryKey || key === "NUCLEO_QUICK_SALES";
-        let hasPrimaryStored = false;
-        try {
-          const primaryRaw = localStorage.getItem(primaryKey);
-          const primaryParsed = primaryRaw ? JSON.parse(primaryRaw) : null;
-          hasPrimaryStored = Array.isArray(primaryParsed) && primaryParsed.length > 0;
-        } catch {}
-
-        if (
-          needsQuickSaleModuleMigration(rawItem) ||
-          !isStandardSyncedKey ||
-          (key === "NUCLEO_QUICK_SALES" && !hasPrimaryStored)
-        ) {
+        const isStandardSyncedKey = key === primaryKey;
+        if (needsQuickSaleModuleMigration(rawItem) || !isStandardSyncedKey) {
           hadLegacyOrUnmigrated = true;
         }
 
@@ -870,18 +867,22 @@ export function SaleForm({
   const isFetchingQuickSalesRef = useRef(false);
   const hasSyncedQuickSalesMigrationRef = useRef(false);
 
-  // Direct select from quick_sales / legacy tables + all localStorage keys with automatic safe migration
+  // Direct select from quick_sales / legacy tables + tenant-scoped localStorage keys
   const fetchQuickSalesFromDb = async () => {
     if (!currentUser || !currentUser.id) return;
+    const scopeIds = getQuickSaleScopeIds(currentUser, company);
+    const ownerId = scopeIds[0] || "";
+    if (!isValidTenantToken(ownerId) || scopeIds.length === 0) {
+      setQuickSales([]);
+      return;
+    }
     if (isFetchingQuickSalesRef.current) return;
     isFetchingQuickSalesRef.current = true;
 
-    const scopeIds = getQuickSaleScopeIds(currentUser, company);
-    const ownerId = scopeIds[0] || resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
     const savedKey = `NUCLEO_QUICK_SALES_${ownerId}`;
     const deletedIds = getDeletedQuickSaleIds(scopeIds);
 
-    // 1. Immediately recover from ALL localStorage keys (legacy & scoped) only if current state is empty
+    // 1. Immediately recover from tenant-scoped localStorage keys
     const localRecovered = collectQuickSalesFromAllLocalStorage(currentUser, company);
     const sortedLocal = sortQuickSalesAlphabetically(localRecovered.items);
     if (sortedLocal.length > 0) {
@@ -889,19 +890,19 @@ export function SaleForm({
       if (localRecovered.hadLegacyOrUnmigrated) {
         try {
           localStorage.setItem(savedKey, JSON.stringify(sortedLocal));
-          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(sortedLocal));
+          localStorage.removeItem("NUCLEO_QUICK_SALES");
         } catch {}
       }
     }
 
-    // 2. Fetch from ALL SuperDB tables where quick sales were stored (quick_sales, vendas_rapidas_itens, sales quick_sales_config)
+    // 2. Fetch from SuperDB tables strictly filtered by tenant scopeIds
     try {
       const superdb = getSuperdb();
       const rawDbRows: any[] = [];
       let needsDbMigration = localRecovered.hadLegacyOrUnmigrated;
 
       if (superdb && isSuperDbConfigured()) {
-        const queryIds = scopeIds.length > 0 ? scopeIds : [ownerId];
+        const queryIds = scopeIds;
         const safeFetch = async (fn: () => Promise<any>) => {
           try {
             return await fn();
@@ -933,8 +934,8 @@ export function SaleForm({
           safeFetch(() =>
             superdb
               .from("sales")
-              .select("id, items")
-              .in("id", [...queryIds.map((id) => `quick_sales_config_${id}`), "quick_sales_config"])
+              .select("id, user_id, company_id, owner_id, items")
+              .in("id", queryIds.map((id) => `quick_sales_config_${id}`))
           ),
           safeFetch(() => dbGetQuickSales(ownerId)),
         ]);
@@ -943,7 +944,9 @@ export function SaleForm({
           const rows = res?.data;
           if (!Array.isArray(rows)) return;
           for (const row of rows) {
-            if (row) rawDbRows.push({ ...row, _table: "produtos" });
+            if (row && doesClientRowBelongToTenant(row, queryIds)) {
+              rawDbRows.push({ ...row, _table: "produtos" });
+            }
           }
         };
 
@@ -954,7 +957,7 @@ export function SaleForm({
           const rows = res?.data;
           if (!Array.isArray(rows)) return;
           for (const row of rows) {
-            if (!row) continue;
+            if (!row || !doesClientRowBelongToTenant(row, queryIds)) continue;
             if (markMigrationIfMissingTag && (needsQuickSaleModuleMigration(row) || !row.company_id)) {
               needsDbMigration = true;
             }
@@ -971,7 +974,9 @@ export function SaleForm({
           if (!Array.isArray(rows) || rows.length === 0) return;
           needsDbMigration = true;
           for (const row of rows) {
-            if (row) rawDbRows.push({ ...row, _table: "vendas_rapidas_itens" });
+            if (row && doesClientRowBelongToTenant(row, queryIds)) {
+              rawDbRows.push({ ...row, _table: "vendas_rapidas_itens" });
+            }
           }
         };
 
@@ -980,7 +985,10 @@ export function SaleForm({
         pushLegacyTableRows(vrByOwner);
 
         if (Array.isArray(salesConfigRes?.data)) {
+          const validCfgIds = new Set(queryIds.map((id) => `quick_sales_config_${id}`));
           for (const cfg of salesConfigRes.data) {
+            if (!cfg || !validCfgIds.has(String(cfg.id || ""))) continue;
+            if (!doesClientRowBelongToTenant(cfg, queryIds, { allowMatchingRowId: true })) continue;
             let cfgItems = cfg?.items;
             if (typeof cfgItems === "string") {
               try {
@@ -992,7 +1000,9 @@ export function SaleForm({
             if (Array.isArray(cfgItems) && cfgItems.length > 0) {
               needsDbMigration = true;
               for (const row of cfgItems) {
-                if (row) rawDbRows.push(row);
+                if (row && doesLocalQuickSaleBelongToScope(row, queryIds)) {
+                  rawDbRows.push(row);
+                }
               }
             }
           }
@@ -1000,20 +1010,26 @@ export function SaleForm({
 
         if (Array.isArray(helperSales)) {
           for (const row of helperSales) {
-            if (row) rawDbRows.push(row);
+            if (row && doesLocalQuickSaleBelongToScope(row, queryIds)) {
+              rawDbRows.push(row);
+            }
           }
         }
       } else {
         const dbSales = await dbGetQuickSales(ownerId).catch(() => []);
         if (Array.isArray(dbSales)) {
-          rawDbRows.push(...dbSales);
+          for (const row of dbSales) {
+            if (row && doesLocalQuickSaleBelongToScope(row, scopeIds)) {
+              rawDbRows.push(row);
+            }
+          }
         }
       }
 
       const mergedMap = new Map<string, QuickSaleButtonItem>();
       const seenSignatures = new Set<string>();
 
-      const addCandidate = (rawItem: any, isFromDb = false) => {
+      const addCandidate = (rawItem: any) => {
         if (!isGraficaOrLegacyQuickSale(rawItem)) return;
         const norm = normalizeToGraficaQuickSale(rawItem);
         if (!norm.description) return;
@@ -1031,28 +1047,26 @@ export function SaleForm({
       };
 
       for (const row of rawDbRows) {
-        addCandidate(row, true);
+        addCandidate(row);
       }
 
       // If legacy/unmigrated localStorage items exist (or DB had none), merge them safely too
       if (localRecovered.hadLegacyOrUnmigrated || mergedMap.size === 0) {
         for (const localItem of localRecovered.items) {
-          addCandidate(localItem, false);
+          addCandidate(localItem);
         }
       }
 
       const finalMerged = sortQuickSalesAlphabetically(Array.from(mergedMap.values()));
-      if (finalMerged.length > 0) {
-        setQuickSales((prev) => (areQuickSalesListsEqual(prev, finalMerged) ? prev : finalMerged));
-        try {
-          localStorage.setItem(savedKey, JSON.stringify(finalMerged));
-          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(finalMerged));
-        } catch {}
+      setQuickSales((prev) => (areQuickSalesListsEqual(prev, finalMerged) ? prev : finalMerged));
+      try {
+        localStorage.setItem(savedKey, JSON.stringify(finalMerged));
+        localStorage.removeItem("NUCLEO_QUICK_SALES");
+      } catch {}
 
-        if (needsDbMigration && !hasSyncedQuickSalesMigrationRef.current && isSuperDbConfigured()) {
-          hasSyncedQuickSalesMigrationRef.current = true;
-          await dbSaveAllQuickSales(finalMerged, ownerId, "Gráfica").catch(() => {});
-        }
+      if (finalMerged.length > 0 && needsDbMigration && !hasSyncedQuickSalesMigrationRef.current && isSuperDbConfigured()) {
+        hasSyncedQuickSalesMigrationRef.current = true;
+        await dbSaveAllQuickSales(finalMerged, ownerId, "Gráfica").catch(() => {});
       }
     } catch (err) {
       console.warn("Erro ao carregar botões rápidos do SuperDB:", err);
@@ -1062,7 +1076,16 @@ export function SaleForm({
   };
 
   useEffect(() => {
-    if (!currentUser || !currentUser.id) return;
+    hasSyncedQuickSalesMigrationRef.current = false;
+    if (!currentUser || !currentUser.id) {
+      setQuickSales([]);
+      return;
+    }
+
+    const immediateLocal = sortQuickSalesAlphabetically(
+      collectQuickSalesFromAllLocalStorage(currentUser, company).items
+    );
+    setQuickSales(immediateLocal);
 
     // 1. Initial direct fetch from quick_sales / legacy tables / localStorage
     fetchQuickSalesFromDb();
@@ -1085,7 +1108,7 @@ export function SaleForm({
       window.removeEventListener("quick_sales_updated", handleQuickSalesUpdated);
       window.removeEventListener("quick_sales_remote_sync", handleQuickSalesUpdated);
     };
-  }, [currentUser?.id]);
+  }, [currentUser?.id, currentUser?.company_id, company?.company_id]);
 
   // Automatically sum up individual product costs into the total operation cost of the sale
   useEffect(() => {
@@ -1309,12 +1332,14 @@ export function SaleForm({
       
       if (currentUser) {
         const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
-        const savedKey = `NUCLEO_QUICK_SALES_${companyId}`;
-        try {
-          localStorage.setItem(savedKey, JSON.stringify(updatedList));
-          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
-        } catch {}
-        await dbSaveAllQuickSales(updatedList, companyId, "Gráfica");
+        if (isValidTenantToken(companyId)) {
+          const savedKey = `NUCLEO_QUICK_SALES_${companyId}`;
+          try {
+            localStorage.setItem(savedKey, JSON.stringify(updatedList));
+            localStorage.removeItem("NUCLEO_QUICK_SALES");
+          } catch {}
+          await dbSaveAllQuickSales(updatedList, companyId, "Gráfica");
+        }
         if (channelRef.current) {
           channelRef.current.send({
             type: "broadcast",
@@ -1346,12 +1371,14 @@ export function SaleForm({
       
       if (currentUser) {
         const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
-        const savedKey = `NUCLEO_QUICK_SALES_${companyId}`;
-        try {
-          localStorage.setItem(savedKey, JSON.stringify(updatedList));
-          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
-        } catch {}
-        await dbSaveAllQuickSales(updatedList, companyId, "Gráfica");
+        if (isValidTenantToken(companyId)) {
+          const savedKey = `NUCLEO_QUICK_SALES_${companyId}`;
+          try {
+            localStorage.setItem(savedKey, JSON.stringify(updatedList));
+            localStorage.removeItem("NUCLEO_QUICK_SALES");
+          } catch {}
+          await dbSaveAllQuickSales(updatedList, companyId, "Gráfica");
+        }
         if (channelRef.current) {
           channelRef.current.send({
             type: "broadcast",
@@ -1384,99 +1411,70 @@ export function SaleForm({
     // 1. Immediately update local state
     setQuickSales(updatedList);
 
-    // 2. Immediately persist to localStorage across all relevant keys (including offline_mirror_produtos_*)
+    // 2. Immediately persist ONLY to this tenant's scoped localStorage keys
     const scopeIds = getQuickSaleScopeIds(currentUser, company);
-    const companyId = scopeIds[0] || resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
-    if (companyId) {
+    const companyId = scopeIds[0] || "";
+    if (isValidTenantToken(companyId)) {
       try {
         localStorage.setItem(`NUCLEO_QUICK_SALES_${companyId}`, JSON.stringify(updatedList));
+        localStorage.removeItem("NUCLEO_QUICK_SALES");
       } catch {}
     }
-    try {
-      localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
-    } catch {}
     markQuickSaleIdDeleted(scopeIds, id);
     if (realDbId && realDbId !== id) {
       markQuickSaleIdDeleted(scopeIds, realDbId);
     }
-    if (typeof window !== "undefined") {
+    if (typeof window !== "undefined" && scopeIds.length > 0) {
       try {
         const idsToRemove = new Set([String(id), String(realDbId)].filter(Boolean));
-        for (let i = 0; i < localStorage.length; i++) {
-          const lsKey = localStorage.key(i);
-          if (!lsKey) continue;
-          const upper = lsKey.toUpperCase();
-          if (
-            (upper.includes("QUICK_SALES") ||
-              upper.includes("VENDAS_RAPIDAS") ||
-              upper.includes("QUICKSALES") ||
-              upper.includes("OFFLINE_MIRROR_PRODUTOS") ||
-              (upper.includes("OFFLINE_MIRROR") && upper.includes("PRODUTOS"))) &&
-            !upper.includes("DELETED") &&
-            !upper.includes("CELULAR") &&
-            !upper.includes("PAPELARIA") &&
-            !upper.includes("CART_")
-          ) {
-            try {
-              const rawVal = localStorage.getItem(lsKey);
-              if (!rawVal) continue;
-              const arr = JSON.parse(rawVal);
-              if (!Array.isArray(arr)) continue;
-              const filteredArr = arr.filter((entry: any) => {
-                if (!entry || typeof entry !== "object") return true;
-                const entryId = String(entry.id || "");
-                const entryDbId = String(entry.dbId || "");
-                if (idsToRemove.has(entryId) || (entryDbId && idsToRemove.has(entryDbId))) {
-                  return false;
-                }
-                const rawUid = String(entry.user_id || "").trim();
-                if (rawUid.startsWith("{")) {
-                  try {
-                    const parsedUid = JSON.parse(rawUid);
-                    if (parsedUid?.id && idsToRemove.has(String(parsedUid.id))) return false;
-                  } catch {}
-                }
-                return true;
-              });
-              if (filteredArr.length !== arr.length) {
-                localStorage.setItem(lsKey, JSON.stringify(filteredArr));
+        const scopedKeys = getQuickSaleScopedStorageKeys(scopeIds);
+        for (const lsKey of scopedKeys) {
+          try {
+            const rawVal = localStorage.getItem(lsKey);
+            if (!rawVal) continue;
+            const arr = JSON.parse(rawVal);
+            if (!Array.isArray(arr)) continue;
+            const filteredArr = arr.filter((entry: any) => {
+              if (!entry || typeof entry !== "object") return true;
+              const entryId = String(entry.id || "");
+              const entryDbId = String(entry.dbId || "");
+              if (idsToRemove.has(entryId) || (entryDbId && idsToRemove.has(entryDbId))) {
+                return false;
               }
-            } catch {}
-          }
+              const rawUid = String(entry.user_id || "").trim();
+              if (rawUid.startsWith("{")) {
+                try {
+                  const parsedUid = JSON.parse(rawUid);
+                  if (parsedUid?.id && idsToRemove.has(String(parsedUid.id))) return false;
+                } catch {}
+              }
+              return true;
+            });
+            if (filteredArr.length !== arr.length) {
+              localStorage.setItem(lsKey, JSON.stringify(filteredArr));
+            }
+          } catch {}
         }
       } catch {}
     }
 
-    // 3. Delete from database and report any RLS or network error explicitly
+    // 3. Delete strictly within tenant scope via dbDeleteQuickSale
     let dbDeleteFailed = false;
     let dbErrorMessage = "";
 
-    try {
-      const delRes = await dbDeleteQuickSale(id, companyId, realDbId, targetTable);
-      if (delRes && typeof delRes === "object" && delRes.success === false) {
+    if (isValidTenantToken(companyId)) {
+      try {
+        const delRes = await dbDeleteQuickSale(id, companyId, realDbId, targetTable);
+        if (delRes && typeof delRes === "object" && delRes.success === false) {
+          dbDeleteFailed = true;
+          dbErrorMessage = delRes.error || "Erro de permissão ou conexão";
+        }
+      } catch (err: any) {
         dbDeleteFailed = true;
-        dbErrorMessage = delRes.error || "Erro de permissão ou conexão";
+        dbErrorMessage = err?.message || "Erro ao excluir no banco de dados";
       }
-    } catch (err: any) {
-      dbDeleteFailed = true;
-      dbErrorMessage = err?.message || "Erro ao excluir no banco de dados";
-    }
 
-    // Direct multi-table fallback deletes via client Supabase:
-    try {
-      const superdb = getSuperdb();
-      if (superdb) {
-        await superdb.from("produtos").delete().eq("id", realDbId);
-        if (id !== realDbId) await superdb.from("produtos").delete().eq("id", id);
-        await superdb.from("quick_sales").delete().eq("id", realDbId);
-        if (id !== realDbId) await superdb.from("quick_sales").delete().eq("id", id);
-        await superdb.from("vendas_rapidas_itens").delete().eq("id", realDbId);
-        if (id !== realDbId) await superdb.from("vendas_rapidas_itens").delete().eq("id", id);
-      }
-    } catch {}
-
-    // Keep database in sync with remaining list
-    if (companyId) {
+      // Keep database in sync with remaining list
       await dbSaveAllQuickSales(updatedList, companyId, "Gráfica").catch(() => {});
     }
 

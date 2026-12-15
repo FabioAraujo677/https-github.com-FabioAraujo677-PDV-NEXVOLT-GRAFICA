@@ -2346,12 +2346,84 @@ ${JSON.stringify(sales, null, 2)}
 
 
 
+  const INVALID_TENANT_TOKENS = new Set(["global", "default", "general", "null", "undefined", "none", "nan"]);
+
+  function isValidTenantId(val: any): boolean {
+    if (val === null || val === undefined) return false;
+    const s = String(val).trim();
+    if (!s) return false;
+    return !INVALID_TENANT_TOKENS.has(s.toLowerCase());
+  }
+
+  function doesServerRowBelongToScope(row: any, allowedIds: Set<string> | string[]): boolean {
+    if (!row || typeof row !== "object") return false;
+    const allowed =
+      allowedIds instanceof Set
+        ? allowedIds
+        : new Set((allowedIds || []).map((v) => String(v || "").trim()).filter(isValidTenantId));
+    if (allowed.size === 0) return false;
+
+    let parsedUserJson: any = null;
+    const rawUserId = String(row.user_id || "").trim();
+    if (rawUserId.startsWith("{")) {
+      try {
+        parsedUserJson = JSON.parse(rawUserId);
+      } catch {
+        try {
+          const slice = rawUserId.substring(rawUserId.indexOf("{"), rawUserId.lastIndexOf("}") + 1);
+          if (slice) parsedUserJson = JSON.parse(slice);
+        } catch {}
+      }
+    }
+
+    const companyRefs = [
+      row.company_id,
+      row.companyId,
+      row.empresa_id,
+      row.tenant_id,
+      row.tenantId,
+      parsedUserJson?.company_id,
+      parsedUserJson?.companyId,
+      parsedUserJson?.empresa_id,
+      parsedUserJson?.tenant_id,
+      parsedUserJson?.tenantId
+    ]
+      .map((v) => String(v || "").trim())
+      .filter((v) => v && !v.startsWith("{"));
+
+    if (companyRefs.length > 0) {
+      if (companyRefs.some((v) => !isValidTenantId(v) || !allowed.has(v))) {
+        return false;
+      }
+      return true;
+    }
+
+    const userRefs = [
+      row.owner_id,
+      row.ownerId,
+      row.usuario_principal_id,
+      rawUserId.startsWith("{") ? "" : rawUserId,
+      row.usuario_id,
+      parsedUserJson?.owner_id,
+      parsedUserJson?.ownerId,
+      parsedUserJson?.user_id,
+      parsedUserJson?.userId
+    ]
+      .map((v) => String(v || "").trim())
+      .filter((v) => v && !v.startsWith("{"));
+
+    if (userRefs.length === 0) return false;
+    if (userRefs.some((v) => !isValidTenantId(v))) return false;
+    return userRefs.some((v) => allowed.has(v));
+  }
+
   // Quick sales management API
   app.get("/api/quick-sales", async (req, res) => {
     try {
-      const userId = (req.query.userId as string) || "";
-      if (!userId) {
-        return res.status(400).json({ error: "userId é obrigatório" });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório" });
       }
 
       const superdb = getSuperDbClient();
@@ -2359,7 +2431,12 @@ ${JSON.stringify(sales, null, 2)}
         return res.json({ success: true, data: [] });
       }
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
+      const allowedSet = new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(isValidTenantId));
 
       // 0. Fetch from produtos table (where user_id contains packed JSON for quick sales)
       const allRows: any[] = [];
@@ -2370,23 +2447,29 @@ ${JSON.stringify(sales, null, 2)}
           .eq("company_id", companyId);
         if (Array.isArray(prodByComp.data)) {
           for (const row of prodByComp.data) {
-            allRows.push({ ...row, _table: "produtos" });
+            if (doesServerRowBelongToScope(row, allowedSet)) {
+              allRows.push({ ...row, _table: "produtos" });
+            }
           }
         }
       } catch {}
       try {
-        const prodByUser = await superdb
-          .from("produtos")
-          .select("*")
-          .in("user_id", companyUserIds);
-        if (Array.isArray(prodByUser.data)) {
-          for (const row of prodByUser.data) {
-            allRows.push({ ...row, _table: "produtos" });
+        if (companyUserIds.length > 0) {
+          const prodByUser = await superdb
+            .from("produtos")
+            .select("*")
+            .in("user_id", companyUserIds);
+          if (Array.isArray(prodByUser.data)) {
+            for (const row of prodByUser.data) {
+              if (doesServerRowBelongToScope(row, allowedSet)) {
+                allRows.push({ ...row, _table: "produtos" });
+              }
+            }
           }
         }
       } catch {}
 
-      // 1. Fetch from vendas_rapidas_itens table without restrictive column filters
+      // 1. Fetch from vendas_rapidas_itens table strictly scoped to company
       try {
         const vrByComp = await superdb
           .from("vendas_rapidas_itens")
@@ -2394,23 +2477,29 @@ ${JSON.stringify(sales, null, 2)}
           .eq("company_id", companyId);
         if (Array.isArray(vrByComp.data)) {
           for (const row of vrByComp.data) {
-            allRows.push({ ...row, _table: "vendas_rapidas_itens" });
+            if (doesServerRowBelongToScope(row, allowedSet)) {
+              allRows.push({ ...row, _table: "vendas_rapidas_itens" });
+            }
           }
         }
       } catch {}
       try {
-        const vrByUser = await superdb
-          .from("vendas_rapidas_itens")
-          .select("*")
-          .in("user_id", companyUserIds);
-        if (Array.isArray(vrByUser.data)) {
-          for (const row of vrByUser.data) {
-            allRows.push({ ...row, _table: "vendas_rapidas_itens" });
+        if (companyUserIds.length > 0) {
+          const vrByUser = await superdb
+            .from("vendas_rapidas_itens")
+            .select("*")
+            .in("user_id", companyUserIds);
+          if (Array.isArray(vrByUser.data)) {
+            for (const row of vrByUser.data) {
+              if (doesServerRowBelongToScope(row, allowedSet)) {
+                allRows.push({ ...row, _table: "vendas_rapidas_itens" });
+              }
+            }
           }
         }
       } catch {}
 
-      // 2. Fetch from quick_sales table without restrictive column filters
+      // 2. Fetch from quick_sales table strictly scoped to company
       try {
         const qsByComp = await superdb
           .from("quick_sales")
@@ -2418,36 +2507,47 @@ ${JSON.stringify(sales, null, 2)}
           .eq("company_id", companyId);
         if (Array.isArray(qsByComp.data)) {
           for (const row of qsByComp.data) {
-            allRows.push({ ...row, _table: "quick_sales" });
+            if (doesServerRowBelongToScope(row, allowedSet)) {
+              allRows.push({ ...row, _table: "quick_sales" });
+            }
           }
         }
       } catch {}
       try {
-        const qsByUser = await superdb
-          .from("quick_sales")
-          .select("*")
-          .in("user_id", companyUserIds);
-        if (Array.isArray(qsByUser.data)) {
-          for (const row of qsByUser.data) {
-            allRows.push({ ...row, _table: "quick_sales" });
+        if (companyUserIds.length > 0) {
+          const qsByUser = await superdb
+            .from("quick_sales")
+            .select("*")
+            .in("user_id", companyUserIds);
+          if (Array.isArray(qsByUser.data)) {
+            for (const row of qsByUser.data) {
+              if (doesServerRowBelongToScope(row, allowedSet)) {
+                allRows.push({ ...row, _table: "quick_sales" });
+              }
+            }
           }
         }
       } catch {}
 
-      // 3. Fetch from tenant-scoped quick_sales_config row in sales table
+      // 3. Fetch from tenant-scoped quick_sales_config_<companyId> row in sales table (never global)
       try {
-        const configIds = [
-          `quick_sales_config_${companyId}`,
-          "quick_sales_config",
-          ...companyUserIds.map((id: string) => `quick_sales_config_${id}`),
-        ];
+        const configIds = Array.from(
+          new Set(
+            [
+              `quick_sales_config_${companyId}`,
+              `quick_sales_config_${canonicalOwnerId}`,
+              ...companyUserIds.filter(isValidTenantId).map((id: string) => `quick_sales_config_${id}`)
+            ].filter(Boolean)
+          )
+        );
         const { data: salesConfig } = await superdb
           .from("sales")
-          .select("id, items")
+          .select("id, user_id, company_id, items")
           .in("id", configIds);
 
         if (Array.isArray(salesConfig)) {
           for (const cfg of salesConfig) {
+            if (!doesServerRowBelongToScope(cfg, allowedSet)) continue;
             let items = cfg?.items;
             if (typeof items === "string") {
               try {
@@ -2458,7 +2558,17 @@ ${JSON.stringify(sales, null, 2)}
             }
             if (Array.isArray(items)) {
               for (const it of items) {
-                allRows.push({ ...it, _table: "sales" });
+                if (!it || typeof it !== "object") continue;
+                const itemTenant = it.company_id || it.companyId || it.tenant_id || it.owner_id || it.user_id;
+                if (itemTenant && (!isValidTenantId(itemTenant) || !allowedSet.has(String(itemTenant).trim()))) {
+                  continue;
+                }
+                allRows.push({
+                  ...it,
+                  company_id: it.company_id || cfg.company_id || companyId,
+                  user_id: it.user_id || cfg.user_id || canonicalOwnerId,
+                  _table: "sales"
+                });
               }
             }
           }
@@ -2541,6 +2651,7 @@ ${JSON.stringify(sales, null, 2)}
 
       for (const row of allRows) {
         if (!row) continue;
+        if (!doesServerRowBelongToScope(row, allowedSet)) continue;
 
         let parsedJson: any = null;
         const rawUserId = String(row.user_id || "").trim();
@@ -2662,6 +2773,10 @@ ${JSON.stringify(sales, null, 2)}
           id: effectiveId || realRowId || `qs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           dbId: realRowId || effectiveId,
           dbTable: row._table || "quick_sales",
+          company_id: companyId,
+          user_id: canonicalOwnerId,
+          owner_id: canonicalOwnerId,
+          tenant_id: companyId,
           description,
           price,
           cost,
@@ -2684,9 +2799,11 @@ ${JSON.stringify(sales, null, 2)}
 
   app.post("/api/quick-sales", async (req, res) => {
     try {
-      const { userId, item, items } = req.body;
-      if (!userId) {
-        return res.status(400).json({ error: "userId é obrigatório" });
+      const { userId, companyId: reqCompanyId, item, items } = req.body || {};
+      const validU = isValidTenantId(userId) ? String(userId).trim() : "";
+      const validC = isValidTenantId(reqCompanyId) ? String(reqCompanyId).trim() : "";
+      if (!validU && !validC) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório" });
       }
 
       const superdb = getSuperDbClient();
@@ -2699,12 +2816,14 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(400).json({ error: "Nenhum item informado" });
       }
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, validU || validC, validC || undefined);
 
       const rows = itemsToUpsert.map((it: any) => ({
         id: it.id,
         user_id: canonicalOwnerId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: canonicalOwnerId,
         description: it.description,
         descricao: it.description,
         price: Number(it.price) || 0,
@@ -2716,7 +2835,7 @@ ${JSON.stringify(sales, null, 2)}
         created_at: new Date().toISOString()
       }));
 
-      // Upsert to vendas_rapidas_itens (strip company_id if column does not exist)
+      // Upsert to vendas_rapidas_itens
       try {
         await safeUpsertWithCompanyId(superdb, "vendas_rapidas_itens", rows);
       } catch (e) {}
@@ -2726,19 +2845,29 @@ ${JSON.stringify(sales, null, 2)}
         console.warn("[Quick Sales Server Upsert Warning]:", error.message);
       }
 
+      const stampedItems = itemsToUpsert.map((it: any) => ({
+        ...it,
+        user_id: canonicalOwnerId,
+        company_id: companyId,
+        tenant_id: companyId,
+        owner_id: canonicalOwnerId,
+      }));
+
       try {
         await safeUpsertWithCompanyId(superdb, "sales", {
           id: `quick_sales_config_${companyId}`,
           user_id: canonicalOwnerId,
           company_id: companyId,
+          tenant_id: companyId,
+          owner_id: canonicalOwnerId,
           client_name: "QUICK_SALES_CONFIG",
           client_phone: "CONFIG",
-          items: itemsToUpsert,
+          items: stampedItems,
           date: new Date().toISOString()
         });
       } catch {}
 
-      broadcastSyncEvent(companyId, "quick_sales_updated", { items: itemsToUpsert });
+      broadcastSyncEvent(companyId, "quick_sales_updated", { items: stampedItems });
 
       return res.json({ success: true });
     } catch (err: any) {
@@ -2750,10 +2879,11 @@ ${JSON.stringify(sales, null, 2)}
   app.delete("/api/quick-sales/:id", async (req, res) => {
     try {
       const { id } = req.params;
-      const userId = (req.query.userId as string) || (req.body?.userId as string) || "";
-      const dbRowId = (req.query.dbId as string) || (req.body?.dbId as string) || id;
-      if (!userId || !id) {
-        return res.status(400).json({ error: "userId e id são obrigatórios" });
+      const rawUserId = String(req.query.userId || req.body?.userId || "").trim();
+      const rawCompanyId = String(req.query.companyId || req.body?.companyId || "").trim();
+      const dbRowId = String(req.query.dbId || req.body?.dbId || id || "").trim();
+      if ((!isValidTenantId(rawUserId) && !isValidTenantId(rawCompanyId)) || !id) {
+        return res.status(400).json({ error: "userId/companyId válido e id são obrigatórios" });
       }
 
       const superdb = getSuperDbClient();
@@ -2761,64 +2891,70 @@ ${JSON.stringify(sales, null, 2)}
         return res.json({ success: true });
       }
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(rawUserId) ? rawUserId : rawCompanyId,
+        isValidTenantId(rawCompanyId) ? rawCompanyId : undefined
+      );
+      const allowedSet = new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(isValidTenantId));
+      const idsToDelete = Array.from(new Set([id, dbRowId].filter(Boolean)));
 
-      // 1. Delete from produtos table (by id, by dbRowId, or if user_id contains the id JSON)
-      try {
-        await superdb.from("produtos").delete().eq("id", id);
-      } catch (e) {}
-      if (dbRowId && dbRowId !== id) {
-        try {
-          await superdb.from("produtos").delete().eq("id", dbRowId);
-        } catch (e) {}
-      }
-      try {
-        await superdb.from("produtos").delete().like("user_id", `%"id":"${id}"%`);
-      } catch (e) {}
-      if (dbRowId && dbRowId !== id) {
-        try {
-          await superdb.from("produtos").delete().like("user_id", `%"id":"${dbRowId}"%`);
-        } catch (e) {}
-      }
+      const scopedDeleteById = async (table: string, rowId: string) => {
+        const resDel = await superdb.from(table).delete().eq("id", rowId).eq("company_id", companyId);
+        if (resDel.error && isMissingColErr(resDel.error, "company_id") && companyUserIds.length > 0) {
+          await superdb.from(table).delete().eq("id", rowId).in("user_id", companyUserIds);
+        }
+      };
 
-      // 2. Delete from vendas_rapidas_itens
-      try {
-        await superdb.from("vendas_rapidas_itens").delete().eq("id", id);
-      } catch (e) {}
-      if (dbRowId && dbRowId !== id) {
+      const scopedDeletePackedJson = async (table: string, rowId: string) => {
         try {
-          await superdb.from("vendas_rapidas_itens").delete().eq("id", dbRowId);
-        } catch (e) {}
-      }
+          const resPacked = await superdb
+            .from(table)
+            .delete()
+            .eq("company_id", companyId)
+            .like("user_id", `%"id":"${rowId}"%`);
+          if (resPacked.error && isMissingColErr(resPacked.error, "company_id")) {
+            const { data: candidates } = await superdb
+              .from(table)
+              .select("*")
+              .like("user_id", `%"id":"${rowId}"%`);
+            if (Array.isArray(candidates)) {
+              for (const row of candidates) {
+                if (row?.id && doesServerRowBelongToScope(row, allowedSet)) {
+                  await superdb.from(table).delete().eq("id", row.id);
+                }
+              }
+            }
+          }
+        } catch {}
+      };
 
-      // 3. Delete from quick_sales
-      try {
-        await superdb.from("quick_sales").delete().eq("id", id);
-      } catch (e) {}
-      if (dbRowId && dbRowId !== id) {
-        try {
-          await superdb.from("quick_sales").delete().eq("id", dbRowId);
-        } catch (e) {}
-      }
-      try {
-        await superdb.from("quick_sales").delete().like("user_id", `%"id":"${id}"%`);
-      } catch (e) {}
-      if (dbRowId && dbRowId !== id) {
-        try {
-          await superdb.from("quick_sales").delete().like("user_id", `%"id":"${dbRowId}"%`);
-        } catch (e) {}
+      for (const targetId of idsToDelete) {
+        try { await scopedDeleteById("produtos", targetId); } catch {}
+        try { await scopedDeletePackedJson("produtos", targetId); } catch {}
+        try { await scopedDeleteById("vendas_rapidas_itens", targetId); } catch {}
+        try { await scopedDeleteById("quick_sales", targetId); } catch {}
+        try { await scopedDeletePackedJson("quick_sales", targetId); } catch {}
       }
 
-      // 4. Remove from sales table quick_sales_config
+      // 4. Remove from tenant-scoped sales config rows ONLY (never global)
       try {
-        const configIds = [
-          `quick_sales_config_${companyId}`,
-          "quick_sales_config",
-          ...companyUserIds.map((uid: string) => `quick_sales_config_${uid}`),
-        ];
-        const { data: configs } = await superdb.from("sales").select("id, items").in("id", configIds);
+        const configIds = Array.from(
+          new Set(
+            [
+              `quick_sales_config_${companyId}`,
+              `quick_sales_config_${canonicalOwnerId}`,
+              ...companyUserIds.filter(isValidTenantId).map((uid: string) => `quick_sales_config_${uid}`)
+            ].filter(Boolean)
+          )
+        );
+        const { data: configs } = await superdb
+          .from("sales")
+          .select("id, user_id, company_id, items")
+          .in("id", configIds);
         if (Array.isArray(configs)) {
           for (const cfg of configs) {
+            if (!doesServerRowBelongToScope(cfg, allowedSet)) continue;
             let items = cfg?.items;
             if (typeof items === "string") {
               try { items = JSON.parse(items); } catch { items = []; }
@@ -2831,7 +2967,10 @@ ${JSON.stringify(sales, null, 2)}
                   String(it?.dbId) !== String(id) &&
                   String(it?.dbId) !== String(dbRowId)
               );
-              await superdb.from("sales").update({ items: filtered }).eq("id", cfg.id);
+              const updRes = await superdb.from("sales").update({ items: filtered }).eq("id", cfg.id).eq("company_id", companyId);
+              if (updRes.error && isMissingColErr(updRes.error, "company_id") && companyUserIds.length > 0) {
+                await superdb.from("sales").update({ items: filtered }).eq("id", cfg.id).in("user_id", companyUserIds);
+              }
             }
           }
         }
@@ -2855,25 +2994,97 @@ ${JSON.stringify(sales, null, 2)}
     );
   }
 
-  async function safeUpsertWithCompanyId(superdb: any, table: string, payload: any, options?: any) {
-    const res = options ? await superdb.from(table).upsert(payload, options) : await superdb.from(table).upsert(payload);
-    if (res.error && isMissingColErr(res.error, "company_id")) {
-      const stripped = Array.isArray(payload)
-        ? payload.map((item: any) => { const c = { ...item }; delete c.company_id; return c; })
-        : (() => { const c = { ...payload }; delete c.company_id; return c; })();
-      return options ? await superdb.from(table).upsert(stripped, options) : await superdb.from(table).upsert(stripped);
+  function extractServerMissingColName(error: any, tableName: string): string | null {
+    const errMsg = String(error?.message || error?.details || error?.hint || "");
+    const code = String(error?.code || "");
+    const colMatch =
+      errMsg.match(new RegExp(`Could not find the '([^']+)' column of '${tableName}'`, "i")) ||
+      errMsg.match(new RegExp(`column "([^"]+)" of relation "${tableName}" does not exist`, "i")) ||
+      errMsg.match(new RegExp(`column ([^\\s]+) of relation "${tableName}" does not exist`, "i")) ||
+      errMsg.match(/Could not find the '([^']+)' column/i);
+    if (colMatch && colMatch[1]) {
+      return colMatch[1].replace(/^["']|["']$/g, "");
     }
-    return res;
+    if (code === "PGRST204" || code === "42703") {
+      const generic = errMsg.match(/'([^']+)'/) || errMsg.match(/"([^"]+)"/);
+      if (generic && generic[1] && generic[1] !== tableName) {
+        return generic[1];
+      }
+    }
+    return null;
+  }
+
+  const SERVER_PROTECTED_COLS = new Set(["id", "user_id", "usuario_id"]);
+
+  async function safeUpsertWithCompanyId(superdb: any, table: string, payload: any, options?: any) {
+    const clonePayload = (src: any) =>
+      Array.isArray(src) ? src.map((item: any) => ({ ...item })) : { ...src };
+
+    let current = clonePayload(payload);
+    let lastRes: any = null;
+
+    for (let attempt = 0; attempt < 12; attempt++) {
+      const res = options
+        ? await superdb.from(table).upsert(current, options)
+        : await superdb.from(table).upsert(current);
+      if (!res.error) return res;
+      lastRes = res;
+
+      const missingCol = extractServerMissingColName(res.error, table);
+      const colToStrip =
+        missingCol && !SERVER_PROTECTED_COLS.has(missingCol)
+          ? missingCol
+          : isMissingColErr(res.error, "company_id")
+          ? "company_id"
+          : isMissingColErr(res.error, "tenant_id")
+          ? "tenant_id"
+          : isMissingColErr(res.error, "owner_id")
+          ? "owner_id"
+          : null;
+
+      if (!colToStrip) {
+        return res;
+      }
+
+      const hasCol = Array.isArray(current)
+        ? current.some((item: any) => Object.prototype.hasOwnProperty.call(item, colToStrip))
+        : Object.prototype.hasOwnProperty.call(current, colToStrip);
+
+      if (!hasCol) {
+        return res;
+      }
+
+      current = Array.isArray(current)
+        ? current.map((item: any) => {
+            const c = { ...item };
+            delete c[colToStrip];
+            return c;
+          })
+        : (() => {
+            const c = { ...current };
+            delete c[colToStrip];
+            return c;
+          })();
+    }
+
+    return lastRes;
   }
 
   // Helper to resolve canonical company owner, company_id, and all company user IDs (attendants + owner)
-  async function resolveCompanyScope(superdb: any, userId: string, explicitCompanyId?: string) {
+  async function resolveCompanyScope(superdb: any, rawUserId: string, explicitCompanyId?: string) {
+    const cleanUserId = isValidTenantId(rawUserId) ? String(rawUserId).trim() : "";
+    const cleanExplicitCompany = isValidTenantId(explicitCompanyId) ? String(explicitCompanyId).trim() : "";
+    if (!cleanUserId && !cleanExplicitCompany) {
+      throw new Error("Identificador de usuário ou empresa inválido ou ausente.");
+    }
+
+    const userId = cleanUserId || cleanExplicitCompany;
     let canonicalOwnerId = userId;
-    let companyId = explicitCompanyId || "";
+    let companyId = cleanExplicitCompany || "";
     let userRow: any = null;
     try {
       for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios"]) {
-        let rowRes = await superdb
+        const rowRes = await superdb
           .from(tbl)
           .select("*")
           .eq("id", userId)
@@ -2892,30 +3103,40 @@ ${JSON.stringify(sales, null, 2)}
           userRow.role === "seller" ||
           (!!ownerRef && ownerRef !== userId);
 
-        canonicalOwnerId = isAttendant && ownerRef ? String(ownerRef) : String(userRow.id || userId);
-        let resolvedComp = userRow.company_id || userRow.empresa_id || "";
+        const ownerCandidate = isAttendant && isValidTenantId(ownerRef) ? String(ownerRef).trim() : String(userRow.id || userId).trim();
+        canonicalOwnerId = isValidTenantId(ownerCandidate) ? ownerCandidate : userId;
 
-        if (!resolvedComp && isAttendant && ownerRef) {
+        let resolvedComp = isValidTenantId(userRow.company_id)
+          ? String(userRow.company_id).trim()
+          : isValidTenantId(userRow.empresa_id)
+          ? String(userRow.empresa_id).trim()
+          : "";
+
+        if (!resolvedComp && isAttendant && isValidTenantId(ownerRef)) {
           for (const pTbl of ["users", "usuarios"]) {
             try {
               const pRes = await superdb
                 .from(pTbl)
                 .select("id, company_id")
-                .eq("id", String(ownerRef))
+                .eq("id", String(ownerRef).trim())
                 .maybeSingle();
-              if (pRes.data?.company_id) {
-                resolvedComp = String(pRes.data.company_id);
+              if (isValidTenantId(pRes.data?.company_id)) {
+                resolvedComp = String(pRes.data.company_id).trim();
                 break;
               }
             } catch {}
           }
         }
 
-        companyId = resolvedComp || explicitCompanyId || (isAttendant && ownerRef ? String(ownerRef) : String(userRow.id || userId));
+        const compCandidate =
+          resolvedComp ||
+          cleanExplicitCompany ||
+          (isAttendant && isValidTenantId(ownerRef) ? String(ownerRef).trim() : String(userRow.id || userId).trim());
+        companyId = isValidTenantId(compCandidate) ? compCandidate : (cleanExplicitCompany || canonicalOwnerId);
       }
     } catch (uErr) {}
 
-    if (!companyId) {
+    if (!isValidTenantId(companyId)) {
       companyId = canonicalOwnerId || userId;
     }
 
@@ -2948,7 +3169,7 @@ ${JSON.stringify(sales, null, 2)}
       } catch (insCatch) {}
     }
 
-    const companyUserIds = Array.from(new Set([userId, canonicalOwnerId, companyId].filter(Boolean)));
+    const companyUserIds = Array.from(new Set([userId, canonicalOwnerId, companyId].filter(isValidTenantId)));
     try {
       let usersRes = await superdb
         .from("users")
@@ -2962,8 +3183,8 @@ ${JSON.stringify(sales, null, 2)}
       }
       if (usersRes.data && usersRes.data.length > 0) {
         usersRes.data.forEach((u: any) => {
-          if (u.id && !companyUserIds.includes(u.id)) {
-            companyUserIds.push(u.id);
+          if (u.id && isValidTenantId(u.id) && !companyUserIds.includes(String(u.id).trim())) {
+            companyUserIds.push(String(u.id).trim());
           }
         });
       }
@@ -3098,9 +3319,11 @@ ${JSON.stringify(sales, null, 2)}
   // Sales Management API
   app.post("/api/sales", async (req, res) => {
     try {
-      const { userId, companyId: reqCompanyId, sale } = req.body;
-      if (!userId || !sale || !sale.id) {
-        return res.status(400).json({ error: "userId e dados válidos da venda são obrigatórios" });
+      const { userId, companyId: reqCompanyId, sale } = req.body || {};
+      const validU = isValidTenantId(userId) ? String(userId).trim() : "";
+      const validC = isValidTenantId(reqCompanyId) ? String(reqCompanyId).trim() : "";
+      if ((!validU && !validC) || !sale || !sale.id) {
+        return res.status(400).json({ error: "userId/companyId válido e dados da venda são obrigatórios" });
       }
 
       const superdb = getSuperDbClient();
@@ -3108,7 +3331,7 @@ ${JSON.stringify(sales, null, 2)}
         return res.json({ success: true, message: "SuperDB não configurado no servidor" });
       }
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, validU || validC, validC || undefined);
 
       // Ensure canonicalOwnerId exists in users table without touching other tenants
       try {
@@ -3130,7 +3353,7 @@ ${JSON.stringify(sales, null, 2)}
         useMotoboy: !!sale.useMotoboy,
         payments: sale.payments || [],
         materialEntregue: !!sale.materialEntregue,
-        sellerId: sale.sellerId || userId || "",
+        sellerId: sale.sellerId || validU || canonicalOwnerId,
         sellerName: sale.sellerName || "",
         sellerRole: sale.sellerRole || "",
         deliveredBy: sale.deliveredBy || "",
@@ -3146,6 +3369,8 @@ ${JSON.stringify(sales, null, 2)}
         id: sale.id,
         user_id: canonicalOwnerId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: canonicalOwnerId,
         client_name: sale.clientName || "Venda",
         client_phone: clientPhoneWithMeta,
         items: sale.items || [],
@@ -3186,17 +3411,22 @@ ${JSON.stringify(sales, null, 2)}
 
   app.get("/api/sales", async (req, res) => {
     try {
-      const userId = (req.query.userId as string) || "";
-      const explicitCompanyId = (req.query.companyId as string) || undefined;
-      if (!userId) {
-        return res.status(400).json({ error: "userId é obrigatório" });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) {
         return res.json({ success: true, data: [] });
       }
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
+      const allowedSet = new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(isValidTenantId));
 
       let salesRes = await superdb
         .from("sales")
@@ -3233,6 +3463,7 @@ ${JSON.stringify(sales, null, 2)}
       }
 
       const filteredData = (salesRes.data || []).filter((d: any) => {
+        if (!doesServerRowBelongToScope(d, allowedSet)) return false;
         const idStr = String(d.id || "");
         const cname = String(d.client_name || "").trim().toUpperCase();
         return (
@@ -3333,15 +3564,19 @@ ${JSON.stringify(sales, null, 2)}
   app.delete("/api/sales/:id", async (req, res) => {
     try {
       const { id } = req.params;
-      const userId = (req.query.userId as string) || "";
-      const explicitCompanyId = (req.query.companyId as string) || "";
-      if (!userId && !explicitCompanyId) {
-        return res.status(400).json({ error: "userId ou companyId é obrigatório para excluir venda." });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório para excluir venda." });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId || explicitCompanyId, explicitCompanyId || undefined);
+      const { companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
       let delRes = await superdb.from("sales").delete().eq("id", id).eq("company_id", companyId);
       if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
         delRes = await superdb.from("sales").delete().eq("id", id).in("user_id", companyUserIds);
@@ -3360,15 +3595,20 @@ ${JSON.stringify(sales, null, 2)}
   // Expenses Management API
   app.get("/api/expenses", async (req, res) => {
     try {
-      const userId = (req.query.userId as string) || "";
-      const explicitCompanyId = (req.query.companyId as string) || undefined;
-      if (!userId) {
-        return res.status(400).json({ error: "userId é obrigatório" });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true, data: [] });
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
+      const allowedSet = new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(isValidTenantId));
 
       let expRes = await superdb
         .from("expenses")
@@ -3404,18 +3644,21 @@ ${JSON.stringify(sales, null, 2)}
         return res.json({ success: true, data: [] });
       }
 
-      const mapped = (expRes.data || []).map((d: any) => ({
-        id: d.id,
-        description: d.description,
-        value: Number(d.value) || 0,
-        date: d.date || d.created_at,
-        created_at: d.created_at || d.date,
-        category: d.category
-      })).sort((a: any, b: any) => {
-        const ta = new Date(a.created_at || a.date || 0).getTime() || 0;
-        const tb = new Date(b.created_at || b.date || 0).getTime() || 0;
-        return tb - ta;
-      });
+      const mapped = (expRes.data || [])
+        .filter((d: any) => doesServerRowBelongToScope(d, allowedSet))
+        .map((d: any) => ({
+          id: d.id,
+          description: d.description,
+          value: Number(d.value) || 0,
+          date: d.date || d.created_at,
+          created_at: d.created_at || d.date,
+          category: d.category
+        }))
+        .sort((a: any, b: any) => {
+          const ta = new Date(a.created_at || a.date || 0).getTime() || 0;
+          const tb = new Date(b.created_at || b.date || 0).getTime() || 0;
+          return tb - ta;
+        });
 
       return res.json({ success: true, data: mapped });
     } catch (err: any) {
@@ -3426,19 +3669,23 @@ ${JSON.stringify(sales, null, 2)}
 
   app.post("/api/expenses", async (req, res) => {
     try {
-      const { userId, companyId: reqCompanyId, expense } = req.body;
-      if (!userId || !expense || !expense.id) {
-        return res.status(400).json({ error: "userId e dados da despesa são obrigatórios" });
+      const { userId, companyId: reqCompanyId, expense } = req.body || {};
+      const validU = isValidTenantId(userId) ? String(userId).trim() : "";
+      const validC = isValidTenantId(reqCompanyId) ? String(reqCompanyId).trim() : "";
+      if ((!validU && !validC) || !expense || !expense.id) {
+        return res.status(400).json({ error: "userId/companyId válido e dados da despesa são obrigatórios" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, validU || validC, validC || undefined);
 
       const payload: any = {
         id: expense.id,
         user_id: canonicalOwnerId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: canonicalOwnerId,
         description: expense.description || "Despesa",
         value: Number(expense.value) || 0,
         date: expense.date || new Date().toISOString(),
@@ -3463,15 +3710,19 @@ ${JSON.stringify(sales, null, 2)}
   app.delete("/api/expenses/:id", async (req, res) => {
     try {
       const { id } = req.params;
-      const userId = (req.query.userId as string) || "";
-      const explicitCompanyId = (req.query.companyId as string) || "";
-      if (!userId && !explicitCompanyId) {
-        return res.status(400).json({ error: "userId ou companyId é obrigatório para excluir despesa." });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório para excluir despesa." });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId || explicitCompanyId, explicitCompanyId || undefined);
+      const { companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
       let delRes = await superdb.from("expenses").delete().eq("id", id).eq("company_id", companyId);
       if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
         delRes = await superdb.from("expenses").delete().eq("id", id).in("user_id", companyUserIds);
@@ -3491,15 +3742,20 @@ ${JSON.stringify(sales, null, 2)}
   // Goals (Metas) Management API
   app.get("/api/goals", async (req, res) => {
     try {
-      const userId = (req.query.userId as string) || "";
-      const explicitCompanyId = (req.query.companyId as string) || undefined;
-      if (!userId) {
-        return res.status(400).json({ error: "userId é obrigatório" });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true, data: null });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
+      const allowedSet = new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(isValidTenantId));
 
       let goalRes = await superdb
         .from("goals")
@@ -3521,7 +3777,7 @@ ${JSON.stringify(sales, null, 2)}
       }
 
       const data = goalRes.data;
-      if (!data) {
+      if (!data || !doesServerRowBelongToScope(data, allowedSet)) {
         return res.json({ success: true, data: null });
       }
 
@@ -3542,18 +3798,22 @@ ${JSON.stringify(sales, null, 2)}
 
   app.post("/api/goals", async (req, res) => {
     try {
-      const { userId, companyId: reqCompanyId, goalValue, goalType, notifiedGoalValue, notifiedGoalDate } = req.body;
-      if (!userId) {
-        return res.status(400).json({ error: "userId é obrigatório" });
+      const { userId, companyId: reqCompanyId, goalValue, goalType, notifiedGoalValue, notifiedGoalDate } = req.body || {};
+      const validU = isValidTenantId(userId) ? String(userId).trim() : "";
+      const validC = isValidTenantId(reqCompanyId) ? String(reqCompanyId).trim() : "";
+      if (!validU && !validC) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, validU || validC, validC || undefined);
 
       const payload: any = {
         user_id: canonicalOwnerId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: canonicalOwnerId,
         goal_value: Number(goalValue) || 0,
         goal_type: goalType || "daily",
         notified_goal_value: Number(notifiedGoalValue) || 0,
@@ -3580,15 +3840,20 @@ ${JSON.stringify(sales, null, 2)}
   // Company Profile Management API
   app.get("/api/company-profile", async (req, res) => {
     try {
-      const userId = (req.query.userId as string) || "";
-      const explicitCompanyId = (req.query.companyId as string) || undefined;
-      if (!userId) {
-        return res.status(400).json({ error: "userId é obrigatório" });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true, data: null });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
+      const allowedSet = new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(isValidTenantId));
 
       // Query strictly by this company's company_id, with fallback to canonicalOwnerId user_id
       let cpRes = await superdb
@@ -3605,7 +3870,7 @@ ${JSON.stringify(sales, null, 2)}
           .maybeSingle();
       }
 
-      const data = cpRes.data;
+      const data = cpRes.data && doesServerRowBelongToScope(cpRes.data, allowedSet) ? cpRes.data : null;
       const error = cpRes.error;
 
       if (!error && data && (data.trading_name || data.nome || data.nome_fantasia || data.name)) {
@@ -3668,7 +3933,7 @@ ${JSON.stringify(sales, null, 2)}
           .maybeSingle();
       }
 
-      const configData = cfgRes.data;
+      const configData = cfgRes.data && doesServerRowBelongToScope(cfgRes.data, allowedSet) ? cfgRes.data : null;
       if (configData && (configData.nome || configData.trading_name)) {
         return res.json({
           success: true,
@@ -3698,19 +3963,24 @@ ${JSON.stringify(sales, null, 2)}
 
   app.post("/api/company-profile", async (req, res) => {
     try {
-      const { userId, companyId: reqCompanyId, profile } = req.body;
-      if (!userId || !profile) {
-        return res.status(400).json({ error: "userId e profile são obrigatórios" });
+      const { userId, companyId: reqCompanyId, profile } = req.body || {};
+      const validU = isValidTenantId(userId) ? String(userId).trim() : "";
+      const validC = isValidTenantId(reqCompanyId || profile?.company_id) ? String(reqCompanyId || profile?.company_id).trim() : "";
+      if ((!validU && !validC) || !profile) {
+        return res.status(400).json({ error: "userId/companyId válido e profile são obrigatórios" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId || profile.company_id);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(superdb, validU || validC, validC || undefined);
+      const allowedSet = new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(isValidTenantId));
 
       const validFields = [
         "id",
         "user_id",
         "company_id",
+        "tenant_id",
+        "owner_id",
         "name",
         "nome_fantasia",
         "trading_name",
@@ -3735,7 +4005,7 @@ ${JSON.stringify(sales, null, 2)}
         .select("id, user_id, company_id")
         .eq("company_id", companyId)
         .maybeSingle();
-      if (!existingByComp.error && existingByComp.data) {
+      if (!existingByComp.error && existingByComp.data && doesServerRowBelongToScope(existingByComp.data, allowedSet)) {
         existingRow = existingByComp.data;
       } else {
         const existingByUser = await superdb
@@ -3743,15 +4013,17 @@ ${JSON.stringify(sales, null, 2)}
           .select("id, user_id, company_id")
           .eq("user_id", canonicalOwnerId)
           .maybeSingle();
-        if (!existingByUser.error && existingByUser.data) {
+        if (!existingByUser.error && existingByUser.data && doesServerRowBelongToScope(existingByUser.data, allowedSet)) {
           existingRow = existingByUser.data;
         }
       }
 
       const rawData: Record<string, any> = {
         id: existingRow?.id || companyId,
-        user_id: existingRow?.user_id || canonicalOwnerId,
+        user_id: canonicalOwnerId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: canonicalOwnerId,
         name: profile.tradingName || "",
         nome_fantasia: profile.tradingName || "",
         trading_name: profile.tradingName || "",
@@ -3822,7 +4094,7 @@ ${JSON.stringify(sales, null, 2)}
       if (error) {
         console.warn("[Server POST /api/company-profile] Notice:", error.message);
         const colMatch = error.message?.match(/Could not find the '([^']+)' column/i);
-        if (colMatch && colMatch[1]) {
+        if (colMatch && colMatch[1] && !SERVER_PROTECTED_COLS.has(colMatch[1])) {
           delete payload[colMatch[1]];
           if (existingRow?.id) {
             await superdb.from("company_profile").update(payload).eq("id", existingRow.id);
@@ -3835,19 +4107,21 @@ ${JSON.stringify(sales, null, 2)}
       try {
         const existingCfg = await superdb
           .from("empresa_config")
-          .select("id")
+          .select("id, user_id, company_id")
           .eq("company_id", companyId)
           .maybeSingle();
         const cfgPayload = {
-          id: existingCfg?.data?.id || companyId,
+          id: existingCfg?.data?.id && doesServerRowBelongToScope(existingCfg.data, allowedSet) ? existingCfg.data.id : companyId,
           user_id: canonicalOwnerId,
           company_id: companyId,
+          tenant_id: companyId,
+          owner_id: canonicalOwnerId,
           nome: profile.tradingName || "",
           trading_name: profile.tradingName || "",
           logo: profile.logo || null,
           updated_at: new Date().toISOString()
         };
-        if (existingCfg?.data?.id) {
+        if (existingCfg?.data?.id && doesServerRowBelongToScope(existingCfg.data, allowedSet)) {
           await superdb.from("empresa_config").update(cfgPayload).eq("id", existingCfg.data.id);
         } else {
           await safeUpsertWithCompanyId(superdb, "empresa_config", cfgPayload, { onConflict: "id" });
@@ -3867,15 +4141,20 @@ ${JSON.stringify(sales, null, 2)}
   // Products Management API
   app.get("/api/products", async (req, res) => {
     try {
-      const userId = (req.query.userId as string) || "";
-      const explicitCompanyId = (req.query.companyId as string) || undefined;
-      if (!userId) {
-        return res.status(400).json({ error: "userId é obrigatório" });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true, data: [] });
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
+      const allowedSet = new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(isValidTenantId));
 
       let prodRes = await superdb
         .from("produtos")
@@ -3894,19 +4173,23 @@ ${JSON.stringify(sales, null, 2)}
         return res.json({ success: true, data: [] });
       }
 
-      const mapped = (prodRes.data || []).map((d: any) => {
-        const cost = Number(d.cost_price ?? d.costPrice ?? d.preco_custo ?? d.valor_custo ?? 0);
-        const sale = Number(d.sale_price ?? d.salePrice ?? d.preco_venda ?? d.valor_venda ?? 0);
-        return {
-          id: d.id,
-          description: d.description || d.name || d.nome || d.descricao || "",
-          costPrice: cost,
-          salePrice: sale,
-          profit: Number(d.profit ?? d.lucro ?? (sale - cost)),
-          minStock: Number(d.min_stock ?? d.minStock ?? d.estoque_minimo ?? 0),
-          currentStock: Number(d.current_stock ?? d.currentStock ?? d.estoque_atual ?? 0)
-        };
-      });
+      const mapped = (prodRes.data || [])
+        .filter((d: any) => doesServerRowBelongToScope(d, allowedSet))
+        .map((d: any) => {
+          const cost = Number(d.cost_price ?? d.costPrice ?? d.preco_custo ?? d.valor_custo ?? 0);
+          const sale = Number(d.sale_price ?? d.salePrice ?? d.preco_venda ?? d.valor_venda ?? 0);
+          return {
+            id: d.id,
+            user_id: d.user_id || canonicalOwnerId,
+            company_id: d.company_id || companyId,
+            description: d.description || d.name || d.nome || d.descricao || "",
+            costPrice: cost,
+            salePrice: sale,
+            profit: Number(d.profit ?? d.lucro ?? (sale - cost)),
+            minStock: Number(d.min_stock ?? d.minStock ?? d.estoque_minimo ?? 0),
+            currentStock: Number(d.current_stock ?? d.currentStock ?? d.estoque_atual ?? 0)
+          };
+        });
 
       return res.json({ success: true, data: mapped });
     } catch (err: any) {
@@ -3917,14 +4200,16 @@ ${JSON.stringify(sales, null, 2)}
 
   app.post("/api/products", async (req, res) => {
     try {
-      const { userId, companyId: reqCompanyId, product } = req.body;
-      if (!userId || !product || !product.id) {
-        return res.status(400).json({ error: "userId e dados do produto são obrigatórios" });
+      const { userId, companyId: reqCompanyId, product } = req.body || {};
+      const validU = isValidTenantId(userId) ? String(userId).trim() : "";
+      const validC = isValidTenantId(reqCompanyId) ? String(reqCompanyId).trim() : "";
+      if ((!validU && !validC) || !product || !product.id) {
+        return res.status(400).json({ error: "userId/companyId válido e dados do produto são obrigatórios" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, validU || validC, validC || undefined);
 
       // Ensure canonicalOwnerId exists in users table without touching other tenants
       try {
@@ -3948,6 +4233,8 @@ ${JSON.stringify(sales, null, 2)}
         id: product.id,
         user_id: canonicalOwnerId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: canonicalOwnerId,
         nome: descriptionText,
         description: descriptionText,
         name: descriptionText,
@@ -3970,6 +4257,8 @@ ${JSON.stringify(sales, null, 2)}
           id: product.id,
           user_id: canonicalOwnerId,
           company_id: companyId,
+          tenant_id: companyId,
+          owner_id: canonicalOwnerId,
           nome: descriptionText,
           preco_custo: costValue,
           preco_venda: saleValue,
@@ -3980,6 +4269,8 @@ ${JSON.stringify(sales, null, 2)}
 
       const mappedProduct = {
         id: product.id,
+        user_id: canonicalOwnerId,
+        company_id: companyId,
         description: descriptionText,
         costPrice: costValue,
         salePrice: saleValue,
@@ -4000,15 +4291,19 @@ ${JSON.stringify(sales, null, 2)}
   app.delete("/api/products/:id", async (req, res) => {
     try {
       const { id } = req.params;
-      const userId = (req.query.userId as string) || "";
-      const explicitCompanyId = (req.query.companyId as string) || "";
-      if (!userId && !explicitCompanyId) {
-        return res.status(400).json({ error: "userId ou companyId é obrigatório para excluir produto." });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório para excluir produto." });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId || explicitCompanyId, explicitCompanyId || undefined);
+      const { companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
       let delRes = await superdb.from("produtos").delete().eq("id", id).eq("company_id", companyId);
       if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
         delRes = await superdb.from("produtos").delete().eq("id", id).in("user_id", companyUserIds);
@@ -4028,15 +4323,20 @@ ${JSON.stringify(sales, null, 2)}
   // Clientes Management API
   app.get("/api/clientes", async (req, res) => {
     try {
-      const userId = (req.query.userId as string) || "";
-      const explicitCompanyId = (req.query.companyId as string) || undefined;
-      if (!userId) {
-        return res.status(400).json({ error: "userId é obrigatório" });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true, data: [] });
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId, explicitCompanyId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
+      const allowedSet = new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(isValidTenantId));
 
       let cliRes = await superdb
         .from("clientes")
@@ -4057,7 +4357,8 @@ ${JSON.stringify(sales, null, 2)}
         return res.status(500).json({ error: cliRes.error.message });
       }
 
-      return res.json({ success: true, data: cliRes.data || [] });
+      const scopedClientes = (cliRes.data || []).filter((c: any) => doesServerRowBelongToScope(c, allowedSet));
+      return res.json({ success: true, data: scopedClientes });
     } catch (err: any) {
       console.error("[Server GET /api/clientes Exception]:", err);
       return res.status(500).json({ error: err.message });
@@ -6631,14 +6932,16 @@ ${JSON.stringify(sales, null, 2)}
 
   app.post("/api/clientes", async (req, res) => {
     try {
-      const { userId, companyId: reqCompanyId, cliente } = req.body;
-      if (!userId || !cliente || !cliente.id) {
-        return res.status(400).json({ error: "userId e dados do cliente são obrigatórios" });
+      const { userId, companyId: reqCompanyId, cliente } = req.body || {};
+      const validU = isValidTenantId(userId) ? String(userId).trim() : "";
+      const validC = isValidTenantId(reqCompanyId) ? String(reqCompanyId).trim() : "";
+      if ((!validU && !validC) || !cliente || !cliente.id) {
+        return res.status(400).json({ error: "userId/companyId válido e dados do cliente são obrigatórios" });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, userId, reqCompanyId);
+      const { canonicalOwnerId, companyId } = await resolveCompanyScope(superdb, validU || validC, validC || undefined);
 
       // Ensure user exists in users table
       try {
@@ -6655,6 +6958,8 @@ ${JSON.stringify(sales, null, 2)}
         ...cliente,
         user_id: canonicalOwnerId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: canonicalOwnerId,
         updated_at: new Date().toISOString()
       };
 
@@ -6676,15 +6981,19 @@ ${JSON.stringify(sales, null, 2)}
   app.delete("/api/clientes/:id", async (req, res) => {
     try {
       const { id } = req.params;
-      const userId = (req.query.userId as string) || "";
-      const explicitCompanyId = (req.query.companyId as string) || "";
-      if (!userId && !explicitCompanyId) {
-        return res.status(400).json({ error: "userId ou companyId é obrigatório para excluir cliente." });
+      const userId = String(req.query.userId || "").trim();
+      const explicitCompanyId = String(req.query.companyId || "").trim();
+      if (!isValidTenantId(userId) && !isValidTenantId(explicitCompanyId)) {
+        return res.status(400).json({ error: "userId ou companyId válido é obrigatório para excluir cliente." });
       }
       const superdb = getSuperDbClient();
       if (!superdb) return res.json({ success: true });
 
-      const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId || explicitCompanyId, explicitCompanyId || undefined);
+      const { companyId, companyUserIds } = await resolveCompanyScope(
+        superdb,
+        isValidTenantId(userId) ? userId : explicitCompanyId,
+        isValidTenantId(explicitCompanyId) ? explicitCompanyId : undefined
+      );
       let delRes = await superdb.from("clientes").delete().eq("id", id).eq("company_id", companyId);
       if (delRes.error && isMissingColErr(delRes.error, "company_id")) {
         delRes = await superdb.from("clientes").delete().eq("id", id).in("user_id", companyUserIds);
@@ -6703,9 +7012,9 @@ ${JSON.stringify(sales, null, 2)}
   // Direct Server-Side Backup Restore (uses service_role to insert all tables in SuperDB and broadcast to all terminals)
   app.post("/api/backup/restore", async (req, res) => {
     try {
-      const { userId, backupData } = req.body;
-      if (!userId || !backupData) {
-        return res.status(400).json({ error: "userId e backupData são obrigatórios" });
+      const { userId, backupData } = req.body || {};
+      if (!isValidTenantId(userId) || !backupData) {
+        return res.status(400).json({ error: "userId válido e backupData são obrigatórios" });
       }
 
       const superdb = getSuperDbClient();
@@ -6713,7 +7022,7 @@ ${JSON.stringify(sales, null, 2)}
         return res.json({ success: true, message: "SuperDB não configurado no servidor" });
       }
 
-      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
+      const { canonicalOwnerId, companyId, companyUserIds } = await resolveCompanyScope(superdb, String(userId).trim());
 
       // Ensure user exists in users table
       try {

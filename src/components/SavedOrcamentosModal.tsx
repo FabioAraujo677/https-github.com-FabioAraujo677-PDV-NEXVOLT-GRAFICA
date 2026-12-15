@@ -79,9 +79,13 @@ export function SavedOrcamentosModal({
   const [deletingId, setDeletingId] = useState<string | null>(null);
 
   const tenantRef = currentUser || userId;
-  const companyOwnerId = (typeof userId === "string" && userId) ? userId : (currentUser?.owner_id || currentUser?.id || "global");
+  const companyOwnerId = (typeof userId === "string" && userId.trim()) ? userId.trim() : (currentUser?.owner_id || currentUser?.id || "");
 
   const fetchDbOrcamentos = async () => {
+    if (!companyOwnerId) {
+      setDbOrcamentos([]);
+      return;
+    }
     setIsLoading(true);
     try {
       if (!isSuperDbConfigured() || !isBrowserOnline()) {

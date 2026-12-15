@@ -21,15 +21,34 @@ export const normalizeCategoryKey = (val: string): string =>
     .toLowerCase()
     .trim();
 
+const INVALID_CATEGORY_SCOPE = new Set([
+  "",
+  "global",
+  "default",
+  "general",
+  "null",
+  "undefined",
+  "none",
+  "nan",
+]);
+
+function isValidCategoryScope(companyScopeId?: string | null): boolean {
+  if (typeof companyScopeId !== "string") return false;
+  const trimmed = companyScopeId.trim();
+  return trimmed.length > 0 && !INVALID_CATEGORY_SCOPE.has(trimmed.toLowerCase());
+}
+
 export const getCategoryStorageKey = (companyScopeId: string): string =>
-  `NUCLEO_PAPELARIA_CATEGORIES_${companyScopeId || "global"}`;
+  isValidCategoryScope(companyScopeId) ? `NUCLEO_PAPELARIA_CATEGORIES_${companyScopeId.trim()}` : "";
 
 export const getMetaStorageKey = (companyScopeId: string): string =>
-  `NUCLEO_PAPELARIA_META_${companyScopeId || "global"}`;
+  isValidCategoryScope(companyScopeId) ? `NUCLEO_PAPELARIA_META_${companyScopeId.trim()}` : "";
 
 export const loadCustomCategories = (companyScopeId: string): string[] => {
+  const key = getCategoryStorageKey(companyScopeId);
+  if (!key) return [];
   try {
-    const raw = localStorage.getItem(getCategoryStorageKey(companyScopeId));
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : [];
     return Array.isArray(parsed)
       ? parsed.map((c) => String(c || "").trim()).filter(Boolean)
@@ -52,12 +71,12 @@ export const saveCustomCategories = (
     if (!seen.has(key)) seen.set(key, clean);
   });
   const deduped = Array.from(seen.values());
-  try {
-    localStorage.setItem(
-      getCategoryStorageKey(companyScopeId),
-      JSON.stringify(deduped)
-    );
-  } catch {}
+  const storageKey = getCategoryStorageKey(companyScopeId);
+  if (storageKey) {
+    try {
+      localStorage.setItem(storageKey, JSON.stringify(deduped));
+    } catch {}
+  }
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("categories_updated"));
   }
@@ -67,8 +86,10 @@ export const saveCustomCategories = (
 export const loadProductMetaMap = (
   companyScopeId: string
 ): Record<string, PapelariaProductMeta> => {
+  const key = getMetaStorageKey(companyScopeId);
+  if (!key) return {};
   try {
-    const raw = localStorage.getItem(getMetaStorageKey(companyScopeId));
+    const raw = localStorage.getItem(key);
     const parsed = raw ? JSON.parse(raw) : {};
     return parsed && typeof parsed === "object" ? parsed : {};
   } catch {
@@ -80,11 +101,10 @@ export const saveProductMetaMap = (
   companyScopeId: string,
   metaMap: Record<string, PapelariaProductMeta>
 ): void => {
+  const key = getMetaStorageKey(companyScopeId);
+  if (!key) return;
   try {
-    localStorage.setItem(
-      getMetaStorageKey(companyScopeId),
-      JSON.stringify(metaMap)
-    );
+    localStorage.setItem(key, JSON.stringify(metaMap));
   } catch {}
 };
 
@@ -238,7 +258,10 @@ export async function deleteCategoryAndReassignProducts(params: {
           : p
       );
       try {
-        localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
+        if (isValidCategoryScope(companyScopeId)) {
+          localStorage.setItem(`NUCLEO_PRODUCTS_${companyScopeId.trim()}`, JSON.stringify(updated));
+        }
+        localStorage.removeItem("NUCLEO_PRODUCTS");
       } catch {}
       return updated;
     });

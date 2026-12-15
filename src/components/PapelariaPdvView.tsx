@@ -316,7 +316,7 @@ export function PapelariaPdvView({
     resolveCompanyId(currentUser) ||
     currentUser?.owner_id ||
     currentUser?.id ||
-    "global";
+    "";
 
   // Local mirror for barcode / category / quick button color so they persist even if remote SQL omits optional columns
   const [productMetaMap, setProductMetaMap] = useState<
@@ -914,9 +914,12 @@ export function PapelariaPdvView({
     setCatalogProducts((prev) => {
       const list = Array.isArray(prev) ? prev : [];
       const updated = [...createdProducts, ...list];
-      try {
-        localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-      } catch {}
+      if (companyScopeId) {
+        try {
+          localStorage.setItem(`NUCLEO_PRODUCTS_${companyScopeId}`, JSON.stringify(updated));
+          localStorage.removeItem("NUCLEO_PRODUCTS");
+        } catch {}
+      }
       return updated;
     });
     window.dispatchEvent(new CustomEvent("products_updated"));
@@ -1131,9 +1134,12 @@ export function PapelariaPdvView({
         const updated = exists
           ? list.map((p) => (String(p.id) === targetId ? productPayload : p))
           : [productPayload, ...list];
-        try {
-          localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-        } catch {}
+        if (companyScopeId) {
+          try {
+            localStorage.setItem(`NUCLEO_PRODUCTS_${companyScopeId}`, JSON.stringify(updated));
+            localStorage.removeItem("NUCLEO_PRODUCTS");
+          } catch {}
+        }
         return updated;
       });
       window.dispatchEvent(new CustomEvent("products_updated"));
@@ -1177,9 +1183,12 @@ export function PapelariaPdvView({
       setCatalogProducts((prev) => {
         const list = Array.isArray(prev) ? prev : [];
         const updated = list.filter((p) => String(p.id) !== targetId);
-        try {
-          localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-        } catch {}
+        if (companyScopeId) {
+          try {
+            localStorage.setItem(`NUCLEO_PRODUCTS_${companyScopeId}`, JSON.stringify(updated));
+            localStorage.removeItem("NUCLEO_PRODUCTS");
+          } catch {}
+        }
         return updated;
       });
 
@@ -1252,9 +1261,12 @@ export function PapelariaPdvView({
         const updated = list.map((p) =>
           String(p.id) === prodId ? { ...p, currentStock: nextStock } : p
         );
-        try {
-          localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-        } catch {}
+        if (companyScopeId) {
+          try {
+            localStorage.setItem(`NUCLEO_PRODUCTS_${companyScopeId}`, JSON.stringify(updated));
+            localStorage.removeItem("NUCLEO_PRODUCTS");
+          } catch {}
+        }
         return updated;
       });
       window.dispatchEvent(new CustomEvent("products_updated"));

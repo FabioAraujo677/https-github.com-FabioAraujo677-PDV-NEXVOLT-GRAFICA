@@ -210,7 +210,7 @@ export function OrcamentoView({
   const companyScopeId =
     resolveCompanyId(currentUser) ||
     (typeof userId === "string" && userId.trim() ? userId.trim() : "") ||
-    "global";
+    "";
   const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}|${userId || ""}`;
   // Individual panel expand / focus mode (ideal for tablet & mobile)
   const [expandedPanel, setExpandedPanel] = useState<null | "drawing" | "measures" | "items">(null);
@@ -311,9 +311,10 @@ export function OrcamentoView({
   const loadCatalogProductsFromDb = async () => {
     if (!isSuperDbConfigured()) return;
     try {
-      const targetId = companyScopeId !== "global" ? companyScopeId : undefined;
-      const list = await dbGetCatalogProducts(targetId || (currentUser?.id as string));
-      if (Array.isArray(list) && list.length > 0) {
+      const targetId = companyScopeId || (currentUser?.id as string) || "";
+      if (!targetId) return;
+      const list = await dbGetCatalogProducts(targetId);
+      if (Array.isArray(list)) {
         setDbCatalogProducts(list);
       }
     } catch {}
@@ -1371,7 +1372,7 @@ export function OrcamentoView({
 
     const newProductsCreated: CatalogProduct[] = [];
     const targetCompanyScope =
-      companyScopeId !== "global" ? companyScopeId : (currentUser?.id as string) || "";
+      companyScopeId || (currentUser?.id as string) || "";
 
     for (const item of itemsList) {
       if (!(item.isInlineProduct || item.isCustomText)) continue;
@@ -1415,9 +1416,12 @@ export function OrcamentoView({
     if (newProductsCreated.length > 0) {
       setDbCatalogProducts((prev) => {
         const next = [...newProductsCreated, ...prev];
-        try {
-          localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(next));
-        } catch {}
+        if (targetCompanyScope) {
+          try {
+            localStorage.setItem(`NUCLEO_PRODUCTS_${targetCompanyScope}`, JSON.stringify(next));
+            localStorage.removeItem("NUCLEO_PRODUCTS");
+          } catch {}
+        }
         return next;
       });
       window.dispatchEvent(new CustomEvent("products_updated"));
@@ -2113,7 +2117,11 @@ export function OrcamentoView({
   // Garante que materiais padrões iniciais sejam gravados no banco na primeira edição/criação
   const ensureDefaultMaterialsSeeded = async (currentList: MaterialItem[]): Promise<MaterialItem[] | null> => {
     if (materialsFromDb) return currentList;
-    const companyId = resolveCompanyId(tenantRef) || "default";
+    const companyId = resolveCompanyId(tenantRef);
+    if (!companyId) {
+      addToast("Usuário/empresa não autenticado para sincronizar materiais.", "error");
+      return null;
+    }
     const seeded: MaterialItem[] = [];
     for (const mat of currentList) {
       const scopedId = mat.id.startsWith(`${companyId}_`) ? mat.id : `${companyId}_${mat.id}`;
@@ -2144,7 +2152,8 @@ export function OrcamentoView({
     const baseList = await ensureDefaultMaterialsSeeded(materials);
     if (!baseList) return;
 
-    const companyId = resolveCompanyId(tenantRef) || "default";
+    const companyId = resolveCompanyId(tenantRef);
+    if (!companyId) return;
     const newItem: MaterialItem = {
       id: `mat-${companyId.slice(0, 8)}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       name: newMatName.trim(),
@@ -2192,7 +2201,8 @@ export function OrcamentoView({
     const baseList = await ensureDefaultMaterialsSeeded(materials);
     if (!baseList) return;
 
-    const companyId = resolveCompanyId(tenantRef) || "default";
+    const companyId = resolveCompanyId(tenantRef);
+    if (!companyId) return;
     const targetId = materialsFromDb
       ? editingMaterial.id
       : editingMaterial.id.startsWith(`${companyId}_`)
@@ -2237,7 +2247,8 @@ export function OrcamentoView({
     const baseList = await ensureDefaultMaterialsSeeded(materials);
     if (!baseList) return;
 
-    const companyId = resolveCompanyId(tenantRef) || "default";
+    const companyId = resolveCompanyId(tenantRef);
+    if (!companyId) return;
     const targetId = materialsFromDb
       ? matId
       : matId.startsWith(`${companyId}_`)

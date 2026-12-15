@@ -9,6 +9,43 @@ import {
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+const INVALID_TENANT_TOKENS = new Set(["global", "default", "general", "null", "undefined", "none", "nan"]);
+
+const isValidTenantIdentifier = (val) => {
+  if (val === null || val === undefined) return false;
+  const s = String(val).trim();
+  if (!s) return false;
+  return !INVALID_TENANT_TOKENS.has(s.toLowerCase());
+};
+
+const doesRowBelongToScope = (row, allowedIds) => {
+  if (!row || typeof row !== "object") return false;
+  const allowed =
+    allowedIds instanceof Set
+      ? allowedIds
+      : new Set((Array.isArray(allowedIds) ? allowedIds : []).map((v) => String(v || "").trim()).filter(isValidTenantIdentifier));
+  if (allowed.size === 0) return false;
+
+  const companyRefs = [row.company_id, row.companyId, row.empresa_id, row.tenant_id, row.tenantId]
+    .map((v) => String(v || "").trim())
+    .filter((v) => v && !v.startsWith("{"));
+
+  if (companyRefs.length > 0) {
+    if (companyRefs.some((v) => !isValidTenantIdentifier(v) || !allowed.has(v))) {
+      return false;
+    }
+    return true;
+  }
+
+  const userRefs = [row.owner_id, row.ownerId, row.usuario_principal_id, row.user_id, row.usuario_id]
+    .map((v) => String(v || "").trim())
+    .filter((v) => v && !v.startsWith("{"));
+
+  if (userRefs.length === 0) return false;
+  if (userRefs.some((v) => !isValidTenantIdentifier(v))) return false;
+  return userRefs.some((v) => allowed.has(v));
+};
+
 const isMissingColErrObj = (errObj, colName) => {
   const msg = String(errObj?.message || "").toLowerCase();
   const code = String(errObj?.code || "");
@@ -43,11 +80,13 @@ const extractMissingColName = (errObj, tableName) => {
   return null;
 };
 
+const PROTECTED_WRITE_COLS = new Set(["id", "user_id", "usuario_id"]);
+
 const tryRestWrite = async ({ table, method, query, body, prefer }) => {
   const payload = { ...body };
   let lastRes = null;
 
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 20; i++) {
     const res = await superdbRestRequest({
       table,
       method,
@@ -59,7 +98,7 @@ const tryRestWrite = async ({ table, method, query, body, prefer }) => {
     lastRes = res;
 
     const missingCol = extractMissingColName(res.error, table);
-    if (missingCol && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
+    if (missingCol && !PROTECTED_WRITE_COLS.has(missingCol) && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
       delete payload[missingCol];
       continue;
     }
@@ -80,11 +119,18 @@ const tryRestWrite = async ({ table, method, query, body, prefer }) => {
 };
 
 export const resolveTenantScopeViaRest = async (rawUserId, explicitCompanyId) => {
-  const userId = String(rawUserId || "").trim();
-  const reqComp = String(explicitCompanyId || "").trim();
+  const rawU = String(rawUserId || "").trim();
+  const rawC = String(explicitCompanyId || "").trim();
+  const userId = isValidTenantIdentifier(rawU) ? rawU : "";
+  const reqComp = isValidTenantIdentifier(rawC) ? rawC : "";
+
+  if (!userId && !reqComp) {
+    throw new Error("Identificador de usuário ou empresa inválido ou ausente.");
+  }
+
   let canonicalOwnerId = userId || reqComp;
   let companyId = reqComp || userId;
-  const candidateIds = new Set([userId, reqComp].filter(Boolean));
+  const candidateIds = new Set([userId, reqComp].filter(isValidTenantIdentifier));
 
   if (userId) {
     for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios"]) {
@@ -103,29 +149,40 @@ export const resolveTenantScopeViaRest = async (rawUserId, explicitCompanyId) =>
             row.role === "atendente" ||
             row.role === "seller" ||
             (!!ownerRef && ownerRef !== row.id);
-          canonicalOwnerId = isAttendant && ownerRef ? String(ownerRef) : String(row.id || userId);
-          let resolvedComp = row.company_id || row.empresa_id || null;
+          const ownerCandidate = isAttendant && isValidTenantIdentifier(ownerRef) ? String(ownerRef).trim() : String(row.id || userId).trim();
+          canonicalOwnerId = isValidTenantIdentifier(ownerCandidate) ? ownerCandidate : userId;
 
-          if (!resolvedComp && isAttendant && ownerRef) {
+          let resolvedComp = isValidTenantIdentifier(row.company_id)
+            ? String(row.company_id).trim()
+            : isValidTenantIdentifier(row.empresa_id)
+            ? String(row.empresa_id).trim()
+            : null;
+
+          if (!resolvedComp && isAttendant && isValidTenantIdentifier(ownerRef)) {
             for (const pTbl of ["users", "usuarios"]) {
               try {
                 const pRes = await superdbRestRequest({
                   table: pTbl,
                   method: "GET",
-                  query: `id=eq.${encodeURIComponent(String(ownerRef))}&select=id,company_id&limit=1`
+                  query: `id=eq.${encodeURIComponent(String(ownerRef).trim())}&select=id,company_id&limit=1`
                 });
-                if (Array.isArray(pRes.data) && pRes.data[0]?.company_id) {
-                  resolvedComp = pRes.data[0].company_id;
+                if (Array.isArray(pRes.data) && isValidTenantIdentifier(pRes.data[0]?.company_id)) {
+                  resolvedComp = String(pRes.data[0].company_id).trim();
                   break;
                 }
               } catch {}
             }
           }
 
-          companyId = String(resolvedComp || reqComp || (isAttendant && ownerRef ? ownerRef : row.id) || userId);
-          candidateIds.add(canonicalOwnerId);
-          candidateIds.add(companyId);
-          if (row.id) candidateIds.add(String(row.id));
+          const resolvedCompanyCandidate =
+            resolvedComp ||
+            reqComp ||
+            (isAttendant && isValidTenantIdentifier(ownerRef) ? String(ownerRef).trim() : String(row.id || userId).trim());
+          companyId = isValidTenantIdentifier(resolvedCompanyCandidate) ? resolvedCompanyCandidate : (reqComp || canonicalOwnerId);
+
+          if (isValidTenantIdentifier(canonicalOwnerId)) candidateIds.add(canonicalOwnerId);
+          if (isValidTenantIdentifier(companyId)) candidateIds.add(companyId);
+          if (isValidTenantIdentifier(row.id)) candidateIds.add(String(row.id).trim());
           break;
         }
       } catch {}
@@ -135,12 +192,12 @@ export const resolveTenantScopeViaRest = async (rawUserId, explicitCompanyId) =>
   return {
     canonicalOwnerId: canonicalOwnerId || companyId,
     companyId: companyId || canonicalOwnerId,
-    candidateIds: Array.from(candidateIds).filter(Boolean)
+    candidateIds: Array.from(candidateIds).filter(isValidTenantIdentifier)
   };
 };
 
 const buildInFilter = (values) => {
-  const safe = values.map((v) => String(v).trim()).filter(Boolean);
+  const safe = values.map((v) => String(v).trim()).filter(isValidTenantIdentifier);
   if (safe.length === 0) return "";
   return `(${safe.map((v) => `"${v.replace(/"/g, "")}"`).join(",")})`;
 };
@@ -173,13 +230,15 @@ export const handleCaixaStatusRoute = async (req, res) => {
   try {
     if (method === "GET") {
       const q = parseQueryParams(req);
-      const rawId = q.userId || q.companyId;
-      if (!rawId) {
-        return sendJson(res, 400, { success: false, error: "userId ou companyId é obrigatório" });
+      const validUser = isValidTenantIdentifier(q.userId) ? q.userId : "";
+      const validComp = isValidTenantIdentifier(q.companyId) ? q.companyId : "";
+      if (!validUser && !validComp) {
+        return sendJson(res, 400, { success: false, error: "userId ou companyId válido é obrigatório" });
       }
 
-      const { canonicalOwnerId, companyId, candidateIds } = await resolveTenantScopeViaRest(q.userId || q.companyId, q.companyId);
+      const { canonicalOwnerId, companyId, candidateIds } = await resolveTenantScopeViaRest(validUser || validComp, validComp);
       const userIn = buildInFilter(candidateIds);
+      const allowedSet = new Set(candidateIds);
 
       let statusRows = [];
       let statusQuery = await superdbRestRequest({
@@ -197,7 +256,7 @@ export const handleCaixaStatusRoute = async (req, res) => {
       }
 
       if (!statusQuery.error && Array.isArray(statusQuery.data)) {
-        statusRows = statusQuery.data;
+        statusRows = statusQuery.data.filter((r) => doesRowBelongToScope(r, allowedSet));
       }
 
       if (statusRows.length === 0 && userIn) {
@@ -207,7 +266,7 @@ export const handleCaixaStatusRoute = async (req, res) => {
           query: `user_id=in.${encodeURIComponent(userIn)}&select=*&order=created_at.desc&limit=15`
         });
         if (!byUserFallback.error && Array.isArray(byUserFallback.data)) {
-          statusRows = byUserFallback.data;
+          statusRows = byUserFallback.data.filter((r) => doesRowBelongToScope(r, allowedSet));
         }
       }
 
@@ -227,7 +286,8 @@ export const handleCaixaStatusRoute = async (req, res) => {
           });
         }
         if (!hRes.error && Array.isArray(hRes.data)) {
-          history = hRes.data.map((h) => {
+          const scopedHist = hRes.data.filter((h) => doesRowBelongToScope(h, allowedSet));
+          history = scopedHist.map((h) => {
             if (h.dados_completos_json && typeof h.dados_completos_json === "object") {
               return { id: h.id || h.dados_completos_json.id, ...h.dados_completos_json };
             }
@@ -307,14 +367,17 @@ export const handleCaixaStatusRoute = async (req, res) => {
 
     if (method === "POST" || method === "PUT" || method === "PATCH") {
       const body = await parseBodySafe(req);
-      const rawUserId = String(body.userId || body.companyId || "").trim();
-      const explicitCompanyId = String(body.companyId || "").trim();
-      if (!rawUserId) {
-        return sendJson(res, 400, { success: false, error: "userId ou companyId é obrigatório" });
+      const rawU = String(body.userId || body.companyId || "").trim();
+      const rawC = String(body.companyId || "").trim();
+      const rawUserId = isValidTenantIdentifier(rawU) ? rawU : "";
+      const explicitCompanyId = isValidTenantIdentifier(rawC) ? rawC : "";
+      if (!rawUserId && !explicitCompanyId) {
+        return sendJson(res, 400, { success: false, error: "userId ou companyId válido é obrigatório" });
       }
 
-      const { canonicalOwnerId, companyId, candidateIds } = await resolveTenantScopeViaRest(rawUserId, explicitCompanyId);
+      const { canonicalOwnerId, companyId, candidateIds } = await resolveTenantScopeViaRest(rawUserId || explicitCompanyId, explicitCompanyId);
       const userIn = buildInFilter(candidateIds);
+      const allowedSet = new Set(candidateIds);
       const nowISO = new Date().toISOString();
       const todayStr = nowISO.substring(0, 10);
 
@@ -342,7 +405,8 @@ export const handleCaixaStatusRoute = async (req, res) => {
         });
       }
       if (!existingRes.error && Array.isArray(existingRes.data) && existingRes.data.length > 0) {
-        existingRow = pickNewestCaixaRow(existingRes.data);
+        const scopedRows = existingRes.data.filter((r) => doesRowBelongToScope(r, allowedSet));
+        existingRow = pickNewestCaixaRow(scopedRows);
       }
 
       const sessionIdCandidate = incomingSession?.id || closingData?.id || existingRow?.id;
@@ -359,12 +423,16 @@ export const handleCaixaStatusRoute = async (req, res) => {
         const observedClose = closingData?.valorFechamentoReal ?? closingData?.saldo_final ?? body.valorFechamento ?? null;
 
         // Close all open caixa_status rows for this company
-        if (existingRow?.id) {
+        if (existingRow?.id && doesRowBelongToScope(existingRow, allowedSet)) {
           await tryRestWrite({
             table: "caixa_status",
             method: "PATCH",
             query: `id=eq.${encodeURIComponent(existingRow.id)}`,
             body: {
+              user_id: canonicalOwnerId,
+              company_id: companyId,
+              tenant_id: companyId,
+              owner_id: canonicalOwnerId,
               status: "FECHADO",
               aberto: false,
               closed_at: closingDate,
@@ -383,6 +451,8 @@ export const handleCaixaStatusRoute = async (req, res) => {
               id: validRowId,
               user_id: canonicalOwnerId,
               company_id: companyId,
+              tenant_id: companyId,
+              owner_id: canonicalOwnerId,
               date: todayStr,
               status: "FECHADO",
               aberto: false,
@@ -417,6 +487,8 @@ export const handleCaixaStatusRoute = async (req, res) => {
               id: histId,
               usuario_id: canonicalOwnerId,
               company_id: companyId,
+              tenant_id: companyId,
+              owner_id: canonicalOwnerId,
               data_fechamento: closingDate,
               total_vendas: Number(closingData.totalVendas || 0) || 0,
               total_despesas: Number(closingData.totalDespesas || 0) || 0,
@@ -438,6 +510,8 @@ export const handleCaixaStatusRoute = async (req, res) => {
         id: validRowId,
         user_id: canonicalOwnerId,
         company_id: companyId,
+        tenant_id: companyId,
+        owner_id: canonicalOwnerId,
         date: openDate.substring(0, 10) || todayStr,
         status: normalizedStatus,
         aberto: true,
@@ -452,7 +526,7 @@ export const handleCaixaStatusRoute = async (req, res) => {
       };
 
       let writeRes;
-      if (existingRow?.id) {
+      if (existingRow?.id && doesRowBelongToScope(existingRow, allowedSet)) {
         const patchBody = { ...writePayload };
         delete patchBody.id;
         writeRes = await tryRestWrite({
@@ -487,6 +561,8 @@ export const handleCaixaStatusRoute = async (req, res) => {
             empresa_id: companyId,
             user_id: canonicalOwnerId,
             company_id: companyId,
+            tenant_id: companyId,
+            owner_id: canonicalOwnerId,
             operador: operatorName,
             status: "aberto",
             valor_abertura: openVal,
@@ -578,13 +654,15 @@ export const handleCompanyProfileRoute = async (req, res) => {
   try {
     if (method === "GET") {
       const q = parseQueryParams(req);
-      const rawId = q.userId || q.companyId;
-      if (!rawId) {
-        return sendJson(res, 400, { success: false, error: "userId ou companyId é obrigatório" });
+      const validUser = isValidTenantIdentifier(q.userId) ? q.userId : "";
+      const validComp = isValidTenantIdentifier(q.companyId) ? q.companyId : "";
+      if (!validUser && !validComp) {
+        return sendJson(res, 400, { success: false, error: "userId ou companyId válido é obrigatório" });
       }
 
-      const { canonicalOwnerId, companyId, candidateIds } = await resolveTenantScopeViaRest(q.userId || q.companyId, q.companyId);
+      const { canonicalOwnerId, companyId, candidateIds } = await resolveTenantScopeViaRest(validUser || validComp, validComp);
       const userIn = buildInFilter(candidateIds);
+      const allowedSet = new Set(candidateIds);
 
       let data = null;
       let cpRes = await superdbRestRequest({
@@ -608,7 +686,7 @@ export const handleCompanyProfileRoute = async (req, res) => {
           });
         }
       }
-      if (!cpRes.error && Array.isArray(cpRes.data) && cpRes.data[0]) {
+      if (!cpRes.error && Array.isArray(cpRes.data) && cpRes.data[0] && doesRowBelongToScope(cpRes.data[0], allowedSet)) {
         data = cpRes.data[0];
       }
 
@@ -625,7 +703,7 @@ export const handleCompanyProfileRoute = async (req, res) => {
             query: `user_id=in.${encodeURIComponent(userIn)}&select=*&limit=1`
           });
         }
-        if (!cfgRes.error && Array.isArray(cfgRes.data) && cfgRes.data[0]) {
+        if (!cfgRes.error && Array.isArray(cfgRes.data) && cfgRes.data[0] && doesRowBelongToScope(cfgRes.data[0], allowedSet)) {
           data = cfgRes.data[0];
         }
       }
@@ -636,13 +714,15 @@ export const handleCompanyProfileRoute = async (req, res) => {
 
     if (method === "POST" || method === "PUT" || method === "PATCH") {
       const body = await parseBodySafe(req);
-      const rawUserId = String(body.userId || body.companyId || "").trim();
-      const explicitCompanyId = String(body.companyId || body.profile?.company_id || body.profile?.companyId || "").trim();
+      const rawU = String(body.userId || body.companyId || "").trim();
+      const rawC = String(body.companyId || body.profile?.company_id || body.profile?.companyId || "").trim();
+      const rawUserId = isValidTenantIdentifier(rawU) ? rawU : "";
+      const explicitCompanyId = isValidTenantIdentifier(rawC) ? rawC : "";
       const profile = body.profile && typeof body.profile === "object" ? body.profile : null;
       const logoOnlyUrl = typeof body.logoUrl === "string" ? body.logoUrl : undefined;
 
       if (!rawUserId && !explicitCompanyId) {
-        return sendJson(res, 400, { success: false, error: "userId ou companyId é obrigatório" });
+        return sendJson(res, 400, { success: false, error: "userId ou companyId válido é obrigatório" });
       }
       if (!profile && logoOnlyUrl === undefined) {
         return sendJson(res, 400, { success: false, error: "Dados da empresa são obrigatórios" });
@@ -650,6 +730,7 @@ export const handleCompanyProfileRoute = async (req, res) => {
 
       const { canonicalOwnerId, companyId, candidateIds } = await resolveTenantScopeViaRest(rawUserId || explicitCompanyId, explicitCompanyId);
       const userIn = buildInFilter(candidateIds);
+      const allowedSet = new Set(candidateIds);
       const nowISO = new Date().toISOString();
 
       // Check existing company_profile row so we update instead of conflicting
@@ -666,14 +747,18 @@ export const handleCompanyProfileRoute = async (req, res) => {
           query: `user_id=in.${encodeURIComponent(userIn)}&select=*&limit=1`
         });
       }
-      if (!exRes.error && Array.isArray(exRes.data) && exRes.data[0]) {
+      if (!exRes.error && Array.isArray(exRes.data) && exRes.data[0] && doesRowBelongToScope(exRes.data[0], allowedSet)) {
         existingRow = exRes.data[0];
       }
 
       let payload;
       if (!profile && logoOnlyUrl !== undefined) {
         payload = {
-          ...(existingRow ? {} : { id: UUID_RE.test(companyId) ? companyId : crypto.randomUUID(), user_id: canonicalOwnerId, company_id: companyId }),
+          ...(existingRow ? {} : { id: UUID_RE.test(companyId) ? companyId : crypto.randomUUID() }),
+          user_id: canonicalOwnerId,
+          company_id: companyId,
+          tenant_id: companyId,
+          owner_id: canonicalOwnerId,
           logo: logoOnlyUrl,
           logo_url: logoOnlyUrl,
           updated_at: nowISO
@@ -726,6 +811,8 @@ export const handleCompanyProfileRoute = async (req, res) => {
           ...(existingRow ? {} : { id: UUID_RE.test(companyId) ? companyId : crypto.randomUUID() }),
           user_id: canonicalOwnerId,
           company_id: companyId,
+          tenant_id: companyId,
+          owner_id: canonicalOwnerId,
           name: tradingName || "Empresa",
           nome: tradingName || "Empresa",
           nome_fantasia: tradingName,
@@ -755,7 +842,7 @@ export const handleCompanyProfileRoute = async (req, res) => {
 
       // Ensure parent user row exists when FK references users(id)
       let writeRes;
-      if (existingRow?.id) {
+      if (existingRow?.id && doesRowBelongToScope(existingRow, allowedSet)) {
         writeRes = await tryRestWrite({
           table: "company_profile",
           method: "PATCH",
@@ -786,6 +873,8 @@ export const handleCompanyProfileRoute = async (req, res) => {
           body: {
             user_id: canonicalOwnerId,
             company_id: companyId,
+            tenant_id: companyId,
+            owner_id: canonicalOwnerId,
             nome: payload.trading_name || existingRow?.trading_name || "",
             trading_name: payload.trading_name || existingRow?.trading_name || "",
             logo: payload.logo ?? null,

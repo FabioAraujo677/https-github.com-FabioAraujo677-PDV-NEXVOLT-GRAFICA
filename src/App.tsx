@@ -140,7 +140,9 @@ import {
   dbGetSystemConfig,
   downloadSystemBackupFile,
   clearAllTenantBrowserCache,
+  clearTenantIndexedDbCache,
   resolveCompanyId,
+  isValidTenantToken,
   isMissingColumnError,
   getCurrentUserFromStorage,
   dbGetArtQueue,
@@ -172,15 +174,30 @@ import {
 } from "./utils/pwaNotifications";
 import { fetchAllSupportMessagesForMaster } from "./utils/supportMessagesDb";
 
+const getTenantProductsStorageKey = (companyId?: string | null): string => {
+  const clean = String(companyId || "").trim();
+  return isValidTenantToken(clean) ? `NUCLEO_PRODUCTS_${clean}` : "";
+};
+
+const syncTenantProductsCache = (companyId: string | null | undefined, list: CatalogProduct[]): void => {
+  const key = getTenantProductsStorageKey(companyId);
+  if (!key) return;
+  try {
+    localStorage.setItem(key, JSON.stringify(list));
+    localStorage.removeItem("NUCLEO_PRODUCTS");
+  } catch {}
+};
+
 const hasMatchingTenantLocalCache = (): boolean => {
   if (typeof window === "undefined") return false;
   try {
     const u = getCurrentUserFromStorage();
     if (!u || !u.id) return false;
     const expectedCompanyId = resolveCompanyId(u);
-    if (!expectedCompanyId) return false;
+    if (!isValidTenantToken(expectedCompanyId)) return false;
     const activeCompanyId = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
-    return activeCompanyId === expectedCompanyId;
+    const activeUserId = localStorage.getItem("NUCLEO_ACTIVE_USER_ID");
+    return activeCompanyId === expectedCompanyId && activeUserId === String(u.id).trim();
   } catch {
     return false;
   }
@@ -797,9 +814,9 @@ export default function App() {
 
     const sb = getSuperdb();
     let channel: any = null;
-    if (sb) {
+    if (sb && isValidTenantToken(companyOwnerId)) {
       channel = sb
-        .channel(`app_orcamentos_count_${companyOwnerId || "global"}`)
+        .channel(`app_orcamentos_count_${companyOwnerId}`)
         .on("postgres_changes", { event: "*", schema: "public", table: "orcamentos" }, () => {
           void refreshOrcamentosCount();
         })
@@ -2332,7 +2349,8 @@ export default function App() {
     (banner: AnimatedBannerItem, minutes: number) => {
       dismissAnimatedBanner(banner.id);
       if (!currentUser) return;
-      const compScope = resolveCompanyId(currentUser) || "default";
+      const compScope = resolveCompanyId(currentUser);
+      if (!compScope) return;
       const key = `NUCLEO_SNOOZED_LEMBRETES_${compScope}`;
       try {
         const raw = localStorage.getItem(key);
@@ -2381,7 +2399,11 @@ export default function App() {
       return;
     }
 
-    const compScope = resolveCompanyId(currentUser) || "default";
+    const compScope = resolveCompanyId(currentUser);
+    if (!compScope) {
+      cloudLembretesRef.current = [];
+      return;
+    }
     const firedKey = `NUCLEO_FIRED_LEMBRETES_${compScope}`;
     const snoozeKey = `NUCLEO_SNOOZED_LEMBRETES_${compScope}`;
 
@@ -2782,12 +2804,18 @@ export default function App() {
 
           const targetCompanyId = resolveCompanyId(sessionUser);
           const prevActiveCompany = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
-          if (prevActiveCompany && prevActiveCompany !== targetCompanyId) {
+          const prevActiveUser = localStorage.getItem("NUCLEO_ACTIVE_USER_ID");
+          if (
+            (prevActiveCompany && prevActiveCompany !== targetCompanyId) ||
+            (prevActiveUser && prevActiveUser !== String(sessionUser.id))
+          ) {
             clearAllTenantBrowserCache({ keepAuthSession: true });
           }
           if (targetCompanyId) {
             localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", targetCompanyId);
+            realtimeManager.setCompanyId(targetCompanyId);
           }
+          localStorage.setItem("NUCLEO_ACTIVE_USER_ID", String(sessionUser.id));
 
           setCurrentUser((prev) => {
             if (prev && prev.id === sessionUser.id && prev.status === sessionUser.status && prev.role === sessionUser.role && prev.company_id === sessionUser.company_id) {
@@ -2830,12 +2858,18 @@ export default function App() {
 
             const targetCompanyId = resolveCompanyId(activeUser);
             const prevActiveCompany = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
-            if (prevActiveCompany && prevActiveCompany !== targetCompanyId) {
+            const prevActiveUser = localStorage.getItem("NUCLEO_ACTIVE_USER_ID");
+            if (
+              (prevActiveCompany && prevActiveCompany !== targetCompanyId) ||
+              (prevActiveUser && prevActiveUser !== String(activeUser.id))
+            ) {
               clearAllTenantBrowserCache({ keepAuthSession: true });
             }
             if (targetCompanyId) {
               localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", targetCompanyId);
+              realtimeManager.setCompanyId(targetCompanyId);
             }
+            localStorage.setItem("NUCLEO_ACTIVE_USER_ID", String(activeUser.id));
 
             setCurrentUser((prev) => {
               if (prev && prev.id === activeUser.id && prev.status === activeUser.status && prev.role === activeUser.role && prev.company_id === activeUser.company_id) {
@@ -3026,19 +3060,27 @@ export default function App() {
         setDbSyncing(true);
       }
 
-      const activeUserId = activeUser.id;
+      const activeUserId = String(activeUser.id).trim();
       const targetCompanyId = resolveCompanyId(activeUser);
       const companyOwnerId = targetCompanyId || activeUser.owner_id || activeUserId;
+      if (isValidTenantToken(targetCompanyId)) {
+        realtimeManager.setCompanyId(targetCompanyId);
+      }
       const prevActiveCompanyId = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
+      const prevActiveUserId = localStorage.getItem("NUCLEO_ACTIVE_USER_ID");
       const isNewCompanyContext =
         (companyLoadedForUserId.current !== null && companyLoadedForUserId.current !== targetCompanyId) ||
-        (prevActiveCompanyId !== null && prevActiveCompanyId !== targetCompanyId);
+        (prevActiveCompanyId !== null && prevActiveCompanyId !== targetCompanyId) ||
+        (prevActiveUserId !== null && prevActiveUserId !== activeUserId);
 
       if (!companyLoadedForUserId.current) {
         companyLoadedForUserId.current = targetCompanyId;
       }
       if (targetCompanyId && prevActiveCompanyId !== targetCompanyId) {
         localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", targetCompanyId);
+      }
+      if (activeUserId && prevActiveUserId !== activeUserId) {
+        localStorage.setItem("NUCLEO_ACTIVE_USER_ID", activeUserId);
       }
 
       if (isNewCompanyContext) {
@@ -3053,9 +3095,19 @@ export default function App() {
         setIsGlobalRegisterOpen(false);
         setGoalValue(0);
         setTempGoalValue("");
+        setDbSavedOrcamentos([]);
+        setSavedOrcamentosCount(0);
+        setArtQueueItems([]);
+        setActiveArtAlarmItem(null);
+        setCheckedLogisticsItems({});
+        setDeletionAuditRecords([]);
         clearAllTenantBrowserCache({ keepAuthSession: true });
         if (targetCompanyId) {
           localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", targetCompanyId);
+          realtimeManager.setCompanyId(targetCompanyId);
+        }
+        if (activeUserId) {
+          localStorage.setItem("NUCLEO_ACTIVE_USER_ID", activeUserId);
         }
         companyLoadedForUserId.current = targetCompanyId;
         salesRef.current = [];
@@ -3289,7 +3341,7 @@ export default function App() {
               if (prev.length === staticProductsRes.length && prev.every((p, i) => p.id === staticProductsRes[i].id && p.currentStock === staticProductsRes[i].currentStock && p.salePrice === staticProductsRes[i].salePrice)) {
                 return prev;
               }
-              try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(staticProductsRes)); } catch (e) {}
+              syncTenantProductsCache(targetCompanyId || companyOwnerId, staticProductsRes);
               return staticProductsRes;
             });
           } else if (staticProductsRes && !staticProductsRes.error && Array.isArray(staticProductsRes.data)) {
@@ -3310,7 +3362,7 @@ export default function App() {
               if (prev.length === mappedProds.length && prev.every((p, i) => p.id === mappedProds[i].id && p.currentStock === mappedProds[i].currentStock && p.salePrice === mappedProds[i].salePrice)) {
                 return prev;
               }
-              try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(mappedProds)); } catch (e) {}
+              syncTenantProductsCache(targetCompanyId || companyOwnerId, mappedProds);
               return mappedProds;
             });
           }
@@ -3909,26 +3961,28 @@ export default function App() {
     return (Array.isArray(catalogProducts) ? catalogProducts : []).filter((p) => p.status === "rascunho" || p.is_draft).length;
   }, [currentUser, catalogProducts]);
 
-  // Handler para receber e aplicar estrutura global do sistema publicada pelo administrador em tempo real
+  // Handler para receber e aplicar estrutura do sistema publicada dentro da mesma empresa
   const handleApplyRemoteSystemStructure = useCallback((payload: any) => {
+    const activeCompanyId = resolveCompanyId(currentUser);
+    const payloadCompanyId = String(payload?.company_id || payload?.dados_estrutura?.companyId || "").trim();
+    if (!activeCompanyId || (payloadCompanyId && payloadCompanyId !== activeCompanyId)) {
+      return;
+    }
     console.log("[Client Realtime] Recebida atualização da estrutura global (configuracoes_sistema):", payload);
 
     // 1. Se o payload contém snapshot dos produtos, aplica de imediato na memória e armazenamento local
     if (payload?.dados_estrutura?.produtos && Array.isArray(payload.dados_estrutura.produtos)) {
       const newProds = payload.dados_estrutura.produtos;
       setCatalogProducts(newProds);
-      try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(newProds)); } catch (e) {}
+      syncTenantProductsCache(activeCompanyId, newProds);
     } else {
       // Recarrega catálogo de produtos do SuperDB
-      const ownerId = resolveCompanyId(currentUser);
-      if (ownerId) {
-        dbGetCatalogProducts(ownerId).then((prods) => {
-          if (Array.isArray(prods)) {
-            setCatalogProducts(prods);
-            try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(prods)); } catch (e) {}
-          }
-        }).catch(console.warn);
-      }
+      dbGetCatalogProducts(activeCompanyId).then((prods) => {
+        if (Array.isArray(prods)) {
+          setCatalogProducts(prods);
+          syncTenantProductsCache(activeCompanyId, prods);
+        }
+      }).catch(console.warn);
     }
 
     // 2. Se contém snapshot do perfil da empresa / configurações globais
@@ -3980,7 +4034,7 @@ export default function App() {
 
       // Atualiza produtos em memória para o administrador
       setCatalogProducts(activeProducts);
-      try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(activeProducts)); } catch (e) {}
+      syncTenantProductsCache(resolveCompanyId(currentUser), activeProducts);
 
       addToast(
         `🚀 Nova estrutura ativada com sucesso! ${res.countPublished > 0 ? `${res.countPublished} produto(s) ativados. ` : ""}Todas as telas dos clientes foram sincronizadas em tempo real.`,
@@ -4133,7 +4187,8 @@ export default function App() {
       } catch (e) {}
 
       try {
-        const localProds = localStorage.getItem("NUCLEO_PRODUCTS");
+        const tenantProdKey = getTenantProductsStorageKey(resolveCompanyId(currentUser));
+        const localProds = tenantProdKey ? localStorage.getItem(tenantProdKey) : null;
         if (localProds) {
           const parsed = JSON.parse(localProds);
           if (Array.isArray(parsed)) setCatalogProducts(parsed);
@@ -4251,7 +4306,7 @@ export default function App() {
             dbGetCatalogProducts(companyOwnerId).then((prods) => {
               if (Array.isArray(prods)) {
                 setCatalogProducts(prods);
-                try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(prods)); } catch (e) {}
+                syncTenantProductsCache(companyOwnerId, prods);
               }
             }).catch(() => {});
           }
@@ -4267,7 +4322,7 @@ export default function App() {
           if (data.deletedId) {
             setCatalogProducts((prev) => {
               const next = prev.filter((p) => p.id !== data.deletedId);
-              try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(next)); } catch (e) {}
+              syncTenantProductsCache(companyOwnerId, next);
               return next;
             });
           } else if (data.product) {
@@ -4282,7 +4337,7 @@ export default function App() {
             dbGetCatalogProducts(companyOwnerId).then((prods) => {
               if (Array.isArray(prods)) {
                 setCatalogProducts(prods);
-                try { localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(prods)); } catch (e) {}
+                syncTenantProductsCache(companyOwnerId, prods);
               }
             }).catch(() => {});
           }
@@ -5409,8 +5464,8 @@ export default function App() {
           !isCloseCooldownActive()
         );
         const isReminderEnabled = company?.cashClosingReminderEnabled === true;
-        if (isReminderEnabled && isCashStrictlyOpen) {
-          const compScope = resolveCompanyId(currentUser) || "default";
+        const compScope = resolveCompanyId(currentUser);
+        if (isReminderEnabled && isCashStrictlyOpen && compScope) {
           const triggeredKey = `NUCLEO_TRIGGERED_AUTOCLOSE_DATE_${compScope}`;
           const dismissedDate = localStorage.getItem("NUCLEO_DISMISSED_AUTOCLOSE_DATE");
           const triggeredDate = localStorage.getItem(triggeredKey);
@@ -5544,7 +5599,11 @@ export default function App() {
     if (!requireOpenCashRegister("qualquer despesa")) {
       return false;
     }
-    const companyOwnerId = resolveCompanyId(currentUser) || "global";
+    const companyOwnerId = resolveCompanyId(currentUser);
+    if (!companyOwnerId) {
+      addToast("❌ Usuário não autenticado para salvar despesa.", "error");
+      return false;
+    }
     const resolvedExpense: Expense = {
       ...expense,
       segmento: expense.segmento || expense.segment || "Geral",
@@ -6355,7 +6414,11 @@ export default function App() {
       ...(((newSale as any).created_at || newSale.date) ? { created_at: (newSale as any).created_at || newSale.date } : { created_at: new Date().toISOString() })
     } as Sale;
 
-    const companyOwnerId = resolveCompanyId(currentUser) || "global";
+    const companyOwnerId = resolveCompanyId(currentUser);
+    if (!companyOwnerId) {
+      addToast("❌ Usuário não autenticado para registrar venda.", "error");
+      return false;
+    }
 
     // 1. WRITE-AHEAD LOGGING (WAL) PRE-COMMIT
     const walEntry = writeToSalesWal("SAVE_SALE", attributedSale, companyOwnerId);
@@ -6483,9 +6546,7 @@ export default function App() {
               (p) => String(p.description).trim().toLowerCase() === descMatch
             );
             const updated = alreadyInPrev ? prev : [newCatalogProduct, ...prev];
-            try {
-              localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-            } catch {}
+            syncTenantProductsCache(companyOwnerId, updated);
             return updated;
           });
         }
@@ -6496,9 +6557,7 @@ export default function App() {
           const freshProducts = await dbGetCatalogProducts(companyOwnerId);
           if (freshProducts) {
             setCatalogProducts(freshProducts);
-            try {
-              localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(freshProducts));
-            } catch {}
+            syncTenantProductsCache(companyOwnerId, freshProducts);
           }
         } catch (err) {
           console.warn("Aviso ao recarregar catálogo após venda:", err);
@@ -6572,7 +6631,11 @@ export default function App() {
       sellerRole: newBudget.sellerRole || operatorRole,
     };
 
-    const companyOwnerId = resolveCompanyId(currentUser) || "global";
+    const companyOwnerId = resolveCompanyId(currentUser);
+    if (!companyOwnerId) {
+      addToast("❌ Usuário não autenticado para registrar orçamento.", "error");
+      return false;
+    }
 
     // 1. Persist to SuperDB FIRST
     let budgetSavedOffline = false;
@@ -6659,7 +6722,8 @@ export default function App() {
     }
     const runDeleteBudget = async () => {
       const budgetToDelete = unifiedBudgets.find((b) => b.id === id);
-      const ownerId = resolveCompanyId(currentUser) || "global";
+      const ownerId = resolveCompanyId(currentUser);
+      if (!ownerId) return;
 
       if (isSuperDbConfigured()) {
         try {
@@ -6689,7 +6753,7 @@ export default function App() {
           deletedByUsername: currentUser?.username || "admin",
           deletedByRole: isAttendant ? "atendente" : "administrador"
         };
-        if (ownerId && ownerId !== "global") {
+        if (isValidTenantToken(ownerId)) {
           saveLocalDeletionAuditRecord(auditRecord, ownerId);
           setDeletionAuditRecords(prev => [auditRecord, ...prev]);
         }
@@ -6776,7 +6840,8 @@ export default function App() {
 
     const runDeleteSale = async (): Promise<boolean> => {
       const saleToDelete = sales.find((s) => s.id === id);
-      const companyOwnerId = resolveCompanyId(currentUser) || "global";
+      const companyOwnerId = resolveCompanyId(currentUser);
+      if (!companyOwnerId) return false;
 
       // 1. Real deletion in SuperDB FIRST so errors are clearly shown and nothing vanishes only locally
       if (isSuperDbConfigured()) {
@@ -6812,7 +6877,7 @@ export default function App() {
           deletedByUsername: currentUser?.username || "admin",
           deletedByRole: isAttendant ? "atendente" : "administrador"
         };
-        if (companyOwnerId && companyOwnerId !== "global") {
+        if (isValidTenantToken(companyOwnerId)) {
           saveLocalDeletionAuditRecord(auditRecord, companyOwnerId);
           setDeletionAuditRecords(prev => [auditRecord, ...prev]);
         }
@@ -7004,8 +7069,10 @@ export default function App() {
             user.status_assinatura = "ativo";
           }
           const newCompanyId = resolveCompanyId(user);
+          const newUserId = String(user.id || "").trim();
           const prevCompanyId = localStorage.getItem("NUCLEO_ACTIVE_COMPANY_ID");
-          if (prevCompanyId !== newCompanyId) {
+          const prevUserId = localStorage.getItem("NUCLEO_ACTIVE_USER_ID");
+          if (prevCompanyId !== newCompanyId || prevUserId !== newUserId) {
             clearAllTenantBrowserCache({ keepAuthSession: true });
             setSales([]);
             setBudgets([]);
@@ -7017,6 +7084,10 @@ export default function App() {
             setIsGlobalRegisterOpen(false);
             setGoalValue(0);
             setTempGoalValue("");
+            setDbSavedOrcamentos([]);
+            setSavedOrcamentosCount(0);
+            setArtQueueItems([]);
+            setActiveArtAlarmItem(null);
             setCheckedLogisticsItems({});
             setDeletionAuditRecords([]);
             salesRef.current = [];
@@ -7027,6 +7098,10 @@ export default function App() {
           }
           if (newCompanyId) {
             localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", newCompanyId);
+            realtimeManager.setCompanyId(newCompanyId);
+          }
+          if (newUserId) {
+            localStorage.setItem("NUCLEO_ACTIVE_USER_ID", newUserId);
           }
           if (isSuperDbConfigured()) {
             setIsCheckingCashStatus(true);
@@ -7048,9 +7123,10 @@ export default function App() {
     setShowExitBackupModal(true);
   };
 
-  const executeActualLogout = () => {
+  const executeActualLogout = async () => {
     setExitCashCheckMode(false);
-    // 1. Purge ALL tenant data from localStorage, sessionStorage, and IndexedDB on logout
+    // 1. Purge ALL tenant data from localStorage, sessionStorage, realtime scope, and IndexedDB on logout
+    realtimeManager.resetCompanyId();
     clearAllTenantBrowserCache({ keepAuthSession: false });
 
     // 2. Reset all in-memory React states
@@ -7064,6 +7140,8 @@ export default function App() {
     setIsGlobalRegisterOpen(false);
     setGoalValue(0);
     setTempGoalValue("");
+    setDbSavedOrcamentos([]);
+    setSavedOrcamentosCount(0);
     setCheckedLogisticsItems({});
     setDeletionAuditRecords([]);
     setArtQueueItems([]);
@@ -7076,12 +7154,14 @@ export default function App() {
     initialSyncDoneForUserRef.current = null;
     setCurrentUser(null);
 
-    // 3. Perform SuperDB sign out in the background
-    if (isSuperDbConfigured()) {
-      dbSignOut().catch((err) => {
-        console.error("Error signing out from SuperDB:", err);
-      });
-    }
+    // 3. Ensure IndexedDB tenant data and SuperDB auth session are cleared cleanly before reload
+    await Promise.race([
+      Promise.allSettled([
+        isSuperDbConfigured() ? dbSignOut() : Promise.resolve(),
+        clearTenantIndexedDbCache(),
+      ]),
+      new Promise((resolve) => setTimeout(resolve, 700)),
+    ]);
 
     // 4. Force complete reload to clear browser RAM state and redirect cleanly
     window.location.replace("/");
@@ -8506,9 +8586,7 @@ export default function App() {
                         );
                         if (exists) return prev;
                         const updated = [newProduct, ...prev];
-                        try {
-                          localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-                        } catch {}
+                        syncTenantProductsCache(resolveCompanyId(currentUser), updated);
                         return updated;
                       });
                     }}
@@ -10156,16 +10234,14 @@ export default function App() {
           }
           setCatalogProducts((prev) => {
             const updated = [newProd, ...prev.filter(p => String(p.id) !== String(newProd.id))];
-            try {
-              localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-            } catch {}
+            syncTenantProductsCache(companyOwnerId, updated);
             return updated;
           });
           try {
             const fresh = await dbGetCatalogProducts(companyOwnerId);
             if (fresh) {
               setCatalogProducts(fresh);
-              localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(fresh));
+              syncTenantProductsCache(companyOwnerId, fresh);
             }
           } catch {}
         }}

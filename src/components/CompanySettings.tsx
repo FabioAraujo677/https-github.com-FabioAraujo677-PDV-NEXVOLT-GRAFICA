@@ -795,17 +795,26 @@ export function CompanySettings({
 
       // 3. Keep local tenant anchor locked to the currently logged-in company!
       localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", activeCompanyId);
+      if (currentUser?.id) {
+        localStorage.setItem("NUCLEO_ACTIVE_USER_ID", String(currentUser.id));
+      }
 
       // Save ONLY sanitized data caches (never old user sessions, old sub_users, WAL queues, or old company IDs)
       if (sales.length > 0) localStorage.setItem("NUCLEO_SALES", JSON.stringify(sales));
       if (expenses.length > 0) localStorage.setItem("NUCLEO_EXPENSES", JSON.stringify(expenses));
-      if (produtos.length > 0) localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(produtos));
+      if (produtos.length > 0) {
+        localStorage.setItem(`NUCLEO_PRODUCTS_${activeCompanyId}`, JSON.stringify(produtos));
+        localStorage.removeItem("NUCLEO_PRODUCTS");
+      }
       if (gastos_mensais.length > 0) {
         localStorage.setItem("NUCLEO_MONTHLY_BILLS", JSON.stringify(gastos_mensais));
         localStorage.setItem("NUCLEO_RECURRING_EXPENSES", JSON.stringify(gastos_mensais));
       }
       if (clientes.length > 0) localStorage.setItem("NUCLEO_CLIENTS", JSON.stringify(clientes));
-      if (vendas_rapidas_itens.length > 0) localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(vendas_rapidas_itens));
+      if (vendas_rapidas_itens.length > 0) {
+        localStorage.setItem(`NUCLEO_QUICK_SALES_${activeCompanyId}`, JSON.stringify(vendas_rapidas_itens));
+        localStorage.removeItem("NUCLEO_QUICK_SALES");
+      }
       if (goals) localStorage.setItem("NUCLEO_GOALS", JSON.stringify(goals));
       if (custom_reminders.length > 0) localStorage.setItem("NUCLEO_CUSTOM_REMINDERS", JSON.stringify(custom_reminders));
 
@@ -973,10 +982,18 @@ export function CompanySettings({
         "NUCLEO_SALES",
         "NUCLEO_EXPENSES",
         "NUCLEO_PRODUCTS",
+        `NUCLEO_PRODUCTS_${userId}`,
+        `NUCLEO_DELETED_PRODUCTS_${userId}`,
         "NUCLEO_CLIENTS",
         "NUCLEO_MONTHLY_BILLS",
         "NUCLEO_RECURRING_EXPENSES",
         "NUCLEO_QUICK_SALES",
+        `NUCLEO_QUICK_SALES_${userId}`,
+        `NUCLEO_QUICK_SALES_DELETED_${userId}`,
+        `offline_mirror_produtos_${userId}`,
+        `offline_mirror_vendas_${userId}`,
+        `offline_mirror_despesas_${userId}`,
+        `offline_mirror_orcamentos_${userId}`,
         "NUCLEO_GOALS",
         "NUCLEO_CASH_REGISTER",
         "NUCLEO_CUSTOM_REMINDERS",

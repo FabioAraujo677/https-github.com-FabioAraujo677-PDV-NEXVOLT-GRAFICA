@@ -275,7 +275,7 @@ export function CelularAssistenciaView({
   );
 
   const shortcutStorageKey = useMemo(
-    () => `NUCLEO_CELULAR_QUICK_SHORTCUTS_${companyScopeId || "global"}`,
+    () => (companyScopeId ? `NUCLEO_CELULAR_QUICK_SHORTCUTS_${companyScopeId}` : ""),
     [companyScopeId]
   );
 
@@ -283,10 +283,10 @@ export function CelularAssistenciaView({
     if (Array.isArray(company?.celularQuickShortcuts)) {
       return company.celularQuickShortcuts;
     }
+    const initScope = resolveCompanyId(currentUser || company?.company_id || "");
+    if (!initScope) return DEFAULT_CELULAR_QUICK_SHORTCUTS;
     try {
-      const saved = localStorage.getItem(
-        `NUCLEO_CELULAR_QUICK_SHORTCUTS_${resolveCompanyId(currentUser || company?.company_id || "") || "global"}`
-      );
+      const saved = localStorage.getItem(`NUCLEO_CELULAR_QUICK_SHORTCUTS_${initScope}`);
       if (saved) {
         const parsed = JSON.parse(saved);
         if (Array.isArray(parsed)) return parsed;
@@ -298,12 +298,14 @@ export function CelularAssistenciaView({
   useEffect(() => {
     if (Array.isArray(company?.celularQuickShortcuts)) {
       setQuickShortcuts(company.celularQuickShortcuts);
-      try {
-        localStorage.setItem(
-          shortcutStorageKey,
-          JSON.stringify(company.celularQuickShortcuts)
-        );
-      } catch {}
+      if (shortcutStorageKey) {
+        try {
+          localStorage.setItem(
+            shortcutStorageKey,
+            JSON.stringify(company.celularQuickShortcuts)
+          );
+        } catch {}
+      }
     }
   }, [company?.celularQuickShortcuts, shortcutStorageKey]);
 
@@ -327,9 +329,11 @@ export function CelularAssistenciaView({
         });
         if (!Array.isArray(company?.celularQuickShortcuts) || company.celularQuickShortcuts.length === 0) {
           setQuickShortcuts(mapped);
-          try {
-            localStorage.setItem(shortcutStorageKey, JSON.stringify(mapped));
-          } catch {}
+          if (shortcutStorageKey) {
+            try {
+              localStorage.setItem(shortcutStorageKey, JSON.stringify(mapped));
+            } catch {}
+          }
         }
       } catch {}
     };
@@ -380,9 +384,11 @@ export function CelularAssistenciaView({
 
   const persistQuickShortcuts = async (nextShortcuts: CelularQuickShortcut[]) => {
     setQuickShortcuts(nextShortcuts);
-    try {
-      localStorage.setItem(shortcutStorageKey, JSON.stringify(nextShortcuts));
-    } catch {}
+    if (shortcutStorageKey) {
+      try {
+        localStorage.setItem(shortcutStorageKey, JSON.stringify(nextShortcuts));
+      } catch {}
+    }
     onCompanyUpdate?.({ celularQuickShortcuts: nextShortcuts });
     if (isSuperDbConfigured() && companyScopeId && companyScopeId !== "global") {
       if (company) {
@@ -504,9 +510,12 @@ export function CelularAssistenciaView({
           const updated = hasId
             ? list.map((p) => (String(p.id) === prodId ? newProduct : p))
             : [newProduct, ...list];
-          try {
-            localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-          } catch {}
+          if (companyScopeId) {
+            try {
+              localStorage.setItem(`NUCLEO_PRODUCTS_${companyScopeId}`, JSON.stringify(updated));
+              localStorage.removeItem("NUCLEO_PRODUCTS");
+            } catch {}
+          }
           return updated;
         });
         window.dispatchEvent(new CustomEvent("products_updated"));
@@ -530,9 +539,12 @@ export function CelularAssistenciaView({
           const updated = (Array.isArray(prev) ? prev : []).map((p) =>
             String(p.id) === String(existingCatalogMatch.id) ? updatedProduct : p
           );
-          try {
-            localStorage.setItem("NUCLEO_PRODUCTS", JSON.stringify(updated));
-          } catch {}
+          if (companyScopeId) {
+            try {
+              localStorage.setItem(`NUCLEO_PRODUCTS_${companyScopeId}`, JSON.stringify(updated));
+              localStorage.removeItem("NUCLEO_PRODUCTS");
+            } catch {}
+          }
           return updated;
         });
         window.dispatchEvent(new CustomEvent("products_updated"));

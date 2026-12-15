@@ -7,9 +7,26 @@
 
 export type RealtimeListener = (event: string, data: any) => void;
 
+const INVALID_REALTIME_IDS = new Set([
+  "",
+  "global",
+  "default",
+  "general",
+  "null",
+  "undefined",
+  "none",
+  "nan",
+]);
+
+function isValidRealtimeCompanyId(id: unknown): id is string {
+  if (typeof id !== "string") return false;
+  const trimmed = id.trim();
+  return trimmed.length > 0 && !INVALID_REALTIME_IDS.has(trimmed.toLowerCase());
+}
+
 class RealtimeSyncManager {
   private listeners: Set<RealtimeListener> = new Set();
-  private companyId = "global";
+  private companyId = "";
   private lastProcessedTimestamp = 0;
   private lastProcessedPayload = "";
 
@@ -38,18 +55,46 @@ class RealtimeSyncManager {
   }
 
   public setCompanyId(id: string) {
-    if (id && id !== this.companyId) {
-      this.companyId = id;
+    const trimmed = typeof id === "string" ? id.trim() : "";
+    if (!isValidRealtimeCompanyId(trimmed)) {
+      this.companyId = "";
+      this.lastProcessedPayload = "";
+      this.lastProcessedTimestamp = 0;
+      return;
+    }
+    if (trimmed !== this.companyId) {
+      this.companyId = trimmed;
+      this.lastProcessedPayload = "";
+      this.lastProcessedTimestamp = 0;
     }
   }
 
+  public resetCompanyId() {
+    this.companyId = "";
+    this.lastProcessedPayload = "";
+    this.lastProcessedTimestamp = 0;
+    try {
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("NUCLEO_REALTIME_EVENT");
+      }
+    } catch {}
+  }
+
   public handleIncomingMessage(parsed: any) {
+    if (!parsed || typeof parsed !== "object") return;
+    if (!isValidRealtimeCompanyId(this.companyId)) return;
+
+    const msgCompanyId = typeof parsed.companyId === "string" ? parsed.companyId.trim() : "";
+    if (!isValidRealtimeCompanyId(msgCompanyId) || msgCompanyId !== this.companyId) {
+      return;
+    }
+
     const evType = parsed.event || parsed.type || "sync";
     const data = parsed.data || {};
     const timestamp = parsed.timestamp || Date.now();
 
     // Deduplicate identical events received within 250ms
-    const payloadSignature = `${evType}_${JSON.stringify(data)}`;
+    const payloadSignature = `${this.companyId}_${evType}_${JSON.stringify(data)}`;
     if (this.lastProcessedPayload === payloadSignature && (Date.now() - this.lastProcessedTimestamp) < 250) {
       return;
     }
@@ -111,8 +156,13 @@ class RealtimeSyncManager {
   }
 
   public broadcast(event: string, data: any = {}, targetCompanyId?: string) {
+    const resolvedId = (typeof targetCompanyId === "string" ? targetCompanyId.trim() : "") || this.companyId;
+    if (!isValidRealtimeCompanyId(resolvedId)) {
+      return;
+    }
+
     const payload = {
-      companyId: targetCompanyId || this.companyId || "global",
+      companyId: resolvedId,
       event,
       data,
       timestamp: Date.now()
@@ -125,12 +175,14 @@ class RealtimeSyncManager {
       }
     } catch {}
 
-    // Local dispatch for instant UI responsiveness
-    this.handleIncomingMessage(payload);
+    // Local dispatch only if it matches active companyId
+    if (resolvedId === this.companyId) {
+      this.handleIncomingMessage(payload);
+    }
   }
 
   public isConnected(): boolean {
-    return true;
+    return isValidRealtimeCompanyId(this.companyId);
   }
 }
 
@@ -139,7 +191,7 @@ export const realtimeManager = new RealtimeSyncManager();
 export function broadcastRealtime(arg1: string, arg2?: any, arg3?: any) {
   let event = "sync";
   let data = {};
-  let companyId = "global";
+  let companyId = "";
 
   if (typeof arg2 === "string") {
     companyId = arg1;
@@ -148,7 +200,7 @@ export function broadcastRealtime(arg1: string, arg2?: any, arg3?: any) {
   } else {
     event = arg1;
     data = arg2 || {};
-    companyId = arg3 || "global";
+    companyId = typeof arg3 === "string" ? arg3 : "";
   }
 
   realtimeManager.broadcast(event, data, companyId);

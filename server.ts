@@ -2361,82 +2361,231 @@ ${JSON.stringify(sales, null, 2)}
 
       const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
 
-      // 0. Primary: Fetch from vendas_rapidas_itens table scoped by company_id -> fallback user_id
-      let vrData: any[] | null = null;
-      let vrError: any = null;
-      const vrByComp = await superdb
-        .from("vendas_rapidas_itens")
-        .select("*")
-        .eq("company_id", companyId)
-        .order("created_at", { ascending: true });
-      if (vrByComp.error && isMissingColErr(vrByComp.error, "company_id")) {
+      // 0. Fetch from produtos table (where user_id contains packed JSON for quick sales)
+      const allRows: any[] = [];
+      try {
+        const prodByComp = await superdb
+          .from("produtos")
+          .select("*")
+          .eq("company_id", companyId);
+        if (Array.isArray(prodByComp.data)) {
+          for (const row of prodByComp.data) {
+            allRows.push({ ...row, _table: "produtos" });
+          }
+        }
+      } catch {}
+      try {
+        const prodByUser = await superdb
+          .from("produtos")
+          .select("*")
+          .in("user_id", companyUserIds);
+        if (Array.isArray(prodByUser.data)) {
+          for (const row of prodByUser.data) {
+            allRows.push({ ...row, _table: "produtos" });
+          }
+        }
+      } catch {}
+
+      // 1. Fetch from vendas_rapidas_itens table without restrictive column filters
+      try {
+        const vrByComp = await superdb
+          .from("vendas_rapidas_itens")
+          .select("*")
+          .eq("company_id", companyId);
+        if (Array.isArray(vrByComp.data)) {
+          for (const row of vrByComp.data) {
+            allRows.push({ ...row, _table: "vendas_rapidas_itens" });
+          }
+        }
+      } catch {}
+      try {
         const vrByUser = await superdb
           .from("vendas_rapidas_itens")
           .select("*")
-          .in("user_id", companyUserIds)
-          .order("created_at", { ascending: true });
-        vrData = vrByUser.data;
-        vrError = vrByUser.error;
-      } else {
-        vrData = vrByComp.data;
-        vrError = vrByComp.error;
-      }
+          .in("user_id", companyUserIds);
+        if (Array.isArray(vrByUser.data)) {
+          for (const row of vrByUser.data) {
+            allRows.push({ ...row, _table: "vendas_rapidas_itens" });
+          }
+        }
+      } catch {}
 
-      if (!vrError && vrData && vrData.length > 0) {
-        const formatted = vrData.map((item: any) => ({
-          id: item.id,
-          description: item.description || item.descricao || item.nome || "",
-          price: Number(item.price ?? item.preco ?? 0),
-          cost: Number(item.cost ?? item.custo ?? 0),
-          gradient: item.gradient || item.cor || "from-purple-600 via-fuchsia-600 to-pink-500",
-        }));
-        return res.json({ success: true, data: formatted });
-      }
-
-      // 1. Fetch from quick_sales table
-      let qsData: any[] | null = null;
-      let qsError: any = null;
-      const qsByComp = await superdb
-        .from("quick_sales")
-        .select("*")
-        .eq("company_id", companyId)
-        .order("created_at", { ascending: true });
-      if (qsByComp.error && isMissingColErr(qsByComp.error, "company_id")) {
+      // 2. Fetch from quick_sales table without restrictive column filters
+      try {
+        const qsByComp = await superdb
+          .from("quick_sales")
+          .select("*")
+          .eq("company_id", companyId);
+        if (Array.isArray(qsByComp.data)) {
+          for (const row of qsByComp.data) {
+            allRows.push({ ...row, _table: "quick_sales" });
+          }
+        }
+      } catch {}
+      try {
         const qsByUser = await superdb
           .from("quick_sales")
           .select("*")
-          .in("user_id", companyUserIds)
-          .order("created_at", { ascending: true });
-        qsData = qsByUser.data;
-        qsError = qsByUser.error;
-      } else {
-        qsData = qsByComp.data;
-        qsError = qsByComp.error;
+          .in("user_id", companyUserIds);
+        if (Array.isArray(qsByUser.data)) {
+          for (const row of qsByUser.data) {
+            allRows.push({ ...row, _table: "quick_sales" });
+          }
+        }
+      } catch {}
+
+      // 3. Fetch from tenant-scoped quick_sales_config row in sales table
+      try {
+        const configIds = [
+          `quick_sales_config_${companyId}`,
+          "quick_sales_config",
+          ...companyUserIds.map((id: string) => `quick_sales_config_${id}`),
+        ];
+        const { data: salesConfig } = await superdb
+          .from("sales")
+          .select("id, items")
+          .in("id", configIds);
+
+        if (Array.isArray(salesConfig)) {
+          for (const cfg of salesConfig) {
+            let items = cfg?.items;
+            if (typeof items === "string") {
+              try {
+                items = JSON.parse(items);
+              } catch {
+                items = [];
+              }
+            }
+            if (Array.isArray(items)) {
+              for (const it of items) {
+                allRows.push({ ...it, _table: "sales" });
+              }
+            }
+          }
+        }
+      } catch {}
+
+      // Deduplicate by ID and description+price, unpacking JSON from user_id if present
+      const seenIds = new Set<string>();
+      const seenSigs = new Set<string>();
+      const formatted: any[] = [];
+
+      for (const row of allRows) {
+        if (!row) continue;
+
+        let parsedJson: any = null;
+        const rawUserId = String(row.user_id || "").trim();
+        if (rawUserId.startsWith("{")) {
+          try {
+            parsedJson = JSON.parse(rawUserId);
+          } catch {
+            try {
+              const clean = rawUserId.substring(rawUserId.indexOf("{"), rawUserId.lastIndexOf("}") + 1);
+              if (clean) parsedJson = JSON.parse(clean);
+            } catch {}
+          }
+        }
+
+        let description = String(
+          row.description || row.descricao || row.nome || row.name || ""
+        ).trim();
+        let price = Number(row.price ?? row.preco ?? row.preco_venda ?? row.valor_venda ?? row.salePrice ?? 0);
+        let cost = Number(row.cost ?? row.custo ?? row.preco_custo ?? row.valor_custo ?? row.costPrice ?? 0);
+        let gradient = String(row.gradient || row.cor || row.pdvColor || "").trim();
+        let modulo = String(row.modulo || row.module || "").trim();
+        let segmento = String(row.segmento || row.segment || "").trim();
+        let category = String(row.categoria || row.category || "").trim();
+        const realRowId = String(row.id || "");
+        let effectiveId = realRowId;
+
+        if (parsedJson && typeof parsedJson === "object") {
+          if (!description) {
+            description = String(parsedJson.description || parsedJson.descricao || parsedJson.name || parsedJson.nome || "").trim();
+          }
+          if (!price && (parsedJson.price !== undefined || parsedJson.preco !== undefined || parsedJson.preco_venda !== undefined || parsedJson.salePrice !== undefined)) {
+            price = Number(parsedJson.price ?? parsedJson.preco ?? parsedJson.preco_venda ?? parsedJson.salePrice ?? 0);
+          }
+          if (!cost && (parsedJson.cost !== undefined || parsedJson.custo !== undefined || parsedJson.preco_custo !== undefined || parsedJson.costPrice !== undefined)) {
+            cost = Number(parsedJson.cost ?? parsedJson.custo ?? parsedJson.preco_custo ?? parsedJson.costPrice ?? 0);
+          }
+          if (!gradient && (parsedJson.gradient || parsedJson.cor)) {
+            gradient = String(parsedJson.gradient || parsedJson.cor || "").trim();
+          }
+          if (!modulo && (parsedJson.modulo || parsedJson.module)) {
+            modulo = String(parsedJson.modulo || parsedJson.module || "").trim();
+          }
+          if (!segmento && (parsedJson.segmento || parsedJson.segment)) {
+            segmento = String(parsedJson.segmento || parsedJson.segment || "").trim();
+          }
+          if (!category && (parsedJson.category || parsedJson.categoria)) {
+            category = String(parsedJson.category || parsedJson.categoria || "").trim();
+          }
+          if (parsedJson.id) {
+            effectiveId = String(parsedJson.id);
+          }
+        }
+
+        if (!description) continue;
+
+        const normStr = (v: string) =>
+          v
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "")
+            .toLowerCase()
+            .trim();
+        const modLower = normStr(modulo);
+        const segLower = normStr(segmento);
+        const catLower = normStr(category);
+
+        // Ocultar APENAS se for explicitamente Papelaria ou Assistência / Celular
+        if (
+          modLower.includes("papelaria") ||
+          segLower.includes("papelaria") ||
+          catLower.includes("papelaria")
+        ) {
+          continue;
+        }
+
+        if (
+          modLower.includes("celular") ||
+          modLower.includes("assistencia") ||
+          modLower === "os" ||
+          segLower.includes("celular") ||
+          segLower.includes("assistencia") ||
+          segLower === "os" ||
+          catLower.includes("celular") ||
+          catLower.includes("assistencia")
+        ) {
+          continue;
+        }
+
+        const sig = `${description.toLowerCase()}|${price.toFixed(2)}`;
+        if (
+          (effectiveId && seenIds.has(effectiveId)) ||
+          (realRowId && seenIds.has(realRowId)) ||
+          seenSigs.has(sig)
+        ) {
+          continue;
+        }
+        if (effectiveId) seenIds.add(effectiveId);
+        if (realRowId) seenIds.add(realRowId);
+        seenSigs.add(sig);
+
+        formatted.push({
+          id: effectiveId || realRowId || `qs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          dbId: realRowId || effectiveId,
+          dbTable: row._table || "quick_sales",
+          description,
+          price,
+          cost,
+          gradient: gradient || "from-purple-600 via-fuchsia-600 to-pink-500",
+          modulo: "grafica",
+          segmento: "Gráfica",
+          category: category || "Gráfica",
+        });
       }
 
-      if (!qsError && qsData && qsData.length > 0) {
-        const formatted = qsData.map((item: any) => ({
-          id: item.id,
-          description: item.description,
-          price: Number(item.price) || 0,
-          cost: Number(item.cost) || 0,
-          gradient: item.gradient || "from-purple-600 via-fuchsia-600 to-pink-500",
-        }));
-        return res.json({ success: true, data: formatted });
-      }
-
-      // 2. Fallback to tenant-scoped quick_sales_config row in sales table
-      const { data: salesConfig } = await superdb
-        .from("sales")
-        .select("items")
-        .eq("id", `quick_sales_config_${companyId}`)
-        .maybeSingle();
-
-      if (salesConfig?.items && Array.isArray(salesConfig.items) && salesConfig.items.length > 0) {
-        return res.json({ success: true, data: salesConfig.items });
-      }
-
-      return res.json({ success: true, data: [] });
+      return res.json({ success: true, data: formatted });
     } catch (err: any) {
       console.error("[Quick Sales GET Error]:", err);
       return res.status(500).json({ error: err.message });
@@ -2485,18 +2634,19 @@ ${JSON.stringify(sales, null, 2)}
       const { error } = await safeUpsertWithCompanyId(superdb, "quick_sales", rows);
       if (error) {
         console.warn("[Quick Sales Server Upsert Warning]:", error.message);
-        try {
-          await safeUpsertWithCompanyId(superdb, "sales", {
-            id: `quick_sales_config_${companyId}`,
-            user_id: canonicalOwnerId,
-            company_id: companyId,
-            client_name: "QUICK_SALES_CONFIG",
-            client_phone: "CONFIG",
-            items: itemsToUpsert,
-            date: new Date().toISOString()
-          });
-        } catch {}
       }
+
+      try {
+        await safeUpsertWithCompanyId(superdb, "sales", {
+          id: `quick_sales_config_${companyId}`,
+          user_id: canonicalOwnerId,
+          company_id: companyId,
+          client_name: "QUICK_SALES_CONFIG",
+          client_phone: "CONFIG",
+          items: itemsToUpsert,
+          date: new Date().toISOString()
+        });
+      } catch {}
 
       broadcastSyncEvent(companyId, "quick_sales_updated", { items: itemsToUpsert });
 
@@ -2511,6 +2661,7 @@ ${JSON.stringify(sales, null, 2)}
     try {
       const { id } = req.params;
       const userId = (req.query.userId as string) || (req.body?.userId as string) || "";
+      const dbRowId = (req.query.dbId as string) || (req.body?.dbId as string) || id;
       if (!userId || !id) {
         return res.status(400).json({ error: "userId e id são obrigatórios" });
       }
@@ -2522,25 +2673,79 @@ ${JSON.stringify(sales, null, 2)}
 
       const { companyId, companyUserIds } = await resolveCompanyScope(superdb, userId);
 
+      // 1. Delete from produtos table (by id, by dbRowId, or if user_id contains the id JSON)
       try {
-        const vrDel = await superdb
-          .from("vendas_rapidas_itens")
-          .delete()
-          .eq("id", id)
-          .eq("company_id", companyId);
-        if (vrDel.error && isMissingColErr(vrDel.error, "company_id")) {
-          await superdb.from("vendas_rapidas_itens").delete().eq("id", id).in("user_id", companyUserIds);
+        await superdb.from("produtos").delete().eq("id", id);
+      } catch (e) {}
+      if (dbRowId && dbRowId !== id) {
+        try {
+          await superdb.from("produtos").delete().eq("id", dbRowId);
+        } catch (e) {}
+      }
+      try {
+        await superdb.from("produtos").delete().like("user_id", `%"id":"${id}"%`);
+      } catch (e) {}
+      if (dbRowId && dbRowId !== id) {
+        try {
+          await superdb.from("produtos").delete().like("user_id", `%"id":"${dbRowId}"%`);
+        } catch (e) {}
+      }
+
+      // 2. Delete from vendas_rapidas_itens
+      try {
+        await superdb.from("vendas_rapidas_itens").delete().eq("id", id);
+      } catch (e) {}
+      if (dbRowId && dbRowId !== id) {
+        try {
+          await superdb.from("vendas_rapidas_itens").delete().eq("id", dbRowId);
+        } catch (e) {}
+      }
+
+      // 3. Delete from quick_sales
+      try {
+        await superdb.from("quick_sales").delete().eq("id", id);
+      } catch (e) {}
+      if (dbRowId && dbRowId !== id) {
+        try {
+          await superdb.from("quick_sales").delete().eq("id", dbRowId);
+        } catch (e) {}
+      }
+      try {
+        await superdb.from("quick_sales").delete().like("user_id", `%"id":"${id}"%`);
+      } catch (e) {}
+      if (dbRowId && dbRowId !== id) {
+        try {
+          await superdb.from("quick_sales").delete().like("user_id", `%"id":"${dbRowId}"%`);
+        } catch (e) {}
+      }
+
+      // 4. Remove from sales table quick_sales_config
+      try {
+        const configIds = [
+          `quick_sales_config_${companyId}`,
+          "quick_sales_config",
+          ...companyUserIds.map((uid: string) => `quick_sales_config_${uid}`),
+        ];
+        const { data: configs } = await superdb.from("sales").select("id, items").in("id", configIds);
+        if (Array.isArray(configs)) {
+          for (const cfg of configs) {
+            let items = cfg?.items;
+            if (typeof items === "string") {
+              try { items = JSON.parse(items); } catch { items = []; }
+            }
+            if (Array.isArray(items)) {
+              const filtered = items.filter(
+                (it: any) =>
+                  String(it?.id) !== String(id) &&
+                  String(it?.id) !== String(dbRowId) &&
+                  String(it?.dbId) !== String(id) &&
+                  String(it?.dbId) !== String(dbRowId)
+              );
+              await superdb.from("sales").update({ items: filtered }).eq("id", cfg.id);
+            }
+          }
         }
       } catch (e) {}
-
-      const qsDel = await superdb
-        .from("quick_sales")
-        .delete()
-        .eq("id", id)
-        .eq("company_id", companyId);
-      if (qsDel.error && isMissingColErr(qsDel.error, "company_id")) {
-        await superdb.from("quick_sales").delete().eq("id", id).in("user_id", companyUserIds);
-      }
 
       broadcastSyncEvent(companyId, "quick_sales_updated", { deletedId: id });
 

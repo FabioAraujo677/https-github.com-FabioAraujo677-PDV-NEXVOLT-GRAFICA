@@ -58,6 +58,367 @@ const formatCurrency = (val: number) => {
   return `R$ ${val.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
 };
 
+interface QuickSaleButtonItem {
+  id: string;
+  dbId?: string;
+  dbTable?: string;
+  description: string;
+  price: number;
+  cost?: number;
+  gradient: string;
+  modulo?: "grafica" | string;
+  segmento?: "Gráfica" | string;
+}
+
+const sortQuickSalesAlphabetically = (list: QuickSaleButtonItem[]): QuickSaleButtonItem[] =>
+  [...(Array.isArray(list) ? list : [])].sort((a, b) => {
+    const descCmp = String(a.description || "").localeCompare(String(b.description || ""), "pt-BR", {
+      sensitivity: "base",
+    });
+    if (descCmp !== 0) return descCmp;
+    return String(a.id || "").localeCompare(String(b.id || ""));
+  });
+
+const areQuickSalesListsEqual = (a: QuickSaleButtonItem[], b: QuickSaleButtonItem[]): boolean => {
+  if (a === b) return true;
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (
+      String(x.id || "") !== String(y.id || "") ||
+      String(x.description || "") !== String(y.description || "") ||
+      Number(x.price || 0) !== Number(y.price || 0) ||
+      Number(x.cost || 0) !== Number(y.cost || 0) ||
+      String(x.gradient || "") !== String(y.gradient || "")
+    ) {
+      return false;
+    }
+  }
+  return true;
+};
+
+const normalizeQuickSaleModuleTag = (val: unknown): string =>
+  String(val ?? "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+const isGraficaOrLegacyQuickSale = (item: any): boolean => {
+  if (!item) return false;
+
+  let parsedJson: any = null;
+  const rawUserId = String(item.user_id || "").trim();
+  if (rawUserId.startsWith("{")) {
+    try {
+      parsedJson = JSON.parse(rawUserId);
+    } catch {
+      try {
+        const clean = rawUserId.substring(rawUserId.indexOf("{"), rawUserId.lastIndexOf("}") + 1);
+        if (clean) parsedJson = JSON.parse(clean);
+      } catch {}
+    }
+  }
+
+  const desc = String(
+    item.description || item.descricao || item.name || item.nome || parsedJson?.description || parsedJson?.descricao || parsedJson?.name || parsedJson?.nome || ""
+  ).trim();
+  if (!desc) return false;
+
+  const idLower = String(item.id || parsedJson?.id || "").toLowerCase();
+  if (idLower.startsWith("cel-") || idLower.startsWith("pap-")) return false;
+
+  const normStr = (v: any) =>
+    String(v || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .trim();
+
+  const rawMod = normStr(item.modulo ?? item.module ?? parsedJson?.modulo ?? parsedJson?.module);
+  const rawSeg = normStr(item.segmento ?? item.segment ?? parsedJson?.segmento ?? parsedJson?.segment);
+  const rawCat = normStr(item.category ?? item.categoria ?? parsedJson?.category ?? parsedJson?.categoria);
+
+  // If explicitly tagged for Celular/Assistencia or Papelaria, reject
+  if (
+    rawMod.includes("celular") ||
+    rawMod.includes("assistencia") ||
+    rawMod === "os" ||
+    rawSeg.includes("celular") ||
+    rawSeg.includes("assistencia") ||
+    rawSeg === "os" ||
+    rawCat.includes("celular") ||
+    rawCat.includes("assistencia")
+  ) {
+    return false;
+  }
+
+  if (
+    rawMod.includes("papelaria") ||
+    rawSeg.includes("papelaria") ||
+    rawCat.includes("papelaria")
+  ) {
+    return false;
+  }
+
+  // Accept all items where segmento, modulo, or category is 'Gráfica', 'grafica', 'Geral', or empty (null/undefined)
+  return true;
+};
+
+const needsQuickSaleModuleMigration = (item: any): boolean => {
+  if (!item) return false;
+  const mod = normalizeQuickSaleModuleTag(item.modulo ?? item.module);
+  const seg = normalizeQuickSaleModuleTag(item.segmento ?? item.segment);
+  return mod !== "grafica" || seg !== "grafica";
+};
+
+const normalizeToGraficaQuickSale = (item: any): QuickSaleButtonItem => {
+  let parsedJson: any = null;
+  const rawUserId = String(item.user_id || "").trim();
+  if (rawUserId.startsWith("{")) {
+    try {
+      parsedJson = JSON.parse(rawUserId);
+    } catch {
+      try {
+        const clean = rawUserId.substring(rawUserId.indexOf("{"), rawUserId.lastIndexOf("}") + 1);
+        if (clean) parsedJson = JSON.parse(clean);
+      } catch {}
+    }
+  }
+
+  let description = String(
+    item.description || item.descricao || item.name || item.nome || ""
+  ).trim();
+  let price = Number(item.price ?? item.preco ?? item.preco_venda ?? item.valor_venda ?? item.salePrice ?? 0);
+  let cost = Number(item.cost ?? item.custo ?? item.preco_custo ?? item.valor_custo ?? item.costPrice ?? 0);
+  let gradient = String(item.gradient || item.cor || item.color || item.pdvColor || item.pdv_color || "").trim();
+  const realRowId = String(item.id || "");
+  let effectiveId = realRowId;
+
+  if (parsedJson && typeof parsedJson === "object") {
+    if (!description) {
+      description = String(parsedJson.description || parsedJson.descricao || parsedJson.name || parsedJson.nome || "").trim();
+    }
+    if (!price && (parsedJson.price !== undefined || parsedJson.preco !== undefined || parsedJson.preco_venda !== undefined || parsedJson.salePrice !== undefined)) {
+      price = Number(parsedJson.price ?? parsedJson.preco ?? parsedJson.preco_venda ?? parsedJson.salePrice ?? 0);
+    }
+    if (!cost && (parsedJson.cost !== undefined || parsedJson.custo !== undefined || parsedJson.preco_custo !== undefined || parsedJson.costPrice !== undefined)) {
+      cost = Number(parsedJson.cost ?? parsedJson.custo ?? parsedJson.preco_custo ?? parsedJson.costPrice ?? 0);
+    }
+    if (!gradient && (parsedJson.gradient || parsedJson.cor || parsedJson.pdvColor)) {
+      gradient = String(parsedJson.gradient || parsedJson.cor || parsedJson.pdvColor || "").trim();
+    }
+    if (parsedJson.id) {
+      effectiveId = String(parsedJson.id);
+    }
+  }
+
+  const defaultGradients = [
+    "from-purple-600 via-fuchsia-600 to-pink-500",
+    "from-blue-600 via-indigo-600 to-cyan-500",
+    "from-emerald-600 via-teal-600 to-cyan-500",
+    "from-amber-500 via-orange-600 to-rose-500",
+    "from-rose-600 via-pink-600 to-purple-600",
+    "from-indigo-600 via-purple-600 to-pink-500",
+  ];
+  if (!gradient || !gradient.includes("from-")) {
+    const hash = description.split("").reduce((acc, char) => acc + char.charCodeAt(0), 0);
+    gradient = defaultGradients[Math.abs(hash) % defaultGradients.length];
+  }
+
+  return {
+    id: effectiveId || realRowId || `q-${Math.random().toString(36).substring(2, 9)}`,
+    dbId: item.dbId || realRowId || effectiveId,
+    dbTable: item.dbTable || item._table,
+    description,
+    price: price || 0,
+    cost: cost || 0,
+    gradient,
+    modulo: "grafica",
+    segmento: "Gráfica",
+  };
+};
+
+const getQuickSaleScopeIds = (currentUser: User | null, company?: CompanyProfile): string[] => {
+  const candidates = [
+    resolveCompanyId(currentUser),
+    currentUser?.company_id,
+    currentUser?.owner_id,
+    currentUser?.id,
+    company?.company_id,
+    company?.id,
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const c of candidates) {
+    const clean = String(c || "").trim();
+    if (clean && clean !== "global" && !seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+  }
+  return out;
+};
+
+const getDeletedQuickSaleIds = (scopeIds: string[]): Set<string> => {
+  const deleted = new Set<string>();
+  if (typeof window === "undefined") return deleted;
+  const keys = [
+    ...scopeIds.map((id) => `NUCLEO_QUICK_SALES_DELETED_${id}`),
+    "NUCLEO_QUICK_SALES_DELETED",
+  ];
+  for (const key of keys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        parsed.forEach((id) => {
+          const clean = String(id || "").trim();
+          if (clean) deleted.add(clean);
+        });
+      }
+    } catch {}
+  }
+  return deleted;
+};
+
+const markQuickSaleIdDeleted = (scopeIds: string[], deletedId: string) => {
+  if (typeof window === "undefined" || !deletedId) return;
+  const keys = [
+    ...scopeIds.map((id) => `NUCLEO_QUICK_SALES_DELETED_${id}`),
+    "NUCLEO_QUICK_SALES_DELETED",
+  ];
+  for (const key of keys) {
+    try {
+      const raw = localStorage.getItem(key);
+      const list = raw ? JSON.parse(raw) : [];
+      const arr = Array.isArray(list) ? list.map(String) : [];
+      if (!arr.includes(deletedId)) {
+        arr.push(deletedId);
+        localStorage.setItem(key, JSON.stringify(arr.slice(-300)));
+      }
+    } catch {}
+  }
+};
+
+const collectQuickSalesFromAllLocalStorage = (
+  currentUser: User | null,
+  company?: CompanyProfile
+): { items: QuickSaleButtonItem[]; hadLegacyOrUnmigrated: boolean } => {
+  if (typeof window === "undefined") {
+    return { items: [], hadLegacyOrUnmigrated: false };
+  }
+
+  const scopeIds = getQuickSaleScopeIds(currentUser, company);
+  const primaryOwnerId = scopeIds[0] || "";
+  const primaryKey = primaryOwnerId ? `NUCLEO_QUICK_SALES_${primaryOwnerId}` : "NUCLEO_QUICK_SALES";
+  const deletedIds = getDeletedQuickSaleIds(scopeIds);
+
+  const candidateKeys: string[] = [];
+  const seenKeys = new Set<string>();
+  const addKey = (k: string) => {
+    if (k && !seenKeys.has(k)) {
+      seenKeys.add(k);
+      candidateKeys.push(k);
+    }
+  };
+
+  for (const id of scopeIds) {
+    addKey(`NUCLEO_QUICK_SALES_${id}`);
+    addKey(`NUCLEO_VENDAS_RAPIDAS_${id}`);
+    addKey(`quick_sales_${id}`);
+    addKey(`vendas_rapidas_itens_${id}`);
+    addKey(`offline_mirror_produtos_${id}`);
+  }
+  addKey("NUCLEO_QUICK_SALES");
+  addKey("NUCLEO_VENDAS_RAPIDAS");
+  addKey("quick_sales");
+  addKey("quickSales");
+  addKey("vendas_rapidas_itens");
+  addKey("vendas_rapidas");
+  addKey("QUICK_SALES");
+  addKey("offline_mirror_produtos_default");
+  addKey("offline_mirror_produtos");
+
+  // Discover any other legacy localStorage keys used for quick sales or product mirrors (excluding Celular/Papelaria/Deleted)
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key) continue;
+      const upper = key.toUpperCase();
+      if (
+        (upper.includes("QUICK_SALES") ||
+          upper.includes("VENDAS_RAPIDAS") ||
+          upper.includes("QUICKSALES") ||
+          upper.includes("OFFLINE_MIRROR_PRODUTOS") ||
+          (upper.includes("OFFLINE_MIRROR") && upper.includes("PRODUTOS"))) &&
+        !upper.includes("DELETED") &&
+        !upper.includes("CELULAR") &&
+        !upper.includes("PAPELARIA") &&
+        !upper.includes("CART_")
+      ) {
+        addKey(key);
+      }
+    }
+  } catch {}
+
+  const byId = new Map<string, QuickSaleButtonItem>();
+  const bySignature = new Set<string>();
+  let hadLegacyOrUnmigrated = false;
+
+  for (const key of candidateKeys) {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed) || parsed.length === 0) continue;
+
+      // If key has a scoped suffix for a different tenant, only allow if items match current tenant or have no tenant bound
+      const suffixMatch = key.match(/^NUCLEO_QUICK_SALES_(.+)$/);
+      const keyTenant = suffixMatch?.[1];
+      const keyBelongsToCurrentTenant = !keyTenant || scopeIds.length === 0 || scopeIds.includes(keyTenant);
+
+      for (const rawItem of parsed) {
+        if (!rawItem || typeof rawItem !== "object") continue;
+        if (!keyBelongsToCurrentTenant) {
+          const itemOwner = String(rawItem.company_id || rawItem.owner_id || rawItem.user_id || "").trim();
+          if (itemOwner && !scopeIds.includes(itemOwner)) continue;
+        }
+        if (!isGraficaOrLegacyQuickSale(rawItem)) continue;
+
+        const norm = normalizeToGraficaQuickSale(rawItem);
+        if (!norm.description || deletedIds.has(norm.id) || (norm.dbId && deletedIds.has(norm.dbId))) continue;
+
+        const sig = `${norm.description.toLowerCase()}|${norm.price.toFixed(2)}`;
+        if (byId.has(norm.id) || bySignature.has(sig)) continue;
+
+        const isStandardSyncedKey = key === primaryKey || key === "NUCLEO_QUICK_SALES";
+        let hasPrimaryStored = false;
+        try {
+          const primaryRaw = localStorage.getItem(primaryKey);
+          const primaryParsed = primaryRaw ? JSON.parse(primaryRaw) : null;
+          hasPrimaryStored = Array.isArray(primaryParsed) && primaryParsed.length > 0;
+        } catch {}
+
+        if (
+          needsQuickSaleModuleMigration(rawItem) ||
+          !isStandardSyncedKey ||
+          (key === "NUCLEO_QUICK_SALES" && !hasPrimaryStored)
+        ) {
+          hadLegacyOrUnmigrated = true;
+        }
+
+        byId.set(norm.id, norm);
+        bySignature.add(sig);
+      }
+    } catch {}
+  }
+
+  return { items: Array.from(byId.values()), hadLegacyOrUnmigrated };
+};
+
 interface ImageItem {
   id: string;
   url: string; // Public URL or Local BLOB URL
@@ -421,74 +782,198 @@ export function SaleForm({
   // Realtime channel for quick sales configuration updates across devices
   const [sessionClientId] = useState(() => Math.random().toString(36).substring(2, 9));
   const channelRef = useRef<any>(null);
+  const isFetchingQuickSalesRef = useRef(false);
+  const hasSyncedQuickSalesMigrationRef = useRef(false);
 
-  // Direct select from quick_sales table with persistent caching
+  // Direct select from quick_sales / legacy tables + all localStorage keys with automatic safe migration
   const fetchQuickSalesFromDb = async () => {
     if (!currentUser || !currentUser.id) return;
-    const ownerId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
-    const savedKey = `NUCLEO_QUICK_SALES_${ownerId}`;
+    if (isFetchingQuickSalesRef.current) return;
+    isFetchingQuickSalesRef.current = true;
 
-    // 1. Immediately read from local cache so buttons are available without flicker on F5
+    const scopeIds = getQuickSaleScopeIds(currentUser, company);
+    const ownerId = scopeIds[0] || resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
+    const savedKey = `NUCLEO_QUICK_SALES_${ownerId}`;
+    const deletedIds = getDeletedQuickSaleIds(scopeIds);
+
+    // 1. Immediately recover from ALL localStorage keys (legacy & scoped) only if current state is empty
+    const localRecovered = collectQuickSalesFromAllLocalStorage(currentUser, company);
+    const sortedLocal = sortQuickSalesAlphabetically(localRecovered.items);
+    if (sortedLocal.length > 0) {
+      setQuickSales((prev) => (prev.length === 0 ? sortedLocal : prev));
+      if (localRecovered.hadLegacyOrUnmigrated) {
+        try {
+          localStorage.setItem(savedKey, JSON.stringify(sortedLocal));
+          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(sortedLocal));
+        } catch {}
+      }
+    }
+
+    // 2. Fetch from ALL SuperDB tables where quick sales were stored (quick_sales, vendas_rapidas_itens, sales quick_sales_config)
     try {
-      const cached = localStorage.getItem(savedKey) || localStorage.getItem("NUCLEO_QUICK_SALES");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          const cleaned = parsed
-            .filter((item: any) => {
-              const desc = (item.description || item.name || "").toLowerCase();
-              const segOk = !item.segmento || item.segmento === "Gráfica";
-              return (
-                segOk &&
-                !desc.includes("impressão colorida a4") &&
-                !desc.includes("plastificação de documento") &&
-                !desc.includes("formatação de pc")
-              );
-            })
-            .map((item: any) => ({
-              id: String(item.id),
-              description: String(item.description || item.name || item.nome || ""),
-              price: Number(item.price ?? item.preco ?? 0),
-              cost: Number(item.cost ?? item.custo ?? 0),
-              gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500"),
-              segmento: "Gráfica" as const
-            }));
-          if (cleaned.length > 0) {
-            setQuickSales(cleaned);
+      const superdb = getSuperdb();
+      const rawDbRows: any[] = [];
+      let needsDbMigration = localRecovered.hadLegacyOrUnmigrated;
+
+      if (superdb && isSuperDbConfigured()) {
+        const queryIds = scopeIds.length > 0 ? scopeIds : [ownerId];
+        const safeFetch = async (fn: () => Promise<any>) => {
+          try {
+            return await fn();
+          } catch {
+            return null;
+          }
+        };
+
+        const [
+          prodByComp,
+          prodByUser,
+          qsByComp,
+          qsByUser,
+          qsByOwner,
+          vrByComp,
+          vrByUser,
+          vrByOwner,
+          salesConfigRes,
+          helperSales,
+        ] = await Promise.all([
+          safeFetch(() => superdb.from("produtos").select("*").eq("company_id", ownerId)),
+          safeFetch(() => superdb.from("produtos").select("*").in("user_id", queryIds)),
+          safeFetch(() => superdb.from("quick_sales").select("*").eq("company_id", ownerId)),
+          safeFetch(() => superdb.from("quick_sales").select("*").in("user_id", queryIds)),
+          safeFetch(() => superdb.from("quick_sales").select("*").in("owner_id", queryIds)),
+          safeFetch(() => superdb.from("vendas_rapidas_itens").select("*").eq("company_id", ownerId)),
+          safeFetch(() => superdb.from("vendas_rapidas_itens").select("*").in("user_id", queryIds)),
+          safeFetch(() => superdb.from("vendas_rapidas_itens").select("*").in("owner_id", queryIds)),
+          safeFetch(() =>
+            superdb
+              .from("sales")
+              .select("id, items")
+              .in("id", [...queryIds.map((id) => `quick_sales_config_${id}`), "quick_sales_config"])
+          ),
+          safeFetch(() => dbGetQuickSales(ownerId)),
+        ]);
+
+        const pushProdutosRows = (res: any) => {
+          const rows = res?.data;
+          if (!Array.isArray(rows)) return;
+          for (const row of rows) {
+            if (row) rawDbRows.push({ ...row, _table: "produtos" });
+          }
+        };
+
+        pushProdutosRows(prodByComp);
+        pushProdutosRows(prodByUser);
+
+        const pushQuickSalesRows = (res: any, markMigrationIfMissingTag: boolean) => {
+          const rows = res?.data;
+          if (!Array.isArray(rows)) return;
+          for (const row of rows) {
+            if (!row) continue;
+            if (markMigrationIfMissingTag && (needsQuickSaleModuleMigration(row) || !row.company_id)) {
+              needsDbMigration = true;
+            }
+            rawDbRows.push({ ...row, _table: "quick_sales" });
+          }
+        };
+
+        pushQuickSalesRows(qsByComp, true);
+        pushQuickSalesRows(qsByUser, true);
+        pushQuickSalesRows(qsByOwner, true);
+
+        const pushLegacyTableRows = (res: any) => {
+          const rows = res?.data;
+          if (!Array.isArray(rows) || rows.length === 0) return;
+          needsDbMigration = true;
+          for (const row of rows) {
+            if (row) rawDbRows.push({ ...row, _table: "vendas_rapidas_itens" });
+          }
+        };
+
+        pushLegacyTableRows(vrByComp);
+        pushLegacyTableRows(vrByUser);
+        pushLegacyTableRows(vrByOwner);
+
+        if (Array.isArray(salesConfigRes?.data)) {
+          for (const cfg of salesConfigRes.data) {
+            let cfgItems = cfg?.items;
+            if (typeof cfgItems === "string") {
+              try {
+                cfgItems = JSON.parse(cfgItems);
+              } catch {
+                cfgItems = [];
+              }
+            }
+            if (Array.isArray(cfgItems) && cfgItems.length > 0) {
+              needsDbMigration = true;
+              for (const row of cfgItems) {
+                if (row) rawDbRows.push(row);
+              }
+            }
           }
         }
-      }
-    } catch {}
 
-    // 2. Fetch directly from SuperDB (somente botões do segmento Gráfica)
-    try {
-      const dbSales = await dbGetQuickSales(ownerId, "Gráfica");
-      if (dbSales && Array.isArray(dbSales) && dbSales.length > 0) {
-        const normalized = dbSales.map((item: any) => ({
-          id: String(item.id),
-          description: String(item.description || item.name || item.nome || ""),
-          price: Number(item.price ?? item.preco ?? 0),
-          cost: Number(item.cost ?? item.custo ?? 0),
-          gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500"),
-          segmento: "Gráfica" as const
-        }));
-        setQuickSales(normalized);
+        if (Array.isArray(helperSales)) {
+          for (const row of helperSales) {
+            if (row) rawDbRows.push(row);
+          }
+        }
+      } else {
+        const dbSales = await dbGetQuickSales(ownerId).catch(() => []);
+        if (Array.isArray(dbSales)) {
+          rawDbRows.push(...dbSales);
+        }
+      }
+
+      const mergedMap = new Map<string, QuickSaleButtonItem>();
+      const seenSignatures = new Set<string>();
+
+      const addCandidate = (rawItem: any, isFromDb = false) => {
+        if (!isGraficaOrLegacyQuickSale(rawItem)) return;
+        const norm = normalizeToGraficaQuickSale(rawItem);
+        if (!norm.description) return;
+        if (deletedIds.has(norm.id) || (norm.dbId && deletedIds.has(norm.dbId))) return;
+        const sig = `${norm.description.toLowerCase()}|${norm.price.toFixed(2)}`;
+        if (mergedMap.has(norm.id) || seenSignatures.has(sig)) return;
+        mergedMap.set(norm.id, norm);
+        seenSignatures.add(sig);
+      };
+
+      for (const row of rawDbRows) {
+        addCandidate(row, true);
+      }
+
+      // If legacy/unmigrated localStorage items exist (or DB had none), merge them safely too
+      if (localRecovered.hadLegacyOrUnmigrated || mergedMap.size === 0) {
+        for (const localItem of localRecovered.items) {
+          addCandidate(localItem, false);
+        }
+      }
+
+      const finalMerged = sortQuickSalesAlphabetically(Array.from(mergedMap.values()));
+      if (finalMerged.length > 0) {
+        setQuickSales((prev) => (areQuickSalesListsEqual(prev, finalMerged) ? prev : finalMerged));
         try {
-          localStorage.setItem(savedKey, JSON.stringify(normalized));
-          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(normalized));
+          localStorage.setItem(savedKey, JSON.stringify(finalMerged));
+          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(finalMerged));
         } catch {}
+
+        if (needsDbMigration && !hasSyncedQuickSalesMigrationRef.current && isSuperDbConfigured()) {
+          hasSyncedQuickSalesMigrationRef.current = true;
+          await dbSaveAllQuickSales(finalMerged, ownerId, "Gráfica").catch(() => {});
+        }
       }
     } catch (err) {
       console.warn("Erro ao carregar botões rápidos do SuperDB:", err);
+    } finally {
+      isFetchingQuickSalesRef.current = false;
     }
   };
 
   useEffect(() => {
     if (!currentUser || !currentUser.id) return;
-    const superdb = getSuperdb();
-    const scopeId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
 
-    // 1. Initial direct fetch from configuracoes_sistema / cloud
+    // 1. Initial direct fetch from quick_sales / legacy tables / localStorage
     fetchQuickSalesFromDb();
 
     // 2. Window events for cross-tab or backup restore sync
@@ -502,24 +987,26 @@ export function SaleForm({
     };
     window.addEventListener("app_remote_sync", handleSync);
     window.addEventListener("quick_sales_updated", handleQuickSalesUpdated);
+    window.addEventListener("quick_sales_remote_sync", handleQuickSalesUpdated);
 
     return () => {
       window.removeEventListener("app_remote_sync", handleSync);
       window.removeEventListener("quick_sales_updated", handleQuickSalesUpdated);
+      window.removeEventListener("quick_sales_remote_sync", handleQuickSalesUpdated);
     };
-  }, [currentUser]);
+  }, [currentUser?.id]);
 
   // Automatically sum up individual product costs into the total operation cost of the sale
   useEffect(() => {
     const safeItems = Array.isArray(items) ? items : [];
     const scopeId = resolveCompanyId(currentUser || company?.company_id || "");
     const metaMap = loadProductMetaMap(scopeId);
-    const safeCatalog = (Array.isArray(catalogProducts) ? catalogProducts : []).filter(
-      (p) =>
-        !p.is_draft &&
-        p.status !== "rascunho" &&
-        resolveProductSegment(p, metaMap, scopeId) === "Gráfica"
-    );
+    const safeCatalog = (Array.isArray(catalogProducts) ? catalogProducts : []).filter((p) => {
+      if (p.is_draft || p.status === "rascunho") return false;
+      const resolvedSeg = resolveProductSegment(p, metaMap, scopeId);
+      if (resolvedSeg === "Papelaria" || resolvedSeg === "Celular") return false;
+      return isGraficaOrLegacyQuickSale(p) || resolvedSeg === "Gráfica";
+    });
     const safeCosts = Array.isArray(costBreakdownItems) ? costBreakdownItems : [];
     // 1. Check if any item is matching a Gráfica catalog product and doesn't have a unitCost set yet
     let itemsChanged = false;
@@ -606,55 +1093,33 @@ export function SaleForm({
   const [showLocateClientModal, setShowLocateClientModal] = useState(false);
   const [clientSearchTerm, setClientSearchTerm] = useState("");
 
-  // Quick Sales (Vendas Rápidas) States - com inicialização imediata do cache persistente
-  const [quickSales, setQuickSales] = useState<{ id: string; description: string; price: number; cost?: number; gradient: string }[]>(() => {
-    if (typeof window === "undefined") return [];
-    try {
-      const ownerId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
-      const savedKey = ownerId ? `NUCLEO_QUICK_SALES_${ownerId}` : "NUCLEO_QUICK_SALES";
-      const cached = localStorage.getItem(savedKey) || localStorage.getItem("NUCLEO_QUICK_SALES");
-      if (cached) {
-        const parsed = JSON.parse(cached);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          return parsed
-            .filter((item: any) => {
-              const desc = (item.description || item.name || "").toLowerCase();
-              const segOk = !item.segmento || item.segmento === "Gráfica";
-              return (
-                segOk &&
-                !desc.includes("impressão colorida a4") &&
-                !desc.includes("plastificação de documento") &&
-                !desc.includes("formatação de pc")
-              );
-            })
-            .map((item: any) => ({
-              id: String(item.id),
-              description: String(item.description || item.name || item.nome || ""),
-              price: Number(item.price ?? item.preco ?? 0),
-              cost: Number(item.cost ?? item.custo ?? 0),
-              gradient: String(item.gradient || item.cor || item.color || "from-purple-600 via-fuchsia-600 to-pink-500"),
-              segmento: "Gráfica" as const
-            }));
-        }
-      }
-    } catch {}
-    return [];
+  // Quick Sales (Vendas Rápidas) States - com recuperação imediata de todas as chaves e ordenação alfabética fixa
+  const [quickSales, setQuickSales] = useState<QuickSaleButtonItem[]>(() => {
+    return sortQuickSalesAlphabetically(collectQuickSalesFromAllLocalStorage(currentUser, company).items);
   });
 
   const [showQuickSalesManager, setShowQuickSalesManager] = useState(false);
+  const [quickSalesSearchTerm, setQuickSalesSearchTerm] = useState("");
   const [newQSDescription, setNewQSDescription] = useState("");
   const [newQSPrice, setNewQSPrice] = useState("");
   const [newQSCost, setNewQSCost] = useState("");
   const [newQSGradient, setNewQSGradient] = useState("from-purple-600 via-fuchsia-600 to-pink-500");
-  const [activeQuickSaleItem, setActiveQuickSaleItem] = useState<{ id: string; description: string; price: number; cost?: number; gradient: string } | null>(null);
+  const [activeQuickSaleItem, setActiveQuickSaleItem] = useState<QuickSaleButtonItem | null>(null);
   const [quickSaleQty, setQuickSaleQty] = useState("1");
   const [editingQSId, setEditingQSId] = useState<string | null>(null);
 
-  useEffect(() => {
-    if (currentUser?.id) {
-      fetchQuickSalesFromDb();
-    }
-  }, [currentUser?.id]);
+  const sortedQuickSales = useMemo(
+    () => sortQuickSalesAlphabetically(quickSales),
+    [quickSales]
+  );
+
+  const filteredActiveQuickSales = useMemo(() => {
+    const q = normalizeQuickSaleModuleTag(quickSalesSearchTerm);
+    if (!q) return sortedQuickSales;
+    return sortedQuickSales.filter((qs) =>
+      normalizeQuickSaleModuleTag(qs.description).includes(q)
+    );
+  }, [sortedQuickSales, quickSalesSearchTerm]);
 
   const handleAddQuickSaleToForm = (name: string, price: number, qty: number, cost: number = 0) => {
     const hasEmptyFirstRow = items.length === 1 && items[0].description === "" && items[0].unitValue === "0";
@@ -735,17 +1200,20 @@ export function SaleForm({
     
     if (editingQSId) {
       // Edit Mode
-      const updatedItem = {
+      const updatedItem: QuickSaleButtonItem = {
         id: editingQSId,
         description: newQSDescription.trim(),
         price: priceVal,
         cost: costVal,
         gradient: newQSGradient,
-        segmento: "Gráfica" as const
+        modulo: "grafica",
+        segmento: "Gráfica"
       };
       
       const baseQS = Array.isArray(quickSales) ? quickSales : [];
-      const updatedList = baseQS.map(q => q.id === editingQSId ? updatedItem : q);
+      const updatedList = sortQuickSalesAlphabetically(
+        baseQS.map(q => q.id === editingQSId ? updatedItem : q)
+      );
       setQuickSales(updatedList);
       
       if (currentUser) {
@@ -772,16 +1240,17 @@ export function SaleForm({
       emitGlobalToast("Venda rápida atualizada com sucesso!", "register");
     } else {
       // Create Mode
-      const newQS = {
+      const newQS: QuickSaleButtonItem = {
         id: "q-" + Math.random().toString(36).substring(2, 9),
         description: newQSDescription.trim(),
         price: priceVal,
         cost: costVal,
         gradient: newQSGradient,
-        segmento: "Gráfica" as const
+        modulo: "grafica",
+        segmento: "Gráfica"
       };
       
-      const updatedList = [...quickSales, newQS];
+      const updatedList = sortQuickSalesAlphabetically([...quickSales, newQS]);
       setQuickSales(updatedList);
       
       if (currentUser) {
@@ -813,40 +1282,132 @@ export function SaleForm({
       e.preventDefault();
       e.stopPropagation();
     }
-    if (isPricingLocked) {
-      emitGlobalToast("Apenas o Administrador pode excluir botões de Vendas Rápidas.", "warning");
-      return;
+
+    const deletedQS = quickSales.find((q) => q.id === id || q.dbId === id);
+    const updatedList = sortQuickSalesAlphabetically(
+      quickSales.filter((q) => q.id !== id && q.dbId !== id)
+    );
+    const realDbId = deletedQS?.dbId || id;
+    const targetTable = deletedQS?.dbTable;
+
+    // 1. Immediately update local state
+    setQuickSales(updatedList);
+
+    // 2. Immediately persist to localStorage across all relevant keys (including offline_mirror_produtos_*)
+    const scopeIds = getQuickSaleScopeIds(currentUser, company);
+    const companyId = scopeIds[0] || resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
+    if (companyId) {
+      try {
+        localStorage.setItem(`NUCLEO_QUICK_SALES_${companyId}`, JSON.stringify(updatedList));
+      } catch {}
     }
-    if (confirm("Deseja realmente excluir esta venda rápida?")) {
-      const deletedQS = quickSales.find(q => q.id === id);
-      const updatedList = quickSales.filter(q => q.id !== id);
-      setQuickSales(updatedList);
-      emitGlobalToast(`Venda rápida "${deletedQS?.description || "Item"}" excluída.`, "deleted");
-      
-      if (currentUser?.id) {
-        const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
-        const savedKey = `NUCLEO_QUICK_SALES_${companyId}`;
-        try {
-          localStorage.setItem(savedKey, JSON.stringify(updatedList));
-          localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
-        } catch {}
-        await dbSaveAllQuickSales(updatedList, companyId, "Gráfica");
-        await dbDeleteQuickSale(id, companyId).catch(() => {});
-        if (channelRef.current) {
-          channelRef.current.send({
-            type: "broadcast",
-            event: "quick_sales_config_update",
-            payload: { senderId: sessionClientId }
-          }).catch((err: any) => console.warn(err));
+    try {
+      localStorage.setItem("NUCLEO_QUICK_SALES", JSON.stringify(updatedList));
+    } catch {}
+    markQuickSaleIdDeleted(scopeIds, id);
+    if (realDbId && realDbId !== id) {
+      markQuickSaleIdDeleted(scopeIds, realDbId);
+    }
+    if (typeof window !== "undefined") {
+      try {
+        const idsToRemove = new Set([String(id), String(realDbId)].filter(Boolean));
+        for (let i = 0; i < localStorage.length; i++) {
+          const lsKey = localStorage.key(i);
+          if (!lsKey) continue;
+          const upper = lsKey.toUpperCase();
+          if (
+            (upper.includes("QUICK_SALES") ||
+              upper.includes("VENDAS_RAPIDAS") ||
+              upper.includes("QUICKSALES") ||
+              upper.includes("OFFLINE_MIRROR_PRODUTOS") ||
+              (upper.includes("OFFLINE_MIRROR") && upper.includes("PRODUTOS"))) &&
+            !upper.includes("DELETED") &&
+            !upper.includes("CELULAR") &&
+            !upper.includes("PAPELARIA") &&
+            !upper.includes("CART_")
+          ) {
+            try {
+              const rawVal = localStorage.getItem(lsKey);
+              if (!rawVal) continue;
+              const arr = JSON.parse(rawVal);
+              if (!Array.isArray(arr)) continue;
+              const filteredArr = arr.filter((entry: any) => {
+                if (!entry || typeof entry !== "object") return true;
+                const entryId = String(entry.id || "");
+                const entryDbId = String(entry.dbId || "");
+                if (idsToRemove.has(entryId) || (entryDbId && idsToRemove.has(entryDbId))) {
+                  return false;
+                }
+                const rawUid = String(entry.user_id || "").trim();
+                if (rawUid.startsWith("{")) {
+                  try {
+                    const parsedUid = JSON.parse(rawUid);
+                    if (parsedUid?.id && idsToRemove.has(String(parsedUid.id))) return false;
+                  } catch {}
+                }
+                return true;
+              });
+              if (filteredArr.length !== arr.length) {
+                localStorage.setItem(lsKey, JSON.stringify(filteredArr));
+              }
+            } catch {}
+          }
         }
+      } catch {}
+    }
+
+    // 3. Delete from database and report any RLS or network error explicitly
+    let dbDeleteFailed = false;
+    let dbErrorMessage = "";
+
+    try {
+      const delRes = await dbDeleteQuickSale(id, companyId, realDbId, targetTable);
+      if (delRes && typeof delRes === "object" && delRes.success === false) {
+        dbDeleteFailed = true;
+        dbErrorMessage = delRes.error || "Erro de permissão ou conexão";
       }
-      
-      if (editingQSId === id) {
-        setEditingQSId(null);
-        setNewQSDescription("");
-        setNewQSPrice("");
-        setNewQSCost("");
+    } catch (err: any) {
+      dbDeleteFailed = true;
+      dbErrorMessage = err?.message || "Erro ao excluir no banco de dados";
+    }
+
+    // Direct multi-table fallback deletes via client Supabase:
+    try {
+      const superdb = getSuperdb();
+      if (superdb) {
+        await superdb.from("produtos").delete().eq("id", realDbId);
+        if (id !== realDbId) await superdb.from("produtos").delete().eq("id", id);
+        await superdb.from("quick_sales").delete().eq("id", realDbId);
+        if (id !== realDbId) await superdb.from("quick_sales").delete().eq("id", id);
+        await superdb.from("vendas_rapidas_itens").delete().eq("id", realDbId);
+        if (id !== realDbId) await superdb.from("vendas_rapidas_itens").delete().eq("id", id);
       }
+    } catch {}
+
+    // Keep database in sync with remaining list
+    if (companyId) {
+      await dbSaveAllQuickSales(updatedList, companyId, "Gráfica").catch(() => {});
+    }
+
+    if (dbDeleteFailed) {
+      emitGlobalToast(`Aviso: Item removido da tela, mas o banco retornou: ${dbErrorMessage}`, "warning");
+    } else {
+      emitGlobalToast(`Venda rápida "${deletedQS?.description || "Item"}" excluída com sucesso!`, "deleted");
+    }
+
+    if (channelRef.current) {
+      channelRef.current.send({
+        type: "broadcast",
+        event: "quick_sales_config_update",
+        payload: { senderId: sessionClientId, deletedId: id },
+      }).catch((err: any) => console.warn(err));
+    }
+
+    if (editingQSId === id) {
+      setEditingQSId(null);
+      setNewQSDescription("");
+      setNewQSPrice("");
+      setNewQSCost("");
     }
   };
 
@@ -1165,12 +1726,12 @@ export function SaleForm({
   const graficaCatalogProducts = useMemo(() => {
     const safeCatalog = Array.isArray(catalogProducts) ? catalogProducts : [];
     const metaMap = loadProductMetaMap(graficaScopeId);
-    return safeCatalog.filter(
-      (p) =>
-        !p.is_draft &&
-        p.status !== "rascunho" &&
-        resolveProductSegment(p, metaMap, graficaScopeId) === "Gráfica"
-    );
+    return safeCatalog.filter((p) => {
+      if (p.is_draft || p.status === "rascunho") return false;
+      const resolvedSeg = resolveProductSegment(p, metaMap, graficaScopeId);
+      if (resolvedSeg === "Papelaria" || resolvedSeg === "Celular") return false;
+      return isGraficaOrLegacyQuickSale(p) || resolvedSeg === "Gráfica";
+    });
   }, [catalogProducts, graficaScopeId]);
 
   const activeDescAutocompleteItem = useMemo(
@@ -3192,12 +3753,38 @@ export function SaleForm({
 
                 {/* List of current quick sales for deletion */}
                 <div className="space-y-2">
-                  <h4 className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider font-mono">Botões Ativos ({Array.isArray(quickSales) ? quickSales.length : 0})</h4>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <h4 className="text-[11px] font-extrabold text-slate-400 uppercase tracking-wider font-mono">
+                      Botões Ativos ({sortedQuickSales.length})
+                    </h4>
+                  </div>
+                  <div className="relative">
+                    <Search className="h-3.5 w-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={quickSalesSearchTerm}
+                      onChange={(e) => setQuickSalesSearchTerm(e.target.value)}
+                      placeholder="Buscar botão ativo pelo nome..."
+                      className="w-full bg-slate-900/80 border border-slate-800 rounded-lg py-1.5 pl-8 pr-8 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-brand-magenta transition-colors"
+                    />
+                    {quickSalesSearchTerm && (
+                      <button
+                        type="button"
+                        onClick={() => setQuickSalesSearchTerm("")}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 cursor-pointer"
+                        title="Limpar busca"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
                   <div className="max-h-56 overflow-y-auto space-y-1.5 pr-1 border border-slate-900 rounded-xl p-2 bg-slate-950/20">
-                    {!Array.isArray(quickSales) || quickSales.length === 0 ? (
+                    {sortedQuickSales.length === 0 ? (
                       <div className="text-center py-4 text-slate-500 text-xs">Nenhum botão cadastrado ainda.</div>
+                    ) : filteredActiveQuickSales.length === 0 ? (
+                      <div className="text-center py-4 text-slate-500 text-xs">Nenhum botão encontrado para &quot;{quickSalesSearchTerm}&quot;.</div>
                     ) : (
-                      quickSales.map((qs) => (
+                      filteredActiveQuickSales.map((qs) => (
                         <div key={qs.id} className="flex flex-wrap items-center justify-between gap-2 p-2 bg-slate-900 border border-slate-850 rounded-lg">
                           <div className="flex items-center gap-2">
                             <span className={`h-3 w-3 rounded bg-gradient-to-r ${qs.gradient} shrink-0`}></span>
@@ -3218,11 +3805,15 @@ export function SaleForm({
                             </button>
                             <button
                               type="button"
-                              onClick={(e) => handleDeleteQS(qs.id, e)}
-                              className="p-1 hover:bg-slate-800 text-red-400 hover:text-red-300 rounded cursor-pointer transition-colors"
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                handleDeleteQS(qs.id, e);
+                              }}
+                              className="p-1.5 hover:bg-red-950/40 text-red-400 hover:text-red-300 rounded cursor-pointer transition-colors"
                               title="Excluir Botão"
                             >
-                              <Trash2 className="h-4 w-4" />
+                              <Trash2 className="h-4 w-4 pointer-events-none" />
                             </button>
                           </div>
                         </div>
@@ -3238,13 +3829,13 @@ export function SaleForm({
                   Clique nos botões gradientes para escolher a quantidade do item. O valor e a soma serão gerados automaticamente para salvar ou imprimir de forma ultra-rápida!
                 </p>
 
-                {!Array.isArray(quickSales) || quickSales.length === 0 ? (
+                {sortedQuickSales.length === 0 ? (
                   <div className="py-6 px-4 text-center rounded-xl bg-slate-950/40 border border-dashed border-slate-800 text-slate-500 text-xs">
                     Nenhum botão de venda rápida configurado. Clique em &quot;Personalizar Botões&quot; para adicionar.
                   </div>
                 ) : (
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 lg:grid-cols-7 gap-2.5">
-                    {quickSales.map((qs, idx) => {
+                    {sortedQuickSales.map((qs, idx) => {
                       const vibrantPalette = [
                         "from-amber-400 via-orange-500 to-amber-600 shadow-amber-500/30",
                         "from-cyan-400 via-sky-500 to-blue-600 shadow-cyan-500/30",

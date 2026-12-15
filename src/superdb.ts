@@ -5240,12 +5240,13 @@ export async function dbSaveArtQueueItem(
   const ownerUserId = getAuthenticatedOwnerUserId(userId || item.user_id) || companyId;
   const nowIso = new Date().toISOString();
   const safeCliente = String(item.cliente || "").trim() || "Cliente Não Informado";
+  const safeServico = String(item.servico || "").trim() || "Arte / Serviço";
   const normalizedItem: ArtQueueItem = {
     id: item.id || generateTenantUUID(),
     company_id: companyId || item.company_id || "",
     user_id: ownerUserId || undefined,
     cliente: safeCliente,
-    servico: String(item.servico || "").trim(),
+    servico: safeServico,
     observacao: item.observacao ? String(item.observacao).trim() : "",
     horario_aviso: item.horario_aviso || nowIso,
     status: normalizeArtQueueStatus(item.status),
@@ -5275,7 +5276,8 @@ export async function dbSaveArtQueueItem(
       user_id: ownerUserId || companyId,
       cliente: safeCliente,
       cliente_nome: safeCliente,
-      servico: normalizedItem.servico,
+      servico: safeServico,
+      descricao: safeServico,
       observacao: normalizedItem.observacao || "",
       horario_aviso: normalizedItem.horario_aviso,
       status: normalizedItem.status,
@@ -5324,6 +5326,11 @@ export async function dbUpdateArtQueueItem(
       const safeCliente = String(updates.cliente || "").trim() || "Cliente Não Informado";
       payload.cliente = safeCliente;
       payload.cliente_nome = safeCliente;
+    }
+    if (updates.servico !== undefined) {
+      const safeServico = String(updates.servico || "").trim() || "Arte / Serviço";
+      payload.servico = safeServico;
+      payload.descricao = safeServico;
     }
 
     let filterByCompany = true;

@@ -2,6 +2,58 @@ import React, { useState, useMemo, useEffect } from "react";
 import { X, Wallet, ShieldAlert, CheckCircle, Info, Calculator, FileText, ArrowRightLeft, Landmark, Users, Printer, Check, Loader2 } from "lucide-react";
 import { CashRegisterState, Sale, CashRegisterSession, Expense, getSaleOperationCost, getSaleOrderDate } from "../types";
 import { getSuperdb, dbUpsertCaixaStatus, resolveCompanyId, isMissingColumnError } from "../superdb";
+import { isSoundEffectsEnabled } from "../utils/globalFeedback";
+
+const playShiftSwitchFarewellSound = (): void => {
+  if (typeof window === "undefined" || !isSoundEffectsEnabled()) return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+
+    const now = ctx.currentTime;
+    // Soft descending farewell notes (G5 -> E5 -> C5) with gentle warm C4 undertone
+    const notes = [
+      { freq: 783.99, start: 0.0, duration: 0.16, gain: 0.09, type: "sine" as OscillatorType },
+      { freq: 659.25, start: 0.09, duration: 0.18, gain: 0.09, type: "sine" as OscillatorType },
+      { freq: 523.25, start: 0.18, duration: 0.28, gain: 0.1, type: "sine" as OscillatorType },
+      { freq: 261.63, start: 0.18, duration: 0.3, gain: 0.05, type: "triangle" as OscillatorType },
+    ];
+
+    for (const n of notes) {
+      const osc = ctx.createOscillator();
+      const amp = ctx.createGain();
+      const t0 = now + n.start;
+      const t1 = t0 + n.duration;
+
+      osc.type = n.type;
+      osc.frequency.setValueAtTime(n.freq, t0);
+
+      amp.gain.setValueAtTime(0.0001, t0);
+      amp.gain.linearRampToValueAtTime(n.gain, t0 + 0.015);
+      amp.gain.exponentialRampToValueAtTime(0.0001, t1);
+
+      osc.connect(amp);
+      amp.connect(ctx.destination);
+      osc.start(t0);
+      osc.stop(t1 + 0.02);
+    }
+
+    window.setTimeout(() => {
+      try {
+        void ctx.close();
+      } catch {}
+    }, 900);
+  } catch {
+    // Ignore audio errors so shift-switch logout is never blocked
+  }
+};
 
 interface CashRegisterModalProps {
   isOpen: boolean;
@@ -1470,7 +1522,10 @@ export function CashRegisterModal({
                 <button
                   type="button"
                   disabled={isSubmitting}
-                  onClick={onShiftSwitchLogout}
+                  onClick={() => {
+                    playShiftSwitchFarewellSound();
+                    onShiftSwitchLogout();
+                  }}
                   className="text-[11px] font-medium text-slate-400 hover:text-cyan-300 underline underline-offset-2 cursor-pointer transition disabled:opacity-50"
                 >
                   Apenas troca de turno (Sair mantendo caixa aberto)

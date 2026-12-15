@@ -394,7 +394,7 @@ export function SavedOrcamentosModal({
         downPayment: safeDownPayment,
         balanceDue: safeBalanceDue,
         discount: Number(entry.rawSale?.discount) || 0,
-        paymentMethod: "orçamento",
+        paymentMethod: entry.rawSale?.paymentMethod || (entry.rawOrcamento as any)?.paymentMethod || "orçamento",
         preloadedBase64s,
       });
 

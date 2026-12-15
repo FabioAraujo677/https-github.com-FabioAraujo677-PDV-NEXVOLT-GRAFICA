@@ -2,6 +2,7 @@ import {
   drawModernReceiptHeader,
   drawModernCustomerBlock,
   drawModernReceiptFooter,
+  formatPaymentMethodPdfLabel,
 } from "../utils/receiptPdfHelper";
 import { emitGlobalToast } from "../utils/globalFeedback";
 import {
@@ -1150,8 +1151,8 @@ export function SaleForm({
   const [isUploading, setIsUploading] = useState<boolean>(false);
   
   // Payment Options State
-  const [paymentMethod, setPaymentMethod] = useState<'dinheiro' | 'cartão' | 'pix'>(() => {
-    return (localStorage.getItem("NUCLEO_CART_PAYMENT_METHOD") as 'dinheiro' | 'cartão' | 'pix') || 'dinheiro';
+  const [paymentMethod, setPaymentMethod] = useState<'dinheiro' | 'débito' | 'crédito' | 'cartão' | 'pix'>(() => {
+    return (localStorage.getItem("NUCLEO_CART_PAYMENT_METHOD") as 'dinheiro' | 'débito' | 'crédito' | 'cartão' | 'pix') || 'dinheiro';
   });
 
   useEffect(() => {
@@ -2740,53 +2741,69 @@ export function SaleForm({
 
       // Stacked Colored Boxes for main metrics
       let blockY = calcY + topBoxHeight + 1.2;
+      const cardH = 5.3;
+      const cardStep = 6.1;
+      const cardTextOffset = 3.75;
 
       // 1. VALOR TOTAL (Green Highlight Frame)
       doc.setFillColor(240, 253, 244); // emerald-50 (light green)
-      doc.rect(calcBoxX, blockY, 80, 6, "F");
+      doc.rect(calcBoxX, blockY, 80, cardH, "F");
       doc.setDrawColor(34, 197, 94); // green-500
-      doc.rect(calcBoxX, blockY, 80, 6, "D");
+      doc.rect(calcBoxX, blockY, 80, cardH, "D");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
+      doc.setFontSize(7.8);
       doc.setTextColor(21, 128, 61); // green-700
-      doc.text("VALOR TOTAL:", calcBoxX + 3, blockY + 4.2);
-      doc.text(formatCurrency(finalTotalValue), calcBoxX + 77, blockY + 4.2, { align: "right" });
+      doc.text("VALOR TOTAL:", calcBoxX + 3, blockY + cardTextOffset);
+      doc.text(formatCurrency(finalTotalValue), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
 
       // 2. SINAL (Orange Highlight Frame)
-      blockY += 7;
+      blockY += cardStep;
       doc.setFillColor(255, 247, 237); // orange-50 (light orange)
-      doc.rect(calcBoxX, blockY, 80, 6, "F");
+      doc.rect(calcBoxX, blockY, 80, cardH, "F");
       doc.setDrawColor(249, 115, 22); // orange-500
-      doc.rect(calcBoxX, blockY, 80, 6, "D");
+      doc.rect(calcBoxX, blockY, 80, cardH, "D");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
+      doc.setFontSize(7.8);
       doc.setTextColor(194, 65, 12); // orange-700
-      doc.text("Sinal Pago:", calcBoxX + 3, blockY + 4.2);
-      doc.text(formatCurrency(effectiveDownPayment), calcBoxX + 77, blockY + 4.2, { align: "right" });
+      doc.text("Sinal Pago:", calcBoxX + 3, blockY + cardTextOffset);
+      doc.text(formatCurrency(effectiveDownPayment), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
 
       // 3. RESTA (Blue Highlight Frame)
-      blockY += 7;
+      blockY += cardStep;
       doc.setFillColor(239, 246, 255); // blue-50 (light blue)
-      doc.rect(calcBoxX, blockY, 80, 6, "F");
+      doc.rect(calcBoxX, blockY, 80, cardH, "F");
       doc.setDrawColor(59, 130, 246); // blue-500
-      doc.rect(calcBoxX, blockY, 80, 6, "D");
+      doc.rect(calcBoxX, blockY, 80, cardH, "D");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
+      doc.setFontSize(7.8);
       doc.setTextColor(30, 58, 138); // blue-900 (deep navy)
-      doc.text("Resta:", calcBoxX + 3, blockY + 4.2);
-      doc.text(formatCurrency(effectiveBalanceDue), calcBoxX + 77, blockY + 4.2, { align: "right" });
+      doc.text("Resta:", calcBoxX + 3, blockY + cardTextOffset);
+      doc.text(formatCurrency(effectiveBalanceDue), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
 
       // 4. DESCONTO (Salmon Highlight Frame)
-      blockY += 7;
+      blockY += cardStep;
       doc.setFillColor(254, 242, 242); // red-50 (light salmon/rose-50)
-      doc.rect(calcBoxX, blockY, 80, 6, "F");
+      doc.rect(calcBoxX, blockY, 80, cardH, "F");
       doc.setDrawColor(250, 128, 114); // salmon (#FA8072)
-      doc.rect(calcBoxX, blockY, 80, 6, "D");
+      doc.rect(calcBoxX, blockY, 80, cardH, "D");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
+      doc.setFontSize(7.8);
       doc.setTextColor(153, 27, 27); // red-800
-      doc.text("Desconto:", calcBoxX + 3, blockY + 4.2);
-      doc.text(formatCurrency(discount), calcBoxX + 77, blockY + 4.2, { align: "right" });
+      doc.text("Desconto:", calcBoxX + 3, blockY + cardTextOffset);
+      doc.text(formatCurrency(discount), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
+
+      // 5. FORMA DE PAGAMENTO (Sky Highlight Frame)
+      const chosenMethod = formatPaymentMethodPdfLabel(paymentMethod || activeEditingSale?.paymentMethod, isActuallyBudget);
+      blockY += cardStep;
+      doc.setFillColor(224, 242, 254); // sky-100
+      doc.rect(calcBoxX, blockY, 80, cardH, "F");
+      doc.setDrawColor(14, 165, 233); // sky-500
+      doc.rect(calcBoxX, blockY, 80, cardH, "D");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.2);
+      doc.setTextColor(3, 105, 161); // sky-700
+      doc.text("FORMA DE PAGAMENTO:", calcBoxX + 3, blockY + cardTextOffset);
+      doc.text(chosenMethod, calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
 
       // If client has visual attachments (proof of service photo grid)
       if (preloadedBase64s.length > 0) {
@@ -2822,7 +2839,6 @@ export function SaleForm({
       }
 
       // Compact Payment Details & PIX strip on the left side when there are no photos
-      const chosenMethod = (paymentMethod || activeEditingSale?.paymentMethod || "dinheiro").toUpperCase();
       const pixKeyStr = company?.pixKey || "Chave PIX cadastrada no sistema";
 
       if (preloadedBase64s.length === 0) {
@@ -2834,9 +2850,9 @@ export function SaleForm({
         doc.roundedRect(10, calcY, 105, pixH, 1.5, 1.5, "D");
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(6.6);
+        doc.setFontSize(6.4);
         doc.setTextColor(12, 74, 110);
-        doc.text(`PAGAMENTO: ${chosenMethod}`, 13, calcY + 4.0);
+        doc.text(`FORMA DE PAGAMENTO: ${chosenMethod}`, 13, calcY + 4.0);
         doc.setFont("helvetica", "normal");
         doc.setFontSize(6.1);
         doc.setTextColor(51, 65, 85);
@@ -2905,7 +2921,7 @@ export function SaleForm({
       } catch (err) {}
     }
 
-    const chosenMethod = (paymentMethod || activeEditingSale?.paymentMethod || "dinheiro").toUpperCase();
+    const chosenMethod = formatPaymentMethodPdfLabel(paymentMethod || activeEditingSale?.paymentMethod, isActuallyBudget);
     const pixKeyStr = company?.pixKey || "Chave cadastrada";
     const receiptText = `Recibo #${docId}\nCliente: ${finalClient}\nValor: R$ ${finalTotalValue.toFixed(2)}\nPagamento: ${chosenMethod}\nPIX: ${pixKeyStr}\nEntrega: ${deliveryAddress || (useMotoboy ? "Motoboy" : "Balcão")}`;
     (window as any).latestReceiptText = receiptText;
@@ -4648,7 +4664,7 @@ export function SaleForm({
                 <label className="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
                   💰 Forma de Pagamento da Entrada / Sinal
                 </label>
-                <div className="grid grid-cols-3 gap-2">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <button
                     type="button"
                     onClick={() => setPaymentMethod('dinheiro')}
@@ -4664,15 +4680,28 @@ export function SaleForm({
 
                   <button
                     type="button"
-                    onClick={() => setPaymentMethod('cartão')}
+                    onClick={() => setPaymentMethod('débito')}
                     className={`py-2 px-1 rounded-xl border font-bold text-[10px] transition-all flex flex-col items-center gap-1.5 cursor-pointer hover:bg-slate-900/40 ${
-                      paymentMethod === 'cartão'
+                      paymentMethod === 'débito'
                         ? 'bg-brand-magenta/10 border-brand-magenta text-brand-magenta scale-[1.03]'
                         : 'bg-slate-950 border-slate-850 text-slate-400'
                     }`}
                   >
                     <span className="text-sm">💳</span>
-                    <span>CARTÃO</span>
+                    <span>DÉBITO</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMethod('crédito')}
+                    className={`py-2 px-1 rounded-xl border font-bold text-[10px] transition-all flex flex-col items-center gap-1.5 cursor-pointer hover:bg-slate-900/40 ${
+                      paymentMethod === 'crédito' || paymentMethod === 'cartão'
+                        ? 'bg-brand-magenta/10 border-brand-magenta text-brand-magenta scale-[1.03]'
+                        : 'bg-slate-950 border-slate-850 text-slate-400'
+                    }`}
+                  >
+                    <span className="text-sm">💳</span>
+                    <span>CRÉDITO</span>
                   </button>
 
                   <button

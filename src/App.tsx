@@ -6687,20 +6687,26 @@ export default function App() {
 
   const handleExecuteBudget = (budget: Sale) => {
     const nowIso = new Date().toISOString();
-    const todayLocal = getLocalDateFromISO(nowIso);
+    const chosenDateIso = budget.date || nowIso;
+    const chosenOrderDate = getLocalDateFromISO(chosenDateIso) || getLocalDateFromISO(nowIso);
+    const operatorRole: "atendente" | "administrador" =
+      (currentUser?.role === "atendente" || currentUser?.role === "seller") ? "atendente" : "administrador";
+    const operatorName = currentUser?.name || currentUser?.username || "Administrador";
     const officialSale: Sale = {
       ...budget,
       isBudget: false,
-      date: nowIso,
-      orderDate: todayLocal,
+      date: chosenDateIso,
+      orderDate: chosenOrderDate,
       ...(Array.isArray(budget.payments) && budget.payments.length > 0
         ? {
             payments: budget.payments.map((p) => ({
               ...p,
-              date: nowIso,
+              date: p.date || chosenDateIso,
+              recordedBy: p.recordedBy || operatorName,
+              recordedRole: p.recordedRole || operatorRole,
             })),
           }
-        : {}),
+        : { payments: [] }),
     };
     handleSaleSaved(officialSale);
     handleBudgetExecuted(budget.id);

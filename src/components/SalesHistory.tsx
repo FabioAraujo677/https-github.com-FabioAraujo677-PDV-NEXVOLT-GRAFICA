@@ -2,6 +2,7 @@ import {
   drawModernReceiptHeader,
   drawModernCustomerBlock,
   drawModernReceiptFooter,
+  formatPaymentMethodPdfLabel,
 } from "../utils/receiptPdfHelper";
 import { emitGlobalToast } from "../utils/globalFeedback";
 import {
@@ -252,7 +253,7 @@ export function SalesHistory({
   // State variables for quick pay/delivery modal
   const [quickPaySale, setQuickPaySale] = useState<Sale | null>(null);
   const [payAmount, setPayAmount] = useState<string>("");
-  const [payMethod, setPayMethod] = useState<'dinheiro' | 'cartão' | 'pix'>('dinheiro');
+  const [payMethod, setPayMethod] = useState<'dinheiro' | 'débito' | 'crédito' | 'cartão' | 'pix'>('dinheiro');
   const [updateDateToToday, setUpdateDateToToday] = useState<boolean>(true);
   const [paySuccessMsg, setPaySuccessMsg] = useState<string | null>(null);
 
@@ -261,6 +262,8 @@ export function SalesHistory({
   const [budgetToDelete, setBudgetToDelete] = useState<Sale | null>(null);
   const [budgetToExecute, setBudgetToExecute] = useState<Sale | null>(null);
   const [executeSaleDateOption, setExecuteSaleDateOption] = useState<"today" | "original">("today");
+  const [executeDownPaymentInput, setExecuteDownPaymentInput] = useState<string>("");
+  const [executePaymentMethod, setExecutePaymentMethod] = useState<'dinheiro' | 'débito' | 'crédito' | 'pix'>('dinheiro');
   const [overpaidWarningInfo, setOverpaidWarningInfo] = useState<{
     amountPaidNow: number;
     quickPaySale: Sale;
@@ -884,53 +887,69 @@ export function SalesHistory({
 
       // Stacked Colored Boxes for main metrics
       let blockY = calcY + topBoxHeight + 1.2;
+      const cardH = 5.3;
+      const cardStep = 6.1;
+      const cardTextOffset = 3.75;
 
       // 1. VALOR TOTAL (Green Highlight Frame)
       doc.setFillColor(240, 253, 244); // emerald-50 (light green)
-      doc.rect(calcBoxX, blockY, 80, 6, "F");
+      doc.rect(calcBoxX, blockY, 80, cardH, "F");
       doc.setDrawColor(34, 197, 94); // green-500
-      doc.rect(calcBoxX, blockY, 80, 6, "D");
+      doc.rect(calcBoxX, blockY, 80, cardH, "D");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
+      doc.setFontSize(7.8);
       doc.setTextColor(21, 128, 61); // green-700
-      doc.text("VALOR TOTAL:", calcBoxX + 3, blockY + 4.2);
-      doc.text(formatCurrency(sale.totalValue), calcBoxX + 77, blockY + 4.2, { align: "right" });
+      doc.text("VALOR TOTAL:", calcBoxX + 3, blockY + cardTextOffset);
+      doc.text(formatCurrency(sale.totalValue), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
 
       // 2. SINAL (Orange Highlight Frame)
-      blockY += 7;
+      blockY += cardStep;
       doc.setFillColor(255, 247, 237); // orange-50 (light orange)
-      doc.rect(calcBoxX, blockY, 80, 6, "F");
+      doc.rect(calcBoxX, blockY, 80, cardH, "F");
       doc.setDrawColor(249, 115, 22); // orange-500
-      doc.rect(calcBoxX, blockY, 80, 6, "D");
+      doc.rect(calcBoxX, blockY, 80, cardH, "D");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
+      doc.setFontSize(7.8);
       doc.setTextColor(194, 65, 12); // orange-700
-      doc.text("Sinal Pago:", calcBoxX + 3, blockY + 4.2);
-      doc.text(formatCurrency(sale.downPayment), calcBoxX + 77, blockY + 4.2, { align: "right" });
+      doc.text("Sinal Pago:", calcBoxX + 3, blockY + cardTextOffset);
+      doc.text(formatCurrency(sale.downPayment), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
 
       // 3. RESTA (Blue Highlight Frame)
-      blockY += 7;
+      blockY += cardStep;
       doc.setFillColor(239, 246, 255); // blue-50 (light blue)
-      doc.rect(calcBoxX, blockY, 80, 6, "F");
+      doc.rect(calcBoxX, blockY, 80, cardH, "F");
       doc.setDrawColor(59, 130, 246); // blue-500
-      doc.rect(calcBoxX, blockY, 80, 6, "D");
+      doc.rect(calcBoxX, blockY, 80, cardH, "D");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
+      doc.setFontSize(7.8);
       doc.setTextColor(30, 58, 138); // blue-900 (deep navy)
-      doc.text("Resta:", calcBoxX + 3, blockY + 4.2);
-      doc.text(formatCurrency(sale.balanceDue), calcBoxX + 77, blockY + 4.2, { align: "right" });
+      doc.text("Resta:", calcBoxX + 3, blockY + cardTextOffset);
+      doc.text(formatCurrency(sale.balanceDue), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
 
       // 4. DESCONTO (Salmon Highlight Frame)
-      blockY += 7;
+      blockY += cardStep;
       doc.setFillColor(254, 242, 242); // red-50 (light salmon/rose-50)
-      doc.rect(calcBoxX, blockY, 80, 6, "F");
+      doc.rect(calcBoxX, blockY, 80, cardH, "F");
       doc.setDrawColor(250, 128, 114); // salmon (#FA8072)
-      doc.rect(calcBoxX, blockY, 80, 6, "D");
+      doc.rect(calcBoxX, blockY, 80, cardH, "D");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(8);
+      doc.setFontSize(7.8);
       doc.setTextColor(153, 27, 27); // red-800
-      doc.text("Desconto:", calcBoxX + 3, blockY + 4.2);
-      doc.text(formatCurrency(sale.discount), calcBoxX + 77, blockY + 4.2, { align: "right" });
+      doc.text("Desconto:", calcBoxX + 3, blockY + cardTextOffset);
+      doc.text(formatCurrency(sale.discount), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
+
+      // 5. FORMA DE PAGAMENTO (Sky Highlight Frame)
+      const chosenPaymentLabel = formatPaymentMethodPdfLabel(sale.paymentMethod, sale.isBudget);
+      blockY += cardStep;
+      doc.setFillColor(224, 242, 254); // sky-100
+      doc.rect(calcBoxX, blockY, 80, cardH, "F");
+      doc.setDrawColor(14, 165, 233); // sky-500
+      doc.rect(calcBoxX, blockY, 80, cardH, "D");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.2);
+      doc.setTextColor(3, 105, 161); // sky-700
+      doc.text("FORMA DE PAGAMENTO:", calcBoxX + 3, blockY + cardTextOffset);
+      doc.text(chosenPaymentLabel, calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
 
       if (preloadedBase64s.length > 0) {
         const imgWidth = 45;
@@ -1905,6 +1924,13 @@ export function SalesHistory({
                             type="button"
                             onClick={() => {
                               setExecuteSaleDateOption("today");
+                              const existingDown = Number(budget.downPayment) || 0;
+                              setExecuteDownPaymentInput(existingDown > 0 ? existingDown.toFixed(2) : "");
+                              const rawPm = String(budget.paymentMethod || "").trim().toLowerCase();
+                              if (rawPm === "pix") setExecutePaymentMethod("pix");
+                              else if (rawPm === "débito" || rawPm === "debito") setExecutePaymentMethod("débito");
+                              else if (rawPm === "crédito" || rawPm === "credito" || rawPm === "cartão" || rawPm === "cartao") setExecutePaymentMethod("crédito");
+                              else setExecutePaymentMethod("dinheiro");
                               setBudgetToExecute(budget);
                             }}
                             className="p-1 px-3 rounded-lg bg-gradient-to-r from-emerald-600 to-emerald-500 hover:from-emerald-500 hover:to-emerald-400 text-white font-black text-[10px] uppercase tracking-wider flex items-center gap-1.5 cursor-pointer transition-all shadow-md shadow-emerald-950/40 hover:scale-[1.03]"
@@ -2325,7 +2351,15 @@ export function SalesHistory({
 
       {/* Visual confirmation dialog for executing/promoting a budget to a sale */}
       <AnimatePresence>
-        {budgetToExecute && (
+        {budgetToExecute && (() => {
+          const parsedExecuteDown = Math.max(
+            0,
+            Number(String(executeDownPaymentInput || "0").replace(",", ".")) || 0
+          );
+          const liveSinalPago = Number(Math.min(budgetToExecute.totalValue, parsedExecuteDown).toFixed(2));
+          const liveAReceber = Number(Math.max(0, budgetToExecute.totalValue - liveSinalPago).toFixed(2));
+
+          return (
           <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-[110] p-2.5 md:p-4 font-sans">
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
@@ -2346,7 +2380,7 @@ export function SalesHistory({
               </div>
 
               {/* Customer & Items Details */}
-              <div className="p-3.5 bg-slate-950 border border-slate-850 rounded-xl space-y-2 text-xs">
+              <div className="p-3.5 bg-slate-950 border border-slate-850 rounded-xl space-y-3 text-xs">
                 <div className="flex justify-between items-center">
                   <div>
                     <span className="text-slate-500 font-mono text-[10px] block uppercase font-bold">CLIENTE:</span>
@@ -2381,7 +2415,7 @@ export function SalesHistory({
                   </div>
                 )}
 
-                {/* Financial overview */}
+                {/* Financial overview (real-time recalculated) */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-2 border-t border-slate-900 font-mono text-xs">
                   <div>
                     <span className="text-slate-500 text-[10px] block font-bold">VALOR TOTAL:</span>
@@ -2389,11 +2423,70 @@ export function SalesHistory({
                   </div>
                   <div>
                     <span className="text-slate-500 text-[10px] block font-bold">SINAL PAGO:</span>
-                    <span className="text-emerald-400 font-bold">{formatBRL(budgetToExecute.downPayment || 0)}</span>
+                    <span className="text-emerald-400 font-bold text-sm">{formatBRL(liveSinalPago)}</span>
                   </div>
                   <div>
                     <span className="text-slate-500 text-[10px] block font-bold">A RECEBER:</span>
-                    <span className="text-amber-400 font-bold">{formatBRL(Math.max(0, budgetToExecute.totalValue - (budgetToExecute.downPayment || 0)))}</span>
+                    <span className="text-amber-400 font-bold text-sm">{formatBRL(liveAReceber)}</span>
+                  </div>
+                </div>
+
+                {/* SINAL / ENTRADA RECEBIDA (R$) + Pagar Total (100%) */}
+                <div className="pt-2 border-t border-slate-900 space-y-2">
+                  <label className="text-emerald-400 text-[11px] font-bold uppercase tracking-wider block">
+                    SINAL / ENTRADA RECEBIDA (R$)
+                  </label>
+                  <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                    <div className="relative flex-1">
+                      <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-xs font-mono text-emerald-500/80">
+                        R$
+                      </span>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0,00"
+                        value={executeDownPaymentInput}
+                        onChange={(e) => setExecuteDownPaymentInput(e.target.value.replace(",", "."))}
+                        className="w-full bg-slate-900 border border-slate-800 focus:border-emerald-500 rounded-lg py-2 pl-9 pr-3 text-sm font-mono font-bold text-emerald-300 outline-none"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setExecuteDownPaymentInput(Number(budgetToExecute.totalValue || 0).toFixed(2))}
+                      className="px-3 py-2 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-500/50 text-emerald-300 font-bold text-[11px] uppercase tracking-wider transition-all cursor-pointer shrink-0"
+                    >
+                      Pagar Total (100%)
+                    </button>
+                  </div>
+                </div>
+
+                {/* Seletor Rápido de Forma de Pagamento */}
+                <div className="pt-1 space-y-1.5">
+                  <label className="text-slate-400 text-[11px] font-bold uppercase tracking-wider block">
+                    Forma de Pagamento:
+                  </label>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                    {([
+                      { id: 'dinheiro', label: 'DINHEIRO', icon: '💵' },
+                      { id: 'débito', label: 'DÉBITO', icon: '💳' },
+                      { id: 'crédito', label: 'CRÉDITO', icon: '💳' },
+                      { id: 'pix', label: 'PIX', icon: '🌀' },
+                    ] as const).map((pm) => (
+                      <button
+                        key={pm.id}
+                        type="button"
+                        onClick={() => setExecutePaymentMethod(pm.id)}
+                        className={`py-2 px-2 rounded-lg border text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                          executePaymentMethod === pm.id
+                            ? "bg-brand-cyan/15 border-brand-cyan text-brand-cyan shadow-sm shadow-brand-cyan/20"
+                            : "bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200 hover:border-slate-700"
+                        }`}
+                      >
+                        <span>{pm.icon}</span>
+                        <span>{pm.label}</span>
+                      </button>
+                    ))}
                   </div>
                 </div>
 
@@ -2448,9 +2541,24 @@ export function SalesHistory({
                   type="button"
                   onClick={() => {
                     if (onExecuteBudget) {
+                      const officialDate =
+                        executeSaleDateOption === "today"
+                          ? new Date().toISOString()
+                          : budgetToExecute.date;
                       const updatedBudgetToSave: Sale = {
                         ...budgetToExecute,
-                        date: executeSaleDateOption === "today" ? new Date().toISOString() : budgetToExecute.date
+                        date: officialDate,
+                        downPayment: liveSinalPago,
+                        balanceDue: liveAReceber,
+                        paymentMethod: executePaymentMethod,
+                        payments: liveSinalPago > 0
+                          ? [{
+                              id: Math.random().toString(36).substring(2, 9).toUpperCase(),
+                              amount: liveSinalPago,
+                              date: officialDate,
+                              method: executePaymentMethod,
+                            }]
+                          : [],
                       };
                       onExecuteBudget(updatedBudgetToSave);
                     }
@@ -2464,7 +2572,8 @@ export function SalesHistory({
               </div>
             </motion.div>
           </div>
-        )}
+          );
+        })()}
       </AnimatePresence>
 
       {/* Custom dialog alert warning for overpaid situations in Quick Pay */}

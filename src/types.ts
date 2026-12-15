@@ -121,7 +121,7 @@ export interface SalePayment {
   id: string;
   amount: number;
   date: string; // ISO string
-  method: 'dinheiro' | 'cartão' | 'pix';
+  method: 'dinheiro' | 'débito' | 'crédito' | 'cartão' | 'pix';
   recordedBy?: string; // nome do operador que recebeu
   recordedRole?: 'atendente' | 'administrador';
 }
@@ -173,7 +173,7 @@ export interface Sale {
   clientImage: string | null; // base64 representation of pasted/uploaded image
   date: string;
   isBudget?: boolean;
-  paymentMethod?: 'dinheiro' | 'cartão' | 'pix';
+  paymentMethod?: 'dinheiro' | 'débito' | 'crédito' | 'cartão' | 'pix';
   orderDate?: string; // data do pedido
   deliveryDate?: string; // data de entrega
   deliveryReason?: string; // motivo de reagendamento / observação da entrega

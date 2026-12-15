@@ -768,6 +768,19 @@ function formatReceiptCurrency(val: number): string {
   return `R$ ${num.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 }
 
+export function formatPaymentMethodPdfLabel(paymentMethod?: string, isBudget?: boolean): string {
+  const raw = String(paymentMethod || "").trim().toLowerCase();
+  if (!raw || raw === "orçamento" || raw === "orcamento") {
+    return isBudget ? "À COMBINAR" : "DINHEIRO";
+  }
+  if (raw === "pix") return "PIX";
+  if (raw === "dinheiro") return "DINHEIRO";
+  if (raw === "débito" || raw === "debito") return "DÉBITO";
+  if (raw === "crédito" || raw === "credito") return "CRÉDITO";
+  if (raw === "cartão" || raw === "cartao") return "CARTÃO";
+  return raw.toUpperCase();
+}
+
 interface BottomPreset {
   gapAfterHeader: number;
   gapAfterCustomer: number;
@@ -928,7 +941,7 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
 
   const computeBottomHeight = (p: BottomPreset) => {
     const rightTopH = p.topBoxBaseH + (useMotoboy ? p.motoboyRowH : 0);
-    const rightH = rightTopH + p.cardGapTop + p.cardH * 4 + p.cardGap * 3;
+    const rightH = rightTopH + p.cardGapTop + p.cardH * 5 + p.cardGap * 4;
     const leftH = hasImages
       ? Math.max(p.imgH + p.imgLabelGap + 1.6 + p.footerH, p.imgH + p.imgLabelGap + p.footerH)
       : p.pixH + p.pixGap + p.footerH;
@@ -1177,12 +1190,16 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
     const safeReceived = Number(amountReceived || 0);
     const safeChange = Math.max(0, Number(changeAmount ?? (safeReceived - finalTotalValue)));
 
+    const isBudgetDoc = String(docTitle || "").toUpperCase().includes("ORÇAMENTO");
+    const chosenMethodLabel = formatPaymentMethodPdfLabel(paymentMethod, isBudgetDoc);
+
     const cards: Array<{
       bg: [number, number, number];
       border: [number, number, number];
       text: [number, number, number];
       label: string;
-      val: number;
+      val?: number;
+      textVal?: string;
     }> = [
       {
         bg: [240, 253, 244],
@@ -1228,6 +1245,13 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
         label: "Desconto:",
         val: discount,
       },
+      {
+        bg: [224, 242, 254],
+        border: [14, 165, 233],
+        text: [3, 105, 161],
+        label: "FORMA DE PAGAMENTO:",
+        textVal: chosenMethodLabel,
+      },
     ];
 
     cards.forEach((c, cIdx) => {
@@ -1236,10 +1260,15 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
       doc.setDrawColor(c.border[0], c.border[1], c.border[2]);
       doc.rect(calcBoxX, blockY, 80, p.cardH, "D");
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(p.cardFont);
+      doc.setFontSize(c.textVal ? Math.min(p.cardFont, 7.2) : p.cardFont);
       doc.setTextColor(c.text[0], c.text[1], c.text[2]);
       doc.text(c.label, calcBoxX + 3, blockY + textOffset);
-      doc.text(formatReceiptCurrency(c.val), calcBoxX + 77, blockY + textOffset, { align: "right" });
+      doc.text(
+        c.textVal ? c.textVal : formatReceiptCurrency(c.val ?? 0),
+        calcBoxX + 77,
+        blockY + textOffset,
+        { align: "right" }
+      );
       if (cIdx < cards.length - 1) {
         blockY += p.cardH + p.cardGap;
       }
@@ -1291,7 +1320,7 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
         boxHeight: p.footerH,
       });
     } else {
-      const chosenMethod = (paymentMethod || "dinheiro").toUpperCase();
+      const chosenMethod = formatPaymentMethodPdfLabel(paymentMethod, isBudgetDoc);
       const pixKeyStr = company?.pixKey || "Chave PIX cadastrada no sistema";
       const pixH = p.pixH;
 
@@ -1302,9 +1331,9 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
       doc.roundedRect(10, calcY, 105, pixH, 1.5, 1.5, "D");
 
       doc.setFont("helvetica", "bold");
-      doc.setFontSize(pixH >= 10 ? 6.6 : 6.0);
+      doc.setFontSize(pixH >= 10 ? 6.4 : 5.8);
       doc.setTextColor(12, 74, 110);
-      doc.text(`PAGAMENTO: ${chosenMethod}`, 13, calcY + pixH * 0.36);
+      doc.text(`FORMA DE PAGAMENTO: ${chosenMethod}`, 13, calcY + pixH * 0.36);
 
       doc.setFont("helvetica", "normal");
       doc.setFontSize(pixH >= 10 ? 6.1 : 5.6);

@@ -2026,6 +2026,21 @@ export function OrcamentoView({
       doc.text("Obrigado pela preferência!", 12, calcY + 5);
       doc.text(`WhatsApp: ${pdfConfig.whatsapp || pdfConfig.phone}`, 12, calcY + 9);
       doc.text(`Validade: ${pdfConfig.validity || "15 dias"}`, 12, calcY + 13);
+
+      // Highlighted payment method / conditions strip
+      const payBannerY = calcY + 15.5;
+      doc.setFillColor(224, 242, 254); // sky-100
+      doc.setDrawColor(14, 165, 233); // sky-500
+      doc.setLineWidth(0.3);
+      doc.roundedRect(10, payBannerY, 190, 5.8, 1.2, 1.2, "FD");
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(7.2);
+      doc.setTextColor(3, 105, 161); // sky-700
+      const budgetPaymentLabel =
+        rawTypedCard > 0
+          ? `CRÉDITO ${numInstallments}X DE R$ ${installmentVal.toFixed(2)} | À VISTA PIX / DINHEIRO / DÉBITO`
+          : "PIX / DINHEIRO / DÉBITO / CRÉDITO";
+      doc.text(`FORMA DE PAGAMENTO: ${budgetPaymentLabel}`, 14, payBannerY + 4.0);
     };
 
     // Draw Top Half - VIA DO CLIENTE

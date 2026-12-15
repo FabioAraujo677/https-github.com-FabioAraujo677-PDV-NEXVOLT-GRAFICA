@@ -2840,10 +2840,9 @@ ${JSON.stringify(sales, null, 2)}
         await safeUpsertWithCompanyId(superdb, "vendas_rapidas_itens", rows);
       } catch (e) {}
 
-      const { error } = await safeUpsertWithCompanyId(superdb, "quick_sales", rows);
-      if (error) {
-        console.warn("[Quick Sales Server Upsert Warning]:", error.message);
-      }
+      try {
+        await safeUpsertWithCompanyId(superdb, "quick_sales", rows);
+      } catch (e) {}
 
       const stampedItems = itemsToUpsert.map((it: any) => ({
         ...it,

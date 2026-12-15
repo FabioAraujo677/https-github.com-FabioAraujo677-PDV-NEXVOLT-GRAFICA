@@ -3965,7 +3965,9 @@ export async function dbSaveAllQuickSales(
           tenant_id: companyId,
           owner_id: ownerUserId,
         };
-        await safeTableUpsert(client, "quick_sales", qsPayload);
+        try {
+          await safeTableUpsert(client, "quick_sales", qsPayload);
+        } catch (e) {}
 
         const vrPayload = {
           id: itemId,
@@ -4066,7 +4068,9 @@ export async function dbSaveQuickSale(item: any, userId?: string): Promise<boole
         tenant_id: companyId,
         owner_id: ownerUserId,
       };
-      await safeTableUpsert(client, "quick_sales", qsPayload);
+      try {
+        await safeTableUpsert(client, "quick_sales", qsPayload);
+      } catch (e) {}
 
       const vrPayload = {
         id: itemId,

@@ -215,9 +215,9 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   const totalDespesasGerais = (Array.isArray(filteredExpenses) ? filteredExpenses : []).reduce((acc, e) => acc + (Number(e.value) || 0), 0);
   const totalSaidasGeral = totalCustosOp + totalDespesasGerais;
 
-  // Card 3: Lucro Real = Valor Bruto (Vendas) - Gastos Totais
-  const lucroLiquidoReal = faturamentoTotal - totalSaidasGeral;
-  const margemLucro = faturamentoTotal > 0 ? (lucroLiquidoReal / faturamentoTotal) * 100 : 0;
+  // Card 3: Lucro Real = Dinheiro Real em Caixa (Recebido) - Gastos Totais (Custo dos itens + Despesas)
+  const lucroLiquidoReal = Number((totalRevenuePaid - totalSaidasGeral).toFixed(2));
+  const margemLucro = totalRevenuePaid > 0 ? (lucroLiquidoReal / totalRevenuePaid) * 100 : (faturamentoTotal > 0 ? (lucroLiquidoReal / faturamentoTotal) * 100 : 0);
 
   // Ticket Médio & Financial Health Metrics
   const totalVendasCount = filteredSales.length;
@@ -1781,7 +1781,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                   </span>
                   <Percent className="h-4 w-4 text-emerald-400" />
                 </div>
-                <p className="text-[10px] font-semibold text-slate-400 text-left">Valor Bruto - Gastos Totais</p>
+                <p className="text-[10px] font-semibold text-slate-400 text-left">Dinheiro Recebido - Gastos Totais (Caixa Real)</p>
               </div>
 
               <div className="my-3.5 md:my-5 text-left font-sans">

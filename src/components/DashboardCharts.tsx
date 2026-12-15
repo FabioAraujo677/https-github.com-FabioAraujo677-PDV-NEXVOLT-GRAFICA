@@ -13,7 +13,7 @@ import {
   CheckCircle2
 } from "lucide-react";
 import React, { useState } from "react";
-import { Sale, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleCostDate, getSaleTotalCost, calculateSaleRealProfitOnDate } from "../types";
+import { Sale, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleCostDate, getSaleTotalCost, getSaleOperationCost, calculateSaleRealProfitOnDate } from "../types";
 import { dedupeById } from "../utils/dedupe";
 import {
   LineChart,

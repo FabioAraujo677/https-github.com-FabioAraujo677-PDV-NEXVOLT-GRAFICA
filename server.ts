@@ -2466,8 +2466,77 @@ ${JSON.stringify(sales, null, 2)}
       } catch {}
 
       // Deduplicate by ID and description+price, unpacking JSON from user_id if present
+      const parseQsMoney = (val: unknown): number | null => {
+        if (val === null || val === undefined || val === "") return null;
+        if (typeof val === "number") return Number.isFinite(val) ? val : null;
+        const str = String(val).trim();
+        if (!str) return null;
+        let clean = str.replace(/[^\d.,-]/g, "");
+        if (!clean) return null;
+        if (clean.includes(",") && clean.includes(".")) {
+          const lastComma = clean.lastIndexOf(",");
+          const lastDot = clean.lastIndexOf(".");
+          if (lastComma > lastDot) {
+            clean = clean.replace(/\./g, "").replace(",", ".");
+          } else {
+            clean = clean.replace(/,/g, "");
+          }
+        } else if (clean.includes(",")) {
+          clean = clean.replace(",", ".");
+        }
+        const num = parseFloat(clean);
+        return Number.isFinite(num) ? num : null;
+      };
+
+      const extractQsSalePrice = (obj: any): number | null => {
+        if (!obj || typeof obj !== "object") return null;
+        const candidates = [
+          obj.price,
+          obj.salePrice,
+          obj.sale_price,
+          obj.preco_venda,
+          obj.preco,
+          obj.valor,
+          obj.unitPrice,
+          obj.value,
+          obj.valor_venda,
+          obj.unitValue,
+        ];
+        let foundZero: number | null = null;
+        for (const raw of candidates) {
+          const parsed = parseQsMoney(raw);
+          if (parsed !== null) {
+            if (parsed > 0) return parsed;
+            if (foundZero === null) foundZero = parsed;
+          }
+        }
+        return foundZero;
+      };
+
+      const extractQsCostPrice = (obj: any): number | null => {
+        if (!obj || typeof obj !== "object") return null;
+        const candidates = [
+          obj.cost,
+          obj.costPrice,
+          obj.cost_price,
+          obj.preco_custo,
+          obj.custo,
+          obj.valor_custo,
+        ];
+        let foundZero: number | null = null;
+        for (const raw of candidates) {
+          const parsed = parseQsMoney(raw);
+          if (parsed !== null) {
+            if (parsed > 0) return parsed;
+            if (foundZero === null) foundZero = parsed;
+          }
+        }
+        return foundZero;
+      };
+
       const seenIds = new Set<string>();
       const seenSigs = new Set<string>();
+      const formattedById = new Map<string, any>();
       const formatted: any[] = [];
 
       for (const row of allRows) {
@@ -2489,8 +2558,24 @@ ${JSON.stringify(sales, null, 2)}
         let description = String(
           row.description || row.descricao || row.nome || row.name || ""
         ).trim();
-        let price = Number(row.price ?? row.preco ?? row.preco_venda ?? row.valor_venda ?? row.salePrice ?? 0);
-        let cost = Number(row.cost ?? row.custo ?? row.preco_custo ?? row.valor_custo ?? row.costPrice ?? 0);
+        const rowPrice = extractQsSalePrice(row);
+        const jsonPrice = parsedJson && typeof parsedJson === "object" ? extractQsSalePrice(parsedJson) : null;
+        const price =
+          rowPrice !== null && rowPrice > 0
+            ? rowPrice
+            : jsonPrice !== null && jsonPrice > 0
+            ? jsonPrice
+            : rowPrice ?? jsonPrice ?? 0;
+
+        const rowCost = extractQsCostPrice(row);
+        const jsonCost = parsedJson && typeof parsedJson === "object" ? extractQsCostPrice(parsedJson) : null;
+        const cost =
+          rowCost !== null && rowCost > 0
+            ? rowCost
+            : jsonCost !== null && jsonCost > 0
+            ? jsonCost
+            : rowCost ?? jsonCost ?? 0;
+
         let gradient = String(row.gradient || row.cor || row.pdvColor || "").trim();
         let modulo = String(row.modulo || row.module || "").trim();
         let segmento = String(row.segmento || row.segment || "").trim();
@@ -2502,14 +2587,8 @@ ${JSON.stringify(sales, null, 2)}
           if (!description) {
             description = String(parsedJson.description || parsedJson.descricao || parsedJson.name || parsedJson.nome || "").trim();
           }
-          if (!price && (parsedJson.price !== undefined || parsedJson.preco !== undefined || parsedJson.preco_venda !== undefined || parsedJson.salePrice !== undefined)) {
-            price = Number(parsedJson.price ?? parsedJson.preco ?? parsedJson.preco_venda ?? parsedJson.salePrice ?? 0);
-          }
-          if (!cost && (parsedJson.cost !== undefined || parsedJson.custo !== undefined || parsedJson.preco_custo !== undefined || parsedJson.costPrice !== undefined)) {
-            cost = Number(parsedJson.cost ?? parsedJson.custo ?? parsedJson.preco_custo ?? parsedJson.costPrice ?? 0);
-          }
-          if (!gradient && (parsedJson.gradient || parsedJson.cor)) {
-            gradient = String(parsedJson.gradient || parsedJson.cor || "").trim();
+          if (!gradient && (parsedJson.gradient || parsedJson.cor || parsedJson.pdvColor)) {
+            gradient = String(parsedJson.gradient || parsedJson.cor || parsedJson.pdvColor || "").trim();
           }
           if (!modulo && (parsedJson.modulo || parsedJson.module)) {
             modulo = String(parsedJson.modulo || parsedJson.module || "").trim();
@@ -2560,6 +2639,14 @@ ${JSON.stringify(sales, null, 2)}
         }
 
         const sig = `${description.toLowerCase()}|${price.toFixed(2)}`;
+        const existingItem =
+          (effectiveId && formattedById.get(effectiveId)) ||
+          (realRowId && formattedById.get(realRowId));
+        if (existingItem) {
+          if (existingItem.price === 0 && price > 0) existingItem.price = price;
+          if (existingItem.cost === 0 && cost > 0) existingItem.cost = cost;
+          continue;
+        }
         if (
           (effectiveId && seenIds.has(effectiveId)) ||
           (realRowId && seenIds.has(realRowId)) ||
@@ -2571,7 +2658,7 @@ ${JSON.stringify(sales, null, 2)}
         if (realRowId) seenIds.add(realRowId);
         seenSigs.add(sig);
 
-        formatted.push({
+        const itemObj = {
           id: effectiveId || realRowId || `qs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
           dbId: realRowId || effectiveId,
           dbTable: row._table || "quick_sales",
@@ -2582,7 +2669,10 @@ ${JSON.stringify(sales, null, 2)}
           modulo: "grafica",
           segmento: "Gráfica",
           category: category || "Gráfica",
-        });
+        };
+        if (effectiveId) formattedById.set(effectiveId, itemObj);
+        if (realRowId) formattedById.set(realRowId, itemObj);
+        formatted.push(itemObj);
       }
 
       return res.json({ success: true, data: formatted });

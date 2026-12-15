@@ -3476,9 +3476,78 @@ export async function dbGetQuickSales(
     } catch {}
   }
 
+  const parseQsMoney = (val: unknown): number | null => {
+    if (val === null || val === undefined || val === "") return null;
+    if (typeof val === "number") return Number.isFinite(val) ? val : null;
+    const str = String(val).trim();
+    if (!str) return null;
+    let clean = str.replace(/[^\d.,-]/g, "");
+    if (!clean) return null;
+    if (clean.includes(",") && clean.includes(".")) {
+      const lastComma = clean.lastIndexOf(",");
+      const lastDot = clean.lastIndexOf(".");
+      if (lastComma > lastDot) {
+        clean = clean.replace(/\./g, "").replace(",", ".");
+      } else {
+        clean = clean.replace(/,/g, "");
+      }
+    } else if (clean.includes(",")) {
+      clean = clean.replace(",", ".");
+    }
+    const num = parseFloat(clean);
+    return Number.isFinite(num) ? num : null;
+  };
+
+  const extractQsSalePrice = (obj: any): number | null => {
+    if (!obj || typeof obj !== "object") return null;
+    const candidates = [
+      obj.price,
+      obj.salePrice,
+      obj.sale_price,
+      obj.preco_venda,
+      obj.preco,
+      obj.valor,
+      obj.unitPrice,
+      obj.value,
+      obj.valor_venda,
+      obj.unitValue,
+    ];
+    let foundZero: number | null = null;
+    for (const raw of candidates) {
+      const parsed = parseQsMoney(raw);
+      if (parsed !== null) {
+        if (parsed > 0) return parsed;
+        if (foundZero === null) foundZero = parsed;
+      }
+    }
+    return foundZero;
+  };
+
+  const extractQsCostPrice = (obj: any): number | null => {
+    if (!obj || typeof obj !== "object") return null;
+    const candidates = [
+      obj.cost,
+      obj.costPrice,
+      obj.cost_price,
+      obj.preco_custo,
+      obj.custo,
+      obj.valor_custo,
+    ];
+    let foundZero: number | null = null;
+    for (const raw of candidates) {
+      const parsed = parseQsMoney(raw);
+      if (parsed !== null) {
+        if (parsed > 0) return parsed;
+        if (foundZero === null) foundZero = parsed;
+      }
+    }
+    return foundZero;
+  };
+
   // 3. Deduplicate and filter in JavaScript unpacking user_id JSON if present
   const seenIds = new Set<string>();
   const seenSignatures = new Set<string>();
+  const resultById = new Map<string, any>();
   const result: any[] = [];
 
   for (const row of rawRows) {
@@ -3497,10 +3566,25 @@ export async function dbGetQuickSales(
       }
     }
 
-
     let desc = String(row.description || row.descricao || row.name || row.nome || "").trim();
-    let price = Number(row.price ?? row.preco ?? row.preco_venda ?? row.valor_venda ?? row.salePrice ?? 0);
-    let cost = Number(row.cost ?? row.custo ?? row.preco_custo ?? row.valor_custo ?? row.costPrice ?? 0);
+    const rowPrice = extractQsSalePrice(row);
+    const jsonPrice = parsedJson && typeof parsedJson === "object" ? extractQsSalePrice(parsedJson) : null;
+    const price =
+      rowPrice !== null && rowPrice > 0
+        ? rowPrice
+        : jsonPrice !== null && jsonPrice > 0
+        ? jsonPrice
+        : rowPrice ?? jsonPrice ?? 0;
+
+    const rowCost = extractQsCostPrice(row);
+    const jsonCost = parsedJson && typeof parsedJson === "object" ? extractQsCostPrice(parsedJson) : null;
+    const cost =
+      rowCost !== null && rowCost > 0
+        ? rowCost
+        : jsonCost !== null && jsonCost > 0
+        ? jsonCost
+        : rowCost ?? jsonCost ?? 0;
+
     let gradient = String(row.gradient || row.cor || row.color || row.pdvColor || "").trim();
     let modulo = String(row.modulo || row.module || "").trim();
     let segmento = String(row.segmento || row.segment || "").trim();
@@ -3512,14 +3596,8 @@ export async function dbGetQuickSales(
       if (!desc) {
         desc = String(parsedJson.description || parsedJson.descricao || parsedJson.name || parsedJson.nome || "").trim();
       }
-      if (!price && (parsedJson.price !== undefined || parsedJson.preco !== undefined || parsedJson.preco_venda !== undefined || parsedJson.salePrice !== undefined)) {
-        price = Number(parsedJson.price ?? parsedJson.preco ?? parsedJson.preco_venda ?? parsedJson.salePrice ?? 0);
-      }
-      if (!cost && (parsedJson.cost !== undefined || parsedJson.custo !== undefined || parsedJson.preco_custo !== undefined || parsedJson.costPrice !== undefined)) {
-        cost = Number(parsedJson.cost ?? parsedJson.custo ?? parsedJson.preco_custo ?? parsedJson.costPrice ?? 0);
-      }
-      if (!gradient && (parsedJson.gradient || parsedJson.cor)) {
-        gradient = String(parsedJson.gradient || parsedJson.cor || "").trim();
+      if (!gradient && (parsedJson.gradient || parsedJson.cor || parsedJson.pdvColor)) {
+        gradient = String(parsedJson.gradient || parsedJson.cor || parsedJson.pdvColor || "").trim();
       }
       if (!modulo && (parsedJson.modulo || parsedJson.module)) {
         modulo = String(parsedJson.modulo || parsedJson.module || "").trim();
@@ -3554,6 +3632,7 @@ export async function dbGetQuickSales(
       modLower === "os" ||
       segLower.includes("celular") ||
       segLower.includes("assistencia") ||
+      segLower === "os" ||
       catLower.includes("celular") ||
       catLower.includes("assistencia");
     const isExplicitPapelaria =
@@ -3574,6 +3653,14 @@ export async function dbGetQuickSales(
     }
 
     const sig = `${desc.toLowerCase()}|${price.toFixed(2)}`;
+    const existingItem =
+      (effectiveId && resultById.get(effectiveId)) ||
+      (realRowId && resultById.get(realRowId));
+    if (existingItem) {
+      if (existingItem.price === 0 && price > 0) existingItem.price = price;
+      if (existingItem.cost === 0 && cost > 0) existingItem.cost = cost;
+      continue;
+    }
     if (
       (effectiveId && seenIds.has(effectiveId)) ||
       (realRowId && seenIds.has(realRowId)) ||
@@ -3585,7 +3672,7 @@ export async function dbGetQuickSales(
     if (realRowId) seenIds.add(realRowId);
     seenSignatures.add(sig);
 
-    result.push({
+    const itemObj = {
       id: effectiveId || realRowId || `qs_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       dbId: realRowId || effectiveId,
       dbTable: row._table || "quick_sales",
@@ -3604,7 +3691,10 @@ export async function dbGetQuickSales(
           : "papelaria",
       company_id: row.company_id || companyId,
       user_id: row.user_id || userId,
-    });
+    };
+    if (effectiveId) resultById.set(effectiveId, itemObj);
+    if (realRowId) resultById.set(realRowId, itemObj);
+    result.push(itemObj);
   }
 
   return result;
@@ -5078,7 +5168,7 @@ const normalizeArtQueueRow = (row: any, fallbackCompanyId: string): ArtQueueItem
   id: String(row?.id || generateTenantUUID()),
   company_id: String(row?.company_id || row?.companyId || fallbackCompanyId),
   user_id: row?.user_id || row?.userId || undefined,
-  cliente: String(row?.cliente || row?.client_name || row?.clientName || "").trim(),
+  cliente: String(row?.cliente || row?.cliente_nome || row?.client_name || row?.clientName || "").trim(),
   servico: String(row?.servico || row?.descricao || row?.description || "").trim(),
   observacao: row?.observacao ? String(row.observacao) : (row?.notes ? String(row.notes) : ""),
   horario_aviso: row?.horario_aviso || row?.horarioAviso || row?.created_at || new Date().toISOString(),
@@ -5149,11 +5239,12 @@ export async function dbSaveArtQueueItem(
   const companyId = resolveCompanyId(userId || item.company_id);
   const ownerUserId = getAuthenticatedOwnerUserId(userId || item.user_id) || companyId;
   const nowIso = new Date().toISOString();
+  const safeCliente = String(item.cliente || "").trim() || "Cliente Não Informado";
   const normalizedItem: ArtQueueItem = {
     id: item.id || generateTenantUUID(),
     company_id: companyId || item.company_id || "",
     user_id: ownerUserId || undefined,
-    cliente: String(item.cliente || "").trim(),
+    cliente: safeCliente,
     servico: String(item.servico || "").trim(),
     observacao: item.observacao ? String(item.observacao).trim() : "",
     horario_aviso: item.horario_aviso || nowIso,
@@ -5182,7 +5273,8 @@ export async function dbSaveArtQueueItem(
       id: normalizedItem.id,
       company_id: companyId,
       user_id: ownerUserId || companyId,
-      cliente: normalizedItem.cliente,
+      cliente: safeCliente,
+      cliente_nome: safeCliente,
       servico: normalizedItem.servico,
       observacao: normalizedItem.observacao || "",
       horario_aviso: normalizedItem.horario_aviso,
@@ -5228,37 +5320,43 @@ export async function dbUpdateArtQueueItem(
       ...updates,
       updated_at: nowIso
     };
+    if (updates.cliente !== undefined) {
+      const safeCliente = String(updates.cliente || "").trim() || "Cliente Não Informado";
+      payload.cliente = safeCliente;
+      payload.cliente_nome = safeCliente;
+    }
 
-    let { error } = await client
-      .from("artes_fila")
-      .update(payload)
-      .eq("id", id)
-      .eq("company_id", companyId);
-
-    if (error && isMissingColumnError(error, "updated_at")) {
-      const cleanPayload = { ...updates };
-      const retry = await client
+    let filterByCompany = true;
+    let lastError: any = null;
+    for (let i = 0; i < 8; i++) {
+      const q = client
         .from("artes_fila")
-        .update(cleanPayload)
-        .eq("id", id)
-        .eq("company_id", companyId);
-      error = retry.error;
+        .update(payload)
+        .eq("id", id);
+      const res = filterByCompany
+        ? await q.eq("company_id", companyId)
+        : await q.eq("user_id", ownerUserId);
+      if (!res.error) {
+        return { success: true };
+      }
+      lastError = res.error;
+      if (filterByCompany && isMissingColumnError(res.error, "company_id")) {
+        filterByCompany = false;
+        continue;
+      }
+      const missingCol = extractMissingColFromErr(res.error);
+      if (missingCol && Object.prototype.hasOwnProperty.call(payload, missingCol)) {
+        delete payload[missingCol];
+        continue;
+      }
+      if (isMissingColumnError(res.error, "updated_at") && Object.prototype.hasOwnProperty.call(payload, "updated_at")) {
+        delete payload.updated_at;
+        continue;
+      }
+      break;
     }
 
-    if (error && isMissingColumnError(error, "company_id")) {
-      const cleanPayload = { ...updates };
-      const retryUser = await client
-        .from("artes_fila")
-        .update(cleanPayload)
-        .eq("id", id)
-        .eq("user_id", ownerUserId);
-      error = retryUser.error;
-    }
-
-    if (error) {
-      return { success: false, error: error.message || "Erro ao atualizar status da arte." };
-    }
-    return { success: true };
+    return { success: false, error: lastError?.message || "Erro ao atualizar status da arte." };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erro ao atualizar status da arte." };
   }

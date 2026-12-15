@@ -173,6 +173,74 @@ const needsQuickSaleModuleMigration = (item: any): boolean => {
   return mod !== "grafica" || seg !== "grafica";
 };
 
+const parseQuickSaleCurrency = (val: unknown): number | null => {
+  if (val === null || val === undefined || val === "") return null;
+  if (typeof val === "number") return Number.isFinite(val) ? val : null;
+  const str = String(val).trim();
+  if (!str) return null;
+  let clean = str.replace(/[^\d.,-]/g, "");
+  if (!clean) return null;
+  if (clean.includes(",") && clean.includes(".")) {
+    const lastComma = clean.lastIndexOf(",");
+    const lastDot = clean.lastIndexOf(".");
+    if (lastComma > lastDot) {
+      clean = clean.replace(/\./g, "").replace(",", ".");
+    } else {
+      clean = clean.replace(/,/g, "");
+    }
+  } else if (clean.includes(",")) {
+    clean = clean.replace(",", ".");
+  }
+  const num = parseFloat(clean);
+  return Number.isFinite(num) ? num : null;
+};
+
+const extractQuickSaleSalePrice = (obj: any): number | null => {
+  if (!obj || typeof obj !== "object") return null;
+  const candidates = [
+    obj.price,
+    obj.salePrice,
+    obj.sale_price,
+    obj.preco_venda,
+    obj.preco,
+    obj.valor,
+    obj.unitPrice,
+    obj.value,
+    obj.valor_venda,
+    obj.unitValue,
+  ];
+  let foundZero: number | null = null;
+  for (const raw of candidates) {
+    const parsed = parseQuickSaleCurrency(raw);
+    if (parsed !== null) {
+      if (parsed > 0) return parsed;
+      if (foundZero === null) foundZero = parsed;
+    }
+  }
+  return foundZero;
+};
+
+const extractQuickSaleCostPrice = (obj: any): number | null => {
+  if (!obj || typeof obj !== "object") return null;
+  const candidates = [
+    obj.cost,
+    obj.costPrice,
+    obj.cost_price,
+    obj.preco_custo,
+    obj.custo,
+    obj.valor_custo,
+  ];
+  let foundZero: number | null = null;
+  for (const raw of candidates) {
+    const parsed = parseQuickSaleCurrency(raw);
+    if (parsed !== null) {
+      if (parsed > 0) return parsed;
+      if (foundZero === null) foundZero = parsed;
+    }
+  }
+  return foundZero;
+};
+
 const normalizeToGraficaQuickSale = (item: any): QuickSaleButtonItem => {
   let parsedJson: any = null;
   const rawUserId = String(item.user_id || "").trim();
@@ -190,8 +258,24 @@ const normalizeToGraficaQuickSale = (item: any): QuickSaleButtonItem => {
   let description = String(
     item.description || item.descricao || item.name || item.nome || ""
   ).trim();
-  let price = Number(item.price ?? item.preco ?? item.preco_venda ?? item.valor_venda ?? item.salePrice ?? 0);
-  let cost = Number(item.cost ?? item.custo ?? item.preco_custo ?? item.valor_custo ?? item.costPrice ?? 0);
+  const rowPrice = extractQuickSaleSalePrice(item);
+  const jsonPrice = parsedJson && typeof parsedJson === "object" ? extractQuickSaleSalePrice(parsedJson) : null;
+  const price =
+    rowPrice !== null && rowPrice > 0
+      ? rowPrice
+      : jsonPrice !== null && jsonPrice > 0
+      ? jsonPrice
+      : rowPrice ?? jsonPrice ?? 0;
+
+  const rowCost = extractQuickSaleCostPrice(item);
+  const jsonCost = parsedJson && typeof parsedJson === "object" ? extractQuickSaleCostPrice(parsedJson) : null;
+  const cost =
+    rowCost !== null && rowCost > 0
+      ? rowCost
+      : jsonCost !== null && jsonCost > 0
+      ? jsonCost
+      : rowCost ?? jsonCost ?? 0;
+
   let gradient = String(item.gradient || item.cor || item.color || item.pdvColor || item.pdv_color || "").trim();
   const realRowId = String(item.id || "");
   let effectiveId = realRowId;
@@ -199,12 +283,6 @@ const normalizeToGraficaQuickSale = (item: any): QuickSaleButtonItem => {
   if (parsedJson && typeof parsedJson === "object") {
     if (!description) {
       description = String(parsedJson.description || parsedJson.descricao || parsedJson.name || parsedJson.nome || "").trim();
-    }
-    if (!price && (parsedJson.price !== undefined || parsedJson.preco !== undefined || parsedJson.preco_venda !== undefined || parsedJson.salePrice !== undefined)) {
-      price = Number(parsedJson.price ?? parsedJson.preco ?? parsedJson.preco_venda ?? parsedJson.salePrice ?? 0);
-    }
-    if (!cost && (parsedJson.cost !== undefined || parsedJson.custo !== undefined || parsedJson.preco_custo !== undefined || parsedJson.costPrice !== undefined)) {
-      cost = Number(parsedJson.cost ?? parsedJson.custo ?? parsedJson.preco_custo ?? parsedJson.costPrice ?? 0);
     }
     if (!gradient && (parsedJson.gradient || parsedJson.cor || parsedJson.pdvColor)) {
       gradient = String(parsedJson.gradient || parsedJson.cor || parsedJson.pdvColor || "").trim();
@@ -392,7 +470,13 @@ const collectQuickSalesFromAllLocalStorage = (
         if (!norm.description || deletedIds.has(norm.id) || (norm.dbId && deletedIds.has(norm.dbId))) continue;
 
         const sig = `${norm.description.toLowerCase()}|${norm.price.toFixed(2)}`;
-        if (byId.has(norm.id) || bySignature.has(sig)) continue;
+        const existingById = byId.get(norm.id);
+        if (existingById) {
+          if (existingById.price === 0 && norm.price > 0) existingById.price = norm.price;
+          if ((existingById.cost || 0) === 0 && (norm.cost || 0) > 0) existingById.cost = norm.cost;
+          continue;
+        }
+        if (bySignature.has(sig)) continue;
 
         const isStandardSyncedKey = key === primaryKey || key === "NUCLEO_QUICK_SALES";
         let hasPrimaryStored = false;
@@ -934,7 +1018,13 @@ export function SaleForm({
         if (!norm.description) return;
         if (deletedIds.has(norm.id) || (norm.dbId && deletedIds.has(norm.dbId))) return;
         const sig = `${norm.description.toLowerCase()}|${norm.price.toFixed(2)}`;
-        if (mergedMap.has(norm.id) || seenSignatures.has(sig)) return;
+        const existingById = mergedMap.get(norm.id);
+        if (existingById) {
+          if (existingById.price === 0 && norm.price > 0) existingById.price = norm.price;
+          if ((existingById.cost || 0) === 0 && (norm.cost || 0) > 0) existingById.cost = norm.cost;
+          return;
+        }
+        if (seenSignatures.has(sig)) return;
         mergedMap.set(norm.id, norm);
         seenSignatures.add(sig);
       };

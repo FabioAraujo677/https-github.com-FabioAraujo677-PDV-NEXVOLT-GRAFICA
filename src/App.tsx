@@ -2192,8 +2192,13 @@ export default function App() {
 
   // Trigger celebratory confetti burst when the cash closing reminder modal opens
   useEffect(() => {
+    const hasOpenCash = Boolean(
+      isRegisterOpenForToday &&
+      cashRegister?.currentSession &&
+      isCashSessionActiveOrOpen(cashRegister.currentSession)
+    );
     if (!currentUser || !showAutoClosePrompt) return;
-    if (!isTestingAutoClose && company?.cashClosingReminderEnabled !== true) return;
+    if (!isTestingAutoClose && (!hasOpenCash || company?.cashClosingReminderEnabled !== true)) return;
     try {
       const colors = ["#F59E0B", "#FBBF24", "#38BDF8", "#34D399", "#FB7185", "#FEF08A"];
       confetti({
@@ -2228,11 +2233,16 @@ export default function App() {
       }, 320);
       return () => clearTimeout(secondBurst);
     } catch {}
-  }, [currentUser, showAutoClosePrompt, isTestingAutoClose, company?.cashClosingReminderEnabled]);
+  }, [currentUser, showAutoClosePrompt, isTestingAutoClose, company?.cashClosingReminderEnabled, isRegisterOpenForToday, cashRegister?.currentSession]);
 
   // Cheerful melody loop for cash closing reminder until user dismisses or mutes
   useEffect(() => {
-    const canShow = isTestingAutoClose || company?.cashClosingReminderEnabled === true;
+    const hasOpenCash = Boolean(
+      isRegisterOpenForToday &&
+      cashRegister?.currentSession &&
+      isCashSessionActiveOrOpen(cashRegister.currentSession)
+    );
+    const canShow = isTestingAutoClose || (company?.cashClosingReminderEnabled === true && hasOpenCash);
     if (!currentUser || !showAutoClosePrompt || closingAlarmMuted || !canShow) {
       stopClosingMelodyAudio();
       return;
@@ -2250,7 +2260,20 @@ export default function App() {
       clearInterval(interval);
       stopClosingMelodyAudio();
     };
-  }, [currentUser, showAutoClosePrompt, closingAlarmMuted, soundEnabled, isTestingAutoClose, company?.cashClosingReminderEnabled]);
+  }, [currentUser, showAutoClosePrompt, closingAlarmMuted, soundEnabled, isTestingAutoClose, company?.cashClosingReminderEnabled, isRegisterOpenForToday, cashRegister?.currentSession]);
+
+  // Automatically dismiss end-of-day reminder if the cash register gets closed
+  useEffect(() => {
+    const hasOpenCash = Boolean(
+      isRegisterOpenForToday &&
+      cashRegister?.currentSession &&
+      isCashSessionActiveOrOpen(cashRegister.currentSession)
+    );
+    if (showAutoClosePrompt && !isTestingAutoClose && !hasOpenCash) {
+      stopClosingMelodyAudio();
+      setShowAutoClosePrompt(false);
+    }
+  }, [showAutoClosePrompt, isTestingAutoClose, isRegisterOpenForToday, cashRegister?.currentSession]);
 
   const playPleasantClosingChime = () => {
     playContinuousCashClosingAlarm(true);
@@ -5377,8 +5400,16 @@ export default function App() {
         }
 
         // 3. CHECK CASH CLOSING REMINDER AT END OF BUSINESS HOURS - GLOBAL (ANY SCREEN, ONCE PER DAY)
+        // REGRA ESTRITA: Só pode disparar se o caixa estiver estritamente ABERTO.
+        const liveCashSession = cashRegisterRef.current?.currentSession ?? cashRegister?.currentSession;
+        const isCashStrictlyOpen = Boolean(
+          isRegisterOpenForToday &&
+          liveCashSession &&
+          isCashSessionActiveOrOpen(liveCashSession) &&
+          !isCloseCooldownActive()
+        );
         const isReminderEnabled = company?.cashClosingReminderEnabled === true;
-        if (isReminderEnabled) {
+        if (isReminderEnabled && isCashStrictlyOpen) {
           const compScope = resolveCompanyId(currentUser) || "default";
           const triggeredKey = `NUCLEO_TRIGGERED_AUTOCLOSE_DATE_${compScope}`;
           const dismissedDate = localStorage.getItem("NUCLEO_DISMISSED_AUTOCLOSE_DATE");
@@ -5496,7 +5527,7 @@ export default function App() {
     checkRemindersAndGoals();
     const interval = setInterval(checkRemindersAndGoals, 15000);
     return () => clearInterval(interval);
-  }, [currentUser?.id, company, dailyMetaGoal, todayNetProfitLive, progressPercent, targetMissingValue, soundEnabled, cashRegister?.currentSession?.status, showAutoClosePrompt, showDailyBackupPrompt]);
+  }, [currentUser?.id, company, dailyMetaGoal, todayNetProfitLive, progressPercent, targetMissingValue, soundEnabled, cashRegister?.currentSession?.status, cashRegister?.currentSession?.id, isRegisterOpenForToday, showAutoClosePrompt, showDailyBackupPrompt]);
 
   // Centralized cash register validation helper
   const requireOpenCashRegister = (actionDescription: string): boolean => {
@@ -6012,6 +6043,10 @@ export default function App() {
     } catch (e) {}
     const closingFromExitFlow = isExitCashCheckActiveRef.current || isExitCashCheckActive;
     setIsGlobalRegisterOpen(false);
+    if (showAutoClosePrompt && !isTestingAutoClose) {
+      stopClosingMelodyAudio();
+      setShowAutoClosePrompt(false);
+    }
     if (!closingFromExitFlow) {
       setShowCashRegisterModal(false);
     }
@@ -9576,9 +9611,16 @@ export default function App() {
 
       {/* 🌅 NOTIFICAÇÃO FESTIVA E AGRADÁVEL DE FECHAMENTO DE CAIXA / FIM DE EXPEDIENTE */}
       <AnimatePresence>
-        {currentUser && showAutoClosePrompt && (isTestingAutoClose || company?.cashClosingReminderEnabled === true) && (() => {
+        {currentUser &&
+          showAutoClosePrompt &&
+          (isTestingAutoClose ||
+            (company?.cashClosingReminderEnabled === true &&
+              isRegisterOpenForToday &&
+              Boolean(cashRegister?.currentSession && isCashSessionActiveOrOpen(cashRegister.currentSession)))) && (() => {
           const hasOpenSession = Boolean(
-            cashRegister?.currentSession && isCashSessionActiveOrOpen(cashRegister.currentSession)
+            isRegisterOpenForToday &&
+            cashRegister?.currentSession &&
+            isCashSessionActiveOrOpen(cashRegister.currentSession)
           );
           const session = cashRegister?.currentSession || {
             id: "preview-sessao",

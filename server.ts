@@ -2438,36 +2438,7 @@ ${JSON.stringify(sales, null, 2)}
       );
       const allowedSet = new Set([companyId, canonicalOwnerId, ...(companyUserIds || [])].filter(isValidTenantId));
 
-      // 0. Fetch from produtos table (where user_id contains packed JSON for quick sales)
       const allRows: any[] = [];
-      try {
-        const prodByComp = await superdb
-          .from("produtos")
-          .select("*")
-          .eq("company_id", companyId);
-        if (Array.isArray(prodByComp.data)) {
-          for (const row of prodByComp.data) {
-            if (doesServerRowBelongToScope(row, allowedSet)) {
-              allRows.push({ ...row, _table: "produtos" });
-            }
-          }
-        }
-      } catch {}
-      try {
-        if (companyUserIds.length > 0) {
-          const prodByUser = await superdb
-            .from("produtos")
-            .select("*")
-            .in("user_id", companyUserIds);
-          if (Array.isArray(prodByUser.data)) {
-            for (const row of prodByUser.data) {
-              if (doesServerRowBelongToScope(row, allowedSet)) {
-                allRows.push({ ...row, _table: "produtos" });
-              }
-            }
-          }
-        }
-      } catch {}
 
       // 1. Fetch from vendas_rapidas_itens table strictly scoped to company
       try {

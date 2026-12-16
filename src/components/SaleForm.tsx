@@ -912,8 +912,6 @@ export function SaleForm({
         };
 
         const [
-          prodByComp,
-          prodByUser,
           qsByComp,
           qsByUser,
           qsByOwner,
@@ -923,8 +921,6 @@ export function SaleForm({
           salesConfigRes,
           helperSales,
         ] = await Promise.all([
-          safeFetch(() => superdb.from("produtos").select("*").eq("company_id", ownerId)),
-          safeFetch(() => superdb.from("produtos").select("*").in("user_id", queryIds)),
           safeFetch(() => superdb.from("quick_sales").select("*").eq("company_id", ownerId)),
           safeFetch(() => superdb.from("quick_sales").select("*").in("user_id", queryIds)),
           safeFetch(() => superdb.from("quick_sales").select("*").in("owner_id", queryIds)),
@@ -939,19 +935,6 @@ export function SaleForm({
           ),
           safeFetch(() => dbGetQuickSales(ownerId)),
         ]);
-
-        const pushProdutosRows = (res: any) => {
-          const rows = res?.data;
-          if (!Array.isArray(rows)) return;
-          for (const row of rows) {
-            if (row && doesClientRowBelongToTenant(row, queryIds)) {
-              rawDbRows.push({ ...row, _table: "produtos" });
-            }
-          }
-        };
-
-        pushProdutosRows(prodByComp);
-        pushProdutosRows(prodByUser);
 
         const pushQuickSalesRows = (res: any, markMigrationIfMissingTag: boolean) => {
           const rows = res?.data;

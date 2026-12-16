@@ -41,7 +41,7 @@ import {
   Truck
 } from "lucide-react";
 import React, { useState, useMemo } from "react";
-import { Sale, CompanyProfile, getSaleOrderDate, getSaleTotalCost, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, User } from "../types";
+import { Sale, CompanyProfile, getSaleOrderDate, getSaleTotalCost, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, inferSaleSegment, User } from "../types";
 import { jsPDF } from "jspdf";
 import { motion, AnimatePresence } from "motion/react";
 import { parseClientImages, parsePriceInput } from "../superdb";
@@ -182,6 +182,13 @@ export function SalesHistory({
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [currentView, setCurrentView] = useState<"sales" | "budgets">(initialView);
   const [selectedAttendant, setSelectedAttendant] = useState<string>("all");
+  const [selectedSegment, setSelectedSegment] = useState<"all" | "Gráfica" | "Papelaria" | "Celular">("all");
+
+  const matchesSegmentFilter = (item: Sale): boolean => {
+    if (selectedSegment === "all") return true;
+    const seg = isCelularOsSale(item) ? "Celular" : inferSaleSegment(item);
+    return seg === selectedSegment;
+  };
 
   const canDeleteAsAttendant = Boolean(
     Array.isArray(currentUser?.permissions) && currentUser.permissions.includes("excluir_registros")
@@ -404,6 +411,8 @@ export function SalesHistory({
     const items = Array.isArray(rawItems) ? rawItems : [];
 
     const baseItems = items.filter((item) => {
+      if (!matchesSegmentFilter(item)) return false;
+
       const matchesSearch = 
         item.clientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
         item.clientPhone.replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
@@ -486,7 +495,7 @@ export function SalesHistory({
     });
 
     return Array.from(map.values()).sort((a, b) => b.total - a.total);
-  }, [localSales, localBudgets, currentView, searchTerm, activeStatusFilter, activeDateFilter, activeStartDate, activeEndDate, activeSelectedDate]);
+  }, [localSales, localBudgets, currentView, searchTerm, selectedSegment, activeStatusFilter, activeDateFilter, activeStartDate, activeEndDate, activeSelectedDate]);
 
   const totalAttendantsItemsCount = useMemo(() => {
     return (Array.isArray(attendantsStats) ? attendantsStats : []).reduce((acc, curr) => acc + curr.count, 0);
@@ -503,7 +512,9 @@ export function SalesHistory({
       return false;
     }
 
-    // 1. Text Search filtering
+    // 1. Segment & Text Search filtering
+    if (!matchesSegmentFilter(sale)) return false;
+
     const matchesSearch = 
       (sale.clientName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
       (sale.clientPhone || "").replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
@@ -592,7 +603,9 @@ export function SalesHistory({
       return false;
     }
 
-    // 1. Text Search filtering
+    // 1. Segment & Text Search filtering
+    if (!matchesSegmentFilter(budget)) return false;
+
     const matchesSearch = 
       (budget.clientName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
       (budget.clientPhone || "").replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
@@ -1190,6 +1203,7 @@ export function SalesHistory({
     };
 
     const matchesFilterBase = (item: Sale) => {
+      if (!matchesSegmentFilter(item)) return false;
       const searchOk = matchesSearch(item);
       if (currentView === "sales") {
         return searchOk && matchesStatus(item);
@@ -1236,7 +1250,7 @@ export function SalesHistory({
     });
 
     return { today, week, month, all, custom };
-  }, [localSales, localBudgets, currentView, activeSelectedDate, activeStartDate, activeEndDate, searchTerm, activeStatusFilter]);
+  }, [localSales, localBudgets, currentView, selectedSegment, activeSelectedDate, activeStartDate, activeEndDate, searchTerm, activeStatusFilter]);
 
   return (
     <div className="bg-[#111827]/85 backdrop-blur-md border border-cyan-500/35 rounded-2xl p-3.5 md:p-6 space-y-3.5 md:space-y-6 max-w-full overflow-x-hidden shadow-[0_0_28px_rgba(6,182,212,0.11)]">
@@ -1374,6 +1388,49 @@ export function SalesHistory({
               ))}
             </div>
           )}
+
+          {/* Segment / Category Filters */}
+          <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-850 shrink-0 w-full md:w-auto overflow-x-auto">
+            {([
+              {
+                key: "all",
+                label: "TODOS",
+                activeCls:
+                  "bg-cyan-500/15 text-cyan-300 border border-cyan-400/45 shadow-[0_0_12px_rgba(6,182,212,0.2)] font-extrabold",
+              },
+              {
+                key: "Gráfica",
+                label: "GRÁFICA",
+                activeCls:
+                  "bg-brand-magenta/15 text-brand-magenta border border-brand-magenta/40 shadow-[0_0_12px_rgba(236,72,153,0.2)] font-extrabold",
+              },
+              {
+                key: "Papelaria",
+                label: "PAPELARIA",
+                activeCls:
+                  "bg-amber-500/15 text-amber-300 border border-amber-400/40 shadow-[0_0_12px_rgba(245,158,11,0.2)] font-extrabold",
+              },
+              {
+                key: "Celular",
+                label: "CELULAR",
+                activeCls:
+                  "bg-violet-500/20 text-violet-300 border border-violet-400/45 shadow-[0_0_12px_rgba(139,92,246,0.25)] font-extrabold",
+              },
+            ] as const).map(({ key, label, activeCls }) => (
+              <button
+                key={key}
+                type="button"
+                onClick={() => setSelectedSegment(key)}
+                className={`flex-1 md:flex-none px-3 py-1.5 text-[10px] md:text-xs font-bold uppercase rounded-lg transition-all cursor-pointer whitespace-nowrap ${
+                  selectedSegment === key
+                    ? activeCls
+                    : "text-slate-400 hover:text-slate-200 border border-transparent"
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
 
           {/* Date Filters Group with counts on the LEFT side */}
           <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-850 overflow-x-auto w-full md:w-auto shrink-0">

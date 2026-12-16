@@ -17,7 +17,8 @@ import {
   ShieldAlert,
   Loader2
 } from "lucide-react";
-import { getSuperdb, resolveCompanyId, isMissingColumnError } from "../superdb";
+import { getSuperdb, resolveCompanyId, isMissingColumnError, getAuthenticatedOwnerUserId, doesClientRowBelongToTenant } from "../superdb";
+import { sanitizeTextInput } from "../utils/sanitize";
 
 // Tipos baseados na modelagem física do banco
 export type FormaPagamento = "dinheiro" | "pix" | "cartao_credito" | "cartao_debito" | "a_prazo";
@@ -110,6 +111,10 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
         statusRow = retry.data;
       }
 
+      if (statusRow && !doesClientRowBelongToTenant(statusRow, [targetCompanyId, empresaId].filter(Boolean))) {
+        statusRow = null;
+      }
+
       if (statusRow?.status || statusRow?.aberto !== undefined) {
         const st = String(statusRow.status || "").toUpperCase();
         const isClosed = st === "FECHADO" || statusRow.aberto === false;
@@ -169,6 +174,10 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
 
       if (error && error.code !== "PGRST116") {
         console.warn("Aviso ao consultar sessão de caixa:", error.message);
+      }
+
+      if (data && !doesClientRowBelongToTenant(data, [targetCompanyId, empresaId].filter(Boolean))) {
+        data = null;
       }
 
       if (data) {
@@ -245,9 +254,15 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
       return;
     }
 
+    const cleanDesc = sanitizeTextInput(itemDescricao);
+    if (!cleanDesc) {
+      setMensagemErro("Informe um nome válido para o produto.");
+      return;
+    }
+
     const novoItem: ItemCarrinho = {
       id: crypto.randomUUID(),
-      descricao: itemDescricao.trim(),
+      descricao: cleanDesc,
       quantidade: itemQtd,
       precoUnitario: itemPreco,
       subtotal: itemQtd * itemPreco,
@@ -299,14 +314,17 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
     setProcessandoVenda(true);
 
     try {
-      // 1. Grava a Transação Principal (vinculada ao company_id, empresa_id, atendente_id e à sessao_caixa_id)
+      // 1. Grava a Transação Principal (vinculada ao user_id, company_id, empresa_id, atendente_id e à sessao_caixa_id)
+      const ownerUserId = getAuthenticatedOwnerUserId(atendenteId || empresaId) || targetCompanyId || empresaId;
+      const resolvedCompId = targetCompanyId || empresaId;
       const txPayload: any = {
+        user_id: ownerUserId,
         empresa_id: empresaId,
-        company_id: targetCompanyId || empresaId,
+        company_id: resolvedCompId,
         sessao_caixa_id: sessaoAtiva.id,
         atendente_id: atendenteId,
-        cliente_nome: clienteNome.trim() || "Consumidor Final",
-        cliente_documento: clienteDocumento.trim() || null,
+        cliente_nome: sanitizeTextInput(clienteNome) || "Consumidor Final",
+        cliente_documento: sanitizeTextInput(clienteDocumento) || null,
         tipo: "venda",
         forma_pagamento: formaPagamento,
         valor_total: valorTotalBruto,
@@ -320,8 +338,10 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
         .select("id")
         .maybeSingle();
 
-      if (transacaoError && isMissingColumnError(transacaoError, "company_id")) {
-        const { company_id: _omit, ...txFallback } = txPayload;
+      if (transacaoError && (isMissingColumnError(transacaoError, "company_id") || isMissingColumnError(transacaoError, "user_id"))) {
+        const txFallback: any = { ...txPayload };
+        if (isMissingColumnError(transacaoError, "company_id")) delete txFallback.company_id;
+        if (isMissingColumnError(transacaoError, "user_id")) delete txFallback.user_id;
         const retryTx = await superdb
           .from("transacoes")
           .insert(txFallback)
@@ -341,19 +361,27 @@ export const FrenteCaixaPDV: React.FC<FrenteCaixaPDVProps> = ({
 
       const transacaoId = transacaoGravada.id;
 
-      // 2. Grava os itens individuais da transação
+      // 2. Grava os itens individuais da transação com user_id e company_id
       const itensParaInserir = safeItens.map((item) => ({
         transacao_id: transacaoId,
-        descricao: item.descricao,
+        user_id: ownerUserId,
+        company_id: resolvedCompId,
+        descricao: sanitizeTextInput(item.descricao),
         quantidade: item.quantidade,
         preco_unitario: item.precoUnitario,
         custo_unitario: item.custoUnitario || 0.0,
         subtotal: item.subtotal,
       }));
 
-      const { error: itensError } = await superdb
+      let { error: itensError } = await superdb
         .from("itens_transacao")
         .insert(itensParaInserir);
+
+      if (itensError && (isMissingColumnError(itensError, "user_id") || isMissingColumnError(itensError, "company_id"))) {
+        const itensFallback = itensParaInserir.map(({ user_id: _u, company_id: _c, ...rest }) => rest);
+        const retryItens = await superdb.from("itens_transacao").insert(itensFallback);
+        itensError = retryItens.error;
+      }
 
       if (itensError) {
         console.error("Aviso ao inserir itens:", itensError);

@@ -18,9 +18,10 @@ import {
   StickyNote
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { getSuperdb, notifyRealtimeSync, resolveCompanyId, getAuthenticatedOwnerUserId, isMissingColumnError } from "../superdb";
+import { getSuperdb, notifyRealtimeSync, resolveCompanyId, getAuthenticatedOwnerUserId, isMissingColumnError, doesClientRowBelongToTenant } from "../superdb";
 import { User } from "../types";
 import { dedupeById } from "../utils/dedupe";
+import { sanitizeTextInput } from "../utils/sanitize";
 
 export interface MonthlyBill {
   id: string;
@@ -140,14 +141,19 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
       if (error) {
         console.error("Erro ao carregar os dados do SuperDB:", error);
       } else if (Array.isArray(data)) {
-        const mappedBills: MonthlyBill[] = dedupeById(data.map((d: any) => ({
-          id: d.id,
-          name: d.name || d.description || d.titulo || d.nome || "",
-          value: Number(d.value || d.valor || 0),
-          category: d.category || d.categoria || "Outros",
-          dueDate: d.due_date || d.dueDate || d.vencimento || "",
-          observation: d.observation || d.observacao || ""
-        })));
+        const allowedIds = [targetCompanyId, companyOwnerId].filter(Boolean);
+        const mappedBills: MonthlyBill[] = dedupeById(
+          data
+            .filter((d: any) => doesClientRowBelongToTenant(d, allowedIds))
+            .map((d: any) => ({
+              id: d.id,
+              name: d.name || d.description || d.titulo || d.nome || "",
+              value: Number(d.value || d.valor || 0),
+              category: d.category || d.categoria || "Outros",
+              dueDate: d.due_date || d.dueDate || d.vencimento || "",
+              observation: d.observation || d.observacao || ""
+            }))
+        );
         setBills(mappedBills);
         try {
           localStorage.setItem("NUCLEO_MONTHLY_BILLS", JSON.stringify(mappedBills));
@@ -193,17 +199,21 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     const activeCompanyId = targetCompanyId || resolveCompanyId(userId) || userId;
     const ownerUserId = getAuthenticatedOwnerUserId(currentUser) || userId || activeCompanyId;
 
+    const safeName = sanitizeTextInput(name);
+    const safeCategory = sanitizeTextInput(category) || "Outros";
+    const safeObs = sanitizeTextInput(observation);
+
     // A. EN-Snake payload (no camelCase, since camelCase fails on PostgREST if column is missing)
     const enPayload: any = {
       id: billId,
       user_id: ownerUserId,
       company_id: activeCompanyId,
-      name: name,
-      description: name,
+      name: safeName,
+      description: safeName,
       value: value,
-      category: category,
+      category: safeCategory,
       due_date: dueDate,
-      observation: observation
+      observation: safeObs
     };
 
     try {
@@ -231,11 +241,11 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
       id: billId,
       user_id: ownerUserId,
       company_id: activeCompanyId,
-      nome: name,
+      nome: safeName,
       valor: value,
-      categoria: category,
+      categoria: safeCategory,
       vencimento: dueDate,
-      observacao: observation
+      observacao: safeObs
     };
 
     try {

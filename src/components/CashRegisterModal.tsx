@@ -3,6 +3,7 @@ import { X, Wallet, ShieldAlert, CheckCircle, Info, Calculator, FileText, ArrowR
 import { CashRegisterState, Sale, CashRegisterSession, Expense, getSaleOperationCost, getSaleOrderDate } from "../types";
 import { getSuperdb, dbUpsertCaixaStatus, resolveCompanyId, isMissingColumnError } from "../superdb";
 import { isSoundEffectsEnabled } from "../utils/globalFeedback";
+import { escapeHtml, sanitizeTextInput } from "../utils/sanitize";
 
 const playShiftSwitchFarewellSound = (): void => {
   if (typeof window === "undefined" || !isSoundEffectsEnabled()) return;
@@ -657,9 +658,12 @@ export function CashRegisterModal({
         // 2. Gravar no historico_caixas com o valor físico contado e observações
         try {
           const isUUID = typeof activeSession?.id === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(activeSession.id);
+          const safeNotes = sanitizeTextInput(notesInput);
           const histPayload: any = {
             ...(isUUID ? { id: activeSession.id } : {}),
             usuario_id: companyId,
+            user_id: companyId,
+            owner_id: companyId,
             empresa_id: scopeId,
             company_id: scopeId,
             data_fechamento: closingDate,
@@ -673,12 +677,12 @@ export function CashRegisterModal({
               closed_at: closingDate,
               valorFechamentoReal: observed,
               valorFechamentoEsperado: sessionStats.expectedInDrawer,
-              observacoes: notesInput
+              observacoes: safeNotes
             }
           };
           const { error: histErr } = await superdb.from("historico_caixas").upsert(histPayload);
-          if (histErr && isMissingColumnError(histErr, "company_id")) {
-            const { company_id: _omit, ...histFallback } = histPayload;
+          if (histErr && (isMissingColumnError(histErr, "company_id") || isMissingColumnError(histErr, "user_id") || isMissingColumnError(histErr, "owner_id"))) {
+            const { company_id: _omit, user_id: _u, owner_id: _o, ...histFallback } = histPayload;
             await superdb.from("historico_caixas").upsert(histFallback);
           }
         } catch (err) {}
@@ -844,9 +848,9 @@ export function CashRegisterModal({
 
     const salesHtml = sessionSalesList.map((s: any) => `
       <tr>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px;">${s.id.substring(0, 8)}</td>
+        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px;">${escapeHtml(String(s.id || "").substring(0, 8))}</td>
         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; font-weight: bold;">
-          ${s.clientName}
+          ${escapeHtml(s.clientName)}
           ${!s.isOrderToday ? '<span style="font-size: 8px; background-color: #f1f5f9; color: #475569; padding: 1px 4px; border-radius: 4px; margin-left: 5px; font-weight: normal;">BAIXA</span>' : ''}
         </td>
         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; text-align: right;">${formatCurrency(s.totalValue)}</td>
@@ -857,8 +861,8 @@ export function CashRegisterModal({
 
     const expensesHtml = sessionExpensesList.map((e: any) => `
       <tr>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px;">${e.cleanDesc || e.description}</td>
-        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; text-transform: uppercase; font-weight: bold; color: #64748b;">[${e.method}]</td>
+        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px;">${escapeHtml(e.cleanDesc || e.description)}</td>
+        <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; text-transform: uppercase; font-weight: bold; color: #64748b;">[${escapeHtml(e.method)}]</td>
         <td style="padding: 8px 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; text-align: right; font-weight: bold; color: #dc2626;">-${formatCurrency(e.value)}</td>
       </tr>
     `).join("");
@@ -870,7 +874,7 @@ export function CashRegisterModal({
     printWindow.document.write(`
       <html>
         <head>
-          <title>Relatório de Fechamento de Caixa - Operador: ${session.operador}</title>
+          <title>Relatório de Fechamento de Caixa - Operador: ${escapeHtml(session.operador)}</title>
           <style>
             body { font-family: system-ui, -apple-system, sans-serif; color: #1e293b; padding: 25px; line-height: 1.4; }
             .header { text-align: center; margin-bottom: 25px; border-bottom: 2px solid #0f172a; padding-bottom: 12px; }
@@ -912,8 +916,8 @@ export function CashRegisterModal({
           <div class="meta-grid">
             <div class="meta-box">
               <b>Informações do Turno:</b><br/>
-              Operador: <b>${session.operador}</b><br/>
-              Abertura: <b>${formattedOpenDate} às ${formattedOpenTime}</b><br/>
+              Operador: <b>${escapeHtml(session.operador)}</b><br/>
+              Abertura: <b>${escapeHtml(formattedOpenDate)} às ${escapeHtml(formattedOpenTime)}</b><br/>
               Troco Inicial: <b>${formatCurrency(session.valorAbertura)}</b>
             </div>
             <div class="meta-box">
@@ -977,7 +981,7 @@ export function CashRegisterModal({
               </div>
               ${notesInput.trim() ? `
                 <div style="margin-top: 8px; font-size: 11px; color: #475569; font-style: italic; background-color: white; padding: 8px; border-radius: 6px; border: 1px solid #e2e8f0;">
-                  <b>Observações do Operador:</b><br/>${notesInput}
+                  <b>Observações do Operador:</b><br/>${escapeHtml(notesInput)}
                 </div>
               ` : ''}
             </div>

@@ -105,9 +105,13 @@ export default async function handler(req, res) {
     }
 
     const isRestRequest = upstreamBase === getSuperdbRestUrl();
-    const schema = `proj_${project}`.replace(/^proj_proj_/, "proj_") || "proj_p_a53c69f4d3";
+    const schema = project ? `proj_${project}`.replace(/^proj_proj_/, "proj_") : "";
 
-    if (isRestRequest) {
+    if (!upstreamBase || !anonKey) {
+      return sendJson(res, 503, { error: "Configuração do SuperDB ausente no servidor." });
+    }
+
+    if (isRestRequest && schema) {
       forwardHeaders["accept-profile"] = schema;
       forwardHeaders["content-profile"] = schema;
     }

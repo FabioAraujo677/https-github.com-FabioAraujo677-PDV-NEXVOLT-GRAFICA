@@ -7,6 +7,7 @@ import {
 } from "../types";
 import { getIndexedDbItem, setIndexedDbItem } from "./indexedDb";
 import { dbExportAllData, getSuperdb, resolveCompanyId, getAuthenticatedOwnerUserId, isMissingColumnError } from "../superdb";
+import { sanitizeTextInput } from "./sanitize";
 
 export const DAILY_BACKUP_META_KEY = "NUCLEO_DAILY_AUTO_BACKUP_META";
 export const DAILY_BACKUP_LAST_DATE_KEY = "NUCLEO_LAST_DAILY_BACKUP_DATE";
@@ -207,7 +208,7 @@ export async function runDailyAutoBackup(params: {
           const payload: any = {
             user_id: authOwnerId,
             company_id: companyId || ownerId,
-            titulo: fileName,
+            titulo: sanitizeTextInput(fileName),
             descricao: compactJson,
             valor: compactJson.length,
           };

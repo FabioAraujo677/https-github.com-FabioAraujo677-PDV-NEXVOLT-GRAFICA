@@ -1,4 +1,5 @@
 import React, { useState } from "react";
+import { escapeHtml } from "../utils/sanitize";
 import { X, Search, DollarSign, HandCoins, Printer, MessageCircle, AlertCircle, Calendar, Clock, Check, Coins, Phone, Edit2, Trash2, MapPin, Navigation, ExternalLink } from "lucide-react";
 import { Sale, CompanyProfile, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale } from "../types";
 import { jsPDF } from "jspdf";
@@ -866,8 +867,8 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
       return `
         <tr>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; font-weight: bold;">${d.clientName}</td>
-          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px;">${(Array.isArray(d.items) ? d.items : []).map(i => `${i.quantity}x ${i.description}`).join("<br/>")}</td>
+          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; font-weight: bold;">${escapeHtml(d.clientName)}</td>
+          <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px;">${(Array.isArray(d.items) ? d.items : []).map(i => `${escapeHtml(i.quantity)}x ${escapeHtml(i.description)}`).join("<br/>")}</td>
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; text-align: center;">
             ${d.deliveredToday 
               ? '<span style="color: #16a34a; font-weight: bold; background-color: #f0fdf4; padding: 2px 6px; border-radius: 4px;">SIM</span>' 
@@ -875,7 +876,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
           </td>
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; text-align: right; font-weight: bold; color: ${d.paidToday > 0 ? '#16a34a' : '#64748b'};">
             ${formatBRL(d.paidToday)}
-            ${methodsStr ? `<br/><span style="font-size: 9px; color: #64748b; font-weight: normal;">(${methodsStr})</span>` : ''}
+            ${methodsStr ? `<br/><span style="font-size: 9px; color: #64748b; font-weight: normal;">(${escapeHtml(methodsStr)})</span>` : ''}
           </td>
           <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 12px; text-align: right; font-family: monospace;">${formatBRL(d.balanceDue)}</td>
         </tr>
@@ -885,7 +886,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     printWindow.document.write(`
       <html>
         <head>
-          <title>Relatório de Entregas e Baixas - ${formattedDate}</title>
+          <title>Relatório de Entregas e Baixas - ${escapeHtml(formattedDate)}</title>
           <style>
             body { font-family: system-ui, -apple-system, sans-serif; color: #1e293b; padding: 30px; line-height: 1.5; }
             .header { text-align: center; margin-bottom: 35px; border-bottom: 2px solid #e2e8f0; padding-bottom: 15px; }

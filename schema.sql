@@ -586,8 +586,10 @@ CREATE TABLE IF NOT EXISTS itens_transacao (
 );
 
 ALTER TABLE itens_transacao ADD COLUMN IF NOT EXISTS company_id TEXT;
+ALTER TABLE itens_transacao ADD COLUMN IF NOT EXISTS user_id TEXT;
 
 CREATE INDEX IF NOT EXISTS idx_itens_transacao_company_id ON itens_transacao(company_id);
+CREATE INDEX IF NOT EXISTS idx_itens_transacao_user_id ON itens_transacao(user_id);
 
 CREATE TABLE IF NOT EXISTS clientes (
   id TEXT PRIMARY KEY,
@@ -866,9 +868,11 @@ CREATE TABLE IF NOT EXISTS configuracoes_suporte (
 );
 
 ALTER TABLE configuracoes_suporte ADD COLUMN IF NOT EXISTS company_id TEXT;
+ALTER TABLE configuracoes_suporte ADD COLUMN IF NOT EXISTS user_id TEXT;
 ALTER TABLE configuracoes_suporte ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
 
 CREATE INDEX IF NOT EXISTS idx_configuracoes_suporte_company_id ON configuracoes_suporte(company_id);
+CREATE INDEX IF NOT EXISTS idx_configuracoes_suporte_user_id ON configuracoes_suporte(user_id);
 
 CREATE TABLE IF NOT EXISTS support_feedbacks (
   id TEXT PRIMARY KEY,
@@ -889,8 +893,108 @@ ALTER TABLE support_feedbacks ADD COLUMN IF NOT EXISTS owner_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_support_feedbacks_company_id ON support_feedbacks(company_id);
 
 -- ==============================================================================
--- 8. ROW LEVEL SECURITY (RLS) E POLÍTICAS IDEMPOTENTES
--- Ativa RLS e garante acesso para authenticated, service_role e anon
+-- 8. ORÇAMENTOS, MATERIAIS, SUPORTE, FILA DE ARTES E LEMBRETES
+-- ==============================================================================
+
+CREATE TABLE IF NOT EXISTS orcamentos (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  company_id TEXT,
+  owner_id TEXT,
+  client_name TEXT NOT NULL,
+  client_phone TEXT,
+  notes TEXT,
+  origin TEXT DEFAULT 'Orçamentos e Medidas',
+  items JSONB DEFAULT '[]'::jsonb,
+  total_amount NUMERIC(12,2) DEFAULT 0,
+  card_total NUMERIC(12,2) DEFAULT 0,
+  installments INTEGER DEFAULT 1,
+  down_payment NUMERIC(12,2) DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_orcamentos_company_id ON orcamentos(company_id);
+CREATE INDEX IF NOT EXISTS idx_orcamentos_user_id ON orcamentos(user_id);
+
+CREATE TABLE IF NOT EXISTS orcamento_materiais (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  company_id TEXT,
+  owner_id TEXT,
+  name TEXT NOT NULL,
+  price_per_m2 NUMERIC(12,2) DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_orcamento_materiais_company_id ON orcamento_materiais(company_id);
+CREATE INDEX IF NOT EXISTS idx_orcamento_materiais_user_id ON orcamento_materiais(user_id);
+
+CREATE TABLE IF NOT EXISTS support_messages (
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
+  user_id TEXT,
+  company_id TEXT,
+  owner_id TEXT,
+  company_name TEXT,
+  user_name TEXT,
+  user_email TEXT,
+  subject TEXT,
+  message TEXT,
+  format TEXT DEFAULT 'text',
+  audio_url TEXT,
+  image_url TEXT,
+  media_url TEXT,
+  status TEXT DEFAULT 'pending',
+  admin_reply TEXT,
+  replied_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_support_messages_company_id ON support_messages(company_id);
+CREATE INDEX IF NOT EXISTS idx_support_messages_user_id ON support_messages(user_id);
+
+CREATE TABLE IF NOT EXISTS artes_fila (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  company_id TEXT,
+  owner_id TEXT,
+  cliente TEXT,
+  cliente_nome TEXT,
+  servico TEXT,
+  descricao TEXT,
+  observacao TEXT,
+  horario_aviso TIMESTAMPTZ DEFAULT NOW(),
+  status TEXT DEFAULT 'pendente',
+  created_by TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_artes_fila_company_id ON artes_fila(company_id);
+CREATE INDEX IF NOT EXISTS idx_artes_fila_user_id ON artes_fila(user_id);
+
+CREATE TABLE IF NOT EXISTS lembretes (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  company_id TEXT,
+  owner_id TEXT,
+  titulo TEXT NOT NULL,
+  data TEXT NOT NULL,
+  horario TEXT DEFAULT '09:00',
+  repeticao TEXT DEFAULT 'unico',
+  ativo BOOLEAN DEFAULT true,
+  ultimo_disparo TEXT,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_lembretes_company_id ON lembretes(company_id);
+CREATE INDEX IF NOT EXISTS idx_lembretes_user_id ON lembretes(user_id);
+
+-- ==============================================================================
+-- 9. ROW LEVEL SECURITY (RLS) ESTRITO POR USUÁRIO (auth.uid()::text = user_id)
 -- ==============================================================================
 
 DO $$
@@ -903,35 +1007,41 @@ DECLARE
     'transacoes', 'itens_transacao', 'clientes', 'expenses', 'gastos_mensais',
     'goals', 'produtos', 'quick_sales', 'vendas_rapidas_itens', 'meus_dados',
     'configuracoes_sistema', 'auditoria_exclusoes', 'configuracoes_suporte',
-    'support_feedbacks'
+    'support_feedbacks', 'orcamentos', 'orcamento_materiais', 'support_messages',
+    'artes_fila', 'lembretes'
   ];
 BEGIN
   FOREACH tbl IN ARRAY tables LOOP
+    EXECUTE format('ALTER TABLE %I ADD COLUMN IF NOT EXISTS user_id TEXT;', tbl);
     EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY;', tbl);
 
+    -- Remove políticas permissivas antigas
     EXECUTE format('DROP POLICY IF EXISTS "Allow all access on %I" ON %I;', tbl, tbl);
     EXECUTE format('DROP POLICY IF EXISTS "Allow authenticated and service_role on %I" ON %I;', tbl, tbl);
     EXECUTE format('DROP POLICY IF EXISTS "Allow anon access on %I" ON %I;', tbl, tbl);
 
-    BEGIN
-      EXECUTE format(
-        'CREATE POLICY "Allow authenticated and service_role on %I" ON %I FOR ALL TO authenticated, service_role USING (true) WITH CHECK (true);',
-        tbl, tbl
-      );
-    EXCEPTION WHEN undefined_object THEN
-      EXECUTE format(
-        'CREATE POLICY "Allow authenticated and service_role on %I" ON %I FOR ALL USING (true) WITH CHECK (true);',
-        tbl, tbl
-      );
-    END;
+    -- Remove políticas estritas anteriores para reexecução idempotente
+    EXECUTE format('DROP POLICY IF EXISTS "%s_select_own" ON %I;', tbl, tbl);
+    EXECUTE format('DROP POLICY IF EXISTS "%s_insert_own" ON %I;', tbl, tbl);
+    EXECUTE format('DROP POLICY IF EXISTS "%s_update_own" ON %I;', tbl, tbl);
+    EXECUTE format('DROP POLICY IF EXISTS "%s_delete_own" ON %I;', tbl, tbl);
 
-    BEGIN
-      EXECUTE format(
-        'CREATE POLICY "Allow anon access on %I" ON %I FOR ALL TO anon USING (true) WITH CHECK (true);',
-        tbl, tbl
-      );
-    EXCEPTION WHEN undefined_object THEN
-      NULL;
-    END;
+    -- Políticas de isolamento por user_id
+    EXECUTE format(
+      'CREATE POLICY "%s_select_own" ON %I FOR SELECT TO authenticated USING (auth.uid()::text = user_id);',
+      tbl, tbl
+    );
+    EXECUTE format(
+      'CREATE POLICY "%s_insert_own" ON %I FOR INSERT TO authenticated WITH CHECK (auth.uid()::text = user_id);',
+      tbl, tbl
+    );
+    EXECUTE format(
+      'CREATE POLICY "%s_update_own" ON %I FOR UPDATE TO authenticated USING (auth.uid()::text = user_id) WITH CHECK (auth.uid()::text = user_id);',
+      tbl, tbl
+    );
+    EXECUTE format(
+      'CREATE POLICY "%s_delete_own" ON %I FOR DELETE TO authenticated USING (auth.uid()::text = user_id);',
+      tbl, tbl
+    );
   END LOOP;
 END $$;

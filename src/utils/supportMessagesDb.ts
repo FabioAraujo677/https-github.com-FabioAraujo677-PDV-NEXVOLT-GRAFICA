@@ -6,6 +6,7 @@ import {
   dbUploadSupportAudio,
   dbUploadSupportImage,
 } from "../superdb";
+import { sanitizeRecordForDb } from "./sanitize";
 
 export type SupportMessageFormat = "text" | "audio" | "image";
 export type SupportMessageStatus = "pending" | "answered";
@@ -224,7 +225,7 @@ async function insertWithColumnFallback(
   client: any,
   rawPayload: Record<string, any>
 ): Promise<{ row: any | null; error?: string }> {
-  const payload: Record<string, any> = { ...rawPayload };
+  const payload: Record<string, any> = sanitizeRecordForDb({ ...rawPayload });
   for (let attempt = 0; attempt < 20; attempt++) {
     if (Object.keys(payload).length === 0) {
       return { row: null, error: "Nenhuma coluna compatível encontrada em support_messages." };
@@ -285,7 +286,7 @@ async function updateWithColumnFallback(
   id: string,
   rawPayload: Record<string, any>
 ): Promise<{ updated: boolean; error?: string }> {
-  const payload: Record<string, any> = { ...rawPayload };
+  const payload: Record<string, any> = sanitizeRecordForDb({ ...rawPayload });
   for (let attempt = 0; attempt < 15; attempt++) {
     if (Object.keys(payload).length === 0) {
       return { updated: false, error: "Nenhuma coluna de resposta encontrada em support_messages." };

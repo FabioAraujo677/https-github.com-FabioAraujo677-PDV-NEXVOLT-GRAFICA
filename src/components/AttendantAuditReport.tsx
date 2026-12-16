@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from "react";
+import { escapeHtml } from "../utils/sanitize";
 import {
   ShieldAlert,
   ShieldCheck,
@@ -359,11 +360,11 @@ export function AttendantAuditReport({ sales, company }: AttendantAuditReportPro
       .map(
         (act, idx) => `
         <tr style="border-bottom: 1px solid #ddd; font-size: 11px;">
-          <td style="padding: 6px 4px; font-family: monospace;">${act.timeStr}</td>
-          <td style="padding: 6px 4px;"><strong>${act.operatorName}</strong> (${act.operatorRole})</td>
-          <td style="padding: 6px 4px;">${act.clientName}</td>
-          <td style="padding: 6px 4px;">${act.actionLabel}</td>
-          <td style="padding: 6px 4px; text-transform: uppercase;">${act.paymentMethod}</td>
+          <td style="padding: 6px 4px; font-family: monospace;">${escapeHtml(act.timeStr)}</td>
+          <td style="padding: 6px 4px;"><strong>${escapeHtml(act.operatorName)}</strong> (${escapeHtml(act.operatorRole)})</td>
+          <td style="padding: 6px 4px;">${escapeHtml(act.clientName)}</td>
+          <td style="padding: 6px 4px;">${escapeHtml(act.actionLabel)}</td>
+          <td style="padding: 6px 4px; text-transform: uppercase;">${escapeHtml(act.paymentMethod)}</td>
           <td style="padding: 6px 4px; text-align: right; font-family: monospace; font-weight: bold;">${formatBRL(act.actionAmount)}</td>
           <td style="padding: 6px 4px; text-align: right; font-family: monospace;">${act.balanceDue > 0 ? formatBRL(act.balanceDue) : "Quitado"}</td>
         </tr>
@@ -375,7 +376,7 @@ export function AttendantAuditReport({ sales, company }: AttendantAuditReportPro
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Auditoria Diária do Atendente - ${company.tradingName || "Sistema de Vendas"}</title>
+          <title>Auditoria Diária do Atendente - ${escapeHtml(company.tradingName || "Sistema de Vendas")}</title>
           <style>
             @page { size: A4; margin: 15mm; }
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111; margin: 0; padding: 10px; }
@@ -397,12 +398,12 @@ export function AttendantAuditReport({ sales, company }: AttendantAuditReportPro
         </head>
         <body>
           <div class="header">
-            <h1 class="title">${company.tradingName || "SISTEMA DE VENDAS"}</h1>
+            <h1 class="title">${escapeHtml(company.tradingName || "SISTEMA DE VENDAS")}</h1>
             <div class="subtitle">RELATÓRIO DIÁRIO DE AUDITORIA & PRESTAÇÃO DE CONTAS DE ATENDENTES</div>
             <div style="font-size: 11px; margin-top: 6px;">
-              <strong>Data da Auditoria:</strong> ${dateFormatted} &nbsp;|&nbsp; 
-              <strong>Operador Filtrado:</strong> ${opDisplay} &nbsp;|&nbsp; 
-              <strong>Gerado em:</strong> ${new Date().toLocaleString("pt-BR")}
+              <strong>Data da Auditoria:</strong> ${escapeHtml(dateFormatted)} &nbsp;|&nbsp; 
+              <strong>Operador Filtrado:</strong> ${escapeHtml(opDisplay)} &nbsp;|&nbsp; 
+              <strong>Gerado em:</strong> ${escapeHtml(new Date().toLocaleString("pt-BR"))}
             </div>
           </div>
 

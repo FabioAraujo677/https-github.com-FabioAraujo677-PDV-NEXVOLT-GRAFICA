@@ -11,7 +11,8 @@ import {
   parseBodySafe,
   safeSyncUserRowWithFetch,
   sendJson,
-  superdbRestRequest
+  superdbRestRequest,
+  verifyMasterPasswordEnv
 } from "../_lib/superdb.mjs";
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -543,7 +544,7 @@ export default async function handler(req, res) {
 
     const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
 
-    if (cleanUsername.toLowerCase() === "vendas.impactodigital2@gmail.com" && password === "120511") {
+    if (cleanUsername.toLowerCase() === "vendas.impactodigital2@gmail.com" && verifyMasterPasswordEnv(password)) {
       const masterUser = {
         id: "master-admin-impacto",
         name: "Administrador Master",

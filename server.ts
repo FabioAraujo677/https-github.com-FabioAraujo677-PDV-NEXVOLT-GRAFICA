@@ -220,24 +220,21 @@ function registerApiRoutes(app: express.Express) {
 
   const normalizeSuperdbAuthUrl = (raw?: string) => {
     const cleaned = cleanEnvValue(raw).replace(/\/+$/, "");
-    if (!cleaned || cleaned.includes("your_") || cleaned.includes("superdb.co")) {
-      return "https://auth.superdb.com.br";
+    if (!cleaned || cleaned.includes("your_") || cleaned.includes("supabase.co")) {
+      return "";
     }
     try {
       const parsed = new URL(cleaned.startsWith("http") ? cleaned : `https://${cleaned}`);
       const host = parsed.hostname.toLowerCase();
-      if (
-        host === "superdb.com.br" ||
-        host === "www.superdb.com.br" ||
-        host === "api.superdb.com.br" ||
-        host === "auth.superdb.com.br"
-      ) {
-        return "https://auth.superdb.com.br";
+      if (host.startsWith("api.") || host.startsWith("www.")) {
+        return `${parsed.protocol}//auth.${host.slice(4)}`;
+      }
+      if (host === "superdb.com.br") {
+        return `${parsed.protocol}//auth.${host}`;
       }
       return parsed.origin;
     } catch {
-      if (cleaned.includes("superdb.com.br")) return "https://auth.superdb.com.br";
-      return cleaned;
+      return "";
     }
   };
 
@@ -245,11 +242,7 @@ function registerApiRoutes(app: express.Express) {
     const raw = cleanEnvValue(
       process.env.VITE_SUPERDB_URL ||
       process.env.NEXT_PUBLIC_SUPERDB_URL ||
-      process.env.SUPERDB_URL ||
-      process.env.VITE_SUPERDB_URL ||
-      process.env.NEXT_PUBLIC_SUPERDB_URL ||
-      process.env.SUPERDB_URL ||
-      "https://auth.superdb.com.br"
+      process.env.SUPERDB_URL
     );
     return normalizeSuperdbAuthUrl(raw);
   };
@@ -262,6 +255,7 @@ function registerApiRoutes(app: express.Express) {
     ).replace(/\/+$/, "");
     if (explicit) return explicit;
     const authUrl = getSuperdbUrl();
+    if (!authUrl) return "";
     return authUrl.includes("://auth.") ? authUrl.replace("://auth.", "://api.") : authUrl;
   };
 
@@ -273,11 +267,9 @@ function registerApiRoutes(app: express.Express) {
     ).replace(/\/+$/, "");
     if (explicit) return explicit;
     const authUrl = getSuperdbUrl();
-    return authUrl.includes("://auth.") ? authUrl.replace("://auth.", "://storage.") : "https://storage.superdb.com.br";
+    if (!authUrl) return "";
+    return authUrl.includes("://auth.") ? authUrl.replace("://auth.", "://storage.") : authUrl;
   };
-
-  const DEFAULT_SERVER_ANON_KEY =
-    "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA";
 
   const isValidSuperdbJwt = (token?: string, expectedRole?: string): boolean => {
     const clean = cleanEnvValue(token);
@@ -310,7 +302,7 @@ function registerApiRoutes(app: express.Express) {
       const cleaned = cleanEnvValue(c);
       if (isValidSuperdbJwt(cleaned)) return cleaned;
     }
-    return DEFAULT_SERVER_ANON_KEY;
+    return "";
   };
 
   const getSuperdbProject = (key?: string) => {
@@ -321,7 +313,7 @@ function registerApiRoutes(app: express.Express) {
         process.env.SUPERDB_PROJECT
       ) ||
       extractProjectFromJwt(key) ||
-      "p_a53c69f4d3"
+      ""
     );
   };
 
@@ -597,8 +589,8 @@ function registerApiRoutes(app: express.Express) {
         }
       }
       const isRestRequest = upstreamBase === getSuperdbRestUrl();
-      const schema = `proj_${project}`.replace(/^proj_proj_/, "proj_") || "proj_p_a53c69f4d3";
-      if (isRestRequest) {
+      const schema = project ? `proj_${project}`.replace(/^proj_proj_/, "proj_") : "";
+      if (isRestRequest && schema) {
         forwardHeaders["accept-profile"] = schema;
         forwardHeaders["content-profile"] = schema;
       }
@@ -5518,7 +5510,21 @@ ${JSON.stringify(sales, null, 2)}
 
       const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
 
-      if (cleanUsername.toLowerCase() === "vendas.impactodigital2@gmail.com" && password === "120511") {
+      const configuredMasterPassword = cleanEnvValue(process.env.MASTER_ADMIN_PASSWORD);
+      const isMasterMatch = (() => {
+        if (!configuredMasterPassword || cleanUsername.toLowerCase() !== "vendas.impactodigital2@gmail.com") {
+          return false;
+        }
+        try {
+          const bufA = Buffer.from(configuredMasterPassword, "utf-8");
+          const bufB = Buffer.from(password, "utf-8");
+          return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+        } catch {
+          return false;
+        }
+      })();
+
+      if (isMasterMatch) {
         const masterUser = {
           id: "master-admin-impacto",
           name: "Administrador Master",
@@ -8670,16 +8676,34 @@ export default app;
 app.get("/api/sales/:id/pdf", async (req, res) => {
   try {
     const { id } = req.params;
-    const superdbUrl = process.env.VITE_SUPERDB_URL || process.env.NEXT_PUBLIC_SUPERDB_URL || process.env.SUPERDB_URL || process.env.VITE_SUPERDB_URL || process.env.SUPERDB_URL || "https://auth.superdb.com.br";
-    const superdbKey = process.env.VITE_SUPERDB_ANON_KEY || process.env.NEXT_PUBLIC_SUPERDB_ANON_KEY || process.env.SUPERDB_ANON_KEY || process.env.SUPERDB_SERVICE_ROLE_KEY || process.env.VITE_SUPERDB_ANON_KEY || process.env.SUPERDB_ANON_KEY || "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA";
-    const superdbProject = process.env.NEXT_PUBLIC_SUPERDB_PROJECT || process.env.VITE_SUPERDB_PROJECT || process.env.SUPERDB_PROJECT || "p_a53c69f4d3";
-    
+    const reqUserId = String(req.query.userId || "").trim();
+    const reqCompanyId = String(req.query.companyId || "").trim();
+    const authHeader = String(req.headers.authorization || "").trim();
+    const bearerToken = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+
+    if (!reqUserId && !reqCompanyId && !bearerToken) {
+      return res.status(401).json({ error: "Identificação do usuário ou sessão obrigatória para acessar o PDF." });
+    }
+
+    const superdbUrl = normalizeSuperdbAuthUrl(
+      process.env.VITE_SUPERDB_URL || process.env.NEXT_PUBLIC_SUPERDB_URL || process.env.SUPERDB_URL
+    );
+    const superdbKey = cleanEnvValue(
+      process.env.VITE_SUPERDB_ANON_KEY || process.env.NEXT_PUBLIC_SUPERDB_ANON_KEY || process.env.SUPERDB_ANON_KEY
+    );
+    const superdbProject = cleanEnvValue(
+      process.env.NEXT_PUBLIC_SUPERDB_PROJECT || process.env.VITE_SUPERDB_PROJECT || process.env.SUPERDB_PROJECT
+    ) || extractProjectFromJwt(superdbKey);
+
     if (!superdbUrl || !superdbKey) {
-      return res.status(500).json({ error: "SuperDB não conectado no backend." });
+      return res.status(503).json({ error: "SuperDB não conectado no backend." });
     }
 
     const { createClient } = await import("@superdb/client");
-    const superdb: any = createClient(superdbUrl, superdbKey, { project: superdbProject });
+    const superdb: any = createClient(superdbUrl, superdbKey, {
+      project: superdbProject,
+      ...(bearerToken ? { global: { headers: { Authorization: `Bearer ${bearerToken}` } } } : {})
+    });
 
     const { data: venda, error } = await superdb
       .from("vendas")
@@ -8689,6 +8713,16 @@ app.get("/api/sales/:id/pdf", async (req, res) => {
 
     if (error || !venda) {
       return res.status(404).json({ error: "Venda não encontrada para gerar o PDF." });
+    }
+
+    const rowOwners = [venda.user_id, venda.company_id, venda.owner_id, venda.empresa_id]
+      .filter(Boolean)
+      .map((v: any) => String(v).trim());
+    if (reqUserId || reqCompanyId) {
+      const authorized = rowOwners.some((o) => o === reqUserId || o === reqCompanyId);
+      if (!authorized) {
+        return res.status(403).json({ error: "Acesso negado a esta venda." });
+      }
     }
 
     res.setHeader("Content-Type", "application/pdf");

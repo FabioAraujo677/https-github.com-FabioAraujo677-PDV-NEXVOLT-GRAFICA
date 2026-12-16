@@ -1,8 +1,17 @@
 import crypto from "crypto";
 
-export const DEFAULT_SUPERDB_URL = "https://auth.superdb.com.br";
-const FALLBACK_ANON_KEY =
-  "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA";
+export const verifyMasterPasswordEnv = (supplied) => {
+  const configured = cleanEnvValue(process.env.MASTER_ADMIN_PASSWORD);
+  const candidate = String(supplied ?? "");
+  if (!configured || !candidate) return false;
+  try {
+    const bufA = Buffer.from(configured, "utf-8");
+    const bufB = Buffer.from(candidate, "utf-8");
+    return bufA.length === bufB.length && crypto.timingSafeEqual(bufA, bufB);
+  } catch {
+    return false;
+  }
+};
 
 export const DEFAULT_ATTENDANT_PERMISSIONS = [
   "ver_vendas",
@@ -133,23 +142,20 @@ export const isLegacySupabaseJwt = (token) => {
 export const normalizeSuperdbAuthUrl = (raw) => {
   const cleaned = cleanEnvValue(raw).replace(/\/+$/, "");
   if (!cleaned || cleaned.includes("your_") || cleaned.includes("supabase.co")) {
-    return DEFAULT_SUPERDB_URL;
+    return "";
   }
   try {
     const parsed = new URL(cleaned.startsWith("http") ? cleaned : `https://${cleaned}`);
     const host = parsed.hostname.toLowerCase();
-    if (
-      host === "superdb.com.br" ||
-      host === "www.superdb.com.br" ||
-      host === "api.superdb.com.br" ||
-      host === "auth.superdb.com.br"
-    ) {
-      return DEFAULT_SUPERDB_URL;
+    if (host.startsWith("api.") || host.startsWith("www.")) {
+      return `${parsed.protocol}//auth.${host.slice(4)}`;
+    }
+    if (host === "superdb.com.br") {
+      return `${parsed.protocol}//auth.${host}`;
     }
     return parsed.origin;
   } catch {
-    if (cleaned.includes("superdb.com.br")) return DEFAULT_SUPERDB_URL;
-    return cleaned;
+    return "";
   }
 };
 
@@ -170,7 +176,8 @@ export const getSuperdbRestUrl = () => {
   ).replace(/\/+$/, "");
   if (explicit) return explicit;
   const authUrl = getSuperdbUrl();
-  return authUrl.includes("://auth.") ? authUrl.replace("://auth.", "://api.") : "https://api.superdb.com.br";
+  if (!authUrl) return "";
+  return authUrl.includes("://auth.") ? authUrl.replace("://auth.", "://api.") : authUrl;
 };
 
 export const getSuperdbStorageUrl = () => {
@@ -181,7 +188,8 @@ export const getSuperdbStorageUrl = () => {
   ).replace(/\/+$/, "");
   if (explicit) return explicit;
   const authUrl = getSuperdbUrl();
-  return authUrl.includes("://auth.") ? authUrl.replace("://auth.", "://storage.") : "https://storage.superdb.com.br";
+  if (!authUrl) return "";
+  return authUrl.includes("://auth.") ? authUrl.replace("://auth.", "://storage.") : authUrl;
 };
 
 export const getResolvedSuperdbKey = () => {
@@ -194,7 +202,7 @@ export const getResolvedSuperdbKey = () => {
     const cleaned = cleanEnvValue(c);
     if (isValidSuperdbJwt(cleaned)) return cleaned;
   }
-  return FALLBACK_ANON_KEY;
+  return "";
 };
 
 export const getValidServiceRoleKey = () => {
@@ -221,12 +229,13 @@ export const getSuperdbProject = (key) => {
         process.env.SUPERDB_PROJECT
     ) ||
     extractProjectFromJwt(key) ||
-    "p_a53c69f4d3"
+    ""
   );
 };
 
 export const getSuperdbSchema = (project) => {
   const proj = project || getSuperdbProject(getResolvedSuperdbKey());
+  if (!proj) return "";
   return proj.startsWith("proj_") ? proj : `proj_${proj}`;
 };
 

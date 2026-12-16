@@ -52,7 +52,7 @@ import {
   Loader2
 } from "lucide-react";
 import React, { useState, useEffect, useRef, useMemo } from "react";
-import { ProductSaleItem, Sale, CompanyProfile, CostItem, CatalogProduct, User, CashRegisterState, SaleAuditEntry, formatSaleReceiptNumber, getSaleSequenceNumber } from "../types";
+import { ProductSaleItem, Sale, CompanyProfile, CostItem, CatalogProduct, User, CashRegisterState, SaleAuditEntry, formatSaleReceiptNumber, getSaleSequenceNumber, isQuickSaleClient } from "../types";
 import { jsPDF } from "jspdf";
 import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, dbGetClientes, dbSaveCliente, parsePriceInput, resolveCompanyId, isValidTenantToken, doesClientRowBelongToTenant } from "../superdb";
 import { loadProductMetaMap, resolveProductSegment } from "../utils/productCategories";

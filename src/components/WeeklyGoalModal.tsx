@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from "react";
+import { escapeHtml } from "../utils/sanitize";
 import { 
   X, 
   Calendar, 
@@ -162,8 +163,8 @@ export function WeeklyGoalModal({
     
     const salesHtml = safeSalesList.map((s: any) => `
       <tr>
-        <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${s.id.substring(0, 8)}</td>
-        <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: bold;">${s.clientName}</td>
+        <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${escapeHtml(String(s.id || "").substring(0, 8))}</td>
+        <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: bold;">${escapeHtml(s.clientName)}</td>
         <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; text-align: right;">${formatCurrency(s.totalValue)}</td>
         <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; text-align: right; font-weight: bold; color: #16a34a;">${formatCurrency(s.paidAmount)}</td>
         <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; text-align: right;">${formatCurrency(s.cost)}</td>
@@ -172,8 +173,8 @@ export function WeeklyGoalModal({
     
     const expensesHtml = safeExpensesList.map((e: any) => `
       <tr>
-        <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${e.description}</td>
-        <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${e.category || "Geral"}</td>
+        <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${escapeHtml(e.description)}</td>
+        <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px;">${escapeHtml(e.category || "Geral")}</td>
         <td style="padding: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; text-align: right; font-weight: bold; color: #dc2626;">-${formatCurrency(e.value)}</td>
       </tr>
     `).join("");
@@ -181,7 +182,7 @@ export function WeeklyGoalModal({
     printWindow.document.write(`
       <html>
         <head>
-          <title>Relatório de Vendas - ${formattedDate}</title>
+          <title>Relatório de Vendas - ${escapeHtml(formattedDate)}</title>
           <style>
             body { font-family: system-ui, -apple-system, sans-serif; color: #1e293b; padding: 30px; line-height: 1.5; }
             .header { text-align: center; margin-bottom: 35px; border-bottom: 2px solid #0284c7; padding-bottom: 15px; }

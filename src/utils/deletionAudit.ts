@@ -1,5 +1,6 @@
 import { DeletionAuditRecord } from "../types";
 import { getSuperdb, isSuperDbConfigured, resolveCompanyId, getAuthenticatedOwnerUserId, isMissingColumnError } from "../superdb";
+import { sanitizeRecordForDb } from "./sanitize";
 
 const LOCAL_STORAGE_KEY_PREFIX = "NUCLEO_DELETION_AUDIT_LOG_";
 
@@ -73,7 +74,7 @@ export async function syncDeletionAuditToSuperDB(ownerId: string, records: Delet
 
   try {
     const rowId = `deletion_audit_log_${companyId}`;
-    const payload: any = {
+    const payload: any = sanitizeRecordForDb({
       id: rowId,
       user_id: authOwnerId,
       company_id: companyId,
@@ -81,7 +82,7 @@ export async function syncDeletionAuditToSuperDB(ownerId: string, records: Delet
       client_phone: "AUDIT",
       items: records,
       date: new Date().toISOString()
-    };
+    });
     let { error } = await superdb.from("sales").upsert(payload);
     if (error && isMissingColumnError(error, "company_id")) {
       const { company_id: _omit, ...fallbackPayload } = payload;

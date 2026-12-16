@@ -1,10 +1,5 @@
 import { createClient } from "@superdb/client";
 
-export const DEFAULT_SUPERDB_URL = "https://auth.superdb.com.br";
-export const DEFAULT_SUPERDB_ANON_KEY =
-  "eyJhbGciOiJFUzI1NiIsImtpZCI6ImRwa18yNjA2XzY1NzMwNTM2IiwidHlwIjoiSldUIn0.eyJyb2xlIjoiYW5vbiIsInByb2plY3RfaWQiOiIzZjhlMWRkNi0xMDY2LTRlOTYtOGQ2ZC1jNjRjZTc0OGNhZTciLCJwcm9qZWN0X3NjaGVtYSI6InByb2pfcF9hNTNjNjlmNGQzIiwia3YiOjEsInN1YiI6ImFwaWtleTphbm9uIiwiaWF0IjoxNzk1NDU0NjczLCJpc3MiOiJodHRwczovL2F1dGguc3VwZXJkYi5jb20uYnIiLCJhdWQiOiJodHRwczovL2FwaS5zdXBlcmRiLmNvbS5iciJ9.mBCgsKX8WSQnI0JTP_4r1KL-xcOmmweJvQSwWKhZzg--x6TpfKzmLxjVaDPOa0aJMMCYZVJ1X6f4tncAcmfZJA";
-export const DEFAULT_SUPERDB_PROJECT = "p_a53c69f4d3";
-
 export const cleanClientEnv = (val?: string | null): string => {
   let s = String(val || "").trim();
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
@@ -63,24 +58,24 @@ export const isValidSuperdbJwt = (token?: string): boolean => {
 
 export const normalizeSuperdbAuthUrl = (raw?: string): string => {
   const cleaned = cleanClientEnv(raw).replace(/\/+$/, "");
-  if (!cleaned || cleaned.includes("your_") || cleaned.includes("superdb.co")) {
-    return DEFAULT_SUPERDB_URL;
+  if (!cleaned || cleaned.includes("your_") || cleaned.includes("supabase.co")) {
+    return "";
   }
   try {
     const parsed = new URL(cleaned.startsWith("http") ? cleaned : `https://${cleaned}`);
     const host = parsed.hostname.toLowerCase();
-    if (
-      host === "superdb.com.br" ||
-      host === "www.superdb.com.br" ||
-      host === "api.superdb.com.br" ||
-      host === "auth.superdb.com.br"
-    ) {
-      return DEFAULT_SUPERDB_URL;
+    if (host.startsWith("api.")) {
+      return `${parsed.protocol}//auth.${host.slice(4)}`;
+    }
+    if (host.startsWith("www.")) {
+      return `${parsed.protocol}//auth.${host.slice(4)}`;
+    }
+    if (host === "superdb.com.br") {
+      return `${parsed.protocol}//auth.${host}`;
     }
     return parsed.origin;
   } catch {
-    if (cleaned.includes("superdb.com.br")) return DEFAULT_SUPERDB_URL;
-    return cleaned;
+    return "";
   }
 };
 
@@ -109,8 +104,7 @@ export const getSuperDbUrl = (): string => {
   const raw =
     readViteEnv("VITE_SUPERDB_URL") ||
     readViteEnv("NEXT_PUBLIC_SUPERDB_URL") ||
-    readViteEnv("SUPERDB_URL") ||
-    DEFAULT_SUPERDB_URL;
+    readViteEnv("SUPERDB_URL");
   return normalizeSuperdbAuthUrl(raw);
 };
 
@@ -123,7 +117,7 @@ export const getSuperDbAnonKey = (): string => {
   for (const val of candidates) {
     if (isValidSuperdbJwt(val)) return val;
   }
-  return DEFAULT_SUPERDB_ANON_KEY;
+  return "";
 };
 
 export const getSuperDbProject = (anonKey?: string): string => {
@@ -134,7 +128,7 @@ export const getSuperDbProject = (anonKey?: string): string => {
   if (explicit && !explicit.includes("your_")) {
     return explicit;
   }
-  return extractProjectFromJwt(anonKey || getSuperDbAnonKey()) || DEFAULT_SUPERDB_PROJECT;
+  return extractProjectFromJwt(anonKey || getSuperDbAnonKey()) || "";
 };
 
 export function isSuperDbConfigured(): boolean {
@@ -238,7 +232,7 @@ const createBrowserSuperDbFetch = (): typeof fetch => {
     const response = await nativeFetch(input, init);
 
     const isRestCall =
-      rawUrl.includes("api.superdb.com.br") ||
+      (SUPERDB_URL && rawUrl.startsWith(SUPERDB_URL)) ||
       rawUrl.includes("/rest/v1/") ||
       rawUrl.includes("/api/superdb/rest");
     if (isRestCall && response.status === 406) {
@@ -327,32 +321,44 @@ const attachDisabledRealtime = (clientInstance: any) => {
   return clientInstance;
 };
 
-export const superdb: any = attachDisabledRealtime(
-  createClient(SUPERDB_URL, SUPERDB_ANON_KEY, {
-    project: SUPERDB_PROJECT,
-    ...(isBrowserEnv ? { fetch: createBrowserSuperDbFetch() } : {}),
-    auth: {
-      autoRefreshToken: true,
-      storage: isBrowserEnv ? window.localStorage : createMemorySessionStorage()
-    }
-  })
-);
+export const superdb: any = (() => {
+  if (!isSuperDbConfigured()) return null;
+  try {
+    return attachDisabledRealtime(
+      createClient(SUPERDB_URL, SUPERDB_ANON_KEY, {
+        project: SUPERDB_PROJECT,
+        ...(isBrowserEnv ? { fetch: createBrowserSuperDbFetch() } : {}),
+        auth: {
+          autoRefreshToken: true,
+          storage: isBrowserEnv ? window.localStorage : createMemorySessionStorage()
+        }
+      })
+    );
+  } catch {
+    return null;
+  }
+})();
 
 export const createEphemeralSuperDbClient = (): any => {
-  return attachDisabledRealtime(
-    createClient(SUPERDB_URL, SUPERDB_ANON_KEY, {
-      project: SUPERDB_PROJECT,
-      ...(isBrowserEnv ? { fetch: createBrowserSuperDbFetch() } : {}),
-      auth: {
-        autoRefreshToken: false,
-        storage: createMemorySessionStorage()
-      }
-    })
-  );
+  if (!isSuperDbConfigured()) return null;
+  try {
+    return attachDisabledRealtime(
+      createClient(SUPERDB_URL, SUPERDB_ANON_KEY, {
+        project: SUPERDB_PROJECT,
+        ...(isBrowserEnv ? { fetch: createBrowserSuperDbFetch() } : {}),
+        auth: {
+          autoRefreshToken: false,
+          storage: createMemorySessionStorage()
+        }
+      })
+    );
+  } catch {
+    return null;
+  }
 };
 
 export const getSuperdb = () => {
-  if (!isSuperDbConfigured()) return null;
+  if (!isSuperDbConfigured() || !superdb) return null;
   return superdb;
 };
 

@@ -245,7 +245,7 @@ export function AdminMensalistas({ currentUser, onBack, addToast }: AdminMensali
       const safeFetched = Array.isArray(fetched) ? fetched : [];
       const superdb = getSuperdb();
 
-      if (superdb) {
+      if (superdb && isUserAdmin) {
         try {
           const { data: profilesData } = await superdb
             .from("profiles")

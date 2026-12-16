@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { escapeHtml } from "../utils/sanitize";
 import {
   User,
   Sale,
@@ -854,13 +855,13 @@ export function AttendantsManager({
 
     const rowsHtml = filteredExclusions.map(rec => `
       <tr>
-        <td style="padding: 8px; border: 1px solid #ddd; font-family: monospace; font-size: 11px;">${formatDateTime(rec.deletedAt)}</td>
-        <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; text-transform: uppercase; font-size: 11px;">${rec.itemType}</td>
-        <td style="padding: 8px; border: 1px solid #ddd; font-size: 12px;"><strong>${rec.itemTitle}</strong><br><span style="color: #666; font-size: 11px;">${rec.productsSummary || "-"}</span></td>
-        <td style="padding: 8px; border: 1px solid #ddd; font-size: 12px;">${rec.clientName || "-"}<br><span style="color: #666; font-size: 10px;">${rec.clientPhone || ""}</span></td>
+        <td style="padding: 8px; border: 1px solid #ddd; font-family: monospace; font-size: 11px;">${escapeHtml(formatDateTime(rec.deletedAt))}</td>
+        <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; text-transform: uppercase; font-size: 11px;">${escapeHtml(rec.itemType)}</td>
+        <td style="padding: 8px; border: 1px solid #ddd; font-size: 12px;"><strong>${escapeHtml(rec.itemTitle)}</strong><br><span style="color: #666; font-size: 11px;">${escapeHtml(rec.productsSummary || "-")}</span></td>
+        <td style="padding: 8px; border: 1px solid #ddd; font-size: 12px;">${escapeHtml(rec.clientName || "-")}<br><span style="color: #666; font-size: 10px;">${escapeHtml(rec.clientPhone || "")}</span></td>
         <td style="padding: 8px; border: 1px solid #ddd; font-weight: bold; font-size: 12px; text-align: right;">${formatMoney(rec.totalValue || 0)}</td>
-        <td style="padding: 8px; border: 1px solid #ddd; font-size: 11px; text-align: right;">${formatMoney(rec.paidValue || 0)} (${rec.paymentMethod || "-"})</td>
-        <td style="padding: 8px; border: 1px solid #ddd; font-size: 11px;"><strong>${rec.deletedByName}</strong> (@${rec.deletedByUsername})<br><span style="text-transform: uppercase; font-size: 10px; color: #777;">${rec.deletedByRole}</span></td>
+        <td style="padding: 8px; border: 1px solid #ddd; font-size: 11px; text-align: right;">${formatMoney(rec.paidValue || 0)} (${escapeHtml(rec.paymentMethod || "-")})</td>
+        <td style="padding: 8px; border: 1px solid #ddd; font-size: 11px;"><strong>${escapeHtml(rec.deletedByName)}</strong> (@${escapeHtml(rec.deletedByUsername)})<br><span style="text-transform: uppercase; font-size: 10px; color: #777;">${escapeHtml(rec.deletedByRole)}</span></td>
       </tr>
     `).join("");
 
@@ -868,7 +869,7 @@ export function AttendantsManager({
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Relatório de Exclusões & Auditoria - ${companyName}</title>
+          <title>Relatório de Exclusões & Auditoria - ${escapeHtml(companyName)}</title>
           <style>
             @page { size: A4 landscape; margin: 12mm; }
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111; margin: 0; padding: 10px; }
@@ -885,9 +886,9 @@ export function AttendantsManager({
         </head>
         <body>
           <div class="header">
-            <h1 class="title">${companyName}</h1>
+            <h1 class="title">${escapeHtml(companyName)}</h1>
             <div class="subtitle">RELATÓRIO DE AUDITORIA DE EXCLUSÕES & ARQUIVOS APAGADOS</div>
-            <div style="font-size: 11px; margin-top: 5px;">Emitido em: ${new Date().toLocaleString("pt-BR")} | Operador Logado: ${currentUser.name} (@${currentUser.username})</div>
+            <div style="font-size: 11px; margin-top: 5px;">Emitido em: ${escapeHtml(new Date().toLocaleString("pt-BR"))} | Operador Logado: ${escapeHtml(currentUser.name)} (@${escapeHtml(currentUser.username)})</div>
           </div>
 
           <div class="badge-box">
@@ -916,11 +917,11 @@ export function AttendantsManager({
           <div class="signatures">
             <div>
               <div class="sig-line">Responsável pela Auditoria</div>
-              <strong>${currentUser.name}</strong>
+              <strong>${escapeHtml(currentUser.name)}</strong>
             </div>
             <div>
               <div class="sig-line">Diretoria / Administração</div>
-              <strong>${companyName}</strong>
+              <strong>${escapeHtml(companyName)}</strong>
             </div>
           </div>
 
@@ -952,12 +953,12 @@ export function AttendantsManager({
 
     const activitiesHtml = d.activities.map(act => `
       <tr>
-        <td style="padding: 6px; border: 1px solid #ddd; font-family: monospace; font-size: 11px;">${formatDateTime(act.date)}</td>
-        <td style="padding: 6px; border: 1px solid #ddd; font-weight: bold; text-transform: uppercase; font-size: 10px;">${act.type}</td>
-        <td style="padding: 6px; border: 1px solid #ddd; font-size: 11px;"><strong>${act.title}</strong><br><span style="color: #666; font-size: 10px;">${act.details}</span></td>
-        <td style="padding: 6px; border: 1px solid #ddd; font-size: 11px;">${act.clientName}<br><span style="color: #666; font-size: 9px;">${act.clientPhone || ""}</span></td>
+        <td style="padding: 6px; border: 1px solid #ddd; font-family: monospace; font-size: 11px;">${escapeHtml(formatDateTime(act.date))}</td>
+        <td style="padding: 6px; border: 1px solid #ddd; font-weight: bold; text-transform: uppercase; font-size: 10px;">${escapeHtml(act.type)}</td>
+        <td style="padding: 6px; border: 1px solid #ddd; font-size: 11px;"><strong>${escapeHtml(act.title)}</strong><br><span style="color: #666; font-size: 10px;">${escapeHtml(act.details)}</span></td>
+        <td style="padding: 6px; border: 1px solid #ddd; font-size: 11px;">${escapeHtml(act.clientName)}<br><span style="color: #666; font-size: 9px;">${escapeHtml(act.clientPhone || "")}</span></td>
         <td style="padding: 6px; border: 1px solid #ddd; font-weight: bold; font-size: 11px; text-align: right;">${act.amount > 0 ? formatMoney(act.amount) : "-"}</td>
-        <td style="padding: 6px; border: 1px solid #ddd; font-size: 11px; text-align: right;">${act.paidAmount > 0 ? formatMoney(act.paidAmount) : "-"} (${act.paymentMethod || "-"})</td>
+        <td style="padding: 6px; border: 1px solid #ddd; font-size: 11px; text-align: right;">${act.paidAmount > 0 ? formatMoney(act.paidAmount) : "-"} (${escapeHtml(act.paymentMethod || "-")})</td>
       </tr>
     `).join("");
 
@@ -965,7 +966,7 @@ export function AttendantsManager({
       <!DOCTYPE html>
       <html>
         <head>
-          <title>Relatório Completo de Atividades - ${selectedAttendant.name}</title>
+          <title>Relatório Completo de Atividades - ${escapeHtml(selectedAttendant.name)}</title>
           <style>
             @page { size: A4; margin: 12mm; }
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #111; margin: 0; padding: 10px; }
@@ -986,19 +987,19 @@ export function AttendantsManager({
         </head>
         <body>
           <div class="header">
-            <h1 class="title">${companyName}</h1>
+            <h1 class="title">${escapeHtml(companyName)}</h1>
             <div class="subtitle">RELATÓRIO DE PRESTAÇÃO DE CONTAS & AUDITORIA DO ATENDENTE</div>
-            <div style="font-size: 11px; margin-top: 4px;"><strong>Período:</strong> ${d.periodDescription} &nbsp;|&nbsp; <strong>Emissão:</strong> ${new Date().toLocaleString("pt-BR")}</div>
+            <div style="font-size: 11px; margin-top: 4px;"><strong>Período:</strong> ${escapeHtml(d.periodDescription)} &nbsp;|&nbsp; <strong>Emissão:</strong> ${escapeHtml(new Date().toLocaleString("pt-BR"))}</div>
           </div>
 
           <div class="attendant-card">
             <div>
-              <strong>Atendente:</strong> ${selectedAttendant.name} &nbsp;(@${selectedAttendant.username})<br>
+              <strong>Atendente:</strong> ${escapeHtml(selectedAttendant.name)} &nbsp;(@${escapeHtml(selectedAttendant.username)})<br>
               <span style="font-size: 11px; color: #64748b;">Função: Atendente / Operador de Balcão</span>
             </div>
             <div style="text-align: right;">
-              <strong>Empresa:</strong> ${companyName}<br>
-              <span style="font-size: 11px; color: #64748b;">Administrador: ${currentUser.name}</span>
+              <strong>Empresa:</strong> ${escapeHtml(companyName)}<br>
+              <span style="font-size: 11px; color: #64748b;">Administrador: ${escapeHtml(currentUser.name)}</span>
             </div>
           </div>
 
@@ -1059,18 +1060,18 @@ export function AttendantsManager({
 
           <div class="signatures">
             <div>
-              <div class="sig-line">${selectedAttendant.name}</div>
+              <div class="sig-line">${escapeHtml(selectedAttendant.name)}</div>
               <strong>Atendente / Operador</strong>
             </div>
             <div>
-              <div class="sig-line">${currentUser.name}</div>
+              <div class="sig-line">${escapeHtml(currentUser.name)}</div>
               <strong>Administrador Responsável</strong>
             </div>
           </div>
 
           <div class="footer">
             <span>Comprovante de prestação de contas diária e auditoria de caixa</span>
-            <span>${companyName} &bull; Gerado eletronicamente</span>
+            <span>${escapeHtml(companyName)} &bull; Gerado eletronicamente</span>
           </div>
 
           <script>

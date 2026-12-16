@@ -55,9 +55,10 @@ import {
   printTestReceipt,
   savePrinterFormatLocal,
 } from "../utils/thermalPrint";
-import { dbExportAllData, dbImportAllData, dbGetCompanyProfile, dbSaveCompanyProfile, dbSaveCompanyLogoUrl, dbUploadLogoDetailed, isSuperDbConfigured, getAdminDomain, normalizeUserString, notifyRealtimeSync, getSuperdb, superdb, dbResetSystemData, resolveCompanyId, isMissingColumnError } from "../superdb";
+import { dbExportAllData, dbImportAllData, dbGetCompanyProfile, dbSaveCompanyProfile, dbSaveCompanyLogoUrl, dbUploadLogoDetailed, isSuperDbConfigured, getAdminDomain, normalizeUserString, notifyRealtimeSync, getSuperdb, superdb, dbResetSystemData, resolveCompanyId, isMissingColumnError, doesClientRowBelongToTenant } from "../superdb";
 import { setIndexedDbItem } from "../utils/indexedDb";
 import { extractSettingsFromBusinessHours } from "../utils/companySettingsSerializer";
+import { sanitizeTextInput } from "../utils/sanitize";
 import {
   getDailyAutoBackupMeta,
   getDailyBackupHistory,
@@ -449,8 +450,9 @@ export function CompanySettings({
         data = retry.data;
       }
 
-      if (data) {
-        setCloudBackups(data);
+      if (Array.isArray(data)) {
+        const allowedIds = [targetCompanyId, ownerId].filter(Boolean) as string[];
+        setCloudBackups(data.filter((row: any) => doesClientRowBelongToTenant(row, allowedIds)));
       }
     } catch (err) {
       console.warn("Aviso ao carregar backups:", err);
@@ -535,7 +537,7 @@ export function CompanySettings({
           const insertPayload: any = {
             user_id: activeUserId,
             company_id: targetCompanyId,
-            titulo: fileName,
+            titulo: sanitizeTextInput(fileName),
             descricao: jsonString,
             valor: jsonString.length
           };

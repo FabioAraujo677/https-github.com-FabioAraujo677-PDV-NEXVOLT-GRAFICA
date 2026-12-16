@@ -41,6 +41,7 @@ import {
 import { broadcastRealtime, realtimeManager } from "./realtime";
 import { extractSettingsFromBusinessHours, packBusinessHoursWithSettings } from "./utils/companySettingsSerializer";
 import { dedupeById } from "./utils/dedupe";
+import { sanitizeImageOrUrl, sanitizeRecordForDb, sanitizeTextInput } from "./utils/sanitize";
 
 export {
   superdb,
@@ -75,6 +76,14 @@ export function isValidTenantToken(val: unknown): val is string {
   if (typeof val !== "string") return false;
   const trimmed = val.trim();
   return trimmed.length > 0 && !INVALID_TENANT_TOKENS.has(trimmed.toLowerCase());
+}
+
+function isCurrentStoredUserMaster(): boolean {
+  const cur = getCurrentUserFromStorage();
+  if (!cur) return false;
+  const role = String(cur.role || cur.cargo || "").trim().toLowerCase();
+  const email = String(cur.email || "").trim().toLowerCase();
+  return role === "master" || email === MASTER_ADMIN_EMAIL;
 }
 
 function buildTenantAllowedSet(
@@ -920,6 +929,9 @@ export async function dbCompletePasswordRecoveryWithOtp(params: {
   }
 
   const recoveryClient = createEphemeralSuperDbClient();
+  if (!recoveryClient) {
+    return { success: false, error: "SuperDB não configurado no ambiente." };
+  }
   try {
     const { data: verifyData, error: verifyErr } = await recoveryClient.auth.verifyOtp({
       email: lockedEmail,
@@ -1133,6 +1145,9 @@ export async function dbCreateCompanyAccountAsMaster(
   try {
     const companyId = generateTenantUUID();
     const ephClient = createEphemeralSuperDbClient();
+    if (!ephClient) {
+      return { user: null, error: "SuperDB não configurado no ambiente." };
+    }
     const { data, error } = await ephClient.auth.signUp({
       email: cleanEmail,
       password,
@@ -1251,28 +1266,29 @@ export async function dbVerifyAdminCredentials(usernameOrEmail: string, password
   const trimmed = usernameOrEmail.trim();
   const cleanUsername = trimmed.startsWith("@") ? trimmed.substring(1) : trimmed;
 
-  if (cleanUsername.toLowerCase() === MASTER_ADMIN_EMAIL && password === "120511") {
-    return {
-      user: {
-        id: "master-admin-impacto",
-        name: "Administrador Master",
-        username: "master",
-        email: MASTER_ADMIN_EMAIL,
-        password: "",
-        owner_id: "master-admin-impacto",
-        company_id: "master-admin-impacto",
-        role: "master",
-        cargo: "master",
-        status: "ativo",
-        status_assinatura: "ativo",
-        status_sistema: "ativo",
-        is_admin: true
-      },
-      error: null
-    };
+  if (!cleanUsername || !password) {
+    return { user: null, error: "Informe usuário/e-mail e senha de Administrador." };
+  }
+
+  // Autenticação Master delegada ao endpoint seguro no servidor (usa variável de ambiente no backend, sem senha hardcoded no cliente)
+  if (cleanUsername.toLowerCase() === MASTER_ADMIN_EMAIL || cleanUsername.toLowerCase() === "master") {
+    try {
+      const res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ usernameOrEmail: MASTER_ADMIN_EMAIL, password })
+      });
+      const json = await res.json().catch(() => null);
+      if (res.ok && json?.success && json?.user) {
+        return { user: { ...json.user, password: "" }, error: null };
+      }
+    } catch {}
   }
 
   const ephClient = createEphemeralSuperDbClient();
+  if (!ephClient) {
+    return { user: null, error: "SuperDB não configurado no ambiente." };
+  }
   const activeClient = getSuperdb() || ephClient;
 
   try {
@@ -1362,6 +1378,9 @@ export async function dbSaveAttendantAccount(params: {
     // so the current Admin's active session is never overwritten.
     if (!targetId) {
       const ephClient = createEphemeralSuperDbClient();
+      if (!ephClient) {
+        return { success: false, error: "SuperDB não configurado no ambiente." };
+      }
       const { data: signUpData, error: signUpErr } = await ephClient.auth.signUp({
         email: cleanEmail,
         password: cleanPassword,
@@ -1644,7 +1663,7 @@ const extractMissingColFromErr = (err: any): string | null => {
 };
 
 const safeTableUpsert = async (client: any, table: string, initialPayload: Record<string, any>) => {
-  const payload = { ...initialPayload };
+  const payload = sanitizeRecordForDb({ ...initialPayload });
   const protectedKeys = new Set(["id", "user_id", "usuario_id"]);
   for (let i = 0; i < 18; i++) {
     const res = await client.from(table).upsert(payload, { onConflict: "id" });
@@ -2283,7 +2302,7 @@ async function upsertWithSchemaFallback(
   table: string,
   initialPayload: Record<string, any>
 ): Promise<{ error: any }> {
-  const payload: Record<string, any> = { ...initialPayload };
+  const payload: Record<string, any> = sanitizeRecordForDb({ ...initialPayload });
   for (let attempt = 0; attempt < 14; attempt++) {
     const { error } = await client.from(table).upsert(payload, { onConflict: "id" });
     if (!error) return { error: null };
@@ -3532,14 +3551,27 @@ export async function dbSaveUser(user: User, ownerId?: string): Promise<{ succes
 
 export async function dbUpdateUserAdminActions(userId: string, updateFields: Record<string, any>): Promise<boolean> {
   const client = getSuperdb();
-  if (!client) return false;
+  if (!client || !isValidTenantToken(userId)) return false;
+  const isMaster = isCurrentStoredUserMaster();
+  const callerOwnerId = getAuthenticatedOwnerUserId();
+  const callerCompanyId = resolveCompanyId();
+  if (!isMaster && !callerOwnerId && !callerCompanyId) return false;
+
   try {
+    const cleanFields = sanitizeRecordForDb({ ...updateFields });
+    delete (cleanFields as any).password;
+    delete (cleanFields as any).senha;
+    delete (cleanFields as any).senha_hash;
     const payload = {
-      ...updateFields,
+      ...cleanFields,
       updated_at: new Date().toISOString()
     };
     for (const tbl of ["users", "usuarios", "atendentes"]) {
-      await client.from(tbl).update(payload).eq("id", userId).catch(() => {});
+      let query = client.from(tbl).update(payload).eq("id", userId);
+      if (!isMaster && callerCompanyId) {
+        query = query.eq("company_id", callerCompanyId);
+      }
+      await query.catch(() => {});
     }
     return true;
   } catch {
@@ -4281,19 +4313,30 @@ export async function dbDeleteQuickSale(
 export async function dbGetSupportFeedbacks(userId?: string): Promise<SupportFeedback[]> {
   const client = getSuperdb();
   if (!client) return [];
+  const isMaster = isCurrentStoredUserMaster();
+  const scopedUserId = isValidTenantToken(userId)
+    ? String(userId).trim()
+    : (isMaster ? "" : (getAuthenticatedOwnerUserId() || resolveCompanyId()));
+
+  if (!isMaster && !scopedUserId) return [];
+  const allowedIds = buildTenantAllowedSet(scopedUserId);
+
   try {
     let query = client
       .from("support_messages")
       .select("*")
       .order("created_at", { ascending: false });
-    if (userId) {
-      query = query.eq("user_id", userId);
+    if (scopedUserId) {
+      query = query.eq("user_id", scopedUserId);
     }
     const { data, error } = await query;
     if (!error && Array.isArray(data)) {
-      return data.map((row: any) => ({
+      const filteredRows = isMaster
+        ? data
+        : data.filter((row: any) => doesClientRowBelongToTenant(row, allowedIds));
+      return filteredRows.map((row: any) => ({
         id: row.id || `sup_${Date.now()}`,
-        user_id: row.user_id || userId,
+        user_id: row.user_id || scopedUserId,
         user_name: row.company_name || row.user_name || "Usuário",
         subject: row.subject || "Suporte",
         message: row.message || "",
@@ -4314,22 +4357,26 @@ export async function dbSaveSupportFeedback(feedback: SupportFeedback): Promise<
   if (!client) return false;
   try {
     const fAny = feedback as any;
-    const payload = {
+    const ownerUserId = getAuthenticatedOwnerUserId(fAny.user_id || fAny.userId);
+    const companyId = resolveCompanyId(fAny.company_id || ownerUserId) || ownerUserId;
+    if (!ownerUserId && !companyId) return false;
+
+    const payload = sanitizeRecordForDb({
       id: fAny.id || `sup_${Date.now()}`,
-      company_id: fAny.company_id || fAny.user_id || fAny.userId || null,
-      user_id: fAny.user_id || fAny.userId || null,
-      company_name: fAny.company_name || fAny.user_name || fAny.userName || "Gráfica",
-      user_name: fAny.user_name || fAny.userName || "Cliente",
-      user_email: fAny.user_email || fAny.email || "",
-      subject: fAny.subject || "Solicitação de Suporte",
-      message: fAny.message || "",
+      company_id: companyId,
+      user_id: ownerUserId || companyId,
+      company_name: sanitizeTextInput(fAny.company_name || fAny.user_name || fAny.userName || "Gráfica"),
+      user_name: sanitizeTextInput(fAny.user_name || fAny.userName || "Cliente"),
+      user_email: sanitizeTextInput(fAny.user_email || fAny.email || ""),
+      subject: sanitizeTextInput(fAny.subject || "Solicitação de Suporte"),
+      message: sanitizeTextInput(fAny.message || ""),
       format: fAny.format || (fAny.audio_url ? "audio" : fAny.image_url ? "image" : "text"),
       status: fAny.status === "respondido" ? "answered" : "pending",
-      admin_reply: fAny.admin_reply || fAny.admin_response || fAny.adminResponse || null,
-      audio_url: fAny.audio_url || fAny.audioUrl || null,
-      image_url: fAny.image_url || fAny.imageUrl || null,
+      admin_reply: fAny.admin_reply || fAny.admin_response || fAny.adminResponse ? sanitizeTextInput(fAny.admin_reply || fAny.admin_response || fAny.adminResponse) : null,
+      audio_url: sanitizeImageOrUrl(fAny.audio_url || fAny.audioUrl) || null,
+      image_url: sanitizeImageOrUrl(fAny.image_url || fAny.imageUrl) || null,
       created_at: fAny.created_at || fAny.createdAt || new Date().toISOString()
-    };
+    });
     const { error } = await client.from("support_messages").upsert(payload, { onConflict: "id" });
     return !error;
   } catch {
@@ -4339,18 +4386,27 @@ export async function dbSaveSupportFeedback(feedback: SupportFeedback): Promise<
 
 export async function dbUpdateFeedbackResponse(feedbackId: string, response: string): Promise<boolean> {
   const client = getSuperdb();
-  if (!client) return false;
+  if (!client || !feedbackId) return false;
+  const isMaster = isCurrentStoredUserMaster();
+  const callerOwnerId = getAuthenticatedOwnerUserId();
+  if (!isMaster && !callerOwnerId) return false;
+
   try {
     const nowIso = new Date().toISOString();
-    const { error } = await client
+    const safeReply = sanitizeTextInput(response);
+    let query = client
       .from("support_messages")
       .update({
-        admin_reply: response,
+        admin_reply: safeReply,
         status: "answered",
         replied_at: nowIso,
         updated_at: nowIso,
       })
       .eq("id", feedbackId);
+    if (!isMaster && callerOwnerId) {
+      query = query.eq("user_id", callerOwnerId);
+    }
+    const { error } = await query;
     return !error;
   } catch {
     return false;

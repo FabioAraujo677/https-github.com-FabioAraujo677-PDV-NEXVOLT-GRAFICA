@@ -1176,17 +1176,6 @@ export function SaleForm({
   const [dragActive, setDragActive] = useState(false);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [savedSaleSummary, setSavedSaleSummary] = useState<Sale | null>(null);
-  const [latestReceiptModalData, setLatestReceiptModalData] = useState<{
-    pdfBlobUrl: string;
-    pdfBase64: string;
-    docName: string;
-    clientName: string;
-    totalValue: number;
-    paymentMethod: string;
-    pixKey: string;
-    deliveryAddress?: string;
-  } | null>(null);
-  const [receiptSendSuccess, setReceiptSendSuccess] = useState<string | null>(null);
   const [pendingPdfSale, setPendingPdfSale] = useState<Sale | null>(null);
 
   const hasValidItems = React.useMemo(() => {
@@ -3096,17 +3085,8 @@ export function SaleForm({
     const receiptText = `Recibo #${docId}\nCliente: ${finalClient}\nValor: R$ ${finalTotalValue.toFixed(2)}\nPagamento: ${chosenMethod}\nPIX: ${pixKeyStr}\nEntrega: ${deliveryAddress || (useMotoboy ? "Motoboy" : "Balcão")}`;
     (window as any).latestReceiptText = receiptText;
 
-    // In-app modal state so users can see and interact with the receipt immediately
-    setLatestReceiptModalData({
-      pdfBlobUrl: blobUrl,
-      pdfBase64: base64Pdf,
-      docName,
-      clientName: finalClient,
-      totalValue: finalTotalValue,
-      paymentMethod: chosenMethod,
-      pixKey: pixKeyStr,
-      deliveryAddress: deliveryAddress || (useMotoboy ? "Entrega via Motoboy" : undefined)
-    });
+    // Abertura automática da janela modal removida a pedido do usuário
+    // O PDF é gerado, baixado e aberto normalmente sem exibir o popup de recibo digital
 
     // Provide anchor link in DOM for test suite
     if (blobUrl || base64Pdf) {
@@ -3376,127 +3356,7 @@ export function SaleForm({
         </div>
       )}
 
-      {/* In-App Receipt Modal for Visual Inspection & E2E Validation */}
-      {latestReceiptModalData && (
-        <div
-          id="receipt-modal"
-          data-testid="receipt-modal"
-          className="fixed inset-0 z-[9999] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2.5 md:p-4 animate-fade-in"
-        >
-          <div className="bg-slate-900 border border-brand-cyan/40 rounded-xl md:rounded-2xl max-w-lg w-full max-h-[90dvh] md:max-h-[90vh] overflow-y-auto p-3.5 md:p-5 space-y-3 md:space-y-4 shadow-2xl">
-            <div className="flex justify-between items-center border-b border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <FileText className="h-5 w-5 text-brand-cyan" />
-                <h3 className="text-sm font-black text-white uppercase tracking-wider">Recibo Digital do Pedido</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setLatestReceiptModalData(null);
-                  setReceiptSendSuccess(null);
-                }}
-                className="text-slate-400 hover:text-white text-xs px-2 py-1 rounded-md bg-slate-800 cursor-pointer"
-              >
-                ✕ Fechar
-              </button>
-            </div>
 
-            <div className="space-y-2.5 text-xs">
-              <div className="flex justify-between text-slate-300 p-2 bg-slate-950/60 rounded-lg">
-                <span className="text-slate-400">Cliente:</span>
-                <strong className="text-white">{latestReceiptModalData.clientName}</strong>
-              </div>
-              <div className="flex justify-between text-slate-300 p-2 bg-slate-950/60 rounded-lg">
-                <span className="text-slate-400">Valor Total:</span>
-                <strong className="text-emerald-400 font-mono text-sm">
-                  {formatCurrency(latestReceiptModalData.totalValue)}
-                </strong>
-              </div>
-              <div className="flex justify-between text-slate-300 p-2 bg-slate-950/60 rounded-lg">
-                <span className="text-slate-400">Forma de Pagamento:</span>
-                <span className="font-bold text-cyan-300 uppercase">{latestReceiptModalData.paymentMethod}</span>
-              </div>
-
-              {/* PIX Payment Details Box */}
-              <div
-                id="receipt-pix-info"
-                data-testid="receipt-pix-info"
-                className="p-3 bg-slate-950 border border-slate-800 rounded-xl space-y-1 text-xs"
-              >
-                <div className="text-[10px] uppercase font-bold text-slate-400 tracking-wider">
-                  Dados de Pagamento PIX:
-                </div>
-                <div className="text-cyan-300 font-mono font-bold text-sm">
-                  Chave PIX: {latestReceiptModalData.pixKey}
-                </div>
-                <div className="text-slate-400 text-[11px]">
-                  Beneficiário: {company?.tradingName || "Empresa"}
-                </div>
-                {company?.cnpjCpf && (
-                  <div className="text-slate-500 text-[10px]">
-                    CNPJ/CPF: {company.cnpjCpf}
-                  </div>
-                )}
-              </div>
-
-              {latestReceiptModalData.deliveryAddress && (
-                <div
-                  id="receipt-delivery-info"
-                  data-testid="receipt-delivery-info"
-                  className="p-2.5 bg-slate-950/80 border border-slate-800 rounded-lg text-xs"
-                >
-                  <span className="text-slate-400">Destino / Entrega: </span>
-                  <span className="text-white font-bold">{latestReceiptModalData.deliveryAddress}</span>
-                </div>
-              )}
-            </div>
-
-            {receiptSendSuccess && (
-              <div className="p-3 bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs rounded-xl flex items-center gap-2">
-                <CheckCircle className="h-4 w-4 shrink-0" />
-                <span>{receiptSendSuccess}</span>
-              </div>
-            )}
-
-            <div className="flex flex-col md:flex-row gap-2 pt-2 border-t border-slate-800">
-              <a
-                id="btn-download-receipt-pdf"
-                data-testid="btn-download-receipt-pdf"
-                href={latestReceiptModalData.pdfBlobUrl || latestReceiptModalData.pdfBase64}
-                download={latestReceiptModalData.docName}
-                className="flex-1 py-2.5 px-3 bg-brand-cyan hover:bg-brand-cyan/80 text-slate-950 font-black text-xs uppercase text-center rounded-xl transition-all cursor-pointer shadow-md"
-              >
-                Baixar PDF
-              </a>
-              <button
-                type="button"
-                id="btn-send-receipt"
-                data-testid="btn-send-receipt"
-                onClick={() => {
-                  fetch("/api/send-receipt", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({
-                      filename: latestReceiptModalData.docName,
-                      clientName: latestReceiptModalData.clientName
-                    })
-                  })
-                  .then(res => res.json())
-                  .then(data => {
-                    setReceiptSendSuccess(data.message || "Recibo enviado com sucesso!");
-                  })
-                  .catch(() => {
-                    setReceiptSendSuccess("Recibo enviado para o cliente!");
-                  });
-                }}
-                className="flex-1 py-2.5 px-3 bg-brand-magenta hover:bg-brand-magenta/80 text-white font-black text-xs uppercase text-center rounded-xl transition-all cursor-pointer shadow-md"
-              >
-                Enviar Recibo 📤
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* Main card grid layout for sales inputs */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3.5 md:gap-6">
@@ -5731,9 +5591,9 @@ export function SaleForm({
               <div className="grid grid-cols-2 gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={async () => {
                     setPendingPdfSale(null);
-                    generatePDF(false, false);
+                    await generatePDF(false, false);
                     handleResetForm();
                   }}
                   className="py-3 px-4 rounded-xl font-extrabold text-slate-950 bg-gradient-to-r from-cyan-400 to-cyan-500 hover:from-cyan-300 hover:to-sky-300 shadow-[0_0_15px_rgba(6,182,212,0.4)] cursor-pointer text-xs transition-all"

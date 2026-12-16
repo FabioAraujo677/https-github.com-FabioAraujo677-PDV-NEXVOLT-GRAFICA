@@ -6,6 +6,16 @@
   },
   "rewrites": [
     {
+      "source": "/",
+      "has": [{ "type": "host", "value": "nexvoltora.com.br" }],
+      "destination": "/nexvoltora-sistemas.html"
+    },
+    {
+      "source": "/",
+      "has": [{ "type": "host", "value": "www.nexvoltora.com.br" }],
+      "destination": "/nexvoltora-sistemas.html"
+    },
+    {
       "source": "/api/superdb/(.*)",
       "destination": "/api/superdb/proxy?subpath=$1"
     },

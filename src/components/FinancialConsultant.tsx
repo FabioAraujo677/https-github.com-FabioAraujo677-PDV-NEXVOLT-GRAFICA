@@ -307,7 +307,8 @@ export function FinancialConsultant({ sales, expenses, formatBRL }: FinancialCon
           }
         });
       } else {
-        if ((Number(s.downPayment) || 0) > 0 && isWithinRange(p.date, previousPeriodDates.start, previousPeriodDates.end)) {
+        const sDate = getSaleOrderDate(s);
+        if ((Number(s.downPayment) || 0) > 0 && isWithinRange(sDate, previousPeriodDates.start, previousPeriodDates.end)) {
           sum += Number(s.downPayment) || 0;
         }
       }

@@ -47,12 +47,14 @@ import {
   Navigation,
   Copy,
   ExternalLink,
-  Share2
+  Share2,
+  Building2,
+  Loader2
 } from "lucide-react";
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { ProductSaleItem, Sale, CompanyProfile, CostItem, CatalogProduct, User, CashRegisterState, SaleAuditEntry, formatSaleReceiptNumber, getSaleSequenceNumber } from "../types";
 import { jsPDF } from "jspdf";
-import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, parsePriceInput, resolveCompanyId, isValidTenantToken, doesClientRowBelongToTenant } from "../superdb";
+import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, dbGetClientes, dbSaveCliente, parsePriceInput, resolveCompanyId, isValidTenantToken, doesClientRowBelongToTenant } from "../superdb";
 import { loadProductMetaMap, resolveProductSegment } from "../utils/productCategories";
 
 const formatCurrency = (val: number) => {
@@ -864,6 +866,8 @@ export function SaleForm({
   // Realtime channel for quick sales configuration updates across devices
   const [sessionClientId] = useState(() => Math.random().toString(36).substring(2, 9));
   const channelRef = useRef<any>(null);
+  const pastezoneRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const isFetchingQuickSalesRef = useRef(false);
   const hasSyncedQuickSalesMigrationRef = useRef(false);
 
@@ -1183,12 +1187,127 @@ export function SaleForm({
     deliveryAddress?: string;
   } | null>(null);
   const [receiptSendSuccess, setReceiptSendSuccess] = useState<string | null>(null);
-  const pastezoneRef = useRef<HTMLDivElement>(null);
-  const fileInputRef = useRef<HTMLInputElement>(null);
+  const [pendingPdfSale, setPendingPdfSale] = useState<Sale | null>(null);
 
-  // Locate Client States
+  const hasValidItems = React.useMemo(() => {
+    const safeItems = Array.isArray(items) ? items : [];
+    return safeItems.some(it => String(it.description || "").trim() !== "" || Number(it.totalValue || 0) > 0);
+  }, [items]);
+
+  // Locate Client States & Enterprise Client States
   const [showLocateClientModal, setShowLocateClientModal] = useState(false);
   const [clientSearchTerm, setClientSearchTerm] = useState("");
+  const [savedClients, setSavedClients] = useState<any[]>([]);
+  const [clientType, setClientType] = useState<"fisica" | "empresa">("fisica");
+  const [companyEntityName, setCompanyEntityName] = useState("");
+  const [responsibleName, setResponsibleName] = useState("");
+  const [clientDocument, setClientDocument] = useState("");
+  const [clientCep, setClientCep] = useState("");
+  const [clientStreet, setClientStreet] = useState("");
+  const [clientNeighborhood, setClientNeighborhood] = useState("");
+  const [clientCityState, setClientCityState] = useState("");
+  const [clientNumber, setClientNumber] = useState("");
+  const [clientComplement, setClientComplement] = useState("");
+  const [showClientDropdown, setShowClientDropdown] = useState(false);
+  const [isFetchingCep, setIsFetchingCep] = useState(false);
+
+  useEffect(() => {
+    const loadClients = async () => {
+      const scopeId = resolveCompanyId(currentUser || company?.company_id || "");
+      if (!scopeId) return;
+      try {
+        const list = await dbGetClientes(scopeId);
+        if (Array.isArray(list)) {
+          list.sort((a, b) => {
+            const nameA = String(a.companyName || a.company_name || a.name || a.nome || "").toLowerCase();
+            const nameB = String(b.companyName || b.company_name || b.name || b.nome || "").toLowerCase();
+            return nameA.localeCompare(nameB);
+          });
+          setSavedClients(list);
+        }
+      } catch (e) {}
+    };
+    loadClients();
+  }, [currentUser?.id, company?.company_id]);
+
+  const handleCepChange = async (val: string) => {
+    const clean = val.replace(/\D/g, "").substring(0, 8);
+    setClientCep(clean);
+    if (clean.length === 8) {
+      try {
+        setIsFetchingCep(true);
+        const res = await fetch(`https://viacep.com.br/ws/${clean}/json/`);
+        const data = await res.json();
+        if (!data.erro) {
+          if (data.logradouro) setClientStreet(data.logradouro);
+          if (data.bairro) setClientNeighborhood(data.bairro);
+          if (data.localidade && data.uf) setClientCityState(`${data.localidade} / ${data.uf}`);
+          emitGlobalToast("CEP localizado com sucesso!", "success");
+        } else {
+          emitGlobalToast("CEP não encontrado.", "warning");
+        }
+      } catch (e) {
+        console.warn("Erro ao buscar CEP:", e);
+      } finally {
+        setIsFetchingCep(false);
+      }
+    }
+  };
+
+  const filteredAutocompleteClients = useMemo(() => {
+    const activeText = (clientType === "empresa" && companyEntityName.trim() ? companyEntityName : clientName).trim().toLowerCase();
+    const safeList = Array.isArray(savedClients) ? savedClients : [];
+    if (!activeText) {
+      return [...safeList].sort((a, b) => {
+        const nameA = String(a.companyName || a.company_name || a.name || a.nome || "").toLowerCase();
+        const nameB = String(b.companyName || b.company_name || b.name || b.nome || "").toLowerCase();
+        return nameA.localeCompare(nameB);
+      }).slice(0, 10);
+    }
+    return safeList.filter(c => {
+      const nameMatch = String(c.name || c.nome || "").toLowerCase().includes(activeText);
+      const compMatch = String(c.companyName || c.company_name || "").toLowerCase().includes(activeText);
+      const docMatch = String(c.document || "").toLowerCase().includes(activeText);
+      const respMatch = String(c.responsibleName || c.responsible_name || "").toLowerCase().includes(activeText);
+      const phoneMatch = String(c.phone || c.telefone || "").toLowerCase().includes(activeText);
+      return nameMatch || compMatch || docMatch || respMatch || phoneMatch;
+    }).sort((a, b) => {
+      const nameA = String(a.companyName || a.company_name || a.name || a.nome || "").toLowerCase();
+      const nameB = String(b.companyName || b.company_name || b.name || b.nome || "").toLowerCase();
+      return nameA.localeCompare(nameB);
+    });
+  }, [clientName, companyEntityName, clientType, savedClients]);
+
+  const handleSelectClient = (c: any) => {
+    const isCompany = c.tipo === "empresa" || !!(c.companyName || c.company_name);
+    const primaryName = c.name || c.nome || c.companyName || c.company_name || "";
+    const phoneVal = c.phone || c.telefone || c.celular || "";
+    setClientPhone(phoneVal);
+
+    if (isCompany) {
+      setClientType("empresa");
+      const compName = c.companyName || c.company_name || primaryName;
+      setCompanyEntityName(compName);
+      setClientName(compName);
+      setResponsibleName(c.responsibleName || c.responsible_name || "");
+      setClientDocument(c.document || "");
+      setClientCep(c.cep || "");
+      setClientStreet(c.street || c.logradouro || c.address || c.endereco || "");
+      setClientNeighborhood(c.neighborhood || c.bairro || "");
+      setClientCityState(c.cityState || c.cidade_uf || "");
+      setClientNumber(c.number || c.numero || "");
+      setClientComplement(c.complement || "");
+    } else {
+      setClientType("fisica");
+      setClientName(primaryName);
+    }
+
+    if (c.address || c.endereco || c.street) {
+      const fullAddr = [c.street || c.address || c.endereco, c.number || c.numero, c.neighborhood || c.bairro, c.cityState || c.cidade_uf].filter(Boolean).join(", ");
+      setDeliveryAddress(fullAddr);
+    }
+    setShowClientDropdown(false);
+  };
 
   // Quick Sales (Vendas Rápidas) States - com recuperação imediata de todas as chaves e ordenação alfabética fixa
   const [quickSales, setQuickSales] = useState<QuickSaleButtonItem[]>(() => {
@@ -2065,6 +2184,17 @@ export function SaleForm({
     setCatalogSuccessMessage(null);
     setClientSearchTerm("");
     setShowLocateClientModal(false);
+    setClientType("fisica");
+    setCompanyEntityName("");
+    setResponsibleName("");
+    setClientDocument("");
+    setClientCep("");
+    setClientStreet("");
+    setClientNeighborhood("");
+    setClientCityState("");
+    setClientNumber("");
+    setClientComplement("");
+    setShowClientDropdown(false);
     
     // Clear and revoke Object URLs if they start with blob:
     imageItems.forEach((item) => {
@@ -2164,15 +2294,22 @@ export function SaleForm({
     }
     if (!checkRegisterBeforeAction("registrar vendas no sistema")) return;
 
+    const resolvedClient = clientType === "empresa" && companyEntityName.trim()
+      ? companyEntityName.trim()
+      : clientName.trim();
+
     const finalClientName = isQuickSale
-      ? (clientName.trim() || "Venda Rápida")
-      : (clientName.trim() || "Cliente Consumidor");
+      ? (resolvedClient || "Venda Rápida")
+      : (resolvedClient || "Cliente Consumidor");
     
     const validItems = items.filter(item => item.description.trim() !== "");
     if (validItems.length === 0) {
       emitGlobalToast("Por favor, adicione pelo menos um item com descrição.", "error");
       return;
     }
+
+    const companyAddressStr = [clientStreet, clientNumber, clientNeighborhood, clientCityState].filter(Boolean).join(", ");
+    const finalDeliveryAddress = deliveryAddress.trim() || (clientType === "empresa" ? companyAddressStr : undefined) || undefined;
 
     const uploadedClientImage = await uploadUnsavedImages();
 
@@ -2216,7 +2353,7 @@ export function SaleForm({
       })),
       useMotoboy,
       motoboyCost: activeMotoboyCost,
-      deliveryAddress: deliveryAddress.trim() || undefined,
+      deliveryAddress: finalDeliveryAddress,
       discount,
       downPayment: actualDownPayment,
       operationCost,
@@ -2280,6 +2417,28 @@ export function SaleForm({
     const savedResult = await onSaleSaved(savedSale);
     if (savedResult === false) return;
     setSavedSaleSummary(savedSale);
+
+    // Auto-save or update client in SuperDB if provided
+    if (resolvedClient && !isQuickSaleClient(resolvedClient)) {
+      const scopeId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
+      if (scopeId && isSuperDbConfigured()) {
+        dbSaveCliente({
+          tipo: clientType,
+          name: resolvedClient,
+          companyName: companyEntityName.trim() || (clientType === "empresa" ? resolvedClient : ""),
+          responsibleName: responsibleName.trim(),
+          document: clientDocument.trim(),
+          phone: clientPhone.trim(),
+          cep: clientCep.trim(),
+          street: clientStreet.trim(),
+          neighborhood: clientNeighborhood.trim(),
+          cityState: clientCityState.trim(),
+          number: clientNumber.trim(),
+          complement: clientComplement.trim(),
+          address: companyAddressStr || finalDeliveryAddress
+        }, scopeId).catch(() => {});
+      }
+    }
     
     setSuccessMessage(
       activeEditingSale 
@@ -2292,10 +2451,12 @@ export function SaleForm({
       setSuccessMessage(null);
     }, 3000);
 
-    // Reset completely after sale concludes
-    handleResetForm();
+    if (!activeEditingSale && !isQuickSale) {
+      setPendingPdfSale(savedSale);
+    } else {
+      handleResetForm();
+    }
 
-    // Reload catalog products immediately so newly created items appear in the dropdown
     if (onRefreshCatalog) {
       await onRefreshCatalog();
     }
@@ -2305,13 +2466,20 @@ export function SaleForm({
   const handleSaveBudget = async () => {
     if (!checkRegisterBeforeAction("registrar qualquer orçamento no sistema")) return;
 
-    const finalClientName = clientName.trim() || "Cliente Consumidor";
+    const resolvedClient = clientType === "empresa" && companyEntityName.trim()
+      ? companyEntityName.trim()
+      : clientName.trim();
+
+    const finalClientName = resolvedClient || "Cliente Consumidor";
 
     const validItems = items.filter(item => item.description.trim() !== "");
     if (validItems.length === 0) {
       emitGlobalToast("Por favor, adicione pelo menos um item com descrição.", "error");
       return;
     }
+
+    const companyAddressStr = [clientStreet, clientNumber, clientNeighborhood, clientCityState].filter(Boolean).join(", ");
+    const finalDeliveryAddress = deliveryAddress.trim() || (clientType === "empresa" ? companyAddressStr : undefined) || undefined;
 
     const uploadedClientImage = await uploadUnsavedImages();
 
@@ -2332,7 +2500,7 @@ export function SaleForm({
       })),
       useMotoboy,
       motoboyCost: activeMotoboyCost,
-      deliveryAddress: deliveryAddress.trim() || undefined,
+      deliveryAddress: finalDeliveryAddress,
       discount,
       downPayment,
       operationCost,
@@ -2350,6 +2518,27 @@ export function SaleForm({
 
     const savedResult = await onBudgetSaved(savedBudget);
     if (savedResult === false) return;
+
+    if (resolvedClient && !isQuickSaleClient(resolvedClient)) {
+      const scopeId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
+      if (scopeId && isSuperDbConfigured()) {
+        dbSaveCliente({
+          tipo: clientType,
+          name: resolvedClient,
+          companyName: companyEntityName.trim() || (clientType === "empresa" ? resolvedClient : ""),
+          responsibleName: responsibleName.trim(),
+          document: clientDocument.trim(),
+          phone: clientPhone.trim(),
+          cep: clientCep.trim(),
+          street: clientStreet.trim(),
+          neighborhood: clientNeighborhood.trim(),
+          cityState: clientCityState.trim(),
+          number: clientNumber.trim(),
+          complement: clientComplement.trim(),
+          address: companyAddressStr || finalDeliveryAddress
+        }, scopeId).catch(() => {});
+      }
+    }
     
     setSuccessMessage(
       activeEditingSale 
@@ -3317,12 +3506,43 @@ export function SaleForm({
           {/* Section 1: Client Metadata */}
           <div id="dados-do-cliente" className="bg-[#111827]/85 backdrop-blur-md border border-cyan-500/40 rounded-2xl p-3.5 md:p-5 relative shadow-[0_0_26px_rgba(6,182,212,0.12)]">
             <div className="flex items-center justify-between mb-3 flex-wrap gap-2">
-              <h2 className="text-sm md:text-base font-bold text-white tracking-tight flex items-center gap-2">
-                <span className="h-7 w-7 rounded-lg bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
-                  <UserIcon className="h-4 w-4" />
-                </span>
-                Dados do Cliente
-              </h2>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h2 className="text-sm md:text-base font-bold text-white tracking-tight flex items-center gap-2">
+                  <span className="h-7 w-7 rounded-lg bg-cyan-500/15 border border-cyan-400/40 flex items-center justify-center text-cyan-300 shrink-0">
+                    <UserIcon className="h-4 w-4" />
+                  </span>
+                  Dados do Cliente
+                </h2>
+
+                {/* Seletor Pessoa Física / Empresa */}
+                <div className="flex items-center bg-slate-900/90 p-0.5 rounded-xl border border-slate-700/80 text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setClientType("fisica")}
+                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                      clientType === "fisica"
+                        ? "bg-cyan-500 text-slate-950 font-black shadow-[0_0_10px_rgba(6,182,212,0.4)]"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <UserIcon className="h-3 w-3" />
+                    Pessoa Física
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setClientType("empresa")}
+                    className={`px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1.5 ${
+                      clientType === "empresa"
+                        ? "bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 font-black shadow-[0_0_10px_rgba(245,158,11,0.4)]"
+                        : "text-slate-400 hover:text-slate-200"
+                    }`}
+                  >
+                    <Building2 className="h-3 w-3" />
+                    Empresa
+                  </button>
+                </div>
+              </div>
+
               <button
                 type="button"
                 onClick={() => {
@@ -3337,41 +3557,315 @@ export function SaleForm({
               </button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
-                  <UserIcon className="h-3 w-3 text-slate-500" />
-                  Nome do Cliente <span className="text-slate-500 font-normal">(Opcional)</span>
-                </label>
+            {/* Campos de Pessoa Física */}
+            {clientType === "fisica" ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
                 <div className="relative">
+                  <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
+                    <UserIcon className="h-3 w-3 text-slate-500" />
+                    Nome do Cliente <span className="text-slate-500 font-normal">(Opcional)</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      disabled={!isRegisterOpen}
+                      placeholder={!isRegisterOpen ? "🔒 Abra o caixa para informar o cliente" : "Comece a digitar para autocompletar (A-Z)"}
+                      value={clientName}
+                      onClick={() => { if (!isRegisterOpen) checkRegisterBeforeAction("informar o nome do cliente"); }}
+                      onFocus={() => setShowClientDropdown(true)}
+                      onBlur={() => setTimeout(() => setShowClientDropdown(false), 250)}
+                      onChange={(e) => {
+                        setClientName(e.target.value);
+                        setShowClientDropdown(true);
+                      }}
+                      className={`w-full bg-slate-950/80 border ${!isRegisterOpen ? 'border-red-900/40 text-slate-500 cursor-not-allowed' : 'border-slate-800 text-slate-100'} rounded-lg py-1.5 pl-2.5 pr-8 text-xs placeholder-slate-600 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/30 transition-all font-medium h-[32px]`}
+                    />
+                    {clientName && (
+                      <button
+                        type="button"
+                        onClick={() => { setClientName(""); setShowClientDropdown(false); }}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 p-0.5"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Autocomplete Dropdown Pessoa Física */}
+                  {showClientDropdown && filteredAutocompleteClients.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-[#0b1329] border border-cyan-500/50 rounded-xl shadow-[0_10px_25px_rgba(0,0,0,0.85),0_0_15px_rgba(6,182,212,0.25)] max-h-56 overflow-y-auto divide-y divide-slate-800">
+                      <div className="px-2.5 py-1 text-[9px] font-bold text-cyan-400 uppercase tracking-wider bg-cyan-950/40 flex items-center justify-between">
+                        <span>Clientes Cadastrados (A-Z)</span>
+                        <span className="text-[8px] text-slate-400 font-normal">Clique para preencher</span>
+                      </div>
+                      {filteredAutocompleteClients.map((c, idx) => (
+                        <div
+                          key={c.id || idx}
+                          onMouseDown={() => handleSelectClient(c)}
+                          className="px-3 py-2 hover:bg-cyan-500/15 cursor-pointer transition-colors flex items-center justify-between text-xs"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <span className="h-5 w-5 rounded bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 shrink-0 text-[10px]">
+                              {c.tipo === "empresa" || c.companyName ? <Building2 className="h-3 w-3 text-amber-400" /> : <UserIcon className="h-3 w-3 text-cyan-400" />}
+                            </span>
+                            <div className="truncate">
+                              <span className="font-semibold text-slate-100 block truncate">
+                                {c.name || c.nome || c.companyName || c.company_name}
+                              </span>
+                              {(c.tipo === "empresa" || c.companyName) && c.responsibleName && (
+                                <span className="text-[10px] text-amber-300/80 block truncate">
+                                  Resp: {c.responsibleName}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {(c.phone || c.telefone) && (
+                            <span className="text-[10px] text-slate-400 font-mono ml-2 shrink-0">
+                              {c.phone || c.telefone}
+                            </span>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div>
+                  <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
+                    <Phone className="h-3 w-3 text-slate-500" />
+                    Telefone / Celular
+                  </label>
                   <input
                     type="text"
                     disabled={!isRegisterOpen}
-                    placeholder={!isRegisterOpen ? "🔒 Abra o caixa para informar o cliente" : "Opcional (padrão: Cliente Consumidor)"}
-                    value={clientName}
-                    onClick={() => { if (!isRegisterOpen) checkRegisterBeforeAction("informar o nome do cliente"); }}
-                    onChange={(e) => setClientName(e.target.value)}
-                    className={`w-full bg-slate-950/80 border ${!isRegisterOpen ? 'border-red-900/40 text-slate-500 cursor-not-allowed' : 'border-slate-800 text-slate-100'} rounded-lg py-1.5 pl-2.5 pr-8 text-xs placeholder-slate-650 focus:outline-none focus:border-brand-magenta focus:ring-1 focus:ring-brand-magenta/30 transition-all font-medium h-[32px]`}
+                    placeholder={!isRegisterOpen ? "🔒 Caixa fechado" : "Ex: (11) 99999-9999"}
+                    value={clientPhone}
+                    onClick={() => { if (!isRegisterOpen) checkRegisterBeforeAction("informar o telefone do cliente"); }}
+                    onChange={(e) => handlePhoneChange(e.target.value)}
+                    className={`w-full bg-slate-950/80 border ${!isRegisterOpen ? 'border-red-900/40 text-slate-500 cursor-not-allowed' : 'border-slate-800 text-slate-100'} rounded-lg py-1.5 px-2.5 text-xs placeholder-slate-600 focus:outline-none focus:border-cyan-400 focus:ring-1 focus:ring-cyan-400/30 transition-all font-mono h-[32px]`}
                   />
                 </div>
               </div>
+            ) : (
+              /* Campos de Cadastro de Empresa */
+              <div className="space-y-2.5 bg-amber-500/5 p-3 rounded-xl border border-amber-500/25">
+                {/* Linha 1: Nome da Empresa e Nome do Responsável */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  <div className="relative">
+                    <label className="block text-[10px] font-bold text-amber-300 mb-1 uppercase tracking-wider flex items-center gap-1">
+                      <Building2 className="h-3 w-3 text-amber-400" />
+                      Nome da Empresa (Razão Social / Fantasia) *
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        disabled={!isRegisterOpen}
+                        placeholder={!isRegisterOpen ? "🔒 Abra o caixa para informar a empresa" : "Ex: Gráfica Alfa Ltda (digite para autocompletar A-Z)"}
+                        value={companyEntityName}
+                        onClick={() => { if (!isRegisterOpen) checkRegisterBeforeAction("informar o nome da empresa"); }}
+                        onFocus={() => setShowClientDropdown(true)}
+                        onBlur={() => setTimeout(() => setShowClientDropdown(false), 250)}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setCompanyEntityName(val);
+                          setClientName(val);
+                          setShowClientDropdown(true);
+                        }}
+                        className={`w-full bg-slate-950/80 border ${!isRegisterOpen ? 'border-red-900/40 text-slate-500 cursor-not-allowed' : 'border-amber-500/40 text-amber-100'} rounded-lg py-1.5 pl-2.5 pr-8 text-xs placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-semibold h-[32px]`}
+                      />
+                      {companyEntityName && (
+                        <button
+                          type="button"
+                          onClick={() => { setCompanyEntityName(""); setClientName(""); setShowClientDropdown(false); }}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 p-0.5"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      )}
+                    </div>
 
-              <div>
-                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
-                  <Phone className="h-3 w-3 text-slate-500" />
-                  Telefone / Celular
-                </label>
-                <input
-                  type="text"
-                  disabled={!isRegisterOpen}
-                  placeholder={!isRegisterOpen ? "🔒 Caixa fechado" : "Ex: (11) 99999-9999"}
-                  value={clientPhone}
-                  onClick={() => { if (!isRegisterOpen) checkRegisterBeforeAction("informar o telefone do cliente"); }}
-                  onChange={(e) => handlePhoneChange(e.target.value)}
-                  className={`w-full bg-slate-950/80 border ${!isRegisterOpen ? 'border-red-900/40 text-slate-500 cursor-not-allowed' : 'border-slate-800 text-slate-100'} rounded-lg py-1.5 px-2.5 text-xs placeholder-slate-600 focus:outline-none focus:border-brand-magenta focus:ring-1 focus:ring-brand-magenta/30 transition-all font-mono h-[32px]`}
-                />
+                    {/* Autocomplete Dropdown Empresa */}
+                    {showClientDropdown && filteredAutocompleteClients.length > 0 && (
+                      <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-[#0b1329] border border-amber-500/50 rounded-xl shadow-[0_10px_25px_rgba(0,0,0,0.85),0_0_15px_rgba(245,158,11,0.25)] max-h-56 overflow-y-auto divide-y divide-slate-800">
+                        <div className="px-2.5 py-1 text-[9px] font-bold text-amber-400 uppercase tracking-wider bg-amber-950/40 flex items-center justify-between">
+                          <span>Empresas Cadastradas (A-Z)</span>
+                          <span className="text-[8px] text-slate-400 font-normal">Clique para preencher</span>
+                        </div>
+                        {filteredAutocompleteClients.map((c, idx) => (
+                          <div
+                            key={c.id || idx}
+                            onMouseDown={() => handleSelectClient(c)}
+                            className="px-3 py-2 hover:bg-amber-500/15 cursor-pointer transition-colors flex items-center justify-between text-xs"
+                          >
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span className="h-5 w-5 rounded bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 shrink-0 text-[10px]">
+                                {c.tipo === "empresa" || c.companyName ? <Building2 className="h-3 w-3 text-amber-400" /> : <UserIcon className="h-3 w-3 text-cyan-400" />}
+                              </span>
+                              <div className="truncate">
+                                <span className="font-semibold text-slate-100 block truncate">
+                                  {c.companyName || c.company_name || c.name || c.nome}
+                                </span>
+                                {(c.responsibleName || c.responsible_name) && (
+                                  <span className="text-[10px] text-slate-400 block truncate">
+                                    Resp: {c.responsibleName || c.responsible_name}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                            {(c.document || c.phone || c.telefone) && (
+                              <span className="text-[10px] text-slate-400 font-mono ml-2 shrink-0">
+                                {c.document || c.phone || c.telefone}
+                              </span>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
+                      <UserIcon className="h-3 w-3 text-slate-500" />
+                      Nome do Responsável
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isRegisterOpen}
+                      placeholder={!isRegisterOpen ? "🔒 Caixa fechado" : "Ex: Carlos Silva"}
+                      value={responsibleName}
+                      onClick={() => { if (!isRegisterOpen) checkRegisterBeforeAction("informar o responsável"); }}
+                      onChange={(e) => setResponsibleName(e.target.value)}
+                      className={`w-full bg-slate-950/80 border ${!isRegisterOpen ? 'border-red-900/40 text-slate-500 cursor-not-allowed' : 'border-slate-800 text-slate-100'} rounded-lg py-1.5 px-2.5 text-xs placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium h-[32px]`}
+                    />
+                  </div>
+                </div>
+
+                {/* Linha 2: CNPJ ou CPF e Telefone / Celular */}
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
+                      <FileText className="h-3 w-3 text-slate-500" />
+                      CNPJ ou CPF
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isRegisterOpen}
+                      placeholder={!isRegisterOpen ? "🔒 Caixa fechado" : "Ex: 00.000.000/0001-00"}
+                      value={clientDocument}
+                      onClick={() => { if (!isRegisterOpen) checkRegisterBeforeAction("informar CNPJ ou CPF"); }}
+                      onChange={(e) => setClientDocument(e.target.value)}
+                      className={`w-full bg-slate-950/80 border ${!isRegisterOpen ? 'border-red-900/40 text-slate-500 cursor-not-allowed' : 'border-slate-800 text-slate-100'} rounded-lg py-1.5 px-2.5 text-xs placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-mono h-[32px]`}
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
+                      <Phone className="h-3 w-3 text-slate-500" />
+                      Telefone / Celular / WhatsApp
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isRegisterOpen}
+                      placeholder={!isRegisterOpen ? "🔒 Caixa fechado" : "Ex: (11) 99999-9999"}
+                      value={clientPhone}
+                      onClick={() => { if (!isRegisterOpen) checkRegisterBeforeAction("informar telefone"); }}
+                      onChange={(e) => handlePhoneChange(e.target.value)}
+                      className={`w-full bg-slate-950/80 border ${!isRegisterOpen ? 'border-red-900/40 text-slate-500 cursor-not-allowed' : 'border-slate-800 text-slate-100'} rounded-lg py-1.5 px-2.5 text-xs placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-mono h-[32px]`}
+                    />
+                  </div>
+                </div>
+
+                {/* Linha 3: Endereço da Empresa com Busca Automática de CEP via ViaCEP */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-6 gap-2 pt-1 border-t border-amber-500/15">
+                  <div className="sm:col-span-1 md:col-span-2">
+                    <label className="block text-[10px] font-bold text-amber-300 mb-1 uppercase tracking-wider flex items-center gap-1">
+                      <MapPin className="h-3 w-3 text-amber-400" />
+                      CEP (8 dígitos) {isFetchingCep && <Loader2 className="h-3 w-3 animate-spin text-amber-400" />}
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isRegisterOpen}
+                      maxLength={9}
+                      placeholder="00000-000"
+                      value={clientCep}
+                      onClick={() => { if (!isRegisterOpen) checkRegisterBeforeAction("informar CEP"); }}
+                      onChange={(e) => handleCepChange(e.target.value)}
+                      className="w-full bg-slate-950/80 border border-amber-500/30 rounded-lg py-1.5 px-2.5 text-xs text-amber-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-mono h-[32px]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-2 md:col-span-4">
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">
+                      Rua / Logradouro
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isRegisterOpen}
+                      placeholder="Rua, Avenida, etc."
+                      value={clientStreet}
+                      onChange={(e) => setClientStreet(e.target.value)}
+                      className="w-full bg-slate-950/80 border border-slate-800 rounded-lg py-1.5 px-2.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium h-[32px]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-1 md:col-span-2">
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">
+                      Bairro
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isRegisterOpen}
+                      placeholder="Bairro"
+                      value={clientNeighborhood}
+                      onChange={(e) => setClientNeighborhood(e.target.value)}
+                      className="w-full bg-slate-950/80 border border-slate-800 rounded-lg py-1.5 px-2.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium h-[32px]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-1 md:col-span-2">
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">
+                      Cidade / UF
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isRegisterOpen}
+                      placeholder="Cidade / UF"
+                      value={clientCityState}
+                      onChange={(e) => setClientCityState(e.target.value)}
+                      className="w-full bg-slate-950/80 border border-slate-800 rounded-lg py-1.5 px-2.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium h-[32px]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-1 md:col-span-1">
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">
+                      Número
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isRegisterOpen}
+                      placeholder="Nº"
+                      value={clientNumber}
+                      onChange={(e) => setClientNumber(e.target.value)}
+                      className="w-full bg-slate-950/80 border border-slate-800 rounded-lg py-1.5 px-2.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium h-[32px]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-1 md:col-span-1">
+                    <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">
+                      Compl.
+                    </label>
+                    <input
+                      type="text"
+                      disabled={!isRegisterOpen}
+                      placeholder="Sala / Galpão"
+                      value={clientComplement}
+                      onChange={(e) => setClientComplement(e.target.value)}
+                      className="w-full bg-slate-950/80 border border-slate-800 rounded-lg py-1.5 px-2.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium h-[32px]"
+                    />
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3 mt-2.5 md:mt-3">
               <div>
@@ -4844,7 +5338,7 @@ export function SaleForm({
 
                       <button
                         type="button"
-                        disabled={isUploading || !isRegisterOpen}
+                        disabled={isUploading || !isRegisterOpen || !hasValidItems}
                         onClick={() => handleSaveSale(false)}
                         className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-extrabold text-white bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 hover:from-pink-400 hover:to-violet-500 shadow-[0_0_24px_rgba(236,72,153,0.4)] border border-pink-300/40 transition-all cursor-pointer transform hover:-translate-y-0.5 disabled:opacity-50 disabled:pointer-events-none"
                       >
@@ -4862,7 +5356,7 @@ export function SaleForm({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
                     <button
                       type="button"
-                      disabled={isUploading || !isRegisterOpen}
+                      disabled={isUploading || !isRegisterOpen || !hasValidItems}
                       onClick={() => handleSaveSale(false)}
                       className="flex-1 flex items-center justify-center gap-1.5 py-3 px-3 rounded-xl font-extrabold text-white bg-gradient-to-r from-pink-500 via-fuchsia-600 to-rose-500 hover:from-pink-400 hover:to-rose-400 shadow-[0_0_22px_rgba(236,72,153,0.4)] border border-pink-300/40 transition-all cursor-pointer transform hover:-translate-y-0.5 text-xs md:text-sm disabled:opacity-50 disabled:pointer-events-none"
                     >
@@ -4876,7 +5370,7 @@ export function SaleForm({
 
                     <button
                       type="button"
-                      disabled={isUploading || !isRegisterOpen}
+                      disabled={isUploading || !isRegisterOpen || !hasValidItems}
                       onClick={handleSaveBudget}
                       className="flex-1 flex items-center justify-center gap-1.5 py-3 px-3 rounded-xl font-extrabold text-slate-950 bg-gradient-to-r from-cyan-400 via-sky-400 to-cyan-500 hover:from-cyan-300 hover:to-sky-300 shadow-[0_0_22px_rgba(6,182,212,0.38)] border border-cyan-200/50 cursor-pointer transform hover:-translate-y-0.5 transition-all text-xs md:text-sm disabled:opacity-50 disabled:pointer-events-none"
                     >
@@ -4893,8 +5387,9 @@ export function SaleForm({
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-1.5">
                   <button
                     type="button"
+                    disabled={!hasValidItems}
                     onClick={() => generatePDF()}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl font-bold text-slate-100 bg-[#0A0F1C] border border-cyan-500/35 hover:border-cyan-400 hover:bg-cyan-950/40 shadow-[0_0_12px_rgba(6,182,212,0.1)] cursor-pointer transition-all text-[10px] md:text-xs"
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl font-bold text-slate-100 bg-[#0A0F1C] border border-cyan-500/35 hover:border-cyan-400 hover:bg-cyan-950/40 shadow-[0_0_12px_rgba(6,182,212,0.1)] cursor-pointer transition-all text-[10px] md:text-xs disabled:opacity-50 disabled:pointer-events-none"
                     title="Gerar e abrir PDF do cupom A4 na tela para download"
                   >
                     <FileDown className="h-4 w-4 text-cyan-400 shrink-0" />
@@ -4903,8 +5398,9 @@ export function SaleForm({
 
                   <button
                     type="button"
+                    disabled={!hasValidItems}
                     onClick={handlePrintThermalReceipt}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl font-bold text-amber-300 bg-[#0A0F1C] border border-amber-500/35 hover:border-amber-400 hover:bg-amber-950/40 shadow-[0_0_12px_rgba(245,158,11,0.1)] cursor-pointer transition-all text-[10px] md:text-xs"
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl font-bold text-amber-300 bg-[#0A0F1C] border border-amber-500/35 hover:border-amber-400 hover:bg-amber-950/40 shadow-[0_0_12px_rgba(245,158,11,0.1)] cursor-pointer transition-all text-[10px] md:text-xs disabled:opacity-50 disabled:pointer-events-none"
                     title={`Imprimir Comprovante (${getPrinterFormatLabel(getSavedPrinterFormat(company))})`}
                   >
                     <Printer className="h-4 w-4 text-amber-400 shrink-0" />
@@ -4913,8 +5409,9 @@ export function SaleForm({
 
                   <button
                     type="button"
+                    disabled={!hasValidItems}
                     onClick={handleShareWhatsApp}
-                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl font-bold text-emerald-400 bg-slate-900 border border-slate-800 hover:border-emerald-500/30 hover:bg-slate-850 cursor-pointer transition-colors text-[10px] md:text-xs"
+                    className="flex-1 flex items-center justify-center gap-1.5 py-2.5 px-1.5 rounded-xl font-bold text-emerald-400 bg-slate-900 border border-slate-800 hover:border-emerald-500/30 hover:bg-slate-850 cursor-pointer transition-colors text-[10px] md:text-xs disabled:opacity-50 disabled:pointer-events-none"
                     title="Enviar recibo digital via WhatsApp para o cliente"
                   >
                     <svg className="h-4 w-4 fill-current text-emerald-450 shrink-0" viewBox="0 0 24 24">
@@ -5219,6 +5716,42 @@ export function SaleForm({
                 </span>
               </button>
             ))}
+          </div>
+        )}
+        {pendingPdfSale && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 animate-fadeIn">
+            <div className="bg-slate-900 border border-cyan-500/40 p-6 rounded-2xl shadow-[0_0_30px_rgba(6,182,212,0.25)] max-w-md w-full space-y-5 text-center font-sans">
+              <div className="w-12 h-12 bg-cyan-500/10 border border-cyan-500/30 rounded-2xl flex items-center justify-center mx-auto text-cyan-400">
+                <FileText className="h-6 w-6" />
+              </div>
+              <div className="space-y-2">
+                <h3 className="text-lg font-black text-white">Venda salva com sucesso!</h3>
+                <p className="text-xs text-slate-300">Deseja gerar/imprimir o PDF agora?</p>
+              </div>
+              <div className="grid grid-cols-2 gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingPdfSale(null);
+                    generatePDF(false, false);
+                    handleResetForm();
+                  }}
+                  className="py-3 px-4 rounded-xl font-extrabold text-slate-950 bg-gradient-to-r from-cyan-400 to-cyan-500 hover:from-cyan-300 hover:to-sky-300 shadow-[0_0_15px_rgba(6,182,212,0.4)] cursor-pointer text-xs transition-all"
+                >
+                  SIM
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPendingPdfSale(null);
+                    handleResetForm();
+                  }}
+                  className="py-3 px-4 rounded-xl font-bold text-slate-300 bg-slate-800 border border-slate-700 hover:bg-slate-750 hover:text-white cursor-pointer text-xs transition-all"
+                >
+                  NÃO
+                </button>
+              </div>
+            </div>
           </div>
         )}
     </div>

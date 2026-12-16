@@ -3,7 +3,8 @@ import {
   User, Plus, Search, Trash2, Edit, Phone, Mail, 
   MapPin, Check, X, Shield, RefreshCw, Briefcase, FileText,
   Calendar, DollarSign, ShoppingBag, TrendingUp, Wallet, AlertCircle, ShoppingCart,
-  Printer, FileDown, CheckCircle2, Clock, AlertTriangle, Share2, Clipboard, Edit2
+  Printer, FileDown, CheckCircle2, Clock, AlertTriangle, Share2, Clipboard, Edit2,
+  Building2, Loader2
 } from "lucide-react";
 import { dbGetClientes, dbSaveCliente, dbDeleteCliente, notifyRealtimeSync, parsePriceInput, resolveCompanyId } from "../superdb";
 import { jsPDF } from "jspdf";
@@ -28,6 +29,19 @@ interface Cliente {
   email?: string;
   address?: string;
   notes?: string;
+  tipo?: "fisica" | "empresa";
+  companyName?: string;
+  company_name?: string;
+  responsibleName?: string;
+  responsible_name?: string;
+  document?: string;
+  cep?: string;
+  street?: string;
+  neighborhood?: string;
+  cityState?: string;
+  city_state?: string;
+  number?: string;
+  complement?: string;
   updated_at?: string;
 }
 
@@ -93,11 +107,22 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
   // Form states
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [clientType, setClientType] = useState<"fisica" | "empresa">("fisica");
   const [name, setName] = useState<string>("");
+  const [companyName, setCompanyName] = useState<string>("");
+  const [responsibleName, setResponsibleName] = useState<string>("");
+  const [document, setDocument] = useState<string>("");
   const [phone, setPhone] = useState<string>("");
   const [email, setEmail] = useState<string>("");
+  const [cep, setCep] = useState<string>("");
+  const [street, setStreet] = useState<string>("");
+  const [neighborhood, setNeighborhood] = useState<string>("");
+  const [cityState, setCityState] = useState<string>("");
+  const [number, setNumber] = useState<string>("");
+  const [complement, setComplement] = useState<string>("");
   const [address, setAddress] = useState<string>("");
   const [notes, setNotes] = useState<string>("");
+  const [isFetchingCep, setIsFetchingCep] = useState<boolean>(false);
   const [startSaleAfterCreate, setStartSaleAfterCreate] = useState<boolean>(false);
 
   // "Dar Baixa" inline state per sale
@@ -171,9 +196,19 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
   const handleClearForm = () => {
     setIsEditing(false);
     setEditingId(null);
+    setClientType("fisica");
     setName("");
+    setCompanyName("");
+    setResponsibleName("");
+    setDocument("");
     setPhone("");
     setEmail("");
+    setCep("");
+    setStreet("");
+    setNeighborhood("");
+    setCityState("");
+    setNumber("");
+    setComplement("");
     setAddress("");
     setNotes("");
   };
@@ -181,25 +216,72 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
   const handleEditClick = (cliente: Cliente) => {
     setIsEditing(true);
     setEditingId(cliente.id);
-    setName(cliente.name);
+    const isCompany = cliente.tipo === "empresa" || !!(cliente.companyName || cliente.company_name);
+    setClientType(isCompany ? "empresa" : "fisica");
+    setName(cliente.name || "");
+    setCompanyName(cliente.companyName || cliente.company_name || cliente.name || "");
+    setResponsibleName(cliente.responsibleName || cliente.responsible_name || "");
+    setDocument(cliente.document || "");
     setPhone(cliente.phone || "");
     setEmail(cliente.email || "");
+    setCep(cliente.cep || "");
+    setStreet(cliente.street || "");
+    setNeighborhood(cliente.neighborhood || "");
+    setCityState(cliente.cityState || cliente.city_state || "");
+    setNumber(cliente.number || "");
+    setComplement(cliente.complement || "");
     setAddress(cliente.address || "");
     setNotes(cliente.notes ?? (cliente as any).observacoes ?? "");
   };
 
+  const handleCepChange = async (val: string) => {
+    const clean = val.replace(/\D/g, "").substring(0, 8);
+    setCep(clean);
+    if (clean.length === 8) {
+      try {
+        setIsFetchingCep(true);
+        const res = await fetch(`https://viacep.com.br/ws/${clean}/json/`);
+        const data = await res.json();
+        if (!data.erro) {
+          if (data.logradouro) setStreet(data.logradouro);
+          if (data.bairro) setNeighborhood(data.bairro);
+          if (data.localidade && data.uf) setCityState(`${data.localidade} / ${data.uf}`);
+          addToast("CEP localizado com sucesso!", "success");
+        } else {
+          addToast("CEP não encontrado.", "warning");
+        }
+      } catch (e) {
+        console.warn("Erro ao buscar CEP:", e);
+      } finally {
+        setIsFetchingCep(false);
+      }
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim()) {
-      addToast("O nome do cliente é obrigatório.", "warning");
+    const finalName = clientType === "empresa" ? (companyName.trim() || name.trim()) : name.trim();
+    if (!finalName) {
+      addToast(clientType === "empresa" ? "O nome da empresa é obrigatório." : "O nome do cliente é obrigatório.", "warning");
       return;
     }
 
+    const fullAddr = [street, number, neighborhood, cityState].filter(Boolean).join(", ");
     const payload: any = {
-      name: name.trim(),
+      tipo: clientType,
+      name: finalName,
+      companyName: companyName.trim() || (clientType === "empresa" ? finalName : ""),
+      responsibleName: responsibleName.trim(),
+      document: document.trim(),
       phone: phone.trim(),
       email: email.trim(),
-      address: address.trim(),
+      cep: cep.trim(),
+      street: street.trim(),
+      neighborhood: neighborhood.trim(),
+      cityState: cityState.trim(),
+      number: number.trim(),
+      complement: complement.trim(),
+      address: address.trim() || fullAddr || "",
       notes: notes.trim(),
       observacoes: notes.trim()
     };
@@ -795,19 +877,177 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
         </div>
 
         <form onSubmit={handleSubmit} className="p-4 space-y-2.5">
-          <div className="space-y-1">
-            <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider block">
-              Nome Completo <span className="text-rose-500">*</span>
-            </label>
-            <input
-              type="text"
-              required
-              placeholder="Ex: João da Silva"
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all font-sans"
-            />
+          {/* Seletor Pessoa Física / Empresa */}
+          <div className="flex items-center bg-slate-950 p-0.5 rounded-xl border border-slate-800 text-[11px] font-bold">
+            <button
+              type="button"
+              onClick={() => setClientType("fisica")}
+              className={`flex-1 py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                clientType === "fisica"
+                  ? "bg-cyan-500 text-slate-950 font-black shadow-[0_0_10px_rgba(6,182,212,0.4)]"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <User className="h-3 w-3" />
+              Pessoa Física
+            </button>
+            <button
+              type="button"
+              onClick={() => setClientType("empresa")}
+              className={`flex-1 py-1.5 rounded-lg transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
+                clientType === "empresa"
+                  ? "bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 font-black shadow-[0_0_10px_rgba(245,158,11,0.4)]"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              <Building2 className="h-3 w-3" />
+              Empresa
+            </button>
           </div>
+
+          {clientType === "empresa" ? (
+            <>
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-amber-300 uppercase tracking-wider block">
+                  Nome da Empresa (Razão Social / Fantasia) <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="Ex: Gráfica Alpha Ltda"
+                  value={companyName}
+                  onChange={(e) => {
+                    setCompanyName(e.target.value);
+                    setName(e.target.value);
+                  }}
+                  className="w-full bg-slate-950 border border-amber-500/40 focus:border-amber-400 rounded-lg px-3 py-1.5 text-xs text-amber-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-amber-400 transition-all font-semibold"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider block">
+                  Nome do Responsável
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: Carlos Silva"
+                  value={responsibleName}
+                  onChange={(e) => setResponsibleName(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all font-sans"
+                />
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider block">
+                  CNPJ ou CPF
+                </label>
+                <input
+                  type="text"
+                  placeholder="Ex: 00.000.000/0001-00"
+                  value={document}
+                  onChange={(e) => setDocument(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all font-mono"
+                />
+              </div>
+
+              {/* CEP com Busca Automática ViaCEP */}
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-amber-300 uppercase tracking-wider flex items-center justify-between">
+                  <span>CEP (8 dígitos)</span>
+                  {isFetchingCep && <Loader2 className="h-3 w-3 animate-spin text-amber-400" />}
+                </label>
+                <input
+                  type="text"
+                  maxLength={9}
+                  placeholder="00000-000"
+                  value={cep}
+                  onChange={(e) => handleCepChange(e.target.value)}
+                  className="w-full bg-slate-950 border border-amber-500/30 focus:border-amber-400 rounded-lg px-3 py-1.5 text-xs text-amber-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-amber-400 transition-all font-mono"
+                />
+              </div>
+
+              <div className="grid grid-cols-3 gap-2">
+                <div className="col-span-2 space-y-1">
+                  <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider block">
+                    Rua / Logradouro
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Rua, Av."
+                    value={street}
+                    onChange={(e) => setStreet(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider block">
+                    Número
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Nº"
+                    value={number}
+                    onChange={(e) => setNumber(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                <div className="space-y-1">
+                  <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider block">
+                    Bairro
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Bairro"
+                    value={neighborhood}
+                    onChange={(e) => setNeighborhood(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider block">
+                    Cidade / UF
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Cidade / UF"
+                    value={cityState}
+                    onChange={(e) => setCityState(e.target.value)}
+                    className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-lg px-2.5 py-1.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider block">
+                  Complemento
+                </label>
+                <input
+                  type="text"
+                  placeholder="Sala, Galpão, Bloco"
+                  value={complement}
+                  onChange={(e) => setComplement(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all font-sans"
+                />
+              </div>
+            </>
+          ) : (
+            <div className="space-y-1">
+              <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider block">
+                Nome Completo <span className="text-rose-500">*</span>
+              </label>
+              <input
+                type="text"
+                required
+                placeholder="Ex: João da Silva"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full bg-slate-950 border border-slate-800 focus:border-cyan-500 rounded-lg px-3 py-1.5 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:ring-1 focus:ring-cyan-500 transition-all font-sans"
+              />
+            </div>
+          )}
 
           <div className="space-y-1">
             <label className="text-[10px] font-black text-slate-300 uppercase tracking-wider block">

@@ -2341,7 +2341,17 @@ export async function dbGetClientes(userId?: string): Promise<any[]> {
             phone: row.phone || row.telefone || row.celular || "",
             email: row.email || "",
             address: row.address || row.endereco || "",
-            notes: row.notes ?? row.observacoes ?? ""
+            notes: row.notes ?? row.observacoes ?? "",
+            tipo: row.tipo || "fisica",
+            companyName: row.company_name || row.companyName || "",
+            responsibleName: row.responsible_name || row.responsibleName || "",
+            document: row.document || "",
+            cep: row.cep || "",
+            street: row.street || row.logradouro || "",
+            neighborhood: row.neighborhood || row.bairro || "",
+            cityState: row.city_state || row.cityState || "",
+            number: row.number || row.numero || "",
+            complement: row.complement || ""
           }))
           .sort((a: any, b: any) => String(a.name || "").localeCompare(String(b.name || "")))
       );
@@ -2376,6 +2386,16 @@ export async function dbSaveCliente(clientObj: any, userId?: string): Promise<{ 
       endereco: cleanAddress,
       notes: notesVal,
       observacoes: notesVal,
+      tipo: clientObj.tipo || clientObj.clientType || "fisica",
+      company_name: clientObj.companyName || clientObj.company_name || "",
+      responsible_name: clientObj.responsibleName || clientObj.responsible_name || "",
+      document: clientObj.document || "",
+      cep: clientObj.cep || "",
+      street: clientObj.street || clientObj.logradouro || "",
+      neighborhood: clientObj.neighborhood || clientObj.bairro || "",
+      city_state: clientObj.cityState || clientObj.cidade_uf || "",
+      number: clientObj.number || clientObj.numero || "",
+      complement: clientObj.complement || "",
       user_id: ownerUserId,
       company_id: companyId,
       tenant_id: companyId,

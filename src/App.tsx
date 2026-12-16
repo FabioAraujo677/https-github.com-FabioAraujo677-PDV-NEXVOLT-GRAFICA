@@ -10224,6 +10224,7 @@ export default function App() {
         onClose={() => setIsQuickAreaCalcOpen(false)}
         catalogProducts={catalogProducts}
         onSaveCatalogProduct={async (newProd) => {
+          const companyOwnerId = (currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : "") || "";
           setProductSegmentInCache(companyOwnerId, newProd.id, "Gráfica");
           if (isSuperDbConfigured()) {
             try {

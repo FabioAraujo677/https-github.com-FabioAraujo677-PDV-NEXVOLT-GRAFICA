@@ -87,7 +87,7 @@ import { TrialCountdown } from "./components/TrialCountdown";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { CashRegisterModal } from "./components/CashRegisterModal";
 import { TelaDeBloqueio } from "./components/AsaasPixCheckout";
-import { SavedOrcamentosModal, type UnifiedBudgetEntry } from "./components/SavedOrcamentosModal";
+import { SavedOrcamentosModal, type BudgetAuthorizationPayload } from "./components/SavedOrcamentosModal";
 import {
   buildOrcamentoSaleTransfer,
   SavedOrcamento,
@@ -6823,7 +6823,9 @@ export default function App() {
   };
 
   // Direct conversion of a saved budget into an approved sale (never redirects to Gráfica form)
-  const handleAuthorizeBudgetFromModal = async (entry: UnifiedBudgetEntry): Promise<boolean> => {
+  const handleAuthorizeBudgetFromModal = async (payload: BudgetAuthorizationPayload): Promise<boolean> => {
+    const { entry, paymentMode, paidNow, balanceDue, paymentMethod } = payload;
+
     if (!isRegisterOpenForToday) {
       addToast("⛔ Caixa Fechado! É necessário abrir o caixa antes de autorizar e converter o orçamento em venda.", "error");
       setShowCashRegisterModal(true);
@@ -6845,6 +6847,20 @@ export default function App() {
     const operatorName = currentUser?.name || currentUser?.username || "Administrador";
     const operatorId = currentUser?.id || "admin";
 
+    const buildPaymentEntries = (amountPaid: number, method: BudgetAuthorizationPayload["paymentMethod"]) =>
+      amountPaid > 0
+        ? [
+            {
+              id: `pay-${Date.now()}`,
+              amount: Number(amountPaid.toFixed(2)),
+              date: nowIso,
+              method,
+              recordedBy: operatorName,
+              recordedRole: operatorRole,
+            },
+          ]
+        : [];
+
     let officialSale: Sale;
 
     if (entry.rawType === "orcamento" && entry.rawOrcamento) {
@@ -6856,8 +6872,11 @@ export default function App() {
             entry.rawOrcamento.origin
         ) || inferSaleSegment(converted);
       const totalVal = Number(converted.totalValue) || 0;
-      const downPay = Math.max(0, Math.min(totalVal, Number(converted.downPayment) || 0));
-      const balDue = Math.max(0, Number((totalVal - downPay).toFixed(2)));
+      const clampedPaid = Math.max(0, Math.min(totalVal, Number(paidNow) || 0));
+      const computedBal = Math.max(0, Number((totalVal - clampedPaid).toFixed(2)));
+      const finalBal = Number.isFinite(balanceDue) ? Math.max(0, Math.min(totalVal, Number(balanceDue.toFixed(2)))) : computedBal;
+      const finalMethod = clampedPaid > 0 ? paymentMethod : (converted.paymentMethod || "pix");
+
       officialSale = {
         ...converted,
         segmento: origSeg,
@@ -6865,24 +6884,13 @@ export default function App() {
         isBudget: false,
         date: nowIso,
         orderDate: todayLocal,
-        downPayment: downPay,
-        balanceDue: balDue,
+        downPayment: Number(clampedPaid.toFixed(2)),
+        balanceDue: finalBal,
+        paymentMethod: finalMethod,
         sellerId: operatorId,
         sellerName: operatorName,
         sellerRole: operatorRole,
-        payments:
-          downPay > 0
-            ? [
-                {
-                  id: `pay-${Date.now()}`,
-                  amount: downPay,
-                  date: nowIso,
-                  method: converted.paymentMethod || "pix",
-                  recordedBy: operatorName,
-                  recordedRole: operatorRole,
-                },
-              ]
-            : [],
+        payments: buildPaymentEntries(clampedPaid, paymentMethod),
         auditLog: [
           {
             action: "autorizacao_orcamento",
@@ -6890,7 +6898,7 @@ export default function App() {
             userId: operatorId,
             userName: operatorName,
             userRole: operatorRole,
-            details: `Orçamento #${entry.id.slice(-6).toUpperCase()} (${entry.rawOrcamento.origin || origSeg}) autorizado e convertido diretamente em venda (Total R$ ${totalVal.toFixed(2)})`,
+            details: `Orçamento #${entry.id.slice(-6).toUpperCase()} (${entry.rawOrcamento.origin || origSeg}) autorizado (${paymentMode === "full" ? "Pago Total" : paymentMode === "partial" ? "Sinal" : "Pagar na Retirada"} — Pago agora: R$ ${clampedPaid.toFixed(2)} | Pendente: R$ ${finalBal.toFixed(2)})`,
           },
         ],
         created_at: nowIso,
@@ -6898,36 +6906,12 @@ export default function App() {
     } else {
       const sourceSale = entry.rawSale;
       if (!sourceSale) return false;
-      const origSeg: BusinessSegment = inferSaleSegment(sourceSale);
+      const origSeg: BusinessSegment = isCelularOsSale(sourceSale) ? "Celular" : inferSaleSegment(sourceSale);
       const totalVal = Number(sourceSale.totalValue) || 0;
-      const downPay = Math.max(0, Math.min(totalVal, Number(sourceSale.downPayment) || 0));
-      const balDue =
-        sourceSale.balanceDue !== undefined
-          ? Math.max(0, Number(sourceSale.balanceDue))
-          : Math.max(0, Number((totalVal - downPay).toFixed(2)));
-      const existingPayments = Array.isArray(sourceSale.payments)
-        ? sourceSale.payments.map((p) => ({
-            ...p,
-            date: p.date || nowIso,
-            recordedBy: p.recordedBy || operatorName,
-            recordedRole: p.recordedRole || operatorRole,
-          }))
-        : [];
-      const finalPayments =
-        existingPayments.length > 0
-          ? existingPayments
-          : downPay > 0
-          ? [
-              {
-                id: `pay-${Date.now()}`,
-                amount: downPay,
-                date: nowIso,
-                method: sourceSale.paymentMethod || "pix",
-                recordedBy: operatorName,
-                recordedRole: operatorRole,
-              },
-            ]
-          : [];
+      const clampedPaid = Math.max(0, Math.min(totalVal, Number(paidNow) || 0));
+      const computedBal = Math.max(0, Number((totalVal - clampedPaid).toFixed(2)));
+      const finalBal = Number.isFinite(balanceDue) ? Math.max(0, Math.min(totalVal, Number(balanceDue.toFixed(2)))) : computedBal;
+      const finalMethod = clampedPaid > 0 ? paymentMethod : (sourceSale.paymentMethod || "pix");
 
       officialSale = {
         ...sourceSale,
@@ -6936,9 +6920,10 @@ export default function App() {
         isBudget: false,
         date: nowIso,
         orderDate: todayLocal,
-        downPayment: downPay,
-        balanceDue: balDue,
-        payments: finalPayments,
+        downPayment: Number(clampedPaid.toFixed(2)),
+        balanceDue: finalBal,
+        paymentMethod: finalMethod,
+        payments: buildPaymentEntries(clampedPaid, paymentMethod),
         sellerId: sourceSale.sellerId || operatorId,
         sellerName: sourceSale.sellerName || operatorName,
         sellerRole: sourceSale.sellerRole || operatorRole,
@@ -6950,7 +6935,7 @@ export default function App() {
             userId: operatorId,
             userName: operatorName,
             userRole: operatorRole,
-            details: `Orçamento (${origSeg}) autorizado e convertido diretamente em venda (Total R$ ${totalVal.toFixed(2)})`,
+            details: `Orçamento (${origSeg}) autorizado (${paymentMode === "full" ? "Pago Total" : paymentMode === "partial" ? "Sinal" : "Pagar na Retirada"} — Pago agora: R$ ${clampedPaid.toFixed(2)} | Pendente: R$ ${finalBal.toFixed(2)})`,
           },
         ],
         created_at: nowIso,

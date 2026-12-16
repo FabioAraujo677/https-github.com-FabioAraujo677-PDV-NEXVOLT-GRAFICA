@@ -15,7 +15,12 @@ import {
   Calendar,
   Layers,
   Sparkles,
-  ShoppingBag
+  ShoppingBag,
+  Smartphone,
+  QrCode,
+  Banknote,
+  CreditCard,
+  Wallet
 } from "lucide-react";
 import {
   SavedOrcamento,
@@ -23,18 +28,29 @@ import {
   convertSavedOrcamentoToSale,
   safeExtractItemsArray
 } from "../utils/orcamentoHelpers";
-import { Sale } from "../types";
+import { Sale, inferSaleSegment, isCelularOsSale, normalizeBusinessSegment } from "../types";
 import { dbGetOrcamentos, dbDeleteOrcamento, dbDeleteSaleDetailed, isSuperDbConfigured, getSuperdb } from "../superdb";
 import { loadOfflineMirror, isBrowserOnline } from "../utils/offlineSyncQueue";
 import { drawFullReceiptPdf } from "../utils/receiptPdfHelper";
 import { jsPDF } from "jspdf";
+
+export type BudgetAuthorizationPaymentMode = "full" | "partial" | "pickup";
+export type BudgetAuthorizationPaymentMethod = "pix" | "dinheiro" | "crédito" | "débito";
+
+export interface BudgetAuthorizationPayload {
+  entry: UnifiedBudgetEntry;
+  paymentMode: BudgetAuthorizationPaymentMode;
+  paidNow: number;
+  balanceDue: number;
+  paymentMethod: BudgetAuthorizationPaymentMethod;
+}
 
 export interface UnifiedBudgetEntry {
   id: string;
   clientName: string;
   clientPhone?: string;
   notes?: string;
-  origin: "Orçamentos e Medidas" | "Nova Venda";
+  origin: "Orçamentos e Medidas" | "Nova Venda" | "CELULAR" | "PAPELARIA";
   createdAt: string;
   itemsCount: number;
   itemsSummary: string;
@@ -57,7 +73,7 @@ interface SavedOrcamentosModalProps {
   onEditOrcamento: (saved: SavedOrcamento) => void;
   onEditSaleBudget?: (sale: Sale) => void;
   onSendToSale: (saved: SavedOrcamento | Sale) => void;
-  onAuthorizeBudget?: (entry: UnifiedBudgetEntry) => Promise<boolean> | boolean;
+  onAuthorizeBudget?: (payload: BudgetAuthorizationPayload) => Promise<boolean> | boolean;
   onDeleteBudget?: (id: string) => void;
 }
 
@@ -81,6 +97,11 @@ export function SavedOrcamentosModal({
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [authorizingId, setAuthorizingId] = useState<string | null>(null);
+  const [pendingAuthEntry, setPendingAuthEntry] = useState<UnifiedBudgetEntry | null>(null);
+  const [authPaymentMode, setAuthPaymentMode] = useState<BudgetAuthorizationPaymentMode>("full");
+  const [authPartialInput, setAuthPartialInput] = useState<string>("");
+  const [authPaymentMethod, setAuthPaymentMethod] = useState<BudgetAuthorizationPaymentMethod>("pix");
+  const [authError, setAuthError] = useState<string>("");
 
   const tenantRef = currentUser || userId;
   const companyOwnerId = (typeof userId === "string" && userId.trim()) ? userId.trim() : (currentUser?.owner_id || currentUser?.id || "");
@@ -115,6 +136,9 @@ export function SavedOrcamentosModal({
   useEffect(() => {
     if (isOpen) {
       void fetchDbOrcamentos();
+    } else {
+      setPendingAuthEntry(null);
+      setAuthError("");
     }
   }, [isOpen]);
 
@@ -136,12 +160,20 @@ export function SavedOrcamentosModal({
               .join(" • ")
           : (sale?.serviceDescription || sale?.notes || "Orçamento sem itens detalhados");
 
+        const resolvedSeg = isCelularOsSale(sale) ? "Celular" : inferSaleSegment(sale);
+        const resolvedOrigin: UnifiedBudgetEntry["origin"] =
+          resolvedSeg === "Celular"
+            ? "CELULAR"
+            : resolvedSeg === "Papelaria"
+            ? "PAPELARIA"
+            : "Nova Venda";
+
         list.push({
           id: String(sale.id),
           clientName: String(sale.clientName || (sale as any).client_name || "Cliente"),
           clientPhone: sale.clientPhone || (sale as any).client_phone || "",
           notes: sale.deliveryReason || sale.notes || "",
-          origin: "Nova Venda",
+          origin: resolvedOrigin,
           createdAt: sale.date || (sale as any).created_at || (sale as any).createdAt || new Date().toISOString(),
           itemsCount: Math.max(1, items.length),
           itemsSummary,
@@ -167,12 +199,20 @@ export function SavedOrcamentosModal({
               .join(" • ")
           : (orc.notes || "Orçamento sem itens detalhados");
 
+        const orcSeg = normalizeBusinessSegment((orc as any)?.segmento ?? (orc as any)?.segment ?? orc.origin);
+        const orcOrigin: UnifiedBudgetEntry["origin"] =
+          orcSeg === "Celular"
+            ? "CELULAR"
+            : orcSeg === "Papelaria"
+            ? "PAPELARIA"
+            : "Orçamentos e Medidas";
+
         list.push({
           id: String(orc.id),
           clientName: String(orc.clientName || (orc as any).client_name || "Cliente"),
           clientPhone: orc.clientPhone || (orc as any).client_phone || "",
           notes: orc.notes || "",
-          origin: "Orçamentos e Medidas",
+          origin: orcOrigin,
           createdAt: orc.createdAt || (orc as any).created_at || new Date().toISOString(),
           itemsCount: Math.max(1, items.length),
           itemsSummary,
@@ -442,24 +482,103 @@ export function SavedOrcamentosModal({
     }
   };
 
-  const handleAuthorizeOrSend = async (entry: UnifiedBudgetEntry) => {
+  const parseMoneyInput = (raw: string): number => {
+    const cleaned = String(raw || "")
+      .replace(/R\$/gi, "")
+      .replace(/\s+/g, "")
+      .trim();
+    if (!cleaned) return 0;
+    const normalized = cleaned.includes(",")
+      ? cleaned.replace(/\./g, "").replace(",", ".")
+      : cleaned;
+    const val = parseFloat(normalized);
+    return Number.isFinite(val) && val >= 0 ? val : 0;
+  };
+
+  const formatMoneyPtBr = (val: number): string =>
+    (Number.isFinite(val) ? val : 0).toLocaleString("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+  const handleAuthorizeOrSend = (entry: UnifiedBudgetEntry) => {
     if (authorizingId) return;
     if (onAuthorizeBudget) {
-      setAuthorizingId(entry.id);
-      try {
-        const ok = await onAuthorizeBudget(entry);
-        if (ok && entry.rawType === "orcamento") {
-          setDbOrcamentos((prev) => prev.filter((o) => o.id !== entry.id));
-        }
-      } finally {
-        setAuthorizingId(null);
+      const existingDown = Math.max(0, Number(entry.downPayment) || 0);
+      const total = Math.max(0, Number(entry.totalAmount) || 0);
+      setAuthError("");
+      if (existingDown > 0 && existingDown < total) {
+        setAuthPaymentMode("partial");
+        setAuthPartialInput(existingDown.toFixed(2).replace(".", ","));
+      } else {
+        setAuthPaymentMode("full");
+        setAuthPartialInput("");
       }
+
+      const rawMethod = String(entry.rawSale?.paymentMethod || "").toLowerCase();
+      if (rawMethod === "dinheiro") {
+        setAuthPaymentMethod("dinheiro");
+      } else if (rawMethod === "débito" || rawMethod === "debito") {
+        setAuthPaymentMethod("débito");
+      } else if (rawMethod === "crédito" || rawMethod === "credito" || rawMethod === "cartão" || rawMethod === "cartao") {
+        setAuthPaymentMethod("crédito");
+      } else {
+        setAuthPaymentMethod("pix");
+      }
+
+      setPendingAuthEntry(entry);
       return;
     }
     if (entry.rawType === "orcamento" && entry.rawOrcamento) {
       onSendToSale(entry.rawOrcamento);
     } else if (entry.rawSale) {
       onSendToSale(entry.rawSale);
+    }
+  };
+
+  const pendingAuthCalculation = useMemo(() => {
+    if (!pendingAuthEntry) {
+      return { total: 0, paidNow: 0, balanceDue: 0 };
+    }
+    const total = Math.max(0, Number(pendingAuthEntry.totalAmount) || 0);
+    if (authPaymentMode === "full") {
+      return { total, paidNow: Number(total.toFixed(2)), balanceDue: 0 };
+    }
+    if (authPaymentMode === "pickup") {
+      return { total, paidNow: 0, balanceDue: Number(total.toFixed(2)) };
+    }
+    const rawPartial = parseMoneyInput(authPartialInput);
+    const clampedPaid = Math.min(total, Math.max(0, Number(rawPartial.toFixed(2))));
+    const remaining = Math.max(0, Number((total - clampedPaid).toFixed(2)));
+    return { total, paidNow: clampedPaid, balanceDue: remaining };
+  }, [pendingAuthEntry, authPaymentMode, authPartialInput]);
+
+  const handleConfirmBudgetAuthorization = async () => {
+    if (!pendingAuthEntry || !onAuthorizeBudget || authorizingId) return;
+
+    if (authPaymentMode === "partial" && pendingAuthCalculation.paidNow <= 0) {
+      setAuthError("Informe um valor de entrada maior que R$ 0,00 ou selecione 'Pagar na Retirada'.");
+      return;
+    }
+
+    setAuthError("");
+    setAuthorizingId(pendingAuthEntry.id);
+    try {
+      const ok = await onAuthorizeBudget({
+        entry: pendingAuthEntry,
+        paymentMode: authPaymentMode,
+        paidNow: pendingAuthCalculation.paidNow,
+        balanceDue: pendingAuthCalculation.balanceDue,
+        paymentMethod: authPaymentMethod,
+      });
+      if (ok) {
+        if (pendingAuthEntry.rawType === "orcamento") {
+          setDbOrcamentos((prev) => prev.filter((o) => o.id !== pendingAuthEntry.id));
+        }
+        setPendingAuthEntry(null);
+      }
+    } finally {
+      setAuthorizingId(null);
     }
   };
 
@@ -570,12 +689,18 @@ export function SavedOrcamentosModal({
                       {/* Origin Badge */}
                       <span
                         className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase tracking-wide border flex items-center gap-1 ${
-                          entry.origin === "Orçamentos e Medidas"
+                          entry.origin === "CELULAR"
+                            ? "bg-violet-500/20 text-violet-300 border-violet-400/45"
+                            : entry.origin === "PAPELARIA"
+                            ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                            : entry.origin === "Orçamentos e Medidas"
                             ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/35"
                             : "bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/35"
                         }`}
                       >
-                        {entry.origin === "Orçamentos e Medidas" ? (
+                        {entry.origin === "CELULAR" ? (
+                          <Smartphone className="h-3 w-3" />
+                        ) : entry.origin === "Orçamentos e Medidas" ? (
                           <Layers className="h-3 w-3" />
                         ) : (
                           <ShoppingBag className="h-3 w-3" />
@@ -629,10 +754,10 @@ export function SavedOrcamentosModal({
                     {/* 1. Autorizar / Venda */}
                     <button
                       type="button"
-                      onClick={() => void handleAuthorizeOrSend(entry)}
+                      onClick={() => handleAuthorizeOrSend(entry)}
                       disabled={authorizingId === entry.id || deletingId === entry.id}
                       className="px-3 sm:px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-black text-xs shadow-lg shadow-emerald-500/20 active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 border border-emerald-400/40"
-                      title="Autorizar e Converter Diretamente em Venda Aprovada"
+                      title="Autorizar Orçamento e Confirmar Pagamento"
                     >
                       {authorizingId === entry.id ? (
                         <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
@@ -709,6 +834,312 @@ export function SavedOrcamentosModal({
         </div>
 
       </div>
+
+      {/* Modal de Confirmação Financeira ao Autorizar / Converter Orçamento em Venda */}
+      {pendingAuthEntry && (
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md animate-fade-in">
+          <div className="relative w-full max-w-lg max-h-[92dvh] overflow-y-auto bg-slate-900 border border-emerald-500/45 rounded-2xl shadow-[0_0_40px_rgba(16,185,129,0.22)] flex flex-col text-slate-100">
+            <div className="h-1 w-full bg-gradient-to-r from-emerald-400 via-cyan-400 to-violet-500 shrink-0" />
+
+            {/* Sub-modal Header */}
+            <div className="p-4 border-b border-slate-800 bg-slate-950/90 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-400 shrink-0">
+                  <Wallet className="h-5 w-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <h3 className="text-sm sm:text-base font-black text-white leading-tight">
+                      Confirmar Pagamento da Venda
+                    </h3>
+                    <span
+                      className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${
+                        pendingAuthEntry.origin === "CELULAR"
+                          ? "bg-violet-500/20 text-violet-300 border-violet-400/45"
+                          : pendingAuthEntry.origin === "PAPELARIA"
+                          ? "bg-amber-500/15 text-amber-300 border-amber-500/35"
+                          : pendingAuthEntry.origin === "Orçamentos e Medidas"
+                          ? "bg-cyan-500/15 text-cyan-300 border-cyan-500/35"
+                          : "bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/35"
+                      }`}
+                    >
+                      {pendingAuthEntry.origin}
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-slate-400 mt-0.5">
+                    Escolha como o valor deste orçamento será lançado no caixa
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  if (!authorizingId) setPendingAuthEntry(null);
+                }}
+                disabled={Boolean(authorizingId)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 border border-slate-700/70 cursor-pointer transition shrink-0"
+                title="Fechar confirmação"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            {/* Sub-modal Body */}
+            <div className="p-4 space-y-4">
+              {/* Resumo Cliente & Total */}
+              <div className="p-3.5 rounded-xl bg-slate-950/90 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block">
+                    Cliente
+                  </span>
+                  <strong className="text-sm sm:text-base font-black text-white uppercase truncate block">
+                    {pendingAuthEntry.clientName}
+                  </strong>
+                  {pendingAuthEntry.clientPhone && (
+                    <span className="text-[11px] font-mono text-slate-400">
+                      {pendingAuthEntry.clientPhone}
+                    </span>
+                  )}
+                </div>
+                <div className="text-right">
+                  <span className="text-[10px] uppercase tracking-wider font-bold text-slate-400 block">
+                    Valor Total do Orçamento
+                  </span>
+                  <strong className="text-lg sm:text-xl font-black font-mono text-emerald-400">
+                    R$ {formatMoneyPtBr(pendingAuthCalculation.total)}
+                  </strong>
+                </div>
+              </div>
+
+              {/* Opções Claras de Pagamento */}
+              <div className="space-y-2">
+                <label className="text-[11px] font-black uppercase tracking-wider text-slate-300 block">
+                  Condição de Pagamento na Aprovação
+                </label>
+
+                {/* Opção 1: Pagar Valor Total Agora */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthPaymentMode("full");
+                    setAuthError("");
+                  }}
+                  className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                    authPaymentMode === "full"
+                      ? "bg-emerald-500/15 border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.2)]"
+                      : "bg-slate-950/70 border-slate-800 hover:border-slate-700"
+                  }`}
+                >
+                  <div
+                    className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                      authPaymentMode === "full" ? "border-emerald-400" : "border-slate-600"
+                    }`}
+                  >
+                    {authPaymentMode === "full" && (
+                      <div className="h-2 w-2 rounded-full bg-emerald-400" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-black text-white">
+                        Pagar Valor Total Agora
+                      </span>
+                      <span className="text-xs font-mono font-black text-emerald-400">
+                        R$ {formatMoneyPtBr(pendingAuthCalculation.total)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Marca 100% como pago e lança o valor total nas entradas do caixa de hoje.
+                    </p>
+                  </div>
+                </button>
+
+                {/* Opção 2: Registrar Sinal / Entrada Parcial */}
+                <div
+                  className={`w-full rounded-xl border transition-all ${
+                    authPaymentMode === "partial"
+                      ? "bg-cyan-500/10 border-cyan-400 shadow-[0_0_18px_rgba(6,182,212,0.18)]"
+                      : "bg-slate-950/70 border-slate-800 hover:border-slate-700"
+                  }`}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthPaymentMode("partial");
+                      setAuthError("");
+                    }}
+                    className="w-full text-left p-3 flex items-start gap-3 cursor-pointer"
+                  >
+                    <div
+                      className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                        authPaymentMode === "partial" ? "border-cyan-400" : "border-slate-600"
+                      }`}
+                    >
+                      {authPaymentMode === "partial" && (
+                        <div className="h-2 w-2 rounded-full bg-cyan-400" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <span className="text-xs sm:text-sm font-black text-white block">
+                        Registrar Sinal / Entrada Parcial
+                      </span>
+                      <p className="text-[11px] text-slate-400 mt-0.5">
+                        Digite o valor pago agora; o restante fica como saldo pendente a receber.
+                      </p>
+                    </div>
+                  </button>
+
+                  {authPaymentMode === "partial" && (
+                    <div className="px-3 pb-3 pt-1 border-t border-cyan-500/20 space-y-2.5">
+                      <div>
+                        <label className="text-[11px] font-bold text-cyan-300 block mb-1">
+                          Valor do Sinal / Entrada Paga Agora (R$)
+                        </label>
+                        <input
+                          type="text"
+                          inputMode="decimal"
+                          value={authPartialInput}
+                          onChange={(e) => {
+                            setAuthPartialInput(e.target.value);
+                            setAuthError("");
+                          }}
+                          placeholder="Ex: 500,00"
+                          autoFocus
+                          className="w-full bg-slate-950 border border-cyan-500/50 rounded-xl px-3 py-2 text-sm font-mono font-bold text-white placeholder-slate-500 focus:outline-none focus:border-cyan-300"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2 text-xs bg-slate-950/90 p-2.5 rounded-xl border border-slate-800">
+                        <div>
+                          <span className="text-[10px] uppercase text-slate-400 block">
+                            Pago Agora (Caixa)
+                          </span>
+                          <strong className="font-mono text-emerald-400">
+                            R$ {formatMoneyPtBr(pendingAuthCalculation.paidNow)}
+                          </strong>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] uppercase text-slate-400 block">
+                            Saldo Pendente a Receber
+                          </span>
+                          <strong className="font-mono text-amber-400">
+                            R$ {formatMoneyPtBr(pendingAuthCalculation.balanceDue)}
+                          </strong>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* Opção 3: Pagar na Retirada */}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAuthPaymentMode("pickup");
+                    setAuthError("");
+                  }}
+                  className={`w-full text-left p-3 rounded-xl border transition-all cursor-pointer flex items-start gap-3 ${
+                    authPaymentMode === "pickup"
+                      ? "bg-amber-500/15 border-amber-400 shadow-[0_0_18px_rgba(245,158,11,0.18)]"
+                      : "bg-slate-950/70 border-slate-800 hover:border-slate-700"
+                  }`}
+                >
+                  <div
+                    className={`mt-0.5 h-4 w-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                      authPaymentMode === "pickup" ? "border-amber-400" : "border-slate-600"
+                    }`}
+                  >
+                    {authPaymentMode === "pickup" && (
+                      <div className="h-2 w-2 rounded-full bg-amber-400" />
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs sm:text-sm font-black text-white">
+                        Pagar na Retirada (R$ 0,00 agora)
+                      </span>
+                      <span className="text-xs font-mono font-black text-amber-400">
+                        Pendente: R$ {formatMoneyPtBr(pendingAuthCalculation.total)}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      Aprova a venda mantendo o valor total como saldo pendente a receber.
+                    </p>
+                  </div>
+                </button>
+              </div>
+
+              {/* Seletor de Forma de Pagamento (quando houver pagamento na hora) */}
+              {authPaymentMode !== "pickup" && pendingAuthCalculation.paidNow > 0 && (
+                <div className="space-y-2">
+                  <label className="text-[11px] font-black uppercase tracking-wider text-slate-300 block">
+                    Forma de Pagamento Recebida Agora
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    {[
+                      { id: "pix" as const, label: "Pix", icon: QrCode },
+                      { id: "dinheiro" as const, label: "Dinheiro", icon: Banknote },
+                      { id: "crédito" as const, label: "Cartão de Crédito", icon: CreditCard },
+                      { id: "débito" as const, label: "Cartão de Débito", icon: CreditCard },
+                    ].map((opt) => {
+                      const Icon = opt.icon;
+                      const active = authPaymentMethod === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setAuthPaymentMethod(opt.id)}
+                          className={`px-3 py-2.5 rounded-xl border text-xs font-black flex items-center gap-2 transition-all cursor-pointer ${
+                            active
+                              ? "bg-emerald-500/20 border-emerald-400 text-white shadow-[0_0_14px_rgba(16,185,129,0.25)]"
+                              : "bg-slate-950/80 border-slate-800 text-slate-300 hover:border-slate-600"
+                          }`}
+                        >
+                          <Icon className={`h-4 w-4 shrink-0 ${active ? "text-emerald-400" : "text-slate-400"}`} />
+                          <span className="truncate">{opt.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {authError && (
+                <div className="p-2.5 rounded-xl bg-red-500/15 border border-red-500/40 text-red-300 text-xs font-bold">
+                  {authError}
+                </div>
+              )}
+            </div>
+
+            {/* Sub-modal Footer */}
+            <div className="p-4 border-t border-slate-800 bg-slate-950/90 flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+              <button
+                type="button"
+                onClick={() => setPendingAuthEntry(null)}
+                disabled={Boolean(authorizingId)}
+                className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 cursor-pointer transition disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => void handleConfirmBudgetAuthorization()}
+                disabled={Boolean(authorizingId)}
+                className="px-5 py-2.5 rounded-xl bg-gradient-to-r from-emerald-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-black text-xs shadow-lg shadow-emerald-500/25 border border-emerald-400/45 flex items-center justify-center gap-2 cursor-pointer transition active:scale-95 disabled:opacity-60"
+              >
+                {authorizingId ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-4 w-4" />
+                )}
+                <span>
+                  {authorizingId ? "Finalizando Venda..." : "Confirmar e Finalizar Venda"}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

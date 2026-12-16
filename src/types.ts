@@ -127,7 +127,7 @@ export interface SalePayment {
 }
 
 export interface SaleAuditEntry {
-  action: 'criacao' | 'edicao' | 'venda_rapida' | 'venda_balcao' | 'pagamento' | 'entrega_material' | 'exclusao';
+  action: 'criacao' | 'edicao' | 'venda_rapida' | 'venda_balcao' | 'pagamento' | 'entrega_material' | 'exclusao' | 'autorizacao_orcamento';
   timestamp: string;
   userId?: string;
   userName?: string;

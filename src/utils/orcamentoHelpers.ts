@@ -1,4 +1,5 @@
-import type { Sale, ProductSaleItem } from "../types";
+import { normalizeBusinessSegment, type BusinessSegment, type Sale, type ProductSaleItem } from "../types";
+import { sanitizeTextInput } from "./sanitize";
 
 export interface BudgetItem {
   id: string;
@@ -143,29 +144,49 @@ export function convertSavedOrcamentoToSale(saved: SavedOrcamento | any): Sale {
 
   const totalValue = totalAmount || items.reduce((acc, i) => acc + (i.totalValue || 0), 0);
   const operationCost = items.reduce((acc, i) => acc + ((i.unitCost || 0) * i.quantity), 0);
-  const balanceDue = Math.max(0, totalValue - downPayment);
+  const clampedDownPayment = Math.min(totalValue, downPayment);
+  const balanceDue = Math.max(0, Number((totalValue - clampedDownPayment).toFixed(2)));
   const clientImage = (rawList.find((i: any) => Boolean(i?.dataUrl))?.dataUrl) || saved?.clientImage || null;
+  const resolvedSegment: BusinessSegment =
+    normalizeBusinessSegment(saved?.segmento ?? saved?.segment ?? saved?.origin) || "Gráfica";
+  const nowIso = new Date().toISOString();
 
   return {
     id: String(saved?.id || `orc_${Date.now()}`),
-    clientName: String(saved?.clientName || saved?.client_name || "Cliente"),
-    clientPhone: saved?.clientPhone || saved?.client_phone || "",
-    items,
+    segmento: resolvedSegment,
+    segment: resolvedSegment,
+    clientName: sanitizeTextInput(String(saved?.clientName || saved?.client_name || "Cliente")),
+    clientPhone: sanitizeTextInput(String(saved?.clientPhone || saved?.client_phone || "")),
+    items: items.map((it) => ({
+      ...it,
+      description: sanitizeTextInput(it.description),
+    })),
     useMotoboy: false,
     motoboyCost: 0,
     deliveryAddress: "",
     discount: 0,
-    downPayment,
+    downPayment: clampedDownPayment,
     operationCost,
     totalValue,
     balanceDue,
     netProfit: totalValue - operationCost,
     clientImage,
-    date: new Date().toISOString(),
+    date: nowIso,
     isBudget: false,
     paymentMethod: "pix",
-    orderDate: new Date().toISOString().split("T")[0],
-    deliveryReason: saved?.notes || saved?.origin || "Orçamento Convertido"
+    orderDate: nowIso.split("T")[0],
+    deliveryReason: sanitizeTextInput(String(saved?.notes || saved?.origin || "Orçamento Convertido")),
+    payments:
+      clampedDownPayment > 0
+        ? [
+            {
+              id: `pay-${Date.now()}`,
+              amount: clampedDownPayment,
+              date: nowIso,
+              method: "pix",
+            },
+          ]
+        : [],
   };
 }
 

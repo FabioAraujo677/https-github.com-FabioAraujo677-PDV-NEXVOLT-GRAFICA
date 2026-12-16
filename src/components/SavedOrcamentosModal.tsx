@@ -10,6 +10,7 @@ import {
   Search,
   Clock,
   AlertCircle,
+  Loader2,
   Phone,
   Calendar,
   Layers,
@@ -56,6 +57,7 @@ interface SavedOrcamentosModalProps {
   onEditOrcamento: (saved: SavedOrcamento) => void;
   onEditSaleBudget?: (sale: Sale) => void;
   onSendToSale: (saved: SavedOrcamento | Sale) => void;
+  onAuthorizeBudget?: (entry: UnifiedBudgetEntry) => Promise<boolean> | boolean;
   onDeleteBudget?: (id: string) => void;
 }
 
@@ -71,12 +73,14 @@ export function SavedOrcamentosModal({
   onEditOrcamento,
   onEditSaleBudget,
   onSendToSale,
+  onAuthorizeBudget,
   onDeleteBudget,
 }: SavedOrcamentosModalProps) {
   const [dbOrcamentos, setDbOrcamentos] = useState<SavedOrcamento[]>([]);
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [authorizingId, setAuthorizingId] = useState<string | null>(null);
 
   const tenantRef = currentUser || userId;
   const companyOwnerId = (typeof userId === "string" && userId.trim()) ? userId.trim() : (currentUser?.owner_id || currentUser?.id || "");
@@ -438,7 +442,20 @@ export function SavedOrcamentosModal({
     }
   };
 
-  const handleAuthorizeOrSend = (entry: UnifiedBudgetEntry) => {
+  const handleAuthorizeOrSend = async (entry: UnifiedBudgetEntry) => {
+    if (authorizingId) return;
+    if (onAuthorizeBudget) {
+      setAuthorizingId(entry.id);
+      try {
+        const ok = await onAuthorizeBudget(entry);
+        if (ok && entry.rawType === "orcamento") {
+          setDbOrcamentos((prev) => prev.filter((o) => o.id !== entry.id));
+        }
+      } finally {
+        setAuthorizingId(null);
+      }
+      return;
+    }
     if (entry.rawType === "orcamento" && entry.rawOrcamento) {
       onSendToSale(entry.rawOrcamento);
     } else if (entry.rawSale) {
@@ -612,12 +629,19 @@ export function SavedOrcamentosModal({
                     {/* 1. Autorizar / Venda */}
                     <button
                       type="button"
-                      onClick={() => handleAuthorizeOrSend(entry)}
-                      className="px-3 sm:px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 text-white font-black text-xs shadow-lg shadow-emerald-500/20 active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 border border-emerald-400/40"
-                      title="Autorizar e Carregar na Nova Venda"
+                      onClick={() => void handleAuthorizeOrSend(entry)}
+                      disabled={authorizingId === entry.id || deletingId === entry.id}
+                      className="px-3 sm:px-3.5 py-2 rounded-xl bg-gradient-to-r from-emerald-600 to-green-600 hover:from-emerald-500 hover:to-green-500 disabled:opacity-60 disabled:cursor-not-allowed text-white font-black text-xs shadow-lg shadow-emerald-500/20 active:scale-95 transition-all cursor-pointer flex items-center gap-1.5 border border-emerald-400/40"
+                      title="Autorizar e Converter Diretamente em Venda Aprovada"
                     >
-                      <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      <span className="whitespace-nowrap">Autorizar / Venda</span>
+                      {authorizingId === entry.id ? (
+                        <Loader2 className="h-4 w-4 shrink-0 animate-spin" />
+                      ) : (
+                        <CheckCircle2 className="h-4 w-4 shrink-0" />
+                      )}
+                      <span className="whitespace-nowrap">
+                        {authorizingId === entry.id ? "Convertendo..." : "Autorizar / Venda"}
+                      </span>
                     </button>
 
                     {/* 2. PDF */}

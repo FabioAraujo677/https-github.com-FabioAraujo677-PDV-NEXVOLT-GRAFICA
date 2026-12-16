@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Banknote,
+  Building2,
   Calendar,
   Check,
   CheckCircle2,
@@ -13,9 +14,12 @@ import {
   FileText,
   Grid3x3,
   KeyRound,
+  Loader2,
   Lock,
+  MapPin,
   Package,
   Pencil,
+  Phone,
   Plus,
   Printer,
   QrCode,
@@ -37,6 +41,7 @@ import {
   ProductSaleItem,
   Sale,
   User,
+  isQuickSaleClient,
 } from "../types";
 import { emitGlobalToast } from "../utils/globalFeedback";
 import {
@@ -48,9 +53,11 @@ import {
   printThermalCelularOsReceipt,
 } from "../utils/celularOsPdfHelper";
 import {
+  dbGetClientes,
   dbGetQuickSales,
   dbSaveAllQuickSales,
   dbSaveCatalogProduct,
+  dbSaveCliente,
   dbSaveCompanyProfile,
   isSuperDbConfigured,
   notifyRealtimeSync,
@@ -62,6 +69,7 @@ import {
   saveProductMetaMap,
 } from "../utils/productCategories";
 import { setProductSegmentInCache } from "../utils/segmentStorage";
+import { sanitizeTextInput } from "../utils/sanitize";
 
 interface CelularAssistenciaViewProps {
   catalogProducts: CatalogProduct[];
@@ -74,6 +82,9 @@ interface CelularAssistenciaViewProps {
   onRequestOpenRegister: () => void;
   onSaleSaved: (sale: Sale) => Promise<boolean>;
   onBudgetSaved?: (budget: Sale) => Promise<boolean>;
+  onBudgetExecuted?: (id: string) => void;
+  activeEditingSale?: Sale | null;
+  clearActiveEditing?: () => void;
   onBackToSales: () => void;
   addToast: (
     message: string,
@@ -154,13 +165,29 @@ export function CelularAssistenciaView({
   onRequestOpenRegister,
   onSaleSaved,
   onBudgetSaved,
+  onBudgetExecuted,
+  activeEditingSale = null,
+  clearActiveEditing,
   onBackToSales,
   addToast,
 }: CelularAssistenciaViewProps) {
   const [osMode, setOsMode] = useState<"venda_os" | "orcamento_os">("venda_os");
-  // Cliente
+  // Cliente (Pessoa Física / Empresa + Autocomplete A-Z + ViaCEP)
   const [clientName, setClientName] = useState("");
   const [clientPhone, setClientPhone] = useState("");
+  const [savedClients, setSavedClients] = useState<any[]>([]);
+  const [clientType, setClientType] = useState<"fisica" | "empresa">("fisica");
+  const [companyEntityName, setCompanyEntityName] = useState("");
+  const [responsibleName, setResponsibleName] = useState("");
+  const [clientDocument, setClientDocument] = useState("");
+  const [clientCep, setClientCep] = useState("");
+  const [clientStreet, setClientStreet] = useState("");
+  const [clientNeighborhood, setClientNeighborhood] = useState("");
+  const [clientCityState, setClientCityState] = useState("");
+  const [clientNumber, setClientNumber] = useState("");
+  const [clientComplement, setClientComplement] = useState("");
+  const [showClientDropdown, setShowClientDropdown] = useState(false);
+  const [isFetchingCep, setIsFetchingCep] = useState(false);
 
   // Ficha de Entrada do Aparelho (OS)
   const [deviceModel, setDeviceModel] = useState("");
@@ -212,6 +239,109 @@ export function CelularAssistenciaView({
 
   const clientInputRef = useRef<HTMLInputElement | null>(null);
   const patternCanvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    if (!activeEditingSale) return;
+    setOsMode(activeEditingSale.isBudget ? "orcamento_os" : "venda_os");
+
+    const rawName = String(activeEditingSale.clientName || "");
+    const rawPhone = String(activeEditingSale.clientPhone || "");
+    const matchedClient = savedClients.find((c) => {
+      const n = String(c.companyName || c.company_name || c.name || c.nome || "").trim().toLowerCase();
+      return n && n === rawName.trim().toLowerCase();
+    });
+
+    if (matchedClient && (matchedClient.tipo === "empresa" || matchedClient.companyName || matchedClient.company_name)) {
+      setClientType("empresa");
+      setCompanyEntityName(matchedClient.companyName || matchedClient.company_name || rawName);
+      setClientName(matchedClient.companyName || matchedClient.company_name || rawName);
+      setResponsibleName(matchedClient.responsibleName || matchedClient.responsible_name || "");
+      setClientDocument(matchedClient.document || matchedClient.cpf_cnpj || "");
+      setClientCep(matchedClient.cep || "");
+      setClientStreet(matchedClient.street || matchedClient.logradouro || matchedClient.address || "");
+      setClientNeighborhood(matchedClient.neighborhood || matchedClient.bairro || "");
+      setClientCityState(matchedClient.cityState || matchedClient.cidade_uf || "");
+      setClientNumber(matchedClient.number || matchedClient.numero || "");
+      setClientComplement(matchedClient.complement || matchedClient.complemento || "");
+    } else {
+      setClientType("fisica");
+      setClientName(rawName);
+      setCompanyEntityName("");
+      setResponsibleName("");
+      setClientDocument("");
+      setClientCep("");
+      setClientStreet(activeEditingSale.deliveryAddress || "");
+      setClientNeighborhood("");
+      setClientCityState("");
+      setClientNumber("");
+      setClientComplement("");
+    }
+    setClientPhone(rawPhone);
+    setShowClientDropdown(false);
+
+    const os = activeEditingSale.celularOsData;
+    setDeviceModel(os?.deviceModel || "");
+    setDeviceImei(os?.deviceImei || "");
+    setHasInvoice(os?.hasInvoice === "Sim" ? "Sim" : "Não");
+    setUnderWarranty(os?.underWarranty === "Sim" ? "Sim" : "Não");
+    const validWarranty = WARRANTY_OPTIONS.includes(os?.serviceWarranty as any)
+      ? (os?.serviceWarranty as (typeof WARRANTY_OPTIONS)[number])
+      : "90 dias";
+    setServiceWarranty(validWarranty);
+    setNumericPassword(os?.numericPassword || "");
+    setPatternPoints(Array.isArray(os?.patternPoints) ? [...os.patternPoints] : []);
+    setPhysicalChecklist(Array.isArray(os?.physicalChecklist) ? [...os.physicalChecklist] : []);
+    setPhysicalOther(os?.physicalOther || "");
+    setReportedDefect(os?.reportedDefect || "");
+
+    if (activeEditingSale.deliveryDate) {
+      setDeliveryDate(String(activeEditingSale.deliveryDate).split("T")[0]);
+    }
+    setDeliveredNow(Boolean(activeEditingSale.materialEntregue));
+
+    const editItems = Array.isArray(activeEditingSale.items) && activeEditingSale.items.length > 0
+      ? activeEditingSale.items.map((it, idx) => ({
+          id: it.id || `os-edit-${Date.now()}-${idx}`,
+          productId: it.productId,
+          description: it.description || "",
+          quantity: Math.max(1, Number(it.quantity) || 1),
+          unitCost: Number(it.unitCost || 0),
+          unitValue: Number(it.unitValue || 0),
+        }))
+      : [
+          {
+            id: `os-edit-blank-${Date.now()}`,
+            description: "",
+            quantity: 1,
+            unitCost: 0,
+            unitValue: 0,
+          },
+        ];
+    setLines(editItems);
+
+    const disc = Number(activeEditingSale.discount || 0);
+    setDiscountInput(disc > 0 ? String(disc) : "");
+
+    const pm = String(activeEditingSale.paymentMethod || "pix").toLowerCase();
+    if (pm === "dinheiro" || pm === "cartão" || pm === "pix") {
+      setPaymentMethod(pm);
+    } else if (pm === "cartao") {
+      setPaymentMethod("cartão");
+    } else {
+      setPaymentMethod("pix");
+    }
+
+    const total = Number(activeEditingSale.totalValue || 0);
+    const down = Number(activeEditingSale.downPayment || 0);
+    if (!activeEditingSale.isBudget && down < total) {
+      setPayFullTotal(false);
+      setPaidAmountInput(down > 0 ? String(down) : "");
+    } else {
+      setPayFullTotal(true);
+      setPaidAmountInput("");
+    }
+    setAmountReceivedInput("");
+  }, [activeEditingSale?.id]);
 
   // Draw connecting lines on the 9-point pattern canvas whenever patternPoints changes
   useEffect(() => {
@@ -273,6 +403,124 @@ export function CelularAssistenciaView({
     () => resolveCompanyId(currentUser || company?.company_id || ""),
     [currentUser, company?.company_id]
   );
+
+  useEffect(() => {
+    let cancelled = false;
+    const loadClients = async () => {
+      if (!companyScopeId) return;
+      try {
+        const list = await dbGetClientes(companyScopeId);
+        if (!cancelled && Array.isArray(list)) {
+          list.sort((a, b) => {
+            const nameA = String(a.companyName || a.company_name || a.name || a.nome || "").toLowerCase();
+            const nameB = String(b.companyName || b.company_name || b.name || b.nome || "").toLowerCase();
+            return nameA.localeCompare(nameB, "pt-BR");
+          });
+          setSavedClients(list);
+        }
+      } catch {}
+    };
+    void loadClients();
+    return () => {
+      cancelled = true;
+    };
+  }, [companyScopeId, currentUser?.id]);
+
+  const handleCepChange = async (val: string) => {
+    const clean = val.replace(/\D/g, "").substring(0, 8);
+    setClientCep(clean);
+    if (clean.length === 8) {
+      try {
+        setIsFetchingCep(true);
+        const res = await fetch(`https://viacep.com.br/ws/${clean}/json/`);
+        const data = await res.json();
+        if (!data.erro) {
+          if (data.logradouro) setClientStreet(data.logradouro);
+          if (data.bairro) setClientNeighborhood(data.bairro);
+          if (data.localidade && data.uf) setClientCityState(`${data.localidade} / ${data.uf}`);
+          emitGlobalToast("CEP localizado com sucesso!", "success");
+        } else {
+          emitGlobalToast("CEP não encontrado.", "warning");
+        }
+      } catch (e) {
+        console.warn("Erro ao buscar CEP:", e);
+      } finally {
+        setIsFetchingCep(false);
+      }
+    }
+  };
+
+  const filteredAutocompleteClients = useMemo(() => {
+    const activeText = (clientType === "empresa" && companyEntityName.trim() ? companyEntityName : clientName)
+      .trim()
+      .toLowerCase();
+    const safeList = Array.isArray(savedClients) ? savedClients : [];
+    if (!activeText) {
+      return [...safeList]
+        .sort((a, b) => {
+          const nameA = String(a.companyName || a.company_name || a.name || a.nome || "").toLowerCase();
+          const nameB = String(b.companyName || b.company_name || b.name || b.nome || "").toLowerCase();
+          return nameA.localeCompare(nameB, "pt-BR");
+        })
+        .slice(0, 10);
+    }
+    return safeList
+      .filter((c) => {
+        const nameMatch = String(c.name || c.nome || "").toLowerCase().includes(activeText);
+        const compMatch = String(c.companyName || c.company_name || "").toLowerCase().includes(activeText);
+        const docMatch = String(c.document || c.cpf_cnpj || "").toLowerCase().includes(activeText);
+        const respMatch = String(c.responsibleName || c.responsible_name || "").toLowerCase().includes(activeText);
+        const phoneMatch = String(c.phone || c.telefone || "").toLowerCase().includes(activeText);
+        return nameMatch || compMatch || docMatch || respMatch || phoneMatch;
+      })
+      .sort((a, b) => {
+        const nameA = String(a.companyName || a.company_name || a.name || a.nome || "").toLowerCase();
+        const nameB = String(b.companyName || b.company_name || b.name || b.nome || "").toLowerCase();
+        return nameA.localeCompare(nameB, "pt-BR");
+      });
+  }, [clientName, companyEntityName, clientType, savedClients]);
+
+  const handleSelectClient = (c: any) => {
+    const isCompany = c.tipo === "empresa" || !!(c.companyName || c.company_name);
+    const primaryName = c.name || c.nome || c.companyName || c.company_name || "";
+    const phoneVal = c.phone || c.telefone || c.celular || "";
+    setClientPhone(phoneVal);
+
+    if (isCompany) {
+      setClientType("empresa");
+      const compName = c.companyName || c.company_name || primaryName;
+      setCompanyEntityName(compName);
+      setClientName(compName);
+      setResponsibleName(c.responsibleName || c.responsible_name || "");
+      setClientDocument(c.document || c.cpf_cnpj || "");
+      setClientCep(c.cep || "");
+      setClientStreet(c.street || c.logradouro || c.address || c.endereco || "");
+      setClientNeighborhood(c.neighborhood || c.bairro || "");
+      setClientCityState(
+        c.cityState ||
+          c.cidade_uf ||
+          (c.city || c.cidade
+            ? `${c.city || c.cidade}${c.state || c.estado ? ` / ${c.state || c.estado}` : ""}`
+            : "")
+      );
+      setClientNumber(c.number || c.numero || "");
+      setClientComplement(c.complement || c.complemento || "");
+    } else {
+      setClientType("fisica");
+      setClientName(primaryName);
+      setCompanyEntityName("");
+      setResponsibleName("");
+      setClientDocument("");
+      setClientCep("");
+      setClientStreet("");
+      setClientNeighborhood("");
+      setClientCityState("");
+      setClientNumber("");
+      setClientComplement("");
+    }
+
+    setShowClientDropdown(false);
+  };
 
   const shortcutStorageKey = useMemo(
     () => (companyScopeId ? `NUCLEO_CELULAR_QUICK_SHORTCUTS_${companyScopeId}` : ""),
@@ -831,10 +1079,12 @@ export function CelularAssistenciaView({
         return n > max ? n : max;
       }, existingSales.length) + 1;
 
-    const saleId = `${forBudget ? "cel-orc" : "cel"}-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 6)
-      .toUpperCase()}`;
+    const saleId =
+      activeEditingSale?.id ||
+      `${forBudget ? "cel-orc" : "cel"}-${Date.now()}-${Math.random()
+        .toString(36)
+        .slice(2, 6)
+        .toUpperCase()}`;
 
     const paidNow = forBudget ? 0 : Number(effectiveDownPayment.toFixed(2));
     const bal = forBudget ? Number(finalTotal.toFixed(2)) : Number(balanceDue.toFixed(2));
@@ -843,17 +1093,27 @@ export function CelularAssistenciaView({
         ? parsedReceived
         : paidNow;
 
+    const resolvedClient = sanitizeTextInput(
+      clientType === "empresa" && companyEntityName.trim()
+        ? companyEntityName.trim()
+        : clientName.trim()
+    );
+    const companyAddressStr = [clientStreet, clientNumber, clientNeighborhood, clientCityState]
+      .map((part) => sanitizeTextInput(part))
+      .filter(Boolean)
+      .join(", ");
+
     return {
       id: saleId,
-      orderNumber: nextSeq,
+      orderNumber: activeEditingSale?.orderNumber || nextSeq,
       segmento: "Celular",
       segment: "Celular",
-      clientName: clientName.trim() || "Balcão Assistência",
-      clientPhone: clientPhone.trim(),
+      clientName: resolvedClient || "Balcão Assistência",
+      clientPhone: sanitizeTextInput(clientPhone.trim()),
       items: saleItems,
       useMotoboy: false,
       motoboyCost: 0,
-      deliveryAddress: "",
+      deliveryAddress: clientType === "empresa" ? companyAddressStr : "",
       deliveryDate: deliveryDate || todayLocal,
       deliveryReason: summaryParts.join(" | "),
       discount: Number(discountValue.toFixed(2)),
@@ -863,8 +1123,8 @@ export function CelularAssistenciaView({
       balanceDue: bal,
       netProfit: Number(expectedNetProfit.toFixed(2)),
       clientImage: null,
-      date: nowIso,
-      orderDate: todayLocal,
+      date: activeEditingSale?.isBudget && !forBudget ? nowIso : (activeEditingSale?.date || nowIso),
+      orderDate: activeEditingSale?.isBudget && !forBudget ? todayLocal : (activeEditingSale?.orderDate || todayLocal),
       isBudget: forBudget,
       paymentMethod,
       materialEntregue: !forBudget && deliveredNow && bal <= 0.001,
@@ -874,9 +1134,9 @@ export function CelularAssistenciaView({
         !forBudget && deliveredNow && bal <= 0.001 ? nowIso : undefined,
       deliveredRole:
         !forBudget && deliveredNow && bal <= 0.001 ? operatorRole : undefined,
-      sellerId: operatorId,
-      sellerName: operatorName,
-      sellerRole: operatorRole,
+      sellerId: activeEditingSale?.sellerId || operatorId,
+      sellerName: activeEditingSale?.sellerName || operatorName,
+      sellerRole: activeEditingSale?.sellerRole || operatorRole,
       amountReceived: Number(receivedVal.toFixed(2)),
       changeAmount: forBudget ? 0 : changeAmount,
       celularOsData,
@@ -894,8 +1154,9 @@ export function CelularAssistenciaView({
             ]
           : [],
       auditLog: [
+        ...(Array.isArray(activeEditingSale?.auditLog) ? activeEditingSale.auditLog : []),
         {
-          action: "criacao",
+          action: activeEditingSale ? "edicao" : "criacao",
           timestamp: nowIso,
           userId: operatorId,
           userName: operatorName,
@@ -950,8 +1211,19 @@ export function CelularAssistenciaView({
   };
 
   const resetFormForNewOs = () => {
+    setClientType("fisica");
     setClientName("");
     setClientPhone("");
+    setCompanyEntityName("");
+    setResponsibleName("");
+    setClientDocument("");
+    setClientCep("");
+    setClientStreet("");
+    setClientNeighborhood("");
+    setClientCityState("");
+    setClientNumber("");
+    setClientComplement("");
+    setShowClientDropdown(false);
     setDeviceModel("");
     setDeviceImei("");
     setHasInvoice("Não");
@@ -1000,6 +1272,15 @@ export function CelularAssistenciaView({
     setIsSaving(true);
     try {
       const isBudgetSave = osMode === "orcamento_os";
+      const resolvedClient = sanitizeTextInput(
+        clientType === "empresa" && companyEntityName.trim()
+          ? companyEntityName.trim()
+          : clientName.trim()
+      );
+      const companyAddressStr = [clientStreet, clientNumber, clientNeighborhood, clientCityState]
+        .map((part) => sanitizeTextInput(part))
+        .filter(Boolean)
+        .join(", ");
       const newSale = buildCurrentOsRecord(isBudgetSave);
 
       const savedOk =
@@ -1007,6 +1288,49 @@ export function CelularAssistenciaView({
           ? await onBudgetSaved(newSale)
           : await onSaleSaved(newSale);
       if (!savedOk) return;
+
+      if (!isBudgetSave && activeEditingSale?.isBudget && onBudgetExecuted) {
+        onBudgetExecuted(activeEditingSale.id);
+      }
+      if (activeEditingSale && clearActiveEditing) {
+        clearActiveEditing();
+      }
+
+      if (resolvedClient && !isQuickSaleClient(resolvedClient) && resolvedClient.toLowerCase() !== "balcão assistência") {
+        const scopeId = resolveCompanyId(currentUser || company?.company_id || "");
+        if (scopeId && isSuperDbConfigured()) {
+          dbSaveCliente(
+            {
+              tipo: clientType,
+              name: resolvedClient,
+              companyName: sanitizeTextInput(companyEntityName.trim()) || (clientType === "empresa" ? resolvedClient : ""),
+              responsibleName: sanitizeTextInput(responsibleName.trim()),
+              document: sanitizeTextInput(clientDocument.trim()),
+              phone: sanitizeTextInput(clientPhone.trim()),
+              cep: sanitizeTextInput(clientCep.trim()),
+              street: sanitizeTextInput(clientStreet.trim()),
+              neighborhood: sanitizeTextInput(clientNeighborhood.trim()),
+              cityState: sanitizeTextInput(clientCityState.trim()),
+              number: sanitizeTextInput(clientNumber.trim()),
+              complement: sanitizeTextInput(clientComplement.trim()),
+              address: companyAddressStr || undefined,
+            },
+            scopeId
+          )
+            .then(() => dbGetClientes(scopeId))
+            .then((refreshed) => {
+              if (Array.isArray(refreshed)) {
+                refreshed.sort((a, b) => {
+                  const nameA = String(a.companyName || a.company_name || a.name || a.nome || "").toLowerCase();
+                  const nameB = String(b.companyName || b.company_name || b.name || b.nome || "").toLowerCase();
+                  return nameA.localeCompare(nameB, "pt-BR");
+                });
+                setSavedClients(refreshed);
+              }
+            })
+            .catch(() => {});
+        }
+      }
 
       setLastSavedSale(newSale);
       setCompletedSaleModal(newSale);
@@ -1044,6 +1368,29 @@ export function CelularAssistenciaView({
           >
             Abrir Caixa Agora
           </button>
+        </div>
+      )}
+
+      {activeEditingSale && (
+        <div className="p-3 bg-amber-500/15 border border-amber-400/50 rounded-xl flex flex-wrap items-center justify-between gap-2 text-amber-200">
+          <div className="flex items-center gap-2 text-xs font-black uppercase tracking-wide">
+            <Pencil className="h-4 w-4 text-amber-400 shrink-0" />
+            <span>
+              Editando {activeEditingSale.isBudget ? "Orçamento O.S." : "O.S."} de {activeEditingSale.clientName}
+            </span>
+          </div>
+          {clearActiveEditing && (
+            <button
+              type="button"
+              onClick={() => {
+                clearActiveEditing();
+                resetFormForNewOs();
+              }}
+              className="px-3 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 text-amber-300 border border-amber-400/40 text-xs font-bold cursor-pointer transition active:scale-95"
+            >
+              Cancelar Edição
+            </button>
+          )}
         </div>
       )}
 
@@ -1159,52 +1506,377 @@ export function CelularAssistenciaView({
       </div>
 
       {/* 1. BLOCO CLIENTE + PREVISÃO */}
-      <div className="bg-[#0b1329]/90 border border-slate-800 rounded-2xl p-4 shadow-lg">
-        <div className="flex items-center gap-2 mb-3">
-          <UserIcon className="h-4 w-4 text-cyan-400" />
-          <h3 className="text-xs font-black uppercase tracking-wider text-white">
-            1. Dados do Cliente
-          </h3>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-          <div>
-            <label className="block text-[11px] font-bold text-slate-400 mb-1">
-              Nome do Cliente
-            </label>
-            <input
-              ref={clientInputRef}
-              type="text"
-              value={clientName}
-              onChange={(e) => setClientName(e.target.value)}
-              placeholder="Ex: Maria Souza (ou vazio p/ Balcão)"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-violet-500 text-xs text-white outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold text-slate-400 mb-1">
-              WhatsApp / Telefone
-            </label>
-            <input
-              type="text"
-              value={clientPhone}
-              onChange={(e) => setClientPhone(e.target.value)}
-              placeholder="(11) 99999-9999"
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-violet-500 text-xs text-white outline-none"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] font-bold text-slate-400 mb-1 flex items-center gap-1">
-              <Calendar className="h-3 w-3 text-cyan-400" />
-              <span>Previsão de Entrega</span>
-            </label>
-            <input
-              type="date"
-              value={deliveryDate}
-              onChange={(e) => setDeliveryDate(e.target.value)}
-              className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-violet-500 text-xs text-white outline-none"
-            />
+      <div className="bg-[#0b1329]/90 border border-slate-800 rounded-2xl p-3.5 sm:p-4 shadow-lg relative">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 mb-3">
+          <div className="flex flex-wrap items-center gap-2 sm:gap-2.5">
+            <div className="flex items-center gap-2">
+              <UserIcon className="h-4 w-4 text-cyan-400 shrink-0" />
+              <h3 className="text-xs font-black uppercase tracking-wider text-white">
+                1. Dados do Cliente
+              </h3>
+            </div>
+
+            {/* Seletor Pessoa Física / Empresa */}
+            <div className="flex items-center bg-slate-900/90 p-0.5 rounded-xl border border-slate-700/80 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setClientType("fisica")}
+                className={`px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                  clientType === "fisica"
+                    ? "bg-cyan-500 text-slate-950 font-black shadow-[0_0_10px_rgba(6,182,212,0.4)]"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <UserIcon className="h-3 w-3 shrink-0" />
+                <span>Pessoa Física</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setClientType("empresa")}
+                className={`px-2 sm:px-2.5 py-1 rounded-lg transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                  clientType === "empresa"
+                    ? "bg-gradient-to-r from-amber-500 to-yellow-500 text-slate-950 font-black shadow-[0_0_10px_rgba(245,158,11,0.4)]"
+                    : "text-slate-400 hover:text-slate-200"
+                }`}
+              >
+                <Building2 className="h-3 w-3 shrink-0" />
+                <span>Empresa</span>
+              </button>
+            </div>
           </div>
         </div>
+
+        {clientType === "fisica" ? (
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div className="relative">
+              <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                Nome do Cliente
+              </label>
+              <div className="relative">
+                <input
+                  ref={clientInputRef}
+                  type="text"
+                  value={clientName}
+                  onFocus={() => setShowClientDropdown(true)}
+                  onBlur={() => setTimeout(() => setShowClientDropdown(false), 250)}
+                  onChange={(e) => {
+                    setClientName(e.target.value);
+                    setShowClientDropdown(true);
+                  }}
+                  placeholder="Ex: Maria Souza (ou vazio p/ Balcão)"
+                  className="w-full pl-3 pr-8 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-cyan-400 text-xs text-white outline-none"
+                />
+                {clientName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setClientName("");
+                      setShowClientDropdown(false);
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 p-0.5 cursor-pointer"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
+
+              {/* Autocomplete Dropdown Pessoa Física (A-Z) */}
+              {showClientDropdown && filteredAutocompleteClients.length > 0 && (
+                <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-[#0b1329] border border-cyan-500/50 rounded-xl shadow-[0_10px_25px_rgba(0,0,0,0.85),0_0_15px_rgba(6,182,212,0.25)] max-h-56 overflow-y-auto divide-y divide-slate-800">
+                  <div className="px-2.5 py-1 text-[9px] font-bold text-cyan-400 uppercase tracking-wider bg-cyan-950/40 flex items-center justify-between">
+                    <span>Clientes Cadastrados (A-Z)</span>
+                    <span className="text-[8px] text-slate-400 font-normal">Clique para preencher</span>
+                  </div>
+                  {filteredAutocompleteClients.map((c, idx) => (
+                    <div
+                      key={c.id || idx}
+                      onMouseDown={() => handleSelectClient(c)}
+                      className="px-3 py-2 hover:bg-cyan-500/15 cursor-pointer transition-colors flex items-center justify-between text-xs"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="h-5 w-5 rounded bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 shrink-0 text-[10px]">
+                          {c.tipo === "empresa" || c.companyName ? (
+                            <Building2 className="h-3 w-3 text-amber-400" />
+                          ) : (
+                            <UserIcon className="h-3 w-3 text-cyan-400" />
+                          )}
+                        </span>
+                        <div className="truncate">
+                          <span className="font-semibold text-slate-100 block truncate">
+                            {c.name || c.nome || c.companyName || c.company_name}
+                          </span>
+                          {(c.tipo === "empresa" || c.companyName) && (c.responsibleName || c.responsible_name) && (
+                            <span className="text-[10px] text-amber-300/80 block truncate">
+                              Resp: {c.responsibleName || c.responsible_name}
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                      {(c.phone || c.telefone) && (
+                        <span className="text-[10px] text-slate-400 font-mono ml-2 shrink-0">
+                          {c.phone || c.telefone}
+                        </span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-400 mb-1">
+                WhatsApp / Telefone
+              </label>
+              <input
+                type="text"
+                value={clientPhone}
+                onChange={(e) => setClientPhone(e.target.value)}
+                placeholder="(11) 99999-9999"
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-violet-500 text-xs text-white outline-none"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-400 mb-1 flex items-center gap-1">
+                <Calendar className="h-3 w-3 text-cyan-400" />
+                <span>Previsão de Entrega</span>
+              </label>
+              <input
+                type="date"
+                value={deliveryDate}
+                onChange={(e) => setDeliveryDate(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-800 focus:border-violet-500 text-xs text-white outline-none"
+              />
+            </div>
+          </div>
+        ) : (
+          /* Campos de Cadastro de Empresa + CEP Automático ViaCEP */
+          <div className="space-y-2.5 bg-amber-500/5 p-3 rounded-xl border border-amber-500/25">
+            {/* Linha 1: Nome da Empresa e Nome do Responsável */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              <div className="relative">
+                <label className="block text-[10px] font-bold text-amber-300 mb-1 uppercase tracking-wider flex items-center gap-1">
+                  <Building2 className="h-3 w-3 text-amber-400 shrink-0" />
+                  <span>Nome da Empresa (Razão Social / Fantasia) *</span>
+                </label>
+                <div className="relative">
+                  <input
+                    ref={clientInputRef}
+                    type="text"
+                    value={companyEntityName}
+                    onFocus={() => setShowClientDropdown(true)}
+                    onBlur={() => setTimeout(() => setShowClientDropdown(false), 250)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setCompanyEntityName(val);
+                      setClientName(val);
+                      setShowClientDropdown(true);
+                    }}
+                    placeholder="Ex: Empresa Alfa Ltda (digite para autocompletar A-Z)"
+                    className="w-full bg-slate-950/90 border border-amber-500/40 text-amber-100 rounded-xl py-2 pl-3 pr-8 text-xs placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-semibold"
+                  />
+                  {companyEntityName && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanyEntityName("");
+                        setClientName("");
+                        setShowClientDropdown(false);
+                      }}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300 p-0.5 cursor-pointer"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                {/* Autocomplete Dropdown Empresa (A-Z) */}
+                {showClientDropdown && filteredAutocompleteClients.length > 0 && (
+                  <div className="absolute left-0 right-0 top-full mt-1 z-50 bg-[#0b1329] border border-amber-500/50 rounded-xl shadow-[0_10px_25px_rgba(0,0,0,0.85),0_0_15px_rgba(245,158,11,0.25)] max-h-56 overflow-y-auto divide-y divide-slate-800">
+                    <div className="px-2.5 py-1 text-[9px] font-bold text-amber-400 uppercase tracking-wider bg-amber-950/40 flex items-center justify-between">
+                      <span>Empresas Cadastradas (A-Z)</span>
+                      <span className="text-[8px] text-slate-400 font-normal">Clique para preencher</span>
+                    </div>
+                    {filteredAutocompleteClients.map((c, idx) => (
+                      <div
+                        key={c.id || idx}
+                        onMouseDown={() => handleSelectClient(c)}
+                        className="px-3 py-2 hover:bg-amber-500/15 cursor-pointer transition-colors flex items-center justify-between text-xs"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="h-5 w-5 rounded bg-slate-800 border border-slate-700 flex items-center justify-center text-slate-300 shrink-0 text-[10px]">
+                            {c.tipo === "empresa" || c.companyName ? (
+                              <Building2 className="h-3 w-3 text-amber-400" />
+                            ) : (
+                              <UserIcon className="h-3 w-3 text-cyan-400" />
+                            )}
+                          </span>
+                          <div className="truncate">
+                            <span className="font-semibold text-slate-100 block truncate">
+                              {c.companyName || c.company_name || c.name || c.nome}
+                            </span>
+                            {(c.responsibleName || c.responsible_name) && (
+                              <span className="text-[10px] text-slate-400 block truncate">
+                                Resp: {c.responsibleName || c.responsible_name}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                        {(c.document || c.phone || c.telefone) && (
+                          <span className="text-[10px] text-slate-400 font-mono ml-2 shrink-0">
+                            {c.document || c.phone || c.telefone}
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
+                  <UserIcon className="h-3 w-3 text-slate-500" />
+                  <span>Nome do Responsável</span>
+                </label>
+                <input
+                  type="text"
+                  value={responsibleName}
+                  onChange={(e) => setResponsibleName(e.target.value)}
+                  placeholder="Ex: Carlos Silva"
+                  className="w-full bg-slate-950/90 border border-slate-800 rounded-xl py-2 px-3 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium"
+                />
+              </div>
+            </div>
+
+            {/* Linha 2: CNPJ ou CPF, WhatsApp/Telefone e Previsão de Entrega */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
+                  <FileText className="h-3 w-3 text-slate-500" />
+                  <span>CNPJ ou CPF</span>
+                </label>
+                <input
+                  type="text"
+                  value={clientDocument}
+                  onChange={(e) => setClientDocument(e.target.value)}
+                  placeholder="Ex: 00.000.000/0001-00"
+                  className="w-full bg-slate-950/90 border border-slate-800 rounded-xl py-2 px-3 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
+                  <Phone className="h-3 w-3 text-slate-500" />
+                  <span>WhatsApp / Telefone</span>
+                </label>
+                <input
+                  type="text"
+                  value={clientPhone}
+                  onChange={(e) => setClientPhone(e.target.value)}
+                  placeholder="(11) 99999-9999"
+                  className="w-full bg-slate-950/90 border border-slate-800 rounded-xl py-2 px-3 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-mono"
+                />
+              </div>
+
+              <div>
+                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider flex items-center gap-1">
+                  <Calendar className="h-3 w-3 text-cyan-400" />
+                  <span>Previsão de Entrega</span>
+                </label>
+                <input
+                  type="date"
+                  value={deliveryDate}
+                  onChange={(e) => setDeliveryDate(e.target.value)}
+                  className="w-full bg-slate-950/90 border border-slate-800 rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-mono"
+                />
+              </div>
+            </div>
+
+            {/* Linha 3: CEP Automático (ViaCEP) + Endereço Completo */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 md:grid-cols-6 gap-2 pt-1.5 border-t border-amber-500/15">
+              <div className="sm:col-span-1 md:col-span-2">
+                <label className="block text-[10px] font-bold text-amber-300 mb-1 uppercase tracking-wider flex items-center gap-1">
+                  <MapPin className="h-3 w-3 text-amber-400" />
+                  <span>CEP (8 dígitos)</span>
+                  {isFetchingCep && <Loader2 className="h-3 w-3 animate-spin text-amber-400" />}
+                </label>
+                <input
+                  type="text"
+                  maxLength={9}
+                  value={clientCep}
+                  onChange={(e) => void handleCepChange(e.target.value)}
+                  placeholder="00000-000"
+                  className="w-full bg-slate-950/90 border border-amber-500/30 rounded-xl py-2 px-3 text-xs text-amber-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-mono"
+                />
+              </div>
+
+              <div className="sm:col-span-2 md:col-span-4">
+                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">
+                  Rua / Logradouro
+                </label>
+                <input
+                  type="text"
+                  value={clientStreet}
+                  onChange={(e) => setClientStreet(e.target.value)}
+                  placeholder="Rua, Avenida, etc."
+                  className="w-full bg-slate-950/90 border border-slate-800 rounded-xl py-2 px-3 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium"
+                />
+              </div>
+
+              <div className="sm:col-span-1 md:col-span-2">
+                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">
+                  Bairro
+                </label>
+                <input
+                  type="text"
+                  value={clientNeighborhood}
+                  onChange={(e) => setClientNeighborhood(e.target.value)}
+                  placeholder="Bairro"
+                  className="w-full bg-slate-950/90 border border-slate-800 rounded-xl py-2 px-3 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium"
+                />
+              </div>
+
+              <div className="sm:col-span-1 md:col-span-2">
+                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">
+                  Cidade / UF
+                </label>
+                <input
+                  type="text"
+                  value={clientCityState}
+                  onChange={(e) => setClientCityState(e.target.value)}
+                  placeholder="Cidade / UF"
+                  className="w-full bg-slate-950/90 border border-slate-800 rounded-xl py-2 px-3 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium"
+                />
+              </div>
+
+              <div className="sm:col-span-1 md:col-span-1">
+                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">
+                  Número
+                </label>
+                <input
+                  type="text"
+                  value={clientNumber}
+                  onChange={(e) => setClientNumber(e.target.value)}
+                  placeholder="Nº"
+                  className="w-full bg-slate-950/90 border border-slate-800 rounded-xl py-2 px-3 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium"
+                />
+              </div>
+
+              <div className="sm:col-span-1 md:col-span-1">
+                <label className="block text-[10px] font-bold text-slate-400 mb-1 uppercase tracking-wider">
+                  Complemento
+                </label>
+                <input
+                  type="text"
+                  value={clientComplement}
+                  onChange={(e) => setClientComplement(e.target.value)}
+                  placeholder="Sala / Galpão"
+                  className="w-full bg-slate-950/90 border border-slate-800 rounded-xl py-2 px-3 text-xs text-slate-100 placeholder-slate-600 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400/30 transition-all font-medium"
+                />
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* 2. BLOCO CENTRAL — FICHA DE ENTRADA DO APARELHO (OS) */}

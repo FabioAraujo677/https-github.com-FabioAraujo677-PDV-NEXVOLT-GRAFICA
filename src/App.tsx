@@ -54,7 +54,7 @@ const LazyLoader = () => (
     </p>
   </div>
 );
-import { Sale, CompanyProfile, Expense, User, CatalogProduct, BusinessSegment, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, inferSaleSegment, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
+import { Sale, CompanyProfile, Expense, User, CatalogProduct, BusinessSegment, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, inferSaleSegment, normalizeBusinessSegment, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
 import { setProductSegmentInCache, setExpenseSegmentInCache } from "./utils/segmentStorage";
 import { loadProductMetaMap, saveProductMetaMap } from "./utils/productCategories";
 import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSuperDB } from "./utils/deletionAudit";
@@ -87,7 +87,7 @@ import { TrialCountdown } from "./components/TrialCountdown";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { CashRegisterModal } from "./components/CashRegisterModal";
 import { TelaDeBloqueio } from "./components/AsaasPixCheckout";
-import { SavedOrcamentosModal } from "./components/SavedOrcamentosModal";
+import { SavedOrcamentosModal, type UnifiedBudgetEntry } from "./components/SavedOrcamentosModal";
 import {
   buildOrcamentoSaleTransfer,
   SavedOrcamento,
@@ -1516,6 +1516,7 @@ export default function App() {
 
   // Track active editing invoice reference
   const [activeEditingSale, setActiveEditingSale] = useState<Sale | null>(null);
+  const [activeEditingCelularSale, setActiveEditingCelularSale] = useState<Sale | null>(null);
   const [preselectedClient, setPreselectedClient] = useState<{ 
     name: string; 
     phone?: string; 
@@ -6393,7 +6394,7 @@ export default function App() {
   };
 
   // Save or edit action handler (SuperDB-first persistence before updating React state / localStorage)
-  const handleSaleSaved = async (newSale: Sale): Promise<boolean> => {
+  const handleSaleSaved = async (newSale: Sale, options?: { suppressToast?: boolean }): Promise<boolean> => {
     if (!requireOpenCashRegister("qualquer venda")) {
       return false;
     }
@@ -6585,30 +6586,32 @@ export default function App() {
 
     broadcastRealtime("sales_updated", { sale: attributedSale }, companyOwnerId);
 
-    setHighPriorityNotification({
-      id: attributedSale.id,
-      title: exists ? "Venda Atualizada!" : "Nova Venda Registrada!",
-      clientName: attributedSale.clientName,
-      totalValue: attributedSale.totalValue,
-      paymentMethod: attributedSale.paymentMethod ? attributedSale.paymentMethod.toUpperCase() : "DINHEIRO",
-    });
+    if (!options?.suppressToast) {
+      setHighPriorityNotification({
+        id: attributedSale.id,
+        title: exists ? "Venda Atualizada!" : "Nova Venda Registrada!",
+        clientName: attributedSale.clientName,
+        totalValue: attributedSale.totalValue,
+        paymentMethod: attributedSale.paymentMethod ? attributedSale.paymentMethod.toUpperCase() : "DINHEIRO",
+      });
 
-    const formattedSaleTotal = `R$ ${Number(attributedSale.totalValue || 0).toLocaleString("pt-BR", {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    })}`;
-    addToast(
-      savedOffline
-        ? `Venda de "${attributedSale.clientName}" salva offline — será sincronizada ao voltar a internet.`
-        : exists
-        ? `Venda de "${attributedSale.clientName}" atualizada com sucesso!`
-        : `Venda de "${attributedSale.clientName}" salva com sucesso!`,
-      savedOffline ? "info" : "sale",
-      {
-        title: savedOffline ? "Venda Salva Offline" : exists ? "Venda Atualizada" : "Venda Salva",
-        amountLabel: formattedSaleTotal,
-      }
-    );
+      const formattedSaleTotal = `R$ ${Number(attributedSale.totalValue || 0).toLocaleString("pt-BR", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      })}`;
+      addToast(
+        savedOffline
+          ? `Venda de "${attributedSale.clientName}" salva offline — será sincronizada ao voltar a internet.`
+          : exists
+          ? `Venda de "${attributedSale.clientName}" atualizada com sucesso!`
+          : `Venda de "${attributedSale.clientName}" salva com sucesso!`,
+        savedOffline ? "info" : "sale",
+        {
+          title: savedOffline ? "Venda Salva Offline" : exists ? "Venda Atualizada" : "Venda Salva",
+          amountLabel: formattedSaleTotal,
+        }
+      );
+    }
     return true;
   };
 
@@ -6808,14 +6811,193 @@ export default function App() {
           }
         : { payments: [] }),
     };
-    handleSaleSaved(officialSale);
-    handleBudgetExecuted(budget.id);
-    addToast("Orçamento faturado e executado com sucesso! 🚀", "success");
+    void (async () => {
+      const ok = await handleSaleSaved(officialSale, { suppressToast: true });
+      if (!ok) return;
+      if (dbSavedOrcamentos.some((o) => o.id === budget.id) && isSuperDbConfigured()) {
+        await dbDeleteOrcamento(budget.id, currentUser).catch(() => {});
+      }
+      handleBudgetExecuted(budget.id);
+      addToast("Orçamento faturado e executado com sucesso! 🚀", "success");
+    })();
+  };
+
+  // Direct conversion of a saved budget into an approved sale (never redirects to Gráfica form)
+  const handleAuthorizeBudgetFromModal = async (entry: UnifiedBudgetEntry): Promise<boolean> => {
+    if (!isRegisterOpenForToday) {
+      addToast("⛔ Caixa Fechado! É necessário abrir o caixa antes de autorizar e converter o orçamento em venda.", "error");
+      setShowCashRegisterModal(true);
+      return false;
+    }
+
+    const companyOwnerId = resolveCompanyId(currentUser);
+    if (!companyOwnerId) {
+      addToast("❌ Usuário não autenticado para converter orçamento.", "error");
+      return false;
+    }
+
+    const nowIso = new Date().toISOString();
+    const todayLocal = getLocalDateFromISO(nowIso) || nowIso.split("T")[0];
+    const operatorRole: "atendente" | "administrador" =
+      currentUser?.role === "atendente" || currentUser?.role === "seller"
+        ? "atendente"
+        : "administrador";
+    const operatorName = currentUser?.name || currentUser?.username || "Administrador";
+    const operatorId = currentUser?.id || "admin";
+
+    let officialSale: Sale;
+
+    if (entry.rawType === "orcamento" && entry.rawOrcamento) {
+      const converted = convertSavedOrcamentoToSale(entry.rawOrcamento);
+      const origSeg: BusinessSegment =
+        normalizeBusinessSegment(
+          (entry.rawOrcamento as any)?.segmento ??
+            (entry.rawOrcamento as any)?.segment ??
+            entry.rawOrcamento.origin
+        ) || inferSaleSegment(converted);
+      const totalVal = Number(converted.totalValue) || 0;
+      const downPay = Math.max(0, Math.min(totalVal, Number(converted.downPayment) || 0));
+      const balDue = Math.max(0, Number((totalVal - downPay).toFixed(2)));
+      officialSale = {
+        ...converted,
+        segmento: origSeg,
+        segment: origSeg,
+        isBudget: false,
+        date: nowIso,
+        orderDate: todayLocal,
+        downPayment: downPay,
+        balanceDue: balDue,
+        sellerId: operatorId,
+        sellerName: operatorName,
+        sellerRole: operatorRole,
+        payments:
+          downPay > 0
+            ? [
+                {
+                  id: `pay-${Date.now()}`,
+                  amount: downPay,
+                  date: nowIso,
+                  method: converted.paymentMethod || "pix",
+                  recordedBy: operatorName,
+                  recordedRole: operatorRole,
+                },
+              ]
+            : [],
+        auditLog: [
+          {
+            action: "autorizacao_orcamento",
+            timestamp: nowIso,
+            userId: operatorId,
+            userName: operatorName,
+            userRole: operatorRole,
+            details: `Orçamento #${entry.id.slice(-6).toUpperCase()} (${entry.rawOrcamento.origin || origSeg}) autorizado e convertido diretamente em venda (Total R$ ${totalVal.toFixed(2)})`,
+          },
+        ],
+        created_at: nowIso,
+      } as Sale;
+    } else {
+      const sourceSale = entry.rawSale;
+      if (!sourceSale) return false;
+      const origSeg: BusinessSegment = inferSaleSegment(sourceSale);
+      const totalVal = Number(sourceSale.totalValue) || 0;
+      const downPay = Math.max(0, Math.min(totalVal, Number(sourceSale.downPayment) || 0));
+      const balDue =
+        sourceSale.balanceDue !== undefined
+          ? Math.max(0, Number(sourceSale.balanceDue))
+          : Math.max(0, Number((totalVal - downPay).toFixed(2)));
+      const existingPayments = Array.isArray(sourceSale.payments)
+        ? sourceSale.payments.map((p) => ({
+            ...p,
+            date: p.date || nowIso,
+            recordedBy: p.recordedBy || operatorName,
+            recordedRole: p.recordedRole || operatorRole,
+          }))
+        : [];
+      const finalPayments =
+        existingPayments.length > 0
+          ? existingPayments
+          : downPay > 0
+          ? [
+              {
+                id: `pay-${Date.now()}`,
+                amount: downPay,
+                date: nowIso,
+                method: sourceSale.paymentMethod || "pix",
+                recordedBy: operatorName,
+                recordedRole: operatorRole,
+              },
+            ]
+          : [];
+
+      officialSale = {
+        ...sourceSale,
+        segmento: origSeg,
+        segment: origSeg,
+        isBudget: false,
+        date: nowIso,
+        orderDate: todayLocal,
+        downPayment: downPay,
+        balanceDue: balDue,
+        payments: finalPayments,
+        sellerId: sourceSale.sellerId || operatorId,
+        sellerName: sourceSale.sellerName || operatorName,
+        sellerRole: sourceSale.sellerRole || operatorRole,
+        auditLog: [
+          ...(Array.isArray(sourceSale.auditLog) ? sourceSale.auditLog : []),
+          {
+            action: "autorizacao_orcamento",
+            timestamp: nowIso,
+            userId: operatorId,
+            userName: operatorName,
+            userRole: operatorRole,
+            details: `Orçamento (${origSeg}) autorizado e convertido diretamente em venda (Total R$ ${totalVal.toFixed(2)})`,
+          },
+        ],
+        created_at: nowIso,
+      } as Sale;
+    }
+
+    const savedOk = await handleSaleSaved(officialSale, { suppressToast: true });
+    if (!savedOk) {
+      return false;
+    }
+
+    if (entry.rawType === "orcamento" && isSuperDbConfigured()) {
+      await dbDeleteOrcamento(entry.id, currentUser).catch((err) => {
+        console.warn("Aviso ao remover orçamento convertido da tabela orcamentos:", err);
+      });
+    }
+
+    handleBudgetExecuted(entry.id);
+    if (activeEditingSale?.id === entry.id) {
+      setActiveEditingSale(null);
+    }
+    if (activeEditingCelularSale?.id === entry.id) {
+      setActiveEditingCelularSale(null);
+    }
+    setShowSavedOrcamentosModal(false);
+
+    if (typeof window !== "undefined") {
+      window.dispatchEvent(new CustomEvent("orcamentos_updated", { detail: { id: entry.id } }));
+    }
+
+    playAlertSound("success");
+    addToast("Orçamento autorizado e convertido em venda com sucesso!", "success");
+    return true;
   };
 
   // Select client from table history to load into form edits
   const handleEditSale = (sale: Sale) => {
     requestAdminUnlock(() => {
+      setIsStandbyActive(false);
+      if (isCelularOsSale(sale) || inferSaleSegment(sale) === "Celular") {
+        setActiveEditingCelularSale(sale);
+        setActiveEditingSale(null);
+        setActiveTab("celular");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+      setActiveEditingCelularSale(null);
       setActiveEditingSale(sale);
       // Auto shift focus to launcher tab
       setActiveTab("sale");
@@ -8441,6 +8623,9 @@ export default function App() {
                       onRequestOpenRegister={() => setShowCashRegisterModal(true)}
                       onSaleSaved={handleSaleSaved}
                       onBudgetSaved={handleBudgetSaved}
+                      onBudgetExecuted={handleBudgetExecuted}
+                      activeEditingSale={activeEditingCelularSale}
+                      clearActiveEditing={() => setActiveEditingCelularSale(null)}
                       onBackToSales={() => (isGraficaEnabled ? setActiveTab("sale") : setIsStandbyActive(true))}
                       addToast={addToast}
                     />
@@ -10158,6 +10343,7 @@ export default function App() {
         onOrcamentosCountChange={setSavedOrcamentosCount}
         onEditOrcamento={(saved) => {
           setShowSavedOrcamentosModal(false);
+          setIsStandbyActive(false);
           setPendingOrcamentoToEdit(saved);
           setActiveTab("orcamento");
         }}
@@ -10166,6 +10352,7 @@ export default function App() {
           handleEditSale(sale);
         }}
         onDeleteBudget={handleDeleteBudget}
+        onAuthorizeBudget={handleAuthorizeBudgetFromModal}
         onSendToSale={(savedOrSale: any) => {
           if (savedOrSale?.isBudget !== undefined || savedOrSale?.totalValue !== undefined) {
             setShowSavedOrcamentosModal(false);

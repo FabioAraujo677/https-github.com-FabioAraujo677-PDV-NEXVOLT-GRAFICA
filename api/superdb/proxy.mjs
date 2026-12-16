@@ -44,6 +44,24 @@ const buildSubUrl = (req) => {
 
 const AUTH_LOOKUP_TABLES = new Set(["users", "usuarios", "atendentes", "sub_usuarios", "profiles"]);
 
+const stripSensitiveAuthPayload = (value) => {
+  if (Array.isArray(value)) {
+    return value.map(stripSensitiveAuthPayload);
+  }
+  if (value && typeof value === "object") {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) {
+      const lower = k.toLowerCase();
+      if (lower === "password" || lower === "senha" || lower === "senha_hash" || lower === "password_hash") {
+        continue;
+      }
+      out[k] = v;
+    }
+    return out;
+  }
+  return value;
+};
+
 export default async function handler(req, res) {
   if (applySameHostCors(req, res)) return;
 
@@ -205,6 +223,16 @@ export default async function handler(req, res) {
         status: upstreamRes.status,
         raw: rawText ? rawText.slice(0, 500) : undefined
       });
+    }
+
+    if (isRestRequest && restTable && AUTH_LOOKUP_TABLES.has(restTable)) {
+      const rawText = buf.toString("utf-8");
+      if (rawText.trim()) {
+        try {
+          const parsed = JSON.parse(rawText);
+          return sendJson(res, upstreamRes.status, stripSensitiveAuthPayload(parsed));
+        } catch {}
+      }
     }
 
     return sendBuffer(res, upstreamRes.status, buf);

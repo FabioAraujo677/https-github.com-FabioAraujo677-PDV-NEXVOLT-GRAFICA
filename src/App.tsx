@@ -138,6 +138,7 @@ import {
   isCashSessionExplicitlyClosed,
   dbPublishSystemStructure,
   dbGetSystemConfig,
+  runPublicSelectWithColumnFallback,
   downloadSystemBackupFile,
   clearAllTenantBrowserCache,
   clearTenantIndexedDbCache,
@@ -551,11 +552,11 @@ export default function App() {
         const client = getSuperdb();
         if (!client) return;
 
-        const { data, error } = await client
-          .from('users')
-          .select('*')
-          .eq('id', currentUser.id)
-          .maybeSingle();
+        const { data, error } = await runPublicSelectWithColumnFallback(
+          'users',
+          (cols) => client.from('users').select(cols).eq('id', currentUser.id).maybeSingle(),
+          ['id', 'status', 'status_assinatura']
+        );
 
         if (error || !data) return;
 
@@ -1044,11 +1045,11 @@ export default function App() {
         
         // 1. Consulta diretamente a tabela 'users' (onde o Realtime está habilitado)
         try {
-          const { data: userData, error: userErr } = await client
-            .from('users')
-            .select('*')
-            .eq('id', currentUser.id)
-            .maybeSingle();
+          const { data: userData, error: userErr } = await runPublicSelectWithColumnFallback(
+            'users',
+            (cols) => client.from('users').select(cols).eq('id', currentUser.id).maybeSingle(),
+            ['id', 'status', 'status_assinatura', 'status_sistema']
+          );
           if (!userErr && userData) {
             dbStatus = (userData.status || userData.status_assinatura || "").toString().trim();
             const s = (userData.status || "").toString().trim().toLowerCase();
@@ -1071,11 +1072,11 @@ export default function App() {
 
         // 2. Fallback secundário e sincronização de perfis (tabela 'profiles')
         try {
-          const { data: profileData, error: profErr } = await client
-            .from('profiles')
-            .select('*')
-            .eq('id', currentUser.id)
-            .maybeSingle();
+          const { data: profileData, error: profErr } = await runPublicSelectWithColumnFallback(
+            'profiles',
+            (cols) => client.from('profiles').select(cols).eq('id', currentUser.id).maybeSingle(),
+            ['id', 'status', 'status_assinatura', 'plano', 'plan', 'trial_end', 'data_expiracao']
+          );
           if (!profErr && profileData) {
             const pStatus = (profileData.status || profileData.status_assinatura || "").toString().trim();
             const pPlan = (profileData.plano || profileData.plan || "").toString().trim();

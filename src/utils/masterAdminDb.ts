@@ -2,6 +2,7 @@ import {
   ensureMasterAuthenticatedSession,
   getSuperdb,
   isMissingColumnError,
+  runPublicSelectWithColumnFallback,
   sanitizeApiErrorMessage,
 } from "../superdb";
 import { broadcastRealtime } from "../realtime";
@@ -350,7 +351,9 @@ export async function fetchMasterHierarchy(): Promise<{
   try {
     const safeSelect = async (table: string) => {
       try {
-        const res = await client.from(table).select("*");
+        const res = await runPublicSelectWithColumnFallback(table, (cols) =>
+          client.from(table).select(cols)
+        );
         if (res.error) {
           if (isMissingTableError(res.error)) return { rows: [], error: null };
           return {

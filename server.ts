@@ -690,6 +690,29 @@ function registerApiRoutes(app: express.Express) {
         });
       }
 
+      if (isRestRequest && restTable && AUTH_LOOKUP_TABLES.has(restTable)) {
+        const rawText = buf.toString("utf-8");
+        if (rawText.trim()) {
+          try {
+            const parsed = JSON.parse(rawText);
+            const stripRow = (item: any): any => {
+              if (Array.isArray(item)) return item.map(stripRow);
+              if (item && typeof item === "object") {
+                const out: Record<string, any> = {};
+                for (const [k, v] of Object.entries(item)) {
+                  const kl = k.toLowerCase();
+                  if (kl === "password" || kl === "senha" || kl === "senha_hash" || kl === "password_hash") continue;
+                  out[k] = v;
+                }
+                return out;
+              }
+              return item;
+            };
+            return res.status(upstreamRes.status).json(stripRow(parsed));
+          } catch {}
+        }
+      }
+
       return res.status(upstreamRes.status).send(buf);
     } catch (err: any) {
       const extracted = extractExactErrorDetails(err, 502, err?.message);
@@ -718,12 +741,19 @@ function registerApiRoutes(app: express.Express) {
         return res.json(data.users || []);
       }
 
+      const stripUserSecrets = (rows: any[]) =>
+        (Array.isArray(rows) ? rows : []).map((row: any) => {
+          if (!row || typeof row !== "object") return row;
+          const { password: _p, senha: _s, senha_hash: _sh, password_hash: _ph, ...safeRow } = row;
+          return safeRow;
+        });
+
       const { data, error } = await superdb.from("users").select("*");
       if (error) {
         const { data: uData } = await superdb.from("usuarios").select("*");
-        return res.json(uData || []);
+        return res.json(stripUserSecrets(uData || []));
       }
-      return res.json(data || []);
+      return res.json(stripUserSecrets(data || []));
     } catch (err: any) {
       console.error("[Admin API] Error listing users:", err.message);
       return res.status(500).json({ error: err.message });

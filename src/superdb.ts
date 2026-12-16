@@ -611,13 +611,17 @@ async function enrichAuthUserFromDbDirect(client: any, authUser: any): Promise<{
 
   for (const tbl of tablesToCheck) {
     try {
-      const byId = await client.from(tbl).select("*").eq("id", authUser.id).limit(1).maybeSingle();
+      const byId = await runPublicSelectWithColumnFallback(tbl, (cols) =>
+        client.from(tbl).select(cols).eq("id", authUser.id).limit(1).maybeSingle()
+      );
       if (byId?.data) {
         dbUser = byId.data;
         break;
       }
       if (emailStr) {
-        const byEmail = await client.from(tbl).select("*").eq("email", emailStr).limit(1).maybeSingle();
+        const byEmail = await runPublicSelectWithColumnFallback(tbl, (cols) =>
+          client.from(tbl).select(cols).eq("email", emailStr).limit(1).maybeSingle()
+        );
         if (byEmail?.data) {
           dbUser = byEmail.data;
           break;
@@ -1562,7 +1566,9 @@ export async function dbVerifyUserSession(userId: string): Promise<User | null> 
 
   try {
     for (const tbl of ["users", "usuarios", "atendentes", "sub_usuarios", "profiles"]) {
-      const { data, error } = await client.from(tbl).select("*").eq("id", userId).limit(1).maybeSingle();
+      const { data, error } = await runPublicSelectWithColumnFallback(tbl, (cols) =>
+        client.from(tbl).select(cols).eq("id", userId).limit(1).maybeSingle()
+      );
       if (!error && data) {
         const currentStored = getCurrentUserFromStorage();
         const isAtt =
@@ -1661,6 +1667,89 @@ const extractMissingColFromErr = (err: any): string | null => {
   }
   return null;
 };
+
+const SENSITIVE_AUTH_COLUMN_NAMES = new Set([
+  "password",
+  "senha",
+  "senha_hash",
+  "password_hash",
+  "pass",
+  "secret",
+  "token",
+]);
+
+export const PUBLIC_USER_TABLE_COLUMNS: Record<string, string[]> = {
+  users: [
+    "id", "company_id", "owner_id", "user_id", "name", "nome", "username", "usuario",
+    "email", "role", "cargo", "tipo", "is_admin", "permissions", "status",
+    "status_sistema", "status_assinatura", "plano", "trial_end", "data_expiracao",
+    "created_at", "updated_at",
+  ],
+  usuarios: [
+    "id", "company_id", "empresa_id", "user_id", "owner_id", "usuario_principal_id",
+    "nome_completo", "nome", "name", "login", "username", "usuario", "email",
+    "cargo_funcao", "cargo", "role", "permissoes", "permissions", "status",
+    "created_at", "updated_at",
+  ],
+  atendentes: [
+    "id", "company_id", "empresa_id", "user_id", "owner_id", "usuario_principal_id",
+    "nome_completo", "nome", "name", "login", "username", "email",
+    "cargo_funcao", "cargo", "role", "permissoes", "permissions",
+    "created_at", "updated_at",
+  ],
+  sub_usuarios: [
+    "id", "company_id", "empresa_id", "user_id", "owner_id", "usuario_principal_id",
+    "nome_completo", "login", "email", "cargo_funcao", "permissoes",
+    "criado_em", "created_at", "updated_at",
+  ],
+  profiles: [
+    "id", "company_id", "user_id", "owner_id", "name", "nome", "email", "role",
+    "status", "status_sistema", "status_assinatura", "plano", "trial_end",
+    "data_expiracao", "created_at", "updated_at",
+  ],
+  company_profile: [
+    "id", "company_id", "user_id", "owner_id", "trading_name", "nome_fantasia",
+    "name", "nome", "email", "subscription_status", "paid_until", "trial_ends_at",
+    "created_at", "updated_at",
+  ],
+};
+
+export async function runPublicSelectWithColumnFallback<T = any>(
+  table: string,
+  runQuery: (selectClause: string) => Promise<{ data: T; error: any }>,
+  overrideColumns?: string[]
+): Promise<{ data: T; error: any }> {
+  const baseCols = (
+    overrideColumns && overrideColumns.length > 0
+      ? overrideColumns
+      : PUBLIC_USER_TABLE_COLUMNS[table] || ["id"]
+  ).filter((col) => {
+    const clean = String(col || "").trim().toLowerCase();
+    return clean !== "*" && clean.length > 0 && !SENSITIVE_AUTH_COLUMN_NAMES.has(clean);
+  });
+
+  let cols = Array.from(new Set(baseCols));
+  if (cols.length === 0) cols = ["id"];
+
+  let lastRes: { data: T; error: any } = { data: null as unknown as T, error: null };
+  const maxAttempts = Math.min(cols.length, 20);
+  for (let i = 0; i < maxAttempts; i++) {
+    lastRes = await runQuery(cols.join(","));
+    if (!lastRes?.error) return lastRes;
+
+    const missingCol = extractMissingColFromErr(lastRes.error);
+    if (missingCol) {
+      const target = missingCol.toLowerCase();
+      const nextCols = cols.filter((c) => c.toLowerCase() !== target);
+      if (nextCols.length > 0 && nextCols.length < cols.length) {
+        cols = nextCols;
+        continue;
+      }
+    }
+    return lastRes;
+  }
+  return lastRes;
+}
 
 const safeTableUpsert = async (client: any, table: string, initialPayload: Record<string, any>) => {
   const payload = sanitizeRecordForDb({ ...initialPayload });
@@ -3420,23 +3509,20 @@ export async function dbGetUsers(ownerId?: string): Promise<User[]> {
 
     for (const tbl of tables) {
       try {
-        let { data, error } = await client
-          .from(tbl)
-          .select("*")
-          .eq("company_id", companyId);
+        let { data, error } = await runPublicSelectWithColumnFallback(tbl, (cols) =>
+          client.from(tbl).select(cols).eq("company_id", companyId)
+        );
 
         if (error && isMissingColumnError(error, "company_id") && ownerUserId) {
-          const retryOwner = await client
-            .from(tbl)
-            .select("*")
-            .eq("owner_id", ownerUserId);
+          const retryOwner = await runPublicSelectWithColumnFallback(tbl, (cols) =>
+            client.from(tbl).select(cols).eq("owner_id", ownerUserId)
+          );
           data = retryOwner.data;
           error = retryOwner.error;
           if (error && isMissingColumnError(error, "owner_id")) {
-            const retryPrin = await client
-              .from(tbl)
-              .select("*")
-              .eq("usuario_principal_id", ownerUserId);
+            const retryPrin = await runPublicSelectWithColumnFallback(tbl, (cols) =>
+              client.from(tbl).select(cols).eq("usuario_principal_id", ownerUserId)
+            );
             data = retryPrin.data;
           }
         }

@@ -100,7 +100,7 @@ O **Remix** é uma plataforma integrada de Frente de Caixa (PDV), controle de or
 - **RF-24: Modo Standby (Privacidade do Balcão):** Bloqueio instantâneo da tela em momentos de ausência temporária do atendente.
 
 ### 3.8 Módulo: Licenciamento e Assinaturas (SaaS)
-- **RF-25: Cobrança Integrada via Pix (Asaas):** Geração dinâmica de cobrança Pix com QR Code e Copia e Cola, com webhook de confirmação automática.
+- **RF-25: Cobrança Integrada via Pix (Mercado Pago):** Geração dinâmica de cobrança Pix com QR Code e Copia e Cola, com verificação automática de pagamento.
 - **RF-26: Cobrança via Cartão (Stripe):** Checkout seguro para assinaturas e pagamentos com cartões de crédito.
 - **RF-27: Controle de Trial e Período de Testes:** Sistema de contagem regressiva de dias restantes e bloqueio elegante para renovação.
 

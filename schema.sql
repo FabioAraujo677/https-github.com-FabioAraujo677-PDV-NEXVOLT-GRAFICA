@@ -29,7 +29,6 @@ CREATE TABLE IF NOT EXISTS users (
   status_sistema TEXT DEFAULT 'ativo',
   status_assinatura TEXT DEFAULT 'ativo',
   plano TEXT DEFAULT 'trial',
-  asaas_customer_id TEXT,
   trial_end TIMESTAMPTZ,
   data_expiracao TIMESTAMPTZ,
   criado_em TIMESTAMPTZ DEFAULT NOW(),
@@ -52,7 +51,6 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS status TEXT DEFAULT 'ativo';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS status_sistema TEXT DEFAULT 'ativo';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS status_assinatura TEXT DEFAULT 'ativo';
 ALTER TABLE users ADD COLUMN IF NOT EXISTS plano TEXT DEFAULT 'trial';
-ALTER TABLE users ADD COLUMN IF NOT EXISTS asaas_customer_id TEXT;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS trial_end TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS data_expiracao TIMESTAMPTZ;
 ALTER TABLE users ADD COLUMN IF NOT EXISTS criado_em TIMESTAMPTZ DEFAULT NOW();

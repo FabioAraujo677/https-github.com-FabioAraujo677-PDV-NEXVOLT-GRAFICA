@@ -86,7 +86,6 @@ import { WeeklyGoalModal } from "./components/WeeklyGoalModal";
 import { TrialCountdown } from "./components/TrialCountdown";
 import { WelcomeModal } from "./components/WelcomeModal";
 import { CashRegisterModal } from "./components/CashRegisterModal";
-import { TelaDeBloqueio } from "./components/AsaasPixCheckout";
 import { SavedOrcamentosModal, type BudgetAuthorizationPayload } from "./components/SavedOrcamentosModal";
 import {
   buildOrcamentoSaleTransfer,
@@ -376,7 +375,7 @@ export default function App() {
 
   // Subscription & 15-day Trial logic
   const [isSubscribing, setIsSubscribing] = useState(false);
-  const [showAsaasCheckoutModal, setShowAsaasCheckoutModal] = useState(false);
+  const [showSubscriptionModal, setShowSubscriptionModal] = useState(false);
   const [checkoutInitialMethod, setCheckoutInitialMethod] = useState<"pix" | "card" | null>(null);
   const [showExitBackupModal, setShowExitBackupModal] = useState(false);
   const [exportingOnExit, setExportingOnExit] = useState(false);
@@ -7435,7 +7434,7 @@ export default function App() {
       return nextCompany;
     });
 
-    setShowAsaasCheckoutModal(false);
+    setShowSubscriptionModal(false);
 
     if (currentUser && isNowActive) {
       const updatedUser: User = {
@@ -7515,7 +7514,7 @@ export default function App() {
               }
         }
         onSubscriptionVerified={handleSubscriptionVerified}
-        onClose={() => setShowAsaasCheckoutModal(false)}
+        onClose={() => setShowSubscriptionModal(false)}
         onLogout={executeActualLogout}
       />
     );
@@ -8032,7 +8031,7 @@ export default function App() {
         dbSyncing={dbSyncing}
         onOpenCheckout={() => {
           setCheckoutInitialMethod(null);
-          setShowAsaasCheckoutModal(true);
+          setShowSubscriptionModal(true);
         }}
         artQueueCount={artQueuePendingCount}
         onArtQueueClick={() => setShowArtQueueModal(true)}
@@ -8807,7 +8806,7 @@ export default function App() {
                     subscriptionAccess={companySubscriptionAccess}
                     onOpenCheckout={(method) => {
                       setCheckoutInitialMethod(method || null);
-                      setShowAsaasCheckoutModal(true);
+                      setShowSubscriptionModal(true);
                     }}
                     addToast={addToast}
                   />
@@ -10300,7 +10299,7 @@ export default function App() {
       <WelcomeModal currentUser={currentUser} />
 
       {/* Modal de Assinatura Mensal R$ 24,99 (PIX / Cartão Mercado Pago) */}
-      {showAsaasCheckoutModal && (
+      {showSubscriptionModal && (
         <SubscriptionScreen
           mode="modal"
           currentUser={currentUser}
@@ -10309,7 +10308,7 @@ export default function App() {
           initialMethod={checkoutInitialMethod}
           onSubscriptionVerified={handleSubscriptionVerified}
           onClose={() => {
-            setShowAsaasCheckoutModal(false);
+            setShowSubscriptionModal(false);
             setCheckoutInitialMethod(null);
           }}
           onLogout={executeActualLogout}

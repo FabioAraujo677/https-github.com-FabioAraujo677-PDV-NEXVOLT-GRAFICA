@@ -39,6 +39,7 @@ import {
 import { CompanyProfile, User, resolveCompanyModules } from "../types";
 import { dbGetOrcamentos, getSuperdb } from "../superdb";
 import standbyPrintshopBg from "../assets/images/standby_printshop_bg_1796673076636.jpg";
+import { StandbyKiteScene } from "./StandbyKiteScene";
 
 export type StandbyDockTarget =
   | "inicio"
@@ -193,6 +194,7 @@ export function StandbyScreen({
   const [bgError, setBgError] = useState(false);
 
   const bgInputRef = useRef<HTMLInputElement | null>(null);
+  const logoVisualRef = useRef<HTMLDivElement | null>(null);
   const tenantId =
     companyProfile?.company_id ||
     currentUser?.company_id ||
@@ -966,11 +968,12 @@ export function StandbyScreen({
 
         {/* ROW 2: FLOATING COMPANY LOGO OVER THE LUMINOUS PEDESTAL (NO DARK BOX) */}
         <section className="relative flex-1 min-h-[240px] flex flex-col items-center justify-center py-1">
+          <StandbyKiteScene logoRef={logoVisualRef} />
           <motion.div
             initial={{ opacity: 0, scale: 0.92, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ duration: 0.45, delay: 0.1 }}
-            className="relative flex flex-col items-center justify-center text-center"
+            className="relative z-10 flex flex-col items-center justify-center text-center"
           >
             {/* Subtle luminous halo behind logo to guarantee pop without a dark box */}
             <div
@@ -978,35 +981,40 @@ export function StandbyScreen({
               className="pointer-events-none absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[340px] sm:w-[480px] h-[220px] sm:h-[300px] rounded-full bg-cyan-400/20 blur-[64px]"
             />
 
-            {logoUrl ? (
-              <motion.img
-                src={logoUrl}
-                alt={companyName}
-                referrerPolicy="no-referrer"
-                animate={{ y: [0, -6, 0] }}
-                transition={{ duration: 4.6, repeat: Infinity, ease: "easeInOut" }}
-                className="relative z-10 h-64 md:h-72 lg:h-80 w-auto max-w-[min(92vw,520px)] object-contain drop-shadow-[0_18px_42px_rgba(0,0,0,0.88)]"
-              />
-            ) : (
-              <motion.div
-                animate={{ y: [0, -6, 0] }}
-                transition={{ duration: 4.6, repeat: Infinity, ease: "easeInOut" }}
-                className="relative z-10 flex flex-col items-center gap-3.5"
-              >
-                <div className="w-32 h-32 sm:w-40 sm:h-40 rounded-3xl bg-gradient-to-br from-cyan-500/25 via-slate-900/50 to-fuchsia-500/25 border border-cyan-300/45 backdrop-blur-md flex items-center justify-center shadow-[0_0_40px_rgba(34,211,238,0.4)]">
-                  <Building2 className="h-16 w-16 sm:h-20 sm:w-20 text-cyan-200" />
-                </div>
-                <h1 className="text-3xl sm:text-5xl md:text-6xl font-black uppercase tracking-tight drop-shadow-[0_6px_24px_rgba(0,0,0,0.85)]">
-                  <span className="text-white">{firstWord}</span>
-                  {restWords ? (
-                    <span className="text-cyan-300 drop-shadow-[0_0_20px_rgba(34,211,238,0.65)]">
-                      {" "}
-                      {restWords}
-                    </span>
-                  ) : null}
-                </h1>
-              </motion.div>
-            )}
+            <div
+              ref={logoVisualRef}
+              className="relative z-10 inline-flex flex-col items-center justify-center"
+            >
+              {logoUrl ? (
+                <motion.img
+                  src={logoUrl}
+                  alt={companyName}
+                  referrerPolicy="no-referrer"
+                  animate={{ y: [0, -6, 0] }}
+                  transition={{ duration: 4.6, repeat: Infinity, ease: "easeInOut" }}
+                  className="relative z-10 h-64 md:h-72 lg:h-80 w-auto max-w-[min(92vw,520px)] object-contain drop-shadow-[0_18px_42px_rgba(0,0,0,0.88)]"
+                />
+              ) : (
+                <motion.div
+                  animate={{ y: [0, -6, 0] }}
+                  transition={{ duration: 4.6, repeat: Infinity, ease: "easeInOut" }}
+                  className="relative z-10 flex flex-col items-center gap-3.5"
+                >
+                  <div className="w-32 h-32 sm:w-40 sm:h-40 rounded-3xl bg-gradient-to-br from-cyan-500/25 via-slate-900/50 to-fuchsia-500/25 border border-cyan-300/45 backdrop-blur-md flex items-center justify-center shadow-[0_0_40px_rgba(34,211,238,0.4)]">
+                    <Building2 className="h-16 w-16 sm:h-20 sm:w-20 text-cyan-200" />
+                  </div>
+                  <h1 className="text-3xl sm:text-5xl md:text-6xl font-black uppercase tracking-tight drop-shadow-[0_6px_24px_rgba(0,0,0,0.85)]">
+                    <span className="text-white">{firstWord}</span>
+                    {restWords ? (
+                      <span className="text-cyan-300 drop-shadow-[0_0_20px_rgba(34,211,238,0.65)]">
+                        {" "}
+                        {restWords}
+                      </span>
+                    ) : null}
+                  </h1>
+                </motion.div>
+              )}
+            </div>
 
             {/* Luminous horizontal reflection ring anchoring logo above the pedestal */}
             <div

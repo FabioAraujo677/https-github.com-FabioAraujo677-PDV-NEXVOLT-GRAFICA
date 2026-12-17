@@ -1,4 +1,5 @@
 import React, { useEffect, useRef } from "react";
+import { motion } from "motion/react";
 
 interface StandbyKiteSceneProps {
   /** Referência ao elemento visual do logotipo central para garantir que pipas e linhas nunca cruzem o rosto ou texto */
@@ -1539,12 +1540,15 @@ export const StandbyKiteScene: React.FC<StandbyKiteSceneProps> = ({ logoRef }) =
   }, [logoRef]);
 
   return (
-    <div
+    <motion.div
       ref={containerRef}
       aria-hidden="true"
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 1.2, ease: "easeOut" }}
       className="pointer-events-none absolute inset-x-0 top-0 -bottom-2.5 z-[5] overflow-hidden select-none"
     >
       <canvas ref={canvasRef} className="block w-full h-full pointer-events-none" />
-    </div>
+    </motion.div>
   );
 };

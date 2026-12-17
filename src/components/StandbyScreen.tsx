@@ -192,9 +192,22 @@ export function StandbyScreen({
   const [isExiting, setIsExiting] = useState(false);
   const [orcamentosCount, setOrcamentosCount] = useState<number>(0);
   const [bgError, setBgError] = useState(false);
+  const [showKiteScene, setShowKiteScene] = useState(false);
 
   const bgInputRef = useRef<HTMLInputElement | null>(null);
   const logoVisualRef = useRef<HTMLDivElement | null>(null);
+
+  // Exibe a animação decorativa de pipas apenas após 2 minutos ininterruptos no Standby
+  useEffect(() => {
+    setShowKiteScene(false);
+    const delayTimer = window.setTimeout(() => {
+      setShowKiteScene(true);
+    }, 120_000);
+    return () => {
+      window.clearTimeout(delayTimer);
+      setShowKiteScene(false);
+    };
+  }, []);
   const tenantId =
     companyProfile?.company_id ||
     currentUser?.company_id ||
@@ -968,7 +981,7 @@ export function StandbyScreen({
 
         {/* ROW 2: FLOATING COMPANY LOGO OVER THE LUMINOUS PEDESTAL (NO DARK BOX) */}
         <section className="relative flex-1 min-h-[240px] flex flex-col items-center justify-center py-1">
-          <StandbyKiteScene logoRef={logoVisualRef} />
+          {showKiteScene && <StandbyKiteScene logoRef={logoVisualRef} />}
           <motion.div
             initial={{ opacity: 0, scale: 0.92, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}

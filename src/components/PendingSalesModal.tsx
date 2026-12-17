@@ -761,6 +761,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       date: newDate,
       deliveryDate: isFullyPaid ? new Date().toISOString().substring(0, 10) : sale.deliveryDate,
       materialEntregue: isFullyPaid ? true : false,
+      deliveredAt: isFullyPaid ? new Date().toISOString() : sale.deliveredAt,
       orderDate: originalOrderDate,
       payments: updatedPayments,
     };
@@ -794,7 +795,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       if (sale.isBudget) return false;
 
       // 1. Check if delivered today
-      const isDeliveredToday = sale.materialEntregue && getLocalYMD(sale.deliveryDate) === todayStr;
+      const isDeliveredToday = sale.materialEntregue && getLocalYMD(sale.deliveredAt || sale.deliveryDate) === todayStr;
 
       // 2. Check if payment today
       const hasPaymentToday = Array.isArray(sale.payments) && sale.payments.some(p => getLocalYMD(p.date) === todayStr);
@@ -834,7 +835,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
         }
       }
 
-      const deliveredToday = sale.materialEntregue && getLocalYMD(sale.deliveryDate) === todayStr;
+      const deliveredToday = sale.materialEntregue && getLocalYMD(sale.deliveredAt || sale.deliveryDate) === todayStr;
 
       return {
         id: sale.id,
@@ -970,6 +971,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       ...sale,
       deliveryDate: new Date().toISOString().substring(0, 10), // Register delivery / withdrawal today
       materialEntregue: true,
+      deliveredAt: new Date().toISOString(),
       orderDate: originalOrderDate,
     };
 

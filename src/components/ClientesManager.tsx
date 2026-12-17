@@ -605,6 +605,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
     if (isFullyPaid && baixaDeliverToday) {
       updatedSale.deliveryDate = new Date().toISOString().substring(0, 10);
       updatedSale.materialEntregue = true;
+      updatedSale.deliveredAt = new Date().toISOString();
     } else if (!isFullyPaid) {
       updatedSale.materialEntregue = false;
     }

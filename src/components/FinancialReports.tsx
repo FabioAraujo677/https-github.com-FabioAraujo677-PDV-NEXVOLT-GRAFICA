@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { BusinessSegment, Sale, Expense, CompanyProfile, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, doesSaleMatchPeriod, doesSaleCostMatchPeriod, CashRegisterState, CashRegisterSession, isQuickSaleClient, inferSaleSegment, inferExpenseSegment } from "../types";
+import { BusinessSegment, Sale, Expense, CompanyProfile, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, doesSaleMatchPeriod, doesSaleCostMatchPeriod, CashRegisterState, CashRegisterSession, isQuickSaleClient, inferSaleSegment, inferExpenseSegment, resolveCompanyModules } from "../types";
 import {
   Calendar,
   FileDown,
@@ -90,11 +90,50 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   };
 
+  const companyModules = React.useMemo(
+    () => resolveCompanyModules(company),
+    [
+      company?.enableGrafica,
+      company?.enable_grafica,
+      company?.enablePapelaria,
+      company?.enable_papelaria,
+      company?.enableCelular,
+      company?.enable_celular,
+    ]
+  );
+
+  const activeSegments = React.useMemo<BusinessSegment[]>(() => {
+    const list: BusinessSegment[] = [];
+    if (companyModules.grafica) list.push("Gráfica");
+    if (companyModules.papelaria) list.push("Papelaria");
+    if (companyModules.celular) list.push("Celular");
+    return list;
+  }, [companyModules.grafica, companyModules.papelaria, companyModules.celular]);
+
   const [startDate, setStartDate] = useState<string>(getTodayDateString());
   const [endDate, setEndDate] = useState<string>(getTodayDateString());
   const [activePreset, setActivePreset] = useState<"today" | "week" | "month" | "custom">("today");
-  const [segmentFilter, setSegmentFilter] = useState<"Tudo Junto" | BusinessSegment>("Tudo Junto");
+  const [rawSegmentFilter, setSegmentFilter] = useState<"Tudo Junto" | BusinessSegment>(() =>
+    activeSegments.length === 1 ? activeSegments[0] : "Tudo Junto"
+  );
   const [displayMode, setDisplayMode] = useState<"geral" | "entradas" | "gastos" | "lucro" | "total_vendido">("geral");
+
+  React.useEffect(() => {
+    if (activeSegments.length === 1) {
+      if (rawSegmentFilter !== activeSegments[0]) {
+        setSegmentFilter(activeSegments[0]);
+      }
+    } else if (rawSegmentFilter !== "Tudo Junto" && !activeSegments.includes(rawSegmentFilter)) {
+      setSegmentFilter("Tudo Junto");
+    }
+  }, [activeSegments, rawSegmentFilter]);
+
+  const segmentFilter: "Tudo Junto" | BusinessSegment =
+    activeSegments.length === 1
+      ? activeSegments[0]
+      : rawSegmentFilter === "Tudo Junto" || activeSegments.includes(rawSegmentFilter)
+        ? rawSegmentFilter
+        : "Tudo Junto";
 
   // Format helper
   const formatBRL = (val: number) => {
@@ -153,7 +192,9 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
 
   const matchesExpenseSegment = (e: Expense): boolean => {
     if (segmentFilter === "Tudo Junto") return true;
-    return inferExpenseSegment(e) === segmentFilter;
+    const expSeg = inferExpenseSegment(e);
+    if (activeSegments.length === 1 && expSeg === "Geral") return true;
+    return expSeg === segmentFilter;
   };
 
   const filteredSales = React.useMemo(
@@ -171,7 +212,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
         const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
         return inRange && !isWithdrawal && matchesExpenseSegment(e);
       }),
-    [safeExpenses, startDate, endDate, segmentFilter]
+    [safeExpenses, startDate, endDate, segmentFilter, activeSegments.length]
   );
 
   // Real cash inflow received within the filtered period & segment ("Recebido em Caixa")
@@ -1368,7 +1409,10 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
             Filtrar por Segmento:
           </span>
           <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5 w-full sm:w-auto">
-            {(["Tudo Junto", "Gráfica", "Papelaria", "Celular"] as const).map((seg) => {
+            {(activeSegments.length <= 1
+              ? activeSegments
+              : (["Tudo Junto", ...activeSegments] as ReadonlyArray<"Tudo Junto" | BusinessSegment>)
+            ).map((seg) => {
               const isSelected = segmentFilter === seg;
               const activeCls =
                 seg === "Tudo Junto"

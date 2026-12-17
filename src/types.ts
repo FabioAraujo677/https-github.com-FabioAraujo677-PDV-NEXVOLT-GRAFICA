@@ -483,6 +483,11 @@ export const getSaleOrderDate = (sale: Sale): string => {
 export const getSaleEffectiveDateCandidates = (sale: Sale): string[] => {
   if (!sale) return [];
   const anySale = sale as any;
+  const paymentDates = Array.isArray(sale.payments)
+    ? sale.payments
+        .map((p) => p?.date)
+        .filter((d): d is string => typeof d === "string" && d.trim().length > 0)
+    : [];
   const candidates: Array<string | undefined | null> = [
     sale.date,
     sale.orderDate,
@@ -491,10 +496,10 @@ export const getSaleEffectiveDateCandidates = (sale: Sale): string[] => {
     anySale.data_pagamento,
     anySale.settled_at,
     anySale.created_at,
-    anySale.data_entrega,
-    sale.materialEntregue ? sale.deliveryDate : undefined,
-    sale.materialEntregue ? sale.deliveredAt : undefined,
-    !sale.date && !sale.orderDate ? sale.deliveryDate : undefined,
+    sale.materialEntregue ? anySale.data_entrega : undefined,
+    sale.materialEntregue ? (sale.deliveredAt || sale.deliveryDate) : undefined,
+    ...paymentDates,
+    !sale.date && !sale.orderDate && sale.materialEntregue ? sale.deliveryDate : undefined,
   ];
   return candidates
     .map((c) => (typeof c === "string" ? c.trim() : ""))

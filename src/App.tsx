@@ -4575,9 +4575,12 @@ export default function App() {
   };
 
   const handleConfirmDeliveryOnly = (sale: Sale) => {
+    const nowIso = new Date().toISOString();
     const updatedSale: Sale = {
       ...sale,
       materialEntregue: true,
+      deliveredAt: nowIso,
+      deliveryDate: sale.deliveryDate || nowIso.substring(0, 10),
     };
     handleSaleSaved(updatedSale);
     addToast(`📦 Material entregue com sucesso para ${sale.clientName}!`, "success");
@@ -4607,14 +4610,15 @@ export default function App() {
           : []
         );
 
+    const nowIso = new Date().toISOString();
     const updatedPayments = [...currentPayments, {
       id: Math.random().toString(36).substring(2, 9).toUpperCase(),
       amount: amountPaidNow,
-      date: new Date().toISOString(),
+      date: nowIso,
       method: sale.paymentMethod || 'dinheiro' as const
     }];
 
-    const originalOrderDate = sale.orderDate || (sale.date ? getLocalDateFromISO(sale.date) : getLocalDateFromISO(new Date().toISOString()));
+    const originalOrderDate = sale.orderDate || (sale.date ? getLocalDateFromISO(sale.date) : getLocalDateFromISO(nowIso));
 
     const updatedSale: Sale = {
       ...sale,
@@ -4624,6 +4628,8 @@ export default function App() {
       payments: updatedPayments,
       orderDate: originalOrderDate,
       materialEntregue: true,
+      deliveredAt: nowIso,
+      deliveryDate: sale.deliveryDate || nowIso.substring(0, 10),
     };
 
     handleSaleSaved(updatedSale);

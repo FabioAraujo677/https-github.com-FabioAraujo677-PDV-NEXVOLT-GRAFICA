@@ -41,7 +41,7 @@ import {
   Truck
 } from "lucide-react";
 import React, { useState, useMemo } from "react";
-import { Sale, CompanyProfile, getSaleOrderDate, getSaleTotalCost, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, inferSaleSegment, User } from "../types";
+import { BusinessSegment, Sale, CompanyProfile, getSaleOrderDate, getSaleTotalCost, doesSaleMatchPeriod, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, inferSaleSegment, resolveCompanyModules, User } from "../types";
 import { jsPDF } from "jspdf";
 import { motion, AnimatePresence } from "motion/react";
 import { parseClientImages, parsePriceInput } from "../superdb";
@@ -182,7 +182,46 @@ export function SalesHistory({
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [currentView, setCurrentView] = useState<"sales" | "budgets">(initialView);
   const [selectedAttendant, setSelectedAttendant] = useState<string>("all");
-  const [selectedSegment, setSelectedSegment] = useState<"all" | "Gráfica" | "Papelaria" | "Celular">("all");
+  const companyModules = useMemo(
+    () => resolveCompanyModules(company),
+    [
+      company?.enableGrafica,
+      company?.enable_grafica,
+      company?.enablePapelaria,
+      company?.enable_papelaria,
+      company?.enableCelular,
+      company?.enable_celular,
+    ]
+  );
+
+  const activeSegments = useMemo<BusinessSegment[]>(() => {
+    const list: BusinessSegment[] = [];
+    if (companyModules.grafica) list.push("Gráfica");
+    if (companyModules.papelaria) list.push("Papelaria");
+    if (companyModules.celular) list.push("Celular");
+    return list;
+  }, [companyModules.grafica, companyModules.papelaria, companyModules.celular]);
+
+  const [rawSelectedSegment, setSelectedSegment] = useState<"all" | BusinessSegment>(() =>
+    activeSegments.length === 1 ? activeSegments[0] : "all"
+  );
+
+  React.useEffect(() => {
+    if (activeSegments.length === 1) {
+      if (rawSelectedSegment !== activeSegments[0]) {
+        setSelectedSegment(activeSegments[0]);
+      }
+    } else if (rawSelectedSegment !== "all" && !activeSegments.includes(rawSelectedSegment)) {
+      setSelectedSegment("all");
+    }
+  }, [activeSegments, rawSelectedSegment]);
+
+  const selectedSegment: "all" | BusinessSegment =
+    activeSegments.length === 1
+      ? activeSegments[0]
+      : rawSelectedSegment === "all" || activeSegments.includes(rawSelectedSegment)
+        ? rawSelectedSegment
+        : "all";
 
   const matchesSegmentFilter = (item: Sale): boolean => {
     if (selectedSegment === "all") return true;
@@ -400,8 +439,36 @@ export function SalesHistory({
     return getLocalDateFromISO(item.date || item.orderDate || "");
   };
 
-  const getBaixaDateLocal = (item: Sale) => {
-    return getLocalDateFromISO(item.deliveryDate || item.date || "");
+  const doesItemMatchPeriodFilter = (
+    item: Sale,
+    period: "today" | "week" | "month" | "all" | "custom",
+    todayStr: string
+  ): boolean => {
+    if (period === "all") return true;
+
+    const isDateStrInPeriod = (dateStr: string): boolean => {
+      if (!dateStr) return false;
+      const cleanDate = getLocalDateFromISO(dateStr);
+      if (!cleanDate) return false;
+
+      if (period === "today") return cleanDate === todayStr;
+      if (period === "week") return isDateInCurrentWeek(cleanDate);
+      if (period === "month") return isDateInCurrentMonth(cleanDate);
+      if (period === "custom") {
+        if (activeStartDate && activeEndDate) {
+          return cleanDate >= activeStartDate && cleanDate <= activeEndDate;
+        }
+        return cleanDate === activeSelectedDate;
+      }
+      return true;
+    };
+
+    if (currentView === "sales" && !item.isBudget) {
+      return doesSaleMatchPeriod(item, isDateStrInPeriod);
+    }
+
+    const createdDate = getCreatedDateLocal(item);
+    return isDateStrInPeriod(createdDate);
   };
 
   // Calculate statistics per attendant for active view and current filters
@@ -410,12 +477,20 @@ export function SalesHistory({
     const rawItems = currentView === "sales" ? localSales : localBudgets;
     const items = Array.isArray(rawItems) ? rawItems : [];
 
+    const localDate = new Date();
+    const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
+
     const baseItems = items.filter((item) => {
+      const cname = String(item?.clientName || "").trim().toUpperCase();
+      const sid = String(item?.id || "").trim().toLowerCase();
+      if (cname === "CASH_REGISTER_SYNCED_STATE" || cname.startsWith("CASH_REGISTER") || sid.startsWith("cash_register_state")) {
+        return false;
+      }
       if (!matchesSegmentFilter(item)) return false;
 
       const matchesSearch = 
-        item.clientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-        item.clientPhone.replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
+        (item.clientName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
+        (item.clientPhone || "").replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
       if (!matchesSearch) return false;
 
       if (currentView === "sales") {
@@ -430,55 +505,7 @@ export function SalesHistory({
         return true;
       }
 
-      const createdDate = getLocalDateFromISO(item.date);
-      const orderDateClean = item.orderDate ? getLocalDateFromISO(item.orderDate) : "";
-      const deliveryDateClean = item.deliveryDate ? getLocalDateFromISO(item.deliveryDate) : "";
-
-      if (activeDateFilter === "today") {
-        const localDate = new Date();
-        const year = localDate.getFullYear();
-        const month = String(localDate.getMonth() + 1).padStart(2, '0');
-        const day = String(localDate.getDate()).padStart(2, '0');
-        const todayStr = `${year}-${month}-${day}`;
-        return (
-          createdDate === todayStr ||
-          orderDateClean === todayStr ||
-          deliveryDateClean === todayStr
-        );
-      }
-
-      if (activeDateFilter === "week") {
-        return (
-          isDateInCurrentWeek(createdDate) ||
-          (orderDateClean ? isDateInCurrentWeek(orderDateClean) : false) ||
-          (deliveryDateClean ? isDateInCurrentWeek(deliveryDateClean) : false)
-        );
-      }
-
-      if (activeDateFilter === "month") {
-        return (
-          isDateInCurrentMonth(createdDate) ||
-          (orderDateClean ? isDateInCurrentMonth(orderDateClean) : false) ||
-          (deliveryDateClean ? isDateInCurrentMonth(deliveryDateClean) : false)
-        );
-      }
-
-      if (activeDateFilter === "custom") {
-        if (activeStartDate && activeEndDate) {
-          return (
-            (createdDate >= activeStartDate && createdDate <= activeEndDate) ||
-            (orderDateClean >= activeStartDate && orderDateClean <= activeEndDate) ||
-            (deliveryDateClean >= activeStartDate && deliveryDateClean <= activeEndDate)
-          );
-        }
-        return (
-          createdDate === activeSelectedDate ||
-          orderDateClean === activeSelectedDate ||
-          deliveryDateClean === activeSelectedDate
-        );
-      }
-
-      return true;
+      return doesItemMatchPeriodFilter(item, activeDateFilter, todayStr);
     });
 
     baseItems.forEach((item) => {
@@ -540,56 +567,30 @@ export function SalesHistory({
       return true;
     }
 
-    const createdDate = getLocalDateFromISO(sale.date);
-    const orderDateClean = sale.orderDate ? getLocalDateFromISO(sale.orderDate) : "";
-    const deliveryDateClean = sale.deliveryDate ? getLocalDateFromISO(sale.deliveryDate) : "";
-
-    if (activeDateFilter === "today") {
-      const localDate = new Date();
-      const year = localDate.getFullYear();
-      const month = String(localDate.getMonth() + 1).padStart(2, '0');
-      const day = String(localDate.getDate()).padStart(2, '0');
-      const todayStr = `${year}-${month}-${day}`;
-
-      return (
-        createdDate === todayStr ||
-        orderDateClean === todayStr ||
-        deliveryDateClean === todayStr
-      );
+    if (activeDateFilter === "all") {
+      return true;
     }
 
-    if (activeDateFilter === "week") {
-      return (
-        isDateInCurrentWeek(createdDate) ||
-        (orderDateClean ? isDateInCurrentWeek(orderDateClean) : false) ||
-        (deliveryDateClean ? isDateInCurrentWeek(deliveryDateClean) : false)
-      );
-    }
+    const localDate = new Date();
+    const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
 
-    if (activeDateFilter === "month") {
-      return (
-        isDateInCurrentMonth(createdDate) ||
-        (orderDateClean ? isDateInCurrentMonth(orderDateClean) : false) ||
-        (deliveryDateClean ? isDateInCurrentMonth(deliveryDateClean) : false)
-      );
-    }
-    
-    if (activeDateFilter === "custom") {
-      if (activeStartDate && activeEndDate) {
-        return (
-          (createdDate >= activeStartDate && createdDate <= activeEndDate) ||
-          (orderDateClean >= activeStartDate && orderDateClean <= activeEndDate) ||
-          (deliveryDateClean >= activeStartDate && deliveryDateClean <= activeEndDate)
-        );
+    const isDateStrInPeriod = (dateStr: string): boolean => {
+      if (!dateStr) return false;
+      const cleanDate = getLocalDateFromISO(dateStr);
+      if (!cleanDate) return false;
+      if (activeDateFilter === "today") return cleanDate === todayStr;
+      if (activeDateFilter === "week") return isDateInCurrentWeek(cleanDate);
+      if (activeDateFilter === "month") return isDateInCurrentMonth(cleanDate);
+      if (activeDateFilter === "custom") {
+        if (activeStartDate && activeEndDate) {
+          return cleanDate >= activeStartDate && cleanDate <= activeEndDate;
+        }
+        return cleanDate === activeSelectedDate;
       }
-      return (
-        createdDate === activeSelectedDate ||
-        orderDateClean === activeSelectedDate ||
-        deliveryDateClean === activeSelectedDate
-      );
-    }
+      return true;
+    };
 
-    return true; // "all"
+    return doesSaleMatchPeriod(sale, isDateStrInPeriod);
   }).sort((a, b) => {
     const timeA = new Date((a as any).created_at || a.date || 0).getTime() || 0;
     const timeB = new Date((b as any).created_at || b.date || 0).getTime() || 0;
@@ -1203,6 +1204,11 @@ export function SalesHistory({
     };
 
     const matchesFilterBase = (item: Sale) => {
+      const cname = String(item?.clientName || "").trim().toUpperCase();
+      const sid = String(item?.id || "").trim().toLowerCase();
+      if (cname === "CASH_REGISTER_SYNCED_STATE" || cname.startsWith("CASH_REGISTER") || sid.startsWith("cash_register_state")) {
+        return false;
+      }
       if (!matchesSegmentFilter(item)) return false;
       const searchOk = matchesSearch(item);
       if (currentView === "sales") {
@@ -1216,30 +1222,44 @@ export function SalesHistory({
       
       all++;
 
-      const useBaixaDate = currentView === "sales" && activeStatusFilter === "paid";
-      const targetLocalDate = useBaixaDate ? getBaixaDateLocal(item) : getCreatedDateLocal(item);
-      const rawDateToCheck = useBaixaDate 
-        ? (item.deliveryDate || item.date) 
-        : (item.orderDate || item.date);
+      if (currentView === "sales" && !item.isBudget) {
+        if (doesSaleMatchPeriod(item, (d) => getLocalDateFromISO(d) === todayStr)) {
+          today++;
+        }
+        if (doesSaleMatchPeriod(item, (d) => isDateInCurrentWeek(getLocalDateFromISO(d)))) {
+          week++;
+        }
+        if (doesSaleMatchPeriod(item, (d) => isDateInCurrentMonth(getLocalDateFromISO(d)))) {
+          month++;
+        }
+        if (
+          doesSaleMatchPeriod(item, (d) => {
+            const cleanDate = getLocalDateFromISO(d);
+            if (!cleanDate) return false;
+            if (activeStartDate && activeEndDate) {
+              return cleanDate >= activeStartDate && cleanDate <= activeEndDate;
+            }
+            return cleanDate === activeSelectedDate;
+          })
+        ) {
+          custom++;
+        }
+        return;
+      }
 
+      const targetLocalDate = getCreatedDateLocal(item);
+      const rawDateToCheck = item.orderDate || item.date;
       if (!rawDateToCheck) return;
-      
-      // Today check
+
       if (targetLocalDate === todayStr) {
         today++;
       }
-      
-      // Week check
       if (isDateInCurrentWeek(targetLocalDate)) {
         week++;
       }
-
-      // Month check
       if (isDateInCurrentMonth(targetLocalDate)) {
         month++;
       }
-      
-      // Custom date check
       if (activeStartDate && activeEndDate) {
         if (targetLocalDate >= activeStartDate && targetLocalDate <= activeEndDate) {
           custom++;
@@ -1393,30 +1413,34 @@ export function SalesHistory({
           <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-850 shrink-0 w-full md:w-auto overflow-x-auto">
             {([
               {
-                key: "all",
+                key: "all" as const,
                 label: "TODOS",
                 activeCls:
                   "bg-cyan-500/15 text-cyan-300 border border-cyan-400/45 shadow-[0_0_12px_rgba(6,182,212,0.2)] font-extrabold",
               },
               {
-                key: "Gráfica",
+                key: "Gráfica" as const,
                 label: "GRÁFICA",
                 activeCls:
                   "bg-brand-magenta/15 text-brand-magenta border border-brand-magenta/40 shadow-[0_0_12px_rgba(236,72,153,0.2)] font-extrabold",
               },
               {
-                key: "Papelaria",
+                key: "Papelaria" as const,
                 label: "PAPELARIA",
                 activeCls:
                   "bg-amber-500/15 text-amber-300 border border-amber-400/40 shadow-[0_0_12px_rgba(245,158,11,0.2)] font-extrabold",
               },
               {
-                key: "Celular",
+                key: "Celular" as const,
                 label: "CELULAR",
                 activeCls:
                   "bg-violet-500/20 text-violet-300 border border-violet-400/45 shadow-[0_0_12px_rgba(139,92,246,0.25)] font-extrabold",
               },
-            ] as const).map(({ key, label, activeCls }) => (
+            ] as const)
+              .filter((btn) =>
+                btn.key === "all" ? activeSegments.length > 1 : activeSegments.includes(btn.key)
+              )
+              .map(({ key, label, activeCls }) => (
               <button
                 key={key}
                 type="button"

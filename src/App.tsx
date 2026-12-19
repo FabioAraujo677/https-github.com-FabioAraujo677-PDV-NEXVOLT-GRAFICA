@@ -78,6 +78,16 @@ import {
   getTodayLocalDateStr,
   runDailyAutoBackup,
 } from "./utils/dailyBackup";
+import {
+  DEFAULT_TODAY_DELIVERY_MESSAGE,
+  formatNotificationTemplate,
+  calculateDaysLate,
+  normalizeDateToYmd,
+} from "./utils/notificationTemplates";
+import {
+  OverduePickupsModal,
+  OverdueBillsQueueModal,
+} from "./components/SequentialNotificationModals";
 import { AuthScreen } from "./components/AuthScreen";
 import { AdminMensalistas } from "./components/AdminMensalistas";
 import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil, Printer, Smartphone } from "lucide-react";
@@ -910,6 +920,9 @@ export default function App() {
   const [showDailyGoalPrompt, setShowDailyGoalPrompt] = useState(false);
   const [showCongratsOverlay, setShowCongratsOverlay] = useState(false);
   const [showDeliveryDueOverlay, setShowDeliveryDueOverlay] = useState(false);
+  const [notifQueue, setNotifQueue] = useState<Array<"overdue_pickups" | "today_deliveries" | "overdue_bills">>([]);
+  const [notifQueueCompleted, setNotifQueueCompleted] = useState<number>(0);
+  const notifQueueEnqueuedRef = useRef<Set<string>>(new Set());
   const [todaysDeliveries, setTodaysDeliveries] = useState<Sale[]>([]);
 
   // Rescheduling Delivery and reasons
@@ -4636,23 +4649,172 @@ export default function App() {
     playAlertSound("success");
   };
 
-  // Trigger Daily Delivery reminder once per day when sales are loaded/synced
-  useEffect(() => {
-    if (!currentUser || sales.length === 0) return;
+  // Compute overdue pickups: status "AGUARDANDO RETIRADA" (via isPendingRetiradaOrBaixa) and deliveryDate strictly before today
+  const overduePickups = React.useMemo(() => {
     const localDate = new Date();
     const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
-    const lastDeliveryAlertDate = localStorage.getItem("NUCLEO_LAST_DELIVERY_ALERT_DATE");
+    const safeSales = Array.isArray(sales) ? sales : [];
+    return safeSales
+      .filter((s) => {
+        if (!s || !isPendingRetiradaOrBaixa(s) || !s.deliveryDate) return false;
+        const normalizedDelivery = normalizeDateToYmd(s.deliveryDate);
+        return Boolean(normalizedDelivery && normalizedDelivery < todayStr);
+      })
+      .map((sale) => ({
+        sale,
+        daysLate: calculateDaysLate(sale.deliveryDate),
+      }))
+      .sort((a, b) => b.daysLate - a.daysLate);
+  }, [sales]);
 
-    if (lastDeliveryAlertDate !== todayStr) {
-      const dueToday = sales.filter(s => !s.isBudget && s.deliveryDate === todayStr && s.balanceDue > 0);
-      if (dueToday.length > 0) {
-        setShowDeliveryDueOverlay(true);
-        setTimeout(() => {
-          playGoalBeep();
-        }, 850);
-      }
+  // Compute overdue bills / carnês with due date strictly before today
+  const overdueBills = React.useMemo(() => {
+    const localDate = new Date();
+    const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
+    const safeBills = Array.isArray(bills) ? bills : [];
+    return safeBills
+      .filter((b) => {
+        const ymd = normalizeDateToYmd(b.dueDate);
+        return Boolean(ymd && ymd < todayStr);
+      })
+      .map((bill) => ({
+        bill,
+        daysLate: calculateDaysLate(bill.dueDate),
+      }))
+      .sort((a, b) => b.daysLate - a.daysLate);
+  }, [bills]);
+
+  const getDailyNotifSeenKey = (
+    userId: string,
+    kind: "overdue_pickups" | "today_deliveries" | "overdue_bills",
+    dateStr: string
+  ) => `NUCLEO_NOTIF_SEEN_${userId}_${dateStr}_${kind}`;
+
+  // Central Sequential Queue Manager: enqueue unseen enabled notifications strictly ONCE per user per day (YYYY-MM-DD)
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    const localDate = new Date();
+    const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
+    const userKey = currentUser.id;
+
+    // Wait until the user's company profile has hydrated (or is already present)
+    const isCompanyReady = Boolean(companyLoadedForUserId.current || company?.tradingName);
+    if (!isCompanyReady) return;
+
+    const candidates: Array<"overdue_pickups" | "today_deliveries" | "overdue_bills"> = [];
+
+    // 1. Retiradas em Atraso
+    if (
+      company?.overduePickupAlertEnabled !== false &&
+      overduePickups.length > 0 &&
+      !localStorage.getItem(getDailyNotifSeenKey(userKey, "overdue_pickups", todayStr)) &&
+      !notifQueueEnqueuedRef.current.has(`${userKey}_${todayStr}_overdue_pickups`)
+    ) {
+      candidates.push("overdue_pickups");
     }
-  }, [sales, currentUser]);
+
+    // 2. Entregas / Materiais de Hoje
+    if (
+      company?.todayDeliveryAlertEnabled !== false &&
+      todaysDeliveries.length > 0 &&
+      !localStorage.getItem(getDailyNotifSeenKey(userKey, "today_deliveries", todayStr)) &&
+      !notifQueueEnqueuedRef.current.has(`${userKey}_${todayStr}_today_deliveries`)
+    ) {
+      candidates.push("today_deliveries");
+    }
+
+    // 3. Contas / Carnês Vencidos ou Pendentes
+    if (
+      company?.overdueBillsAlertEnabled !== false &&
+      overdueBills.length > 0 &&
+      !localStorage.getItem(getDailyNotifSeenKey(userKey, "overdue_bills", todayStr)) &&
+      !notifQueueEnqueuedRef.current.has(`${userKey}_${todayStr}_overdue_bills`)
+    ) {
+      candidates.push("overdue_bills");
+    }
+
+    if (candidates.length > 0) {
+      candidates.forEach((kind) => {
+        notifQueueEnqueuedRef.current.add(`${userKey}_${todayStr}_${kind}`);
+      });
+      setNotifQueue((prev) => {
+        const merged = [...prev];
+        for (const kind of candidates) {
+          if (!merged.includes(kind)) merged.push(kind);
+        }
+        return merged;
+      });
+    }
+  }, [
+    currentUser?.id,
+    company?.tradingName,
+    company?.overduePickupAlertEnabled,
+    company?.todayDeliveryAlertEnabled,
+    company?.overdueBillsAlertEnabled,
+    overduePickups.length,
+    todaysDeliveries.length,
+    overdueBills.length,
+  ]);
+
+  // Immediately skip any notification that the user disables in Empresa -> NOTIFICAÇÕES
+  useEffect(() => {
+    setNotifQueue((prev) => {
+      if (prev.length === 0) return prev;
+      const filtered = prev.filter((kind) => {
+        if (kind === "overdue_pickups") {
+          return company?.overduePickupAlertEnabled !== false && overduePickups.length > 0;
+        }
+        if (kind === "today_deliveries") {
+          return company?.todayDeliveryAlertEnabled !== false && todaysDeliveries.length > 0;
+        }
+        if (kind === "overdue_bills") {
+          return company?.overdueBillsAlertEnabled !== false && overdueBills.length > 0;
+        }
+        return false;
+      });
+      return filtered.length === prev.length ? prev : filtered;
+    });
+  }, [
+    company?.overduePickupAlertEnabled,
+    company?.todayDeliveryAlertEnabled,
+    company?.overdueBillsAlertEnabled,
+    overduePickups.length,
+    todaysDeliveries.length,
+    overdueBills.length,
+  ]);
+
+  const handleAcknowledgeQueuedNotif = (
+    kind: "overdue_pickups" | "today_deliveries" | "overdue_bills",
+    onAfter?: () => void
+  ) => {
+    const localDate = new Date();
+    const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
+    if (currentUser?.id) {
+      localStorage.setItem(getDailyNotifSeenKey(currentUser.id, kind, todayStr), "1");
+    }
+    if (kind === "today_deliveries") {
+      localStorage.setItem("NUCLEO_LAST_DELIVERY_ALERT_DATE", todayStr);
+      setShowDeliveryDueOverlay(false);
+    }
+    setNotifQueue((prev) => {
+      const next = prev.filter((item) => item !== kind);
+      if (next.length === 0) {
+        setNotifQueueCompleted(0);
+      } else {
+        setNotifQueueCompleted((c) => c + 1);
+      }
+      return next;
+    });
+    if (onAfter) onAfter();
+  };
+
+  // Active single notification displayed (NEVER overlaps with another modal, goal prompt, or cash closing prompt)
+  const activeQueuedNotif =
+    !showAutoClosePrompt && !showDailyGoalPrompt && notifQueue.length > 0
+      ? notifQueue[0]
+      : null;
+  const activeQueuePosition = notifQueueCompleted + 1;
+  const activeQueueTotal = notifQueueCompleted + notifQueue.length;
 
   const todaysMaterialsCount = React.useMemo(() => {
     const safeDeliveries = Array.isArray(todaysDeliveries) ? todaysDeliveries : [];
@@ -9102,9 +9264,13 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Magnificent Fully Animated Delivery Day Full-Screen Overlay */}
+      {/* Sequential Notification Queue — strictly ONE modal at a time */}
       <AnimatePresence>
-        {showDeliveryDueOverlay && todaysDeliveries.length > 0 && (
+        {(activeQueuedNotif === "today_deliveries" || showDeliveryDueOverlay) &&
+          !showAutoClosePrompt &&
+          !showDailyGoalPrompt &&
+          activeQueuedNotif !== "overdue_pickups" &&
+          todaysDeliveries.length > 0 && (
           <div className="fixed inset-0 bg-slate-950/96 backdrop-blur-2xl z-[999995] flex items-center justify-center p-4 overflow-y-auto">
             {/* Ambient Animated Spotlights */}
             <div className="absolute top-1/4 right-1/4 w-[500px] h-[500px] rounded-full bg-brand-cyan/20 blur-[130px] pointer-events-none animate-pulse" />
@@ -9153,13 +9319,10 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   playAlertSound("info");
-                  setShowDeliveryDueOverlay(false);
-                  const localDate = new Date();
-                  const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
-                  localStorage.setItem("NUCLEO_LAST_DELIVERY_ALERT_DATE", todayStr);
+                  handleAcknowledgeQueuedNotif("today_deliveries");
                 }}
                 className="absolute right-5 top-5 text-slate-400 hover:text-white p-2.5 rounded-2xl hover:bg-slate-800/80 transition-all cursor-pointer z-10"
-                title="Fechar Alerta de Entrega"
+                title={activeQueuePosition < activeQueueTotal ? "Avançar para próxima notificação" : "Fechar Alerta de Entrega"}
               >
                 <X className="h-5 w-5" />
               </button>
@@ -9171,9 +9334,16 @@ export default function App() {
                 </div>
 
                 <div>
-                  <span className="text-[10px] uppercase font-mono tracking-widest px-3 py-1.5 bg-brand-cyan/10 text-brand-cyan rounded-full font-bold border border-brand-cyan/20">
-                    📦 HOJE É DIA DE ENTREGAR!
-                  </span>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <span className="text-[10px] uppercase font-mono tracking-widest px-3 py-1.5 bg-brand-cyan/10 text-brand-cyan rounded-full font-bold border border-brand-cyan/20">
+                      📦 HOJE É DIA DE ENTREGAR!
+                    </span>
+                    {activeQueueTotal > 1 && (
+                      <span className="px-2.5 py-1 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-200 text-[10px] font-mono font-black uppercase">
+                        Notificação {activeQueuePosition} de {activeQueueTotal}
+                      </span>
+                    )}
+                  </div>
                   <h2 className="text-3xl font-black text-white uppercase tracking-tight mt-3 leading-none">
                     Entregas Agendadas Para Hoje!
                   </h2>
@@ -9272,24 +9442,21 @@ export default function App() {
                   type="button"
                   onClick={() => {
                     playAlertSound("success");
-                    setShowDeliveryDueOverlay(false);
-                    const localDate = new Date();
-                    const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
-                    localStorage.setItem("NUCLEO_LAST_DELIVERY_ALERT_DATE", todayStr);
+                    handleAcknowledgeQueuedNotif("today_deliveries");
                   }}
                   className="w-full bg-gradient-to-r from-brand-cyan to-brand-cyan/80 hover:from-brand-cyan hover:to-brand-cyan text-slate-950 font-black text-sm uppercase py-4.5 px-6 rounded-2xl shadow-xl shadow-brand-cyan/15 hover:shadow-brand-cyan/30 transition-all text-center cursor-pointer active:scale-95 animate-pulse"
                 >
-                  Bora Entregar Todos! 🚀
+                  {activeQueuePosition < activeQueueTotal
+                    ? "CIENTE / PRÓXIMA"
+                    : "Bora Entregar Todos! 🚀"}
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     playAlertSound("info");
-                    setShowDeliveryDueOverlay(false);
-                    const localDate = new Date();
-                    const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
-                    localStorage.setItem("NUCLEO_LAST_DELIVERY_ALERT_DATE", todayStr);
-                    setActiveTab("sale");
+                    handleAcknowledgeQueuedNotif("today_deliveries", () => {
+                      setActiveTab("sale");
+                    });
                   }}
                   className="w-full bg-slate-850 hover:bg-slate-800 text-slate-350 hover:text-white font-extrabold text-sm rounded-2xl py-4 px-5 cursor-pointer transition-colors"
                 >
@@ -9298,6 +9465,50 @@ export default function App() {
               </div>
             </motion.div>
           </div>
+        )}
+      </AnimatePresence>
+
+      {/* Overdue Pickups Modal (strictly sequenced in queue, never overlaps) */}
+      <AnimatePresence>
+        {activeQueuedNotif === "overdue_pickups" && overduePickups.length > 0 && (
+          <OverduePickupsModal
+            entries={overduePickups}
+            messageTemplate={company?.overduePickupAlertMessage}
+            queuePosition={activeQueuePosition}
+            queueTotal={activeQueueTotal}
+            onAcknowledge={() => {
+              playAlertSound("info");
+              handleAcknowledgeQueuedNotif("overdue_pickups");
+            }}
+            onOpenPending={() => {
+              playAlertSound("info");
+              handleAcknowledgeQueuedNotif("overdue_pickups", () => {
+                setShowPendingModal(true);
+              });
+            }}
+          />
+        )}
+      </AnimatePresence>
+
+      {/* Overdue Bills / Carnês Modal (strictly sequenced in queue, never overlaps) */}
+      <AnimatePresence>
+        {activeQueuedNotif === "overdue_bills" && overdueBills.length > 0 && (
+          <OverdueBillsQueueModal
+            entries={overdueBills}
+            queuePosition={activeQueuePosition}
+            queueTotal={activeQueueTotal}
+            onAcknowledge={() => {
+              playAlertSound("info");
+              handleAcknowledgeQueuedNotif("overdue_bills");
+            }}
+            onOpenMonthlyBills={() => {
+              playAlertSound("info");
+              handleAcknowledgeQueuedNotif("overdue_bills", () => {
+                setIsStandbyActive(false);
+                setActiveTab("gastosMeta");
+              });
+            }}
+          />
         )}
       </AnimatePresence>
 
@@ -9469,6 +9680,35 @@ export default function App() {
                               <Calendar className="h-3.5 w-3.5 text-brand-cyan" />
                               <span>Reagendar</span>
                             </button>
+
+                            {(() => {
+                              const rawPhone = String(sale.clientPhone || "").replace(/\D/g, "");
+                              if (rawPhone.length < 10) return null;
+                              const waPhone = rawPhone.startsWith("55") ? rawPhone : `55${rawPhone}`;
+                              const itemsSummary = (Array.isArray(sale.items) ? sale.items : [])
+                                .map((it) => `${it.quantity}x ${it.description}`)
+                                .join(", ") || "seu pedido";
+                              const waText = formatNotificationTemplate(
+                                company?.todayDeliveryAlertMessage?.trim() || DEFAULT_TODAY_DELIVERY_MESSAGE,
+                                {
+                                  cliente: sale.clientName || "Cliente",
+                                  itens: itemsSummary,
+                                  valor_restante: Number(sale.balanceDue || 0),
+                                }
+                              );
+                              return (
+                                <a
+                                  href={`https://api.whatsapp.com/send?phone=${waPhone}&text=${encodeURIComponent(waText)}`}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 rounded-lg text-[10px] font-black uppercase tracking-wider transition-all border border-emerald-400/35 cursor-pointer"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5" />
+                                  <span>Avisar Whats</span>
+                                </a>
+                              );
+                            })()}
 
                             {sale.balanceDue > 0 ? (
                               <button

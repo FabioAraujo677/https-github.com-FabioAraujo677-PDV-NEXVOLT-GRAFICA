@@ -17,6 +17,8 @@ export interface ReceiptHeaderParams {
   viaLabel: ReceiptViaLabel;
   isDelivery: boolean;
   badgeOverrideText?: string;
+  badgeColorOverride?: [number, number, number];
+  viaPillOverrideText?: string;
   showPixInHeader?: boolean;
 }
 
@@ -29,6 +31,7 @@ export interface ReceiptCustomerBlockParams {
   deliveryAddress?: string;
   orderDate?: string;
   deliveryDate?: string;
+  validityText?: string;
   compact?: boolean;
 }
 
@@ -194,6 +197,8 @@ export function drawModernReceiptHeader({
   viaLabel,
   isDelivery,
   badgeOverrideText,
+  badgeColorOverride,
+  viaPillOverrideText,
   showPixInHeader = false,
 }: ReceiptHeaderParams): number {
   const headerH = 34;
@@ -408,10 +413,11 @@ export function drawModernReceiptHeader({
   const badgeH = 5.5;
 
   if (badgeOverrideText) {
-    doc.setFillColor(2, 132, 199);
+    const bc = badgeColorOverride || [2, 132, 199];
+    doc.setFillColor(bc[0], bc[1], bc[2]);
     doc.roundedRect(badgeX, badgeY, badgeW, badgeH, 1.4, 1.4, "F");
     doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.6);
+    doc.setFontSize(badgeOverrideText.length > 18 ? 6.0 : 6.6);
     doc.setTextColor(255, 255, 255);
     doc.text(badgeOverrideText.toUpperCase(), sealX + sealW / 2, badgeY + 3.85, { align: "center" });
   } else if (isDelivery) {
@@ -432,19 +438,22 @@ export function drawModernReceiptHeader({
     doc.text("RETIRADA NO BALCÃO", badgeX + 11.4, badgeY + 3.85);
   }
 
-  // Etiqueta Roxa: VIA DO CLIENTE / VIA DA GRÁFICA / PRODUÇÃO
+  // Etiqueta Roxa: VIA DO CLIENTE / VIA DA GRÁFICA / PRODUÇÃO (ou override p/ Orçamento Via Única)
+  const resolvedViaLabel = viaPillOverrideText || viaLabel;
   const viaY = sealY + 20.6;
   const viaH = 4.4;
-  if (viaLabel === "VIA DO CLIENTE") {
+  if (viaPillOverrideText) {
+    doc.setFillColor(126, 34, 206); // purple-700
+  } else if (viaLabel === "VIA DO CLIENTE") {
     doc.setFillColor(147, 51, 234); // purple-600
   } else {
     doc.setFillColor(126, 34, 206); // purple-700
   }
   doc.roundedRect(badgeX, viaY, badgeW, viaH, 1.2, 1.2, "F");
   doc.setFont("helvetica", "bold");
-  doc.setFontSize(viaLabel.length > 18 ? 5.6 : 6.4);
+  doc.setFontSize(resolvedViaLabel.length > 18 ? 5.6 : 6.4);
   doc.setTextColor(255, 255, 255);
-  doc.text(viaLabel, sealX + sealW / 2, viaY + 3.1, { align: "center" });
+  doc.text(resolvedViaLabel, sealX + sealW / 2, viaY + 3.1, { align: "center" });
 
   // Bottom crisp CMYK accent border of the header (1.2mm)
   const barY = yOffset + headerH - 1.2;
@@ -468,12 +477,13 @@ export function measureModernCustomerBlockHeight(
     deliveryAddress?: string;
     orderDate?: string;
     deliveryDate?: string;
+    validityText?: string;
     compact?: boolean;
   }
 ): { totalH: number; addrLines: string[]; showDeliveryRow: boolean; hasDates: boolean } {
   const cleanAddr = (params.deliveryAddress || "").trim();
   const showDeliveryRow = params.isDelivery || cleanAddr.length > 0;
-  const hasDates = !!params.orderDate || !!params.deliveryDate;
+  const hasDates = !!params.orderDate || !!params.deliveryDate || !!params.validityText;
 
   doc.setFont("helvetica", "normal");
   doc.setFontSize(params.compact ? 6.6 : 7.1);
@@ -514,6 +524,7 @@ export function drawModernCustomerBlock({
   deliveryAddress,
   orderDate,
   deliveryDate,
+  validityText,
   compact = false,
 }: ReceiptCustomerBlockParams): number {
   const { totalH, addrLines, showDeliveryRow, hasDates } = measureModernCustomerBlockHeight(doc, {
@@ -521,6 +532,7 @@ export function drawModernCustomerBlock({
     deliveryAddress,
     orderDate,
     deliveryDate,
+    validityText,
     compact,
   });
 
@@ -575,17 +587,25 @@ export function drawModernCustomerBlock({
     doc.setFont("helvetica", "bold");
     doc.setFontSize(compact ? 6.5 : 7);
     doc.setTextColor(71, 85, 105);
-    doc.text("DATA PEDIDO:", 14, r2Y);
+    doc.text(validityText ? "DATA EMISSÃO:" : "DATA PEDIDO:", 14, r2Y);
     doc.setFont("helvetica", "normal");
     doc.setTextColor(15, 23, 42);
-    doc.text(formatBrDate(orderDate), 34.5, r2Y);
+    doc.text(formatBrDate(orderDate), validityText ? 36.5 : 34.5, r2Y);
 
-    doc.setFont("helvetica", "bold");
-    doc.setTextColor(71, 85, 105);
-    doc.text("PREVISÃO ENTREGA:", 121, r2Y);
-    doc.setFont("helvetica", "normal");
-    doc.setTextColor(15, 23, 42);
-    doc.text(formatBrDate(deliveryDate), 151.5, r2Y);
+    if (validityText) {
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(180, 83, 9); // amber-700
+      doc.text("VALIDADE:", 121, r2Y);
+      doc.setTextColor(180, 83, 9);
+      doc.text(validityText, 138.2, r2Y);
+    } else {
+      doc.setFont("helvetica", "bold");
+      doc.setTextColor(71, 85, 105);
+      doc.text("PREVISÃO ENTREGA:", 121, r2Y);
+      doc.setFont("helvetica", "normal");
+      doc.setTextColor(15, 23, 42);
+      doc.text(formatBrDate(deliveryDate), 151.5, r2Y);
+    }
 
     cursorY += datesRowH;
   }
@@ -1476,4 +1496,600 @@ export function drawFullReceiptPdf(params: FullReceiptPdfParams): void {
   drawCopy(3.5, "VIA DO CLIENTE");
   drawCutDivider(doc, 148.5);
   drawCopy(152.0, "VIA DA GRÁFICA / PRODUÇÃO");
+}
+
+export interface SingleCopyBudgetPdfParams {
+  doc: jsPDF;
+  company?: CompanyProfile | null;
+  companyLogoBase64?: string | null;
+  formattedDate: string;
+  formattedDocId: string;
+  isDelivery?: boolean;
+  clientName: string;
+  clientPhone?: string;
+  deliveryAddress?: string;
+  orderDate?: string;
+  items: ReceiptPdfItem[];
+  subtotal?: number;
+  useMotoboy?: boolean;
+  motoboyCost?: number;
+  finalTotalValue: number;
+  discount?: number;
+  paymentMethod?: string;
+  paymentConditionsText?: string;
+  validityDays?: number;
+  notes?: string;
+  preloadedBase64s?: string[];
+}
+
+/**
+ * Generates a modern single-copy A4 Portrait (210mm x 297mm) Budget ("ORÇAMENTO") PDF
+ * matching the exact CMYK visual design of the Sale Receipt, with:
+ * - Prominent "ORÇAMENTO" seal title and "VÁLIDO ATÉ 10 DIAS" badge
+ * - NO second copy and NO scissors/cut line
+ * - NO "Sinal Pago" / "Resta" boxes (only VALOR TOTAL, optional Motoboy/Discount, and payment conditions)
+ * - Full item descriptions with measurements (auto-wrapping, never truncated)
+ */
+export function drawSingleCopyBudgetPdf(params: SingleCopyBudgetPdfParams): void {
+  const {
+    doc,
+    company,
+    companyLogoBase64,
+    formattedDate,
+    formattedDocId,
+    isDelivery = false,
+    clientName,
+    clientPhone,
+    deliveryAddress,
+    orderDate,
+    items,
+    subtotal,
+    useMotoboy = false,
+    motoboyCost = 0,
+    finalTotalValue,
+    discount = 0,
+    paymentMethod,
+    paymentConditionsText,
+    validityDays = 10,
+    notes,
+    preloadedBase64s,
+  } = params;
+
+  const pageWidth = 210;
+  const pageHeight = 297;
+  doc.setFillColor(255, 255, 255);
+  doc.rect(0, 0, pageWidth, pageHeight, "F");
+
+  const safeFinalTotal = Number.isFinite(Number(finalTotalValue)) ? Number(finalTotalValue) : 0;
+  const safeSubtotal = Number.isFinite(Number(subtotal)) ? Number(subtotal) : safeFinalTotal;
+  const safeMotoboy = Number.isFinite(Number(motoboyCost)) ? Math.max(0, Number(motoboyCost)) : 0;
+  const safeDiscount = Number.isFinite(Number(discount)) ? Math.max(0, Number(discount)) : 0;
+
+  let rawItemsList: any = items;
+  if (typeof rawItemsList === "string") {
+    try {
+      rawItemsList = JSON.parse(rawItemsList);
+    } catch {
+      rawItemsList = [];
+    }
+  }
+  if (!Array.isArray(rawItemsList)) rawItemsList = [];
+
+  const safeItems: ReceiptPdfItem[] = rawItemsList.length > 0
+    ? rawItemsList.map((it: any, idx: number) => {
+        const desc =
+          it?.description ||
+          it?.materialName ||
+          it?.nome ||
+          it?.name ||
+          it?.servico ||
+          it?.produto ||
+          `Item #${idx + 1}`;
+        const qty = Math.max(1, Number(it?.quantity ?? it?.qtd ?? it?.quantidade) || 1);
+        const tot = Number(it?.totalValue ?? it?.total ?? it?.itemTotal ?? it?.valorTotal) || 0;
+        const unit =
+          Number(it?.unitValue ?? it?.unitPrice ?? it?.precoUnitario ?? it?.valorUnitario) ||
+          (qty > 0 && tot > 0 ? tot / qty : tot);
+        return {
+          description: String(desc),
+          quantity: qty,
+          unitValue: Number((Number.isFinite(unit) ? unit : 0).toFixed(2)),
+          totalValue: Number((tot > 0 ? tot : qty * unit).toFixed(2)),
+        };
+      })
+    : [
+        {
+          description: "Orçamento de Serviços / Produtos",
+          quantity: 1,
+          unitValue: safeFinalTotal || safeSubtotal || 0,
+          totalValue: safeFinalTotal || safeSubtotal || 0,
+        },
+      ];
+
+  const validDays = Math.max(1, Math.round(Number(validityDays) || 10));
+  const validityBadge = `VÁLIDO ATÉ ${validDays} DIAS`;
+
+  const resolvedEmissionDate = orderDate || new Date().toISOString().split("T")[0];
+  let expiryBr = "";
+  try {
+    const base = new Date(`${resolvedEmissionDate.split("T")[0]}T12:00:00`);
+    if (!isNaN(base.getTime())) {
+      base.setDate(base.getDate() + validDays);
+      expiryBr = base.toLocaleDateString("pt-BR");
+    }
+  } catch {
+    expiryBr = "";
+  }
+  const validityLine = expiryBr ? `${validDays} dias (até ${expiryBr})` : `${validDays} dias`;
+
+  // 1. Header — same joyful CMYK design as Recibo de Venda, with "ORÇAMENTO" + "VÁLIDO ATÉ 10 DIAS"
+  const yOffset = 4;
+  const headerBottomY = drawModernReceiptHeader({
+    doc,
+    yOffset,
+    company,
+    companyLogoBase64,
+    docTitle: "ORÇAMENTO",
+    formattedDate,
+    formattedDocId,
+    viaLabel: "VIA DO CLIENTE",
+    isDelivery,
+    badgeOverrideText: validityBadge,
+    badgeColorOverride: [217, 119, 6], // amber-600
+    viaPillOverrideText: "VIA ÚNICA • A4",
+  });
+
+  // 2. Customer Block with prominent Validity info
+  const customerBottomY = drawModernCustomerBlock({
+    doc,
+    startY: headerBottomY + 3.0,
+    clientName,
+    clientPhone,
+    isDelivery,
+    deliveryAddress,
+    orderDate: resolvedEmissionDate,
+    validityText: validityLine,
+  });
+
+  // 3. Measure Footer + Summary reserve so table auto-scales cleanly inside 1 A4 Portrait page
+  const safeImages = Array.isArray(preloadedBase64s) ? preloadedBase64s.filter(Boolean) : [];
+  const cleanNotes = String(notes || "").trim();
+  const hasNotes = cleanNotes.length > 0;
+
+  const footerH = 26.5;
+  const maxFooterY = pageHeight - 6 - footerH; // 264.5..291.0 (safety limit for many items)
+  const showSubtotalRow = (useMotoboy && safeMotoboy > 0) || safeDiscount > 0;
+  const rightTopBoxH = showSubtotalRow ? 6.5 + (useMotoboy && safeMotoboy > 0 ? 4.8 : 0) + (safeDiscount > 0 ? 4.8 : 0) : 0;
+  const rightTotalCardH = 10.5;
+  const rightPayCardH = 8.8;
+  const rightSummaryH = (rightTopBoxH > 0 ? rightTopBoxH + 2.0 : 0) + rightTotalCardH + 2.0 + rightPayCardH;
+
+  const leftCondH = 21.5;
+  const imgW = 48;
+  const imgH = 24;
+  const sketchesToDraw = safeImages.slice(0, 4);
+  const sketchRows = sketchesToDraw.length > 0 ? Math.ceil(sketchesToDraw.length / 2) : 0;
+  const leftImagesH = sketchRows > 0 ? sketchRows * imgH + Math.max(0, sketchRows - 1) * 3.0 + 5.5 : 0;
+  const noteLines = hasNotes ? (doc.splitTextToSize(cleanNotes, 102) as string[]).slice(0, 4) : [];
+  const leftNotesH = hasNotes ? 6.5 + noteLines.length * 3.6 : 0;
+  const leftBlockH =
+    leftCondH +
+    (leftNotesH > 0 ? leftNotesH + 2.5 : 0) +
+    (leftImagesH > 0 ? leftImagesH + 2.5 : 0);
+
+  const summaryBlockH = Math.max(rightSummaryH, leftBlockH, 26);
+
+  const tableHeaderY = customerBottomY + 4.0;
+  const tableHeaderH = 7.4;
+  const maxTableEndY = maxFooterY - 5.5 - summaryBlockH - 5.0;
+  const availableTableH = Math.max(40, maxTableEndY - (tableHeaderY + tableHeaderH));
+
+  // Auto-fit typography for full item descriptions (never truncated!)
+  const colDescW = 98;
+  const tierCandidates = [
+    { fontSize: 8.6, lineH: 3.9, padY: 3.2, minRowH: 8.0 },
+    { fontSize: 8.0, lineH: 3.6, padY: 2.6, minRowH: 6.8 },
+    { fontSize: 7.4, lineH: 3.3, padY: 2.2, minRowH: 6.0 },
+    { fontSize: 6.8, lineH: 3.0, padY: 1.8, minRowH: 5.2 },
+    { fontSize: 6.1, lineH: 2.7, padY: 1.4, minRowH: 4.5 },
+    { fontSize: 5.4, lineH: 2.4, padY: 1.1, minRowH: 3.9 },
+  ];
+
+  let chosenTier = tierCandidates[tierCandidates.length - 1];
+  let measuredRows: Array<{ item: ReceiptPdfItem; lines: string[]; rowH: number }> = [];
+
+  for (const tier of tierCandidates) {
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(tier.fontSize);
+    let totalH = 0;
+    const rows = safeItems.map((item) => {
+      const desc = String(item.description || "Sem descrição");
+      const rawLines = (doc.splitTextToSize(desc, colDescW) as string[]).filter(Boolean);
+      const lines = rawLines.length > 0 ? rawLines : ["Sem descrição"];
+      const rowH = Math.max(tier.minRowH, lines.length * tier.lineH + tier.padY);
+      totalH += rowH;
+      return { item, lines, rowH };
+    });
+    chosenTier = tier;
+    measuredRows = rows;
+    if (totalH <= availableTableH) break;
+  }
+
+  // Table header bar
+  doc.setFillColor(15, 23, 42);
+  doc.rect(10, tableHeaderY, 190, tableHeaderH, "F");
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7.6);
+  doc.setTextColor(255, 255, 255);
+  const thTextY = tableHeaderY + tableHeaderH * 0.66;
+  doc.text("#", 13.5, thTextY);
+  doc.text("DESCRIÇÃO DO ITEM / MEDIDAS", 22, thTextY);
+  doc.text("QTD", 128, thTextY, { align: "center" });
+  doc.text("V. UNITÁRIO", 160, thTextY, { align: "right" });
+  doc.text("V. TOTAL", 197, thTextY, { align: "right" });
+
+  // Table rows
+  let itemY = tableHeaderY + tableHeaderH;
+  measuredRows.forEach(({ item, lines, rowH }, idx) => {
+    if (itemY + rowH > maxTableEndY + 2) {
+      return; // Safety guard against overflow onto a second page
+    }
+    if (idx % 2 === 0) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(10, itemY, 190, rowH, "F");
+    }
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.2);
+    doc.line(10, itemY + rowH, 200, itemY + rowH);
+
+    const textBaseY = itemY + chosenTier.padY * 0.55 + chosenTier.lineH * 0.72;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(chosenTier.fontSize);
+    doc.setTextColor(71, 85, 105);
+    doc.text(String(idx + 1), 13.5, textBaseY);
+
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(15, 23, 42);
+    lines.forEach((line, lIdx) => {
+      doc.text(line, 22, textBaseY + lIdx * chosenTier.lineH);
+    });
+
+    doc.setFont("helvetica", "bold");
+    doc.text(String(item.quantity), 128, textBaseY, { align: "center" });
+
+    doc.setFont("helvetica", "normal");
+    doc.setTextColor(51, 65, 85);
+    doc.text(formatReceiptCurrency(item.unitValue), 160, textBaseY, { align: "right" });
+
+    doc.setFont("helvetica", "bold");
+    doc.setTextColor(15, 23, 42);
+    doc.text(formatReceiptCurrency(item.totalValue), 197, textBaseY, { align: "right" });
+
+    itemY += rowH;
+  });
+
+  // Bottom border of table
+  doc.setDrawColor(15, 23, 42);
+  doc.setLineWidth(0.4);
+  doc.line(10, itemY, 200, itemY);
+
+  // Keep summary neatly grouped right beneath the items table (no giant blank gap)
+  const summaryY = Math.min(itemY + 6.0, maxFooterY - 5.5 - summaryBlockH);
+
+  // 4. LEFT SIDE: Payment Conditions / PIX / Validity Notice + Optional Notes/Images
+  let leftCursorY = summaryY;
+  const leftW = 104;
+  const resolvedPayMethodText =
+    paymentConditionsText ||
+    formatPaymentMethodPdfLabel(paymentMethod, true);
+
+  doc.setFillColor(240, 249, 255); // sky-50
+  doc.roundedRect(10, leftCursorY, leftW, leftCondH, 2.0, 2.0, "F");
+  doc.setDrawColor(14, 165, 233);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(10, leftCursorY, leftW, leftCondH, 2.0, 2.0, "D");
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(7.2);
+  doc.setTextColor(3, 105, 161);
+  doc.text("CONDIÇÕES DE PAGAMENTO E VALIDADE", 14, leftCursorY + 5.2);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.9);
+  doc.setTextColor(15, 23, 42);
+  const payCondLines = (doc.splitTextToSize(resolvedPayMethodText, leftW - 8) as string[]).slice(0, 2);
+  payCondLines.forEach((ln, i) => {
+    doc.text(ln, 14, leftCursorY + 9.4 + i * 3.2);
+  });
+
+  const pixY = leftCursorY + (payCondLines.length > 1 ? 15.8 : 13.6);
+  doc.setFont("helvetica", "normal");
+  doc.setFontSize(6.6);
+  doc.setTextColor(51, 65, 85);
+  const pixKeyStr = company?.pixKey ? `PIX: ${String(company.pixKey).slice(0, 44)}` : "Consulte nossa chave PIX ao aprovar.";
+  doc.text(pixKeyStr, 14, pixY);
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.3);
+  doc.setTextColor(180, 83, 9);
+  doc.text(`* Proposta válida por ${validDays} dias${expiryBr ? ` (até ${expiryBr})` : ""}.`, 14, leftCursorY + 19.6);
+
+  leftCursorY += leftCondH + 2.5;
+
+  if (hasNotes && noteLines.length > 0) {
+    doc.setFillColor(254, 252, 232); // yellow-50
+    doc.roundedRect(10, leftCursorY, leftW, leftNotesH, 1.6, 1.6, "F");
+    doc.setDrawColor(250, 204, 21);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(10, leftCursorY, leftW, leftNotesH, 1.6, 1.6, "D");
+
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.6);
+    doc.setTextColor(133, 77, 14);
+    doc.text("OBSERVAÇÕES:", 13.5, leftCursorY + 4.3);
+
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(6.5);
+    doc.setTextColor(30, 41, 59);
+    noteLines.forEach((ln, i) => {
+      doc.text(ln, 13.5, leftCursorY + 7.9 + i * 3.4);
+    });
+    leftCursorY += leftNotesH + 2.5;
+  }
+
+  if (sketchesToDraw.length > 0) {
+    sketchesToDraw.forEach((base64Data, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const sx = 10 + col * (imgW + 4);
+      const sy = leftCursorY + row * (imgH + 3.0);
+      doc.setFillColor(255, 255, 255);
+      doc.rect(sx, sy, imgW, imgH, "F");
+      doc.setDrawColor(148, 163, 184);
+      doc.setLineWidth(0.3);
+      doc.rect(sx, sy, imgW, imgH, "D");
+      try {
+        doc.addImage(base64Data, getImageFormat(base64Data), sx + 0.8, sy + 0.8, imgW - 1.6, imgH - 1.6, undefined, "FAST");
+      } catch {
+        doc.setFontSize(6);
+        doc.setTextColor(100, 116, 139);
+        doc.text("Esboço anexado", sx + 6, sy + 12);
+      }
+    });
+    const gridBottomY = leftCursorY + sketchRows * imgH + Math.max(0, sketchRows - 1) * 3.0;
+    doc.setFont("helvetica", "bold");
+    doc.setFontSize(6.2);
+    doc.setTextColor(71, 85, 105);
+    doc.text("ESBOÇO / DESENHO DE REFERÊNCIA", 10, gridBottomY + 3.6);
+    leftCursorY = gridBottomY + 5.5;
+  }
+
+  // 5. RIGHT SIDE: Clean Total Box (NO "Sinal Pago", NO "Resta")
+  const rx = 119;
+  const rw = 81;
+  let ry = summaryY;
+
+  if (showSubtotalRow) {
+    doc.setFillColor(248, 250, 252);
+    doc.roundedRect(rx, ry, rw, rightTopBoxH, 1.5, 1.5, "F");
+    doc.setDrawColor(226, 232, 240);
+    doc.setLineWidth(0.3);
+    doc.roundedRect(rx, ry, rw, rightTopBoxH, 1.5, 1.5, "D");
+
+    let rowCursor = ry + 4.4;
+    doc.setFont("helvetica", "normal");
+    doc.setFontSize(7.4);
+    doc.setTextColor(71, 85, 105);
+    doc.text("Subtotal:", rx + 4, rowCursor);
+    doc.text(formatReceiptCurrency(safeSubtotal), rx + rw - 4, rowCursor, { align: "right" });
+
+    if (useMotoboy && safeMotoboy > 0) {
+      rowCursor += 4.8;
+      doc.text("Frete / Motoboy:", rx + 4, rowCursor);
+      doc.text(formatReceiptCurrency(safeMotoboy), rx + rw - 4, rowCursor, { align: "right" });
+    }
+    if (safeDiscount > 0) {
+      rowCursor += 4.8;
+      doc.setTextColor(153, 27, 27);
+      doc.text("Desconto:", rx + 4, rowCursor);
+      doc.text(`- ${formatReceiptCurrency(safeDiscount)}`, rx + rw - 4, rowCursor, { align: "right" });
+    }
+    ry += rightTopBoxH + 2.0;
+  }
+
+  // VALOR TOTAL (highlighted emerald card)
+  doc.setFillColor(240, 253, 244);
+  doc.roundedRect(rx, ry, rw, rightTotalCardH, 1.8, 1.8, "F");
+  doc.setDrawColor(34, 197, 94);
+  doc.setLineWidth(0.5);
+  doc.roundedRect(rx, ry, rw, rightTotalCardH, 1.8, 1.8, "D");
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(8.4);
+  doc.setTextColor(21, 128, 61);
+  doc.text("VALOR TOTAL:", rx + 4, ry + 6.6);
+  doc.setFontSize(10.8);
+  doc.text(formatReceiptCurrency(safeFinalTotal), rx + rw - 4, ry + 6.9, { align: "right" });
+  ry += rightTotalCardH + 2.0;
+
+  // FORMA DE PAGAMENTO (highlighted sky-blue card)
+  doc.setFillColor(224, 242, 254);
+  doc.roundedRect(rx, ry, rw, rightPayCardH, 1.6, 1.6, "F");
+  doc.setDrawColor(14, 165, 233);
+  doc.setLineWidth(0.35);
+  doc.roundedRect(rx, ry, rw, rightPayCardH, 1.6, 1.6, "D");
+
+  doc.setFont("helvetica", "bold");
+  doc.setFontSize(6.6);
+  doc.setTextColor(3, 105, 161);
+  doc.text("FORMA DE PAGAMENTO:", rx + 4, ry + 3.6);
+  doc.setFontSize(7.2);
+  doc.setTextColor(12, 74, 110);
+  const shortPayLabel = String(formatPaymentMethodPdfLabel(paymentMethod, true) || "A COMBINAR");
+  const fittedPay = (doc.splitTextToSize(shortPayLabel, rw - 8) as string[])[0] || shortPayLabel;
+  doc.text(fittedPay, rx + rw - 4, ry + 6.9, { align: "right" });
+
+  const leftEndY = sketchesToDraw.length > 0 ? leftCursorY : leftCursorY - 2.5;
+  const rightEndY = ry + rightPayCardH;
+  const actualSummaryBottomY = Math.max(leftEndY, rightEndY);
+  const footerY = Math.min(maxFooterY, actualSummaryBottomY + 5.5);
+
+  // 6. Modern full-width footer matching Recibo de Venda
+  drawModernReceiptFooter({
+    doc,
+    startY: footerY,
+    companyPhone: company?.phone,
+    viaLabel: "VIA DO CLIENTE",
+    fullWidth: true,
+    boxHeight: footerH,
+  });
+
+  // Subtle non-fiscal budget disclaimer directly beneath the footer
+  doc.setFont("helvetica", "italic");
+  doc.setFontSize(5.8);
+  doc.setTextColor(100, 116, 139);
+  doc.text(
+    `Este documento é um ORÇAMENTO sem valor fiscal • Válido até ${validDays} dias após a emissão.`,
+    105,
+    Math.min(pageHeight - 2.6, footerY + footerH + 3.4),
+    { align: "center" }
+  );
+}
+
+/**
+ * Converts a dark-theme blueprint sketch canvas PNG into a clean pure-white
+ * background PNG with high-contrast dark/vivid strokes for A4 printing.
+ */
+export function convertSketchToWhiteBackgroundPng(dataUrl: string): Promise<string | null> {
+  if (!dataUrl || typeof dataUrl !== "string" || !dataUrl.startsWith("data:image/")) {
+    return Promise.resolve(null);
+  }
+
+  return new Promise<string | null>((resolve) => {
+    let settled = false;
+    const finish = (val: string | null) => {
+      if (!settled) {
+        settled = true;
+        window.clearTimeout(timer);
+        resolve(val);
+      }
+    };
+    const timer = window.setTimeout(() => finish(dataUrl), 2500);
+
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    img.onload = () => {
+      try {
+        const w = img.naturalWidth || img.width || 1;
+        const h = img.naturalHeight || img.height || 1;
+        const canvas = document.createElement("canvas");
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) {
+          finish(dataUrl);
+          return;
+        }
+
+        // Start with pure white background for transparent areas
+        ctx.fillStyle = "#FFFFFF";
+        ctx.fillRect(0, 0, w, h);
+        ctx.drawImage(img, 0, 0, w, h);
+
+        const imgData = ctx.getImageData(0, 0, w, h);
+        const d = imgData.data;
+
+        for (let i = 0; i < d.length; i += 4) {
+          const r = d[i];
+          const g = d[i + 1];
+          const b = d[i + 2];
+          const a = d[i + 3];
+
+          if (a < 20) {
+            d[i] = 255;
+            d[i + 1] = 255;
+            d[i + 2] = 255;
+            d[i + 3] = 255;
+            continue;
+          }
+
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
+          const sat = maxC === 0 ? 0 : (maxC - minC) / maxC;
+          const lum = 0.299 * r + 0.587 * g + 0.114 * b;
+
+          // Detect dark blueprint background (#060d1f) and grid lines (#122344) + subtle anti-alias
+          const isDarkCanvasBg = r < 42 && g < 58 && b < 95 && (b >= r - 2);
+          const isVeryDarkNeutral = lum < 52 && sat < 0.35;
+          if (isDarkCanvasBg || isVeryDarkNeutral) {
+            d[i] = 255;
+            d[i + 1] = 255;
+            d[i + 2] = 255;
+            d[i + 3] = 255;
+            continue;
+          }
+
+          // Pure white / very light neutral text & strokes -> crisp dark slate for print readability
+          if (lum > 185 && sat < 0.22) {
+            d[i] = 15;
+            d[i + 1] = 23;
+            d[i + 2] = 42;
+            d[i + 3] = 255;
+            continue;
+          }
+
+          // Colored neon strokes (amber/cyan/pink/etc.) -> deepen slightly so they stand out sharply on white
+          if (sat >= 0.22 && lum > 110) {
+            d[i] = Math.max(0, Math.round(r * 0.68));
+            d[i + 1] = Math.max(0, Math.round(g * 0.62));
+            d[i + 2] = Math.max(0, Math.round(b * 0.62));
+            d[i + 3] = 255;
+          }
+        }
+
+        ctx.putImageData(imgData, 0, 0);
+        finish(canvas.toDataURL("image/png"));
+      } catch {
+        finish(dataUrl);
+      }
+    };
+    img.onerror = () => finish(dataUrl);
+    img.src = dataUrl;
+  });
+}
+
+/**
+ * Reliable PDF download helper (Blob + <a download> with doc.save fallback)
+ * that works across desktop, mobile browsers, and iframe previews.
+ */
+export function savePdfDocument(doc: jsPDF, fileName: string): boolean {
+  try {
+    const pdfBlob = doc.output("blob");
+    const blobUrl = URL.createObjectURL(pdfBlob);
+    const link = document.createElement("a");
+    link.href = blobUrl;
+    link.download = fileName;
+    link.rel = "noopener noreferrer";
+    link.style.display = "none";
+    document.body.appendChild(link);
+    link.click();
+    window.setTimeout(() => {
+      try {
+        document.body.removeChild(link);
+      } catch {
+        // ignore
+      }
+      URL.revokeObjectURL(blobUrl);
+    }, 2500);
+    return true;
+  } catch (blobErr) {
+    console.warn("Download via Blob falhou, tentando doc.save:", blobErr);
+  }
+  try {
+    doc.save(fileName);
+    return true;
+  } catch (saveErr) {
+    console.error("Erro ao salvar PDF:", saveErr);
+    return false;
+  }
 }

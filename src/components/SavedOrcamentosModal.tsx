@@ -31,7 +31,11 @@ import {
 import { Sale, inferSaleSegment, isCelularOsSale, normalizeBusinessSegment } from "../types";
 import { dbGetOrcamentos, dbDeleteOrcamento, dbDeleteSaleDetailed, isSuperDbConfigured, getSuperdb } from "../superdb";
 import { loadOfflineMirror, isBrowserOnline } from "../utils/offlineSyncQueue";
-import { drawFullReceiptPdf } from "../utils/receiptPdfHelper";
+import {
+  drawSingleCopyBudgetPdf,
+  savePdfDocument,
+  convertSketchToWhiteBackgroundPng,
+} from "../utils/receiptPdfHelper";
 import { jsPDF } from "jspdf";
 
 export type BudgetAuthorizationPaymentMode = "full" | "partial" | "pickup";
@@ -316,14 +320,23 @@ export function SavedOrcamentosModal({
         }
       }
 
-      // 2. Preload client images safely (drawings/attachments)
+      // 2. Preload client images safely (convert dark canvas sketches to crisp white background)
+      const rawSketches: string[] = [];
+      if (entry.rawSale?.clientImage && typeof entry.rawSale.clientImage === "string" && entry.rawSale.clientImage.startsWith("data:image/")) {
+        rawSketches.push(entry.rawSale.clientImage);
+      }
+      if (Array.isArray(entry.rawOrcamento?.items)) {
+        for (const it of entry.rawOrcamento.items) {
+          const url = (it as any)?.dataUrl;
+          if (typeof url === "string" && url.trim().startsWith("data:image/")) {
+            rawSketches.push(url.trim());
+          }
+        }
+      }
       const preloadedBase64s: string[] = [];
-      const clientImg =
-        entry.rawSale?.clientImage ||
-        (entry.rawOrcamento?.items &&
-          entry.rawOrcamento.items.find((i: any) => Boolean(i?.dataUrl))?.dataUrl);
-      if (clientImg && typeof clientImg === "string" && clientImg.startsWith("data:image/")) {
-        preloadedBase64s.push(clientImg);
+      for (const sketch of rawSketches.slice(0, 4)) {
+        const converted = await convertSketchToWhiteBackgroundPng(sketch);
+        if (converted) preloadedBase64s.push(converted);
       }
 
       // 3. Normalizar o array de itens com total tolerância a qualquer formato
@@ -401,16 +414,6 @@ export function SavedOrcamentosModal({
         }
       })();
 
-      const safeDownPayment = Math.max(
-        0,
-        Number(
-          entry.downPayment ??
-            (entry.rawSale as any)?.downPayment ??
-            (entry.rawOrcamento as any)?.downPayment ??
-            0
-        ) || 0
-      );
-      const safeBalanceDue = Math.max(0, safeTotalAmount - safeDownPayment);
       const safeClientName = String(entry.clientName || "Cliente").trim() || "Cliente";
       const safeClientPhone = entry.clientPhone ? String(entry.clientPhone).trim() : "";
       const isDelivery = Boolean(
@@ -419,11 +422,10 @@ export function SavedOrcamentosModal({
           (entry.rawSale?.deliveryAddress && entry.rawSale.deliveryAddress.trim().length > 0)
       );
 
-      drawFullReceiptPdf({
+      drawSingleCopyBudgetPdf({
         doc,
         company: company || null,
         companyLogoBase64: logoBase64,
-        docTitle: "ORÇAMENTO",
         formattedDate: cleanDate,
         formattedDocId,
         isDelivery,
@@ -433,23 +435,26 @@ export function SavedOrcamentosModal({
         orderDate:
           entry.rawSale?.orderDate ||
           (entry.createdAt ? String(entry.createdAt).split("T")[0] : undefined),
-        deliveryDate: entry.rawSale?.deliveryDate,
         items: pdfItems,
         subtotal: safeTotalAmount,
         useMotoboy: Boolean(entry.rawSale?.useMotoboy),
         motoboyCost: Number(entry.rawSale?.motoboyCost) || 0,
         finalTotalValue: safeTotalAmount,
-        downPayment: safeDownPayment,
-        balanceDue: safeBalanceDue,
         discount: Number(entry.rawSale?.discount) || 0,
         paymentMethod: entry.rawSale?.paymentMethod || (entry.rawOrcamento as any)?.paymentMethod || "orçamento",
+        validityDays: 10,
+        notes: entry.notes || undefined,
         preloadedBase64s,
       });
 
-      const cleanName = safeClientName.replace(/\s+/g, "_");
+      const cleanName = safeClientName.replace(/[^a-zA-Z0-9_-]+/g, "_");
       const fileName = `Orcamento_${cleanName}_#${formattedDocId}.pdf`;
-      doc.save(fileName);
-      addToast(`PDF do orçamento #${formattedDocId} gerado em 2 vias A4! 📄`, "success");
+      const ok = savePdfDocument(doc, fileName);
+      if (ok) {
+        addToast(`PDF do orçamento #${formattedDocId} gerado em via única A4! 📄`, "success");
+      } else {
+        addToast("Não foi possível baixar o PDF do orçamento. Tente novamente.", "error");
+      }
     } catch (e: any) {
       console.error("PDF generation error:", e);
       addToast(`Erro ao gerar PDF do orçamento: ${e?.message || "falha ao processar"}`, "error");

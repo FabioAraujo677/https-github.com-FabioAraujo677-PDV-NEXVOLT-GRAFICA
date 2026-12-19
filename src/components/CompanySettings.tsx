@@ -68,6 +68,13 @@ import {
   downloadLocalDailyBackupSnapshot,
 } from "../utils/dailyBackup";
 import { NotificationCenterSection } from "./NotificationCenterSection";
+import { AutoNotificationsPanel } from "./AutoNotificationsPanel";
+import {
+  DEFAULT_OVERDUE_PICKUP_MESSAGE,
+  DEFAULT_TODAY_DELIVERY_MESSAGE,
+  DEFAULT_OVERDUE_BILLS_MESSAGE,
+  DEFAULT_CASH_CLOSING_MESSAGE,
+} from "../utils/notificationTemplates";
 
 const WEEKDAYS = [
   { key: "monday", label: "Segunda-feira" },
@@ -152,8 +159,29 @@ export function CompanySettings({
   const [cashClosingReminderEnabled, setCashClosingReminderEnabled] = useState<boolean>(company.cashClosingReminderEnabled ?? false);
   const [cashClosingReminderTime, setCashClosingReminderTime] = useState<string>(company.cashClosingReminderTime || "");
   const [cashClosingReminderMessage, setCashClosingReminderMessage] = useState<string>(
-    company.cashClosingReminderMessage || "Excelente dia de trabalho! O horário de encerramento do expediente foi atingido. Deseja realizar o fechamento do caixa e salvar seus relatórios antes de fechar o programa?"
+    company.cashClosingReminderMessage || DEFAULT_CASH_CLOSING_MESSAGE
   );
+  const [overduePickupAlertEnabled, setOverduePickupAlertEnabled] = useState<boolean>(
+    company.overduePickupAlertEnabled ?? true
+  );
+  const [overduePickupAlertMessage, setOverduePickupAlertMessage] = useState<string>(
+    company.overduePickupAlertMessage?.trim() || DEFAULT_OVERDUE_PICKUP_MESSAGE
+  );
+  const [todayDeliveryAlertEnabled, setTodayDeliveryAlertEnabled] = useState<boolean>(
+    company.todayDeliveryAlertEnabled ?? true
+  );
+  const [todayDeliveryAlertMessage, setTodayDeliveryAlertMessage] = useState<string>(
+    company.todayDeliveryAlertMessage?.trim() || DEFAULT_TODAY_DELIVERY_MESSAGE
+  );
+  const [overdueBillsAlertEnabled, setOverdueBillsAlertEnabled] = useState<boolean>(
+    company.overdueBillsAlertEnabled ?? true
+  );
+  const [overdueBillsAlertMessage, setOverdueBillsAlertMessage] = useState<string>(
+    company.overdueBillsAlertMessage?.trim() || DEFAULT_OVERDUE_BILLS_MESSAGE
+  );
+  const [companyViewTab, setCompanyViewTab] = useState<"empresa" | "notificacoes">("empresa");
+  const [savingAutoNotifKey, setSavingAutoNotifKey] = useState<string | null>(null);
+  const [autoNotifFeedback, setAutoNotifFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [savingCashReminderConfig, setSavingCashReminderConfig] = useState(false);
   const [cashReminderFeedback, setCashReminderFeedback] = useState<{ type: "success" | "error"; text: string } | null>(null);
   const [printerFormat, setPrinterFormat] = useState<PrinterFormat>(() => getSavedPrinterFormat(company));
@@ -638,7 +666,13 @@ export function CompanySettings({
         autoBackupDownloadEnabled: compCandidate?.autoBackupDownloadEnabled,
         cashClosingReminderEnabled: compCandidate?.cashClosingReminderEnabled,
         cashClosingReminderTime: compCandidate?.cashClosingReminderTime,
-        cashClosingReminderMessage: compCandidate?.cashClosingReminderMessage
+        cashClosingReminderMessage: compCandidate?.cashClosingReminderMessage,
+        overduePickupAlertEnabled: compCandidate?.overduePickupAlertEnabled,
+        overduePickupAlertMessage: compCandidate?.overduePickupAlertMessage,
+        todayDeliveryAlertEnabled: compCandidate?.todayDeliveryAlertEnabled,
+        todayDeliveryAlertMessage: compCandidate?.todayDeliveryAlertMessage,
+        overdueBillsAlertEnabled: compCandidate?.overdueBillsAlertEnabled,
+        overdueBillsAlertMessage: compCandidate?.overdueBillsAlertMessage,
       };
 
       const salesArr = Array.isArray(source) ? source : (source.sales || source.vendas || source.pedidos || parsed.sales || parsed.vendas || parsed.pedidos || []);
@@ -1313,6 +1347,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           if (data.cashClosingReminderEnabled !== undefined) setCashClosingReminderEnabled(data.cashClosingReminderEnabled);
           if (data.cashClosingReminderTime !== undefined) setCashClosingReminderTime(data.cashClosingReminderTime);
           if (data.cashClosingReminderMessage !== undefined) setCashClosingReminderMessage(data.cashClosingReminderMessage);
+          if (data.overduePickupAlertEnabled !== undefined) setOverduePickupAlertEnabled(data.overduePickupAlertEnabled);
+          if (data.overduePickupAlertMessage) setOverduePickupAlertMessage(data.overduePickupAlertMessage);
+          if (data.todayDeliveryAlertEnabled !== undefined) setTodayDeliveryAlertEnabled(data.todayDeliveryAlertEnabled);
+          if (data.todayDeliveryAlertMessage) setTodayDeliveryAlertMessage(data.todayDeliveryAlertMessage);
+          if (data.overdueBillsAlertEnabled !== undefined) setOverdueBillsAlertEnabled(data.overdueBillsAlertEnabled);
+          if (data.overdueBillsAlertMessage) setOverdueBillsAlertMessage(data.overdueBillsAlertMessage);
           if (data.printerFormat) {
             setPrinterFormat(data.printerFormat);
             savePrinterFormatLocal(data.printerFormat);
@@ -1395,7 +1435,13 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         setDailyAutoBackupUseClosingTime(initialProfile.dailyAutoBackupUseClosingTime ?? true);
         setCashClosingReminderEnabled(initialProfile.cashClosingReminderEnabled ?? false);
         setCashClosingReminderTime(initialProfile.cashClosingReminderTime || "");
-        setCashClosingReminderMessage(initialProfile.cashClosingReminderMessage || "Excelente dia de trabalho! O horário de encerramento do expediente foi atingido. Deseja realizar o fechamento do caixa e salvar seus relatórios antes de fechar o programa?");
+        setCashClosingReminderMessage(initialProfile.cashClosingReminderMessage || DEFAULT_CASH_CLOSING_MESSAGE);
+        setOverduePickupAlertEnabled(initialProfile.overduePickupAlertEnabled ?? true);
+        setOverduePickupAlertMessage(initialProfile.overduePickupAlertMessage?.trim() || DEFAULT_OVERDUE_PICKUP_MESSAGE);
+        setTodayDeliveryAlertEnabled(initialProfile.todayDeliveryAlertEnabled ?? true);
+        setTodayDeliveryAlertMessage(initialProfile.todayDeliveryAlertMessage?.trim() || DEFAULT_TODAY_DELIVERY_MESSAGE);
+        setOverdueBillsAlertEnabled(initialProfile.overdueBillsAlertEnabled ?? true);
+        setOverdueBillsAlertMessage(initialProfile.overdueBillsAlertMessage?.trim() || DEFAULT_OVERDUE_BILLS_MESSAGE);
         const resolvedFormat = getSavedPrinterFormat(initialProfile);
         setPrinterFormat(resolvedFormat);
         savePrinterFormatLocal(resolvedFormat);
@@ -1604,6 +1650,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           cashClosingReminderEnabled,
           cashClosingReminderTime,
           cashClosingReminderMessage,
+          overduePickupAlertEnabled,
+          overduePickupAlertMessage,
+          todayDeliveryAlertEnabled,
+          todayDeliveryAlertMessage,
+          overdueBillsAlertEnabled,
+          overdueBillsAlertMessage,
           printerFormat,
           enableGrafica,
           enable_grafica: enableGrafica,
@@ -1656,6 +1708,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       cashClosingReminderEnabled: cashClosingReminderEnabled,
       cashClosingReminderTime: cashClosingReminderTime,
       cashClosingReminderMessage: cashClosingReminderMessage,
+      overduePickupAlertEnabled: overduePickupAlertEnabled,
+      overduePickupAlertMessage: overduePickupAlertMessage,
+      todayDeliveryAlertEnabled: todayDeliveryAlertEnabled,
+      todayDeliveryAlertMessage: todayDeliveryAlertMessage,
+      overdueBillsAlertEnabled: overdueBillsAlertEnabled,
+      overdueBillsAlertMessage: overdueBillsAlertMessage,
       printerFormat: printerFormat,
       enableGrafica: enableGrafica,
       enable_grafica: enableGrafica,
@@ -1733,6 +1791,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         cashClosingReminderEnabled,
         cashClosingReminderTime,
         cashClosingReminderMessage,
+        overduePickupAlertEnabled,
+        overduePickupAlertMessage,
+        todayDeliveryAlertEnabled,
+        todayDeliveryAlertMessage,
+        overdueBillsAlertEnabled,
+        overdueBillsAlertMessage,
         printerFormat,
         enableGrafica,
         enable_grafica: enableGrafica,
@@ -1778,6 +1842,81 @@ CREATE TABLE IF NOT EXISTS meus_dados (
     setTimeout(() => setStatusMessage(null), 4000);
   };
 
+  const handleSaveAutoNotificationSetting = async (
+    overrides: Partial<CompanyProfile>,
+    feedbackText: string
+  ) => {
+    const busyKey =
+      overrides.overduePickupAlertEnabled !== undefined || overrides.overduePickupAlertMessage !== undefined
+        ? "overduePickup"
+        : overrides.todayDeliveryAlertEnabled !== undefined || overrides.todayDeliveryAlertMessage !== undefined
+        ? "todayDelivery"
+        : overrides.overdueBillsAlertEnabled !== undefined || overrides.overdueBillsAlertMessage !== undefined
+        ? "overdueBills"
+        : "cashClosing";
+
+    setSavingAutoNotifKey(busyKey);
+    setAutoNotifFeedback(null);
+    try {
+      const updatedProfile: CompanyProfile = {
+        ...company,
+        tradingName: tradingName.trim() || company.tradingName,
+        phone: phone.trim(),
+        cep: cep.trim(),
+        address: address.trim(),
+        number: number.trim(),
+        neighborhood: neighborhood.trim(),
+        city: city.trim(),
+        state: state.trim(),
+        cnpjCpf: cnpjCpf.trim(),
+        logo,
+        pixKey: pixKey.trim(),
+        goalsReminderEnabled,
+        goalsReminderTime,
+        openingTime,
+        closingTime,
+        autoCloseRegisterEnabled,
+        autoBackupDownloadEnabled,
+        dailyAutoBackupEnabled,
+        dailyAutoBackupMode,
+        dailyAutoBackupTime,
+        dailyAutoBackupUseClosingTime,
+        businessHours,
+        cashClosingReminderEnabled,
+        cashClosingReminderTime,
+        cashClosingReminderMessage,
+        overduePickupAlertEnabled,
+        overduePickupAlertMessage,
+        todayDeliveryAlertEnabled,
+        todayDeliveryAlertMessage,
+        overdueBillsAlertEnabled,
+        overdueBillsAlertMessage,
+        printerFormat,
+        enableGrafica,
+        enable_grafica: enableGrafica,
+        enablePapelaria,
+        enable_papelaria: enablePapelaria,
+        enableCelular,
+        enable_celular: enableCelular,
+        ...overrides,
+      };
+      const ok = await onSaveCompany(updatedProfile);
+      if (ok === false) {
+        throw new Error("Falha ao sincronizar no SuperDB.");
+      }
+      setAutoNotifFeedback({ type: "success", text: feedbackText });
+      setTimeout(() => setAutoNotifFeedback(null), 3500);
+    } catch (err: any) {
+      setAutoNotifFeedback({
+        type: "error",
+        text: "Erro ao salvar notificação: " + (err?.message || "Verifique sua conexão."),
+      });
+      setTimeout(() => setAutoNotifFeedback(null), 5000);
+    } finally {
+      setSavingAutoNotifKey(null);
+    }
+  };
+
   const handleSaveDailyBackupConfig = async (overrides?: Partial<CompanyProfile>) => {
     setSavingDailyBackupConfig(true);
     setBackupError(null);
@@ -1809,6 +1948,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         cashClosingReminderEnabled,
         cashClosingReminderTime,
         cashClosingReminderMessage,
+        overduePickupAlertEnabled,
+        overduePickupAlertMessage,
+        todayDeliveryAlertEnabled,
+        todayDeliveryAlertMessage,
+        overdueBillsAlertEnabled,
+        overdueBillsAlertMessage,
         printerFormat,
         enableGrafica,
         enable_grafica: enableGrafica,
@@ -1948,6 +2093,52 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         </div>
       </div>
 
+      {/* 🧭 MENU INTERNO DA ABA EMPRESA (DADOS / NOTIFICAÇÕES) */}
+      <div className="flex flex-wrap items-center gap-2.5 p-2 rounded-2xl bg-slate-950/80 border border-slate-800/90">
+        <button
+          type="button"
+          onClick={() => setCompanyViewTab("empresa")}
+          className={`flex-1 sm:flex-initial px-4 md:px-5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all border ${
+            companyViewTab === "empresa"
+              ? "bg-gradient-to-r from-brand-magenta/90 to-pink-600/90 text-white border-pink-400/50 shadow-[0_0_18px_rgba(236,72,153,0.3)]"
+              : "bg-slate-900/60 hover:bg-slate-900 text-slate-300 border-slate-800 hover:border-slate-700"
+          }`}
+        >
+          <Building2 className="h-4 w-4 shrink-0" />
+          <span>Dados da Empresa</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setCompanyViewTab("notificacoes")}
+          className={`flex-1 sm:flex-initial px-4 md:px-5 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all border ${
+            companyViewTab === "notificacoes"
+              ? "bg-gradient-to-r from-cyan-500 to-fuchsia-500 text-white border-cyan-300/60 shadow-[0_0_22px_rgba(6,182,212,0.4)]"
+              : "bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 border-cyan-500/35 hover:border-cyan-400/60 shadow-[0_0_14px_rgba(6,182,212,0.12)]"
+          }`}
+        >
+          <BellRing className={`h-4 w-4 shrink-0 ${companyViewTab === "notificacoes" ? "animate-pulse" : ""}`} />
+          <span>NOTIFICAÇÕES</span>
+          <span
+            className={`px-2 py-0.5 rounded-full text-[10px] font-mono font-black border ${
+              companyViewTab === "notificacoes"
+                ? "bg-slate-950/60 border-white/30 text-white"
+                : "bg-cyan-950/80 border-cyan-400/35 text-cyan-200"
+            }`}
+          >
+            {[
+              overduePickupAlertEnabled,
+              todayDeliveryAlertEnabled,
+              overdueBillsAlertEnabled,
+              cashClosingReminderEnabled,
+            ].filter(Boolean).length}
+            /4
+          </span>
+        </button>
+      </div>
+
+      {companyViewTab === "empresa" && (
+        <>
       {/* 🏢 SEÇÃO 1: DADOS CADASTRAIS E PERFIL DA EMPRESA */}
       <div className="space-y-3.5 md:space-y-4 bg-slate-950/40 border border-slate-850 rounded-xl p-3 md:p-5">
         <div className="flex items-center gap-2.5">
@@ -2357,6 +2548,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                         cashClosingReminderEnabled,
                         cashClosingReminderTime,
                         cashClosingReminderMessage,
+                        overduePickupAlertEnabled,
+                        overduePickupAlertMessage,
+                        todayDeliveryAlertEnabled,
+                        todayDeliveryAlertMessage,
+                        overdueBillsAlertEnabled,
+                        overdueBillsAlertMessage,
                         printerFormat,
                         enableGrafica: nextState.grafica,
                         enable_grafica: nextState.grafica,
@@ -2533,6 +2730,12 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                       cashClosingReminderEnabled,
                       cashClosingReminderTime,
                       cashClosingReminderMessage,
+                      overduePickupAlertEnabled,
+                      overduePickupAlertMessage,
+                      todayDeliveryAlertEnabled,
+                      todayDeliveryAlertMessage,
+                      overdueBillsAlertEnabled,
+                      overdueBillsAlertMessage,
                       printerFormat: nextFormat,
                       enableGrafica,
                       enable_grafica: enableGrafica,
@@ -2732,14 +2935,24 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                 </div>
               </div>
 
-              <button
-                type="button"
-                onClick={handleTestCashClosingReminder}
-                className="px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-xs font-bold border border-amber-500/30 flex items-center gap-1.5 cursor-pointer transition-all"
-              >
-                <BellRing className="h-4 w-4" />
-                <span>Testar Notificação</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCompanyViewTab("notificacoes")}
+                  className="px-3 py-2 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-xs font-bold border border-cyan-500/30 flex items-center gap-1.5 cursor-pointer transition-all"
+                >
+                  <Bell className="h-3.5 w-3.5" />
+                  <span>Ver em Notificações</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleTestCashClosingReminder}
+                  className="px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-xs font-bold border border-amber-500/30 flex items-center gap-1.5 cursor-pointer transition-all"
+                >
+                  <BellRing className="h-4 w-4" />
+                  <span>Testar Notificação</span>
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center justify-between p-4 bg-slate-950 rounded-xl border border-slate-850">
@@ -2986,22 +3199,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           )}
         </div>
       </div>
-
-      {/* 🔔 SEÇÃO 5: CENTRAL DE NOTIFICAÇÕES E LEMBRETES */}
-      <NotificationCenterSection
-        currentUser={currentUser}
-        company={company}
-        soundEnabled={soundEnabled}
-        onToggleSound={onToggleSound}
-        goalsReminderEnabled={goalsReminderEnabled}
-        onToggleGoalsReminder={() => setGoalsReminderEnabled(!goalsReminderEnabled)}
-        goalsReminderTime={goalsReminderTime}
-        onChangeGoalsReminderTime={setGoalsReminderTime}
-        cashClosingReminderEnabled={cashClosingReminderEnabled}
-        cashClosingReminderTime={cashClosingReminderTime}
-        onTestCashClosingReminder={handleTestCashClosingReminder}
-        addToast={addToast}
-      />
 
       {/* 🛡️ SEÇÃO 6: CONTROLE DE BACKUP DO SISTEMA (CENTRAL DE SEGURANÇA) */}
       <div className="space-y-4 md:space-y-6 bg-slate-950/70 border border-slate-850 rounded-2xl p-3.5 md:p-8 shadow-2xl">
@@ -3559,6 +3756,53 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           <span>{savingProfile ? "Salvando..." : "Salvar Registro de Empresa"}</span>
         </button>
       </div>
+        </>
+      )}
+
+      {companyViewTab === "notificacoes" && (
+        <div className="space-y-4 md:space-y-6">
+          <AutoNotificationsPanel
+            overduePickupAlertEnabled={overduePickupAlertEnabled}
+            onChangeOverduePickupEnabled={setOverduePickupAlertEnabled}
+            overduePickupAlertMessage={overduePickupAlertMessage}
+            onChangeOverduePickupMessage={setOverduePickupAlertMessage}
+            todayDeliveryAlertEnabled={todayDeliveryAlertEnabled}
+            onChangeTodayDeliveryEnabled={setTodayDeliveryAlertEnabled}
+            todayDeliveryAlertMessage={todayDeliveryAlertMessage}
+            onChangeTodayDeliveryMessage={setTodayDeliveryAlertMessage}
+            overdueBillsAlertEnabled={overdueBillsAlertEnabled}
+            onChangeOverdueBillsEnabled={setOverdueBillsAlertEnabled}
+            overdueBillsAlertMessage={overdueBillsAlertMessage}
+            onChangeOverdueBillsMessage={setOverdueBillsAlertMessage}
+            cashClosingReminderEnabled={cashClosingReminderEnabled}
+            onChangeCashClosingEnabled={setCashClosingReminderEnabled}
+            cashClosingReminderTime={cashClosingReminderTime}
+            onChangeCashClosingTime={setCashClosingReminderTime}
+            cashClosingReminderMessage={cashClosingReminderMessage}
+            onChangeCashClosingMessage={setCashClosingReminderMessage}
+            defaultClosingTime={closingTime || "18:00"}
+            onTestCashClosingReminder={handleTestCashClosingReminder}
+            onPersistPartial={handleSaveAutoNotificationSetting}
+            savingKey={savingAutoNotifKey}
+            feedbackBanner={autoNotifFeedback}
+          />
+
+          <NotificationCenterSection
+            currentUser={currentUser}
+            company={company}
+            soundEnabled={soundEnabled}
+            onToggleSound={onToggleSound}
+            goalsReminderEnabled={goalsReminderEnabled}
+            onToggleGoalsReminder={() => setGoalsReminderEnabled(!goalsReminderEnabled)}
+            goalsReminderTime={goalsReminderTime}
+            onChangeGoalsReminderTime={setGoalsReminderTime}
+            cashClosingReminderEnabled={cashClosingReminderEnabled}
+            cashClosingReminderTime={cashClosingReminderTime}
+            onTestCashClosingReminder={handleTestCashClosingReminder}
+            addToast={addToast}
+          />
+        </div>
+      )}
 
       {/* 📋 MODAL DE CONFIRMAÇÃO DE RESTAURAÇÃO DE BACKUP */}
       {backupPreview && (

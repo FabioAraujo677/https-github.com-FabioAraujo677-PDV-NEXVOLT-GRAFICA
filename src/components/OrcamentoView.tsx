@@ -31,6 +31,11 @@ import {
   isThermalPrinterFormat,
   printThermalReceipt,
 } from "../utils/thermalPrint";
+import {
+  convertSketchToWhiteBackgroundPng,
+  drawSingleCopyBudgetPdf,
+  savePdfDocument,
+} from "../utils/receiptPdfHelper";
 
 interface MaterialItem {
   id: string;
@@ -268,6 +273,8 @@ export function OrcamentoView({
 
   // Budget Items List
   const [budgetItems, setBudgetItems] = useState<BudgetItem[]>([]);
+  const [editingBudgetItemId, setEditingBudgetItemId] = useState<string | null>(null);
+  const skipNextMaterialPriceResetRef = useRef(false);
 
   // Inline compact "Itens e Serviços Adicionados" inside Column 2
   const createEmptyInlineLine = (): InlineServiceLine => ({
@@ -923,6 +930,10 @@ export function OrcamentoView({
   };
 
   useEffect(() => {
+    if (skipNextMaterialPriceResetRef.current) {
+      skipNextMaterialPriceResetRef.current = false;
+      return;
+    }
     setCustomPricePerM2(selectedMaterial.pricePerM2.toString());
   }, [selectedMaterial]);
 
@@ -1432,13 +1443,74 @@ export function OrcamentoView({
     }
   };
 
-  // Adicionar ao Orçamento (m² + linhas inline caso preenchidas)
+  // Adicionar ou atualizar item ao Orçamento (m² + linhas inline caso preenchidas)
   const handleAddBudgetItem = () => {
     if (wNum <= 0 || hNum <= 0) {
       addToast("Informe largura e altura válidas.", "error");
       return;
     }
     const dataUrl = exportCompositeSketch();
+
+    // Edição de item existente
+    if (editingBudgetItemId) {
+      const targetId = editingBudgetItemId;
+      const isInBudget = budgetItems.some((it) => it.id === targetId);
+      if (isInBudget) {
+        setBudgetItems((prev) =>
+          prev.map((it) =>
+            it.id === targetId
+              ? {
+                  ...it,
+                  materialName: selectedMaterial.name,
+                  width: wNum,
+                  height: hNum,
+                  area,
+                  pricePerM2: priceM2Num,
+                  ilhoses,
+                  estrutura,
+                  structureCost: structNum,
+                  quantity: Math.max(1, qtyNum),
+                  itemTotal: totalItemPrice,
+                  isCustomText: false,
+                  unitPrice: undefined,
+                  dataUrl,
+                }
+              : it
+          )
+        );
+      } else if (targetId.startsWith("inline-")) {
+        const rawInlineId = targetId.replace(/^inline-/, "");
+        const origInline = inlineLines.find((r) => r.id === rawInlineId);
+        const origCost = origInline ? parseFloat(String(origInline.unitCost || "").replace(",", ".")) || 0 : 0;
+        const updatedItem: BudgetItem = {
+          id: `item-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+          materialName: selectedMaterial.name,
+          width: wNum,
+          height: hNum,
+          area,
+          pricePerM2: priceM2Num,
+          ilhoses,
+          estrutura,
+          structureCost: structNum,
+          quantity: Math.max(1, qtyNum),
+          unitCost: origCost,
+          itemTotal: totalItemPrice,
+          isCustomText: false,
+          dataUrl,
+        };
+        setBudgetItems((prev) => [...prev, updatedItem]);
+        handleRemoveInlineLine(rawInlineId);
+      }
+
+      setEditingBudgetItemId(null);
+      addToast("Item atualizado com sucesso!", "success");
+      clearCanvas();
+      setWidth("1.00");
+      setHeight("1.00");
+      setItemQuantity("1");
+      setEstrutura("Não");
+      return;
+    }
 
     const newItem: BudgetItem = {
       id: `item-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
@@ -1481,15 +1553,15 @@ export function OrcamentoView({
     setEstrutura("Não");
   };
 
-  // Adicionar Item Avulso
-  const handleAddAvulsoItem = (e: React.FormEvent) => {
-    e.preventDefault();
+  // Adicionar ou atualizar Item Avulso
+  const handleAddAvulsoItem = (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
     if (!avulsoDesc.trim() || !avulsoUnitPrice.trim()) {
       addToast("Preencha a descrição e o valor unitário do item avulso.", "error");
       return;
     }
-    const unitPrice = parseFloat(avulsoUnitPrice) || 0;
-    const qty = parseInt(avulsoQty) || 1;
+    const unitPrice = parseFloat(String(avulsoUnitPrice).replace(",", ".")) || 0;
+    const qty = Math.max(1, parseInt(avulsoQty) || 1);
     if (unitPrice <= 0) {
       addToast("Informe um valor unitário válido.", "error");
       return;
@@ -1497,12 +1569,81 @@ export function OrcamentoView({
 
     const dataUrl = exportCompositeSketch();
 
+    // Edição de item existente
+    if (editingBudgetItemId) {
+      const targetId = editingBudgetItemId;
+      const isInBudget = budgetItems.some((it) => it.id === targetId);
+      if (isInBudget) {
+        setBudgetItems((prev) =>
+          prev.map((it) =>
+            it.id === targetId
+              ? {
+                  ...it,
+                  materialName: avulsoDesc.trim(),
+                  quantity: qty,
+                  unitPrice,
+                  itemTotal: Number((unitPrice * qty).toFixed(2)),
+                  isCustomText: true,
+                  width: undefined,
+                  height: undefined,
+                  area: undefined,
+                  pricePerM2: undefined,
+                  ilhoses: undefined,
+                  estrutura: undefined,
+                  structureCost: undefined,
+                  dataUrl,
+                }
+              : it
+          )
+        );
+      } else if (targetId.startsWith("inline-")) {
+        const rawInlineId = targetId.replace(/^inline-/, "");
+        if (dataUrl) {
+          const origInline = inlineLines.find((r) => r.id === rawInlineId);
+          const origCost = origInline ? parseFloat(String(origInline.unitCost || "").replace(",", ".")) || 0 : 0;
+          const promoted: BudgetItem = {
+            id: `avulso-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
+            materialName: avulsoDesc.trim(),
+            quantity: qty,
+            unitPrice,
+            unitCost: origCost,
+            itemTotal: Number((unitPrice * qty).toFixed(2)),
+            isCustomText: true,
+            dataUrl,
+          };
+          setBudgetItems((prev) => [...prev, promoted]);
+          handleRemoveInlineLine(rawInlineId);
+        } else {
+          setInlineLines((prev) =>
+            prev.map((row) =>
+              row.id === rawInlineId
+                ? {
+                    ...row,
+                    description: avulsoDesc.trim(),
+                    quantity: String(qty),
+                    unitPrice: unitPrice.toString(),
+                  }
+                : row
+            )
+          );
+        }
+      }
+
+      setEditingBudgetItemId(null);
+      addToast("Item atualizado com sucesso!", "success");
+      setAvulsoDesc("");
+      setAvulsoQty("1");
+      setAvulsoUnitPrice("");
+      clearCanvas();
+      return;
+    }
+
     const newItem: BudgetItem = {
       id: `avulso-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
       materialName: avulsoDesc.trim(),
-      quantity: Math.max(1, qty),
+      quantity: qty,
       unitPrice,
-      itemTotal: unitPrice * Math.max(1, qty),
+      itemTotal: unitPrice * qty,
       isCustomText: true,
       dataUrl,
     };
@@ -1516,8 +1657,89 @@ export function OrcamentoView({
     clearCanvas();
   };
 
+  // Carrega os dados de um item da lista de volta nos campos de cálculo e canvas para edição
+  const handleEditBudgetItem = (item: BudgetItem) => {
+    setEditingBudgetItemId(item.id);
+    if (expandedPanel === "items") {
+      setExpandedPanel(null);
+    }
+
+    if (item.isCustomText) {
+      setCalcMode("avulso");
+      setAvulsoDesc(item.materialName || "");
+      setAvulsoQty(String(Math.max(1, Number(item.quantity) || 1)));
+      const fallbackUnit =
+        item.unitPrice !== undefined && Number(item.unitPrice) > 0
+          ? Number(item.unitPrice)
+          : Number(item.itemTotal || 0) / Math.max(1, Number(item.quantity) || 1);
+      setAvulsoUnitPrice(fallbackUnit > 0 ? fallbackUnit.toFixed(2) : "");
+    } else {
+      setCalcMode("m2");
+      const matchedMat = materials.find(
+        (m) => m.name.trim().toLowerCase() === (item.materialName || "").trim().toLowerCase()
+      );
+      const nextPricePerM2 =
+        item.pricePerM2 !== undefined && Number(item.pricePerM2) >= 0
+          ? Number(item.pricePerM2)
+          : matchedMat?.pricePerM2 ?? 0;
+
+      if (matchedMat) {
+        if (matchedMat.id !== selectedMaterial.id) {
+          skipNextMaterialPriceResetRef.current = true;
+          setSelectedMaterial(matchedMat);
+        }
+      } else {
+        skipNextMaterialPriceResetRef.current = true;
+        setSelectedMaterial({
+          id: `edit-${item.id}`,
+          name: item.materialName || "Material",
+          pricePerM2: nextPricePerM2,
+        });
+      }
+
+      setCustomPricePerM2(String(nextPricePerM2));
+      setWidth((Number(item.width) || 1).toFixed(2));
+      setHeight((Number(item.height) || 1).toFixed(2));
+      setItemQuantity(String(Math.max(1, Number(item.quantity) || 1)));
+      setIlhoses(item.ilhoses === "Não" ? "Não" : "Sim");
+      setEstrutura(item.estrutura === "Sim" ? "Sim" : "Não");
+      setStructureCost((Number(item.structureCost) || 50).toFixed(2));
+    }
+
+    // Restaura esboço salvo (se houver) no canvas
+    setTextItems([]);
+    setSelectedTextId(null);
+    setEditingTextId(null);
+    if (item.dataUrl && item.dataUrl.trim().startsWith("data:image/")) {
+      drawingHistory.current = item.dataUrl.trim();
+      setHasDrawing(true);
+      redrawCanvas();
+    } else {
+      drawingHistory.current = null;
+      setHasDrawing(false);
+      redrawCanvas();
+    }
+
+    addToast(`Editando "${item.materialName}". Altere os dados e clique em "Salvar Alterações".`, "info");
+  };
+
+  const handleCancelEditBudgetItem = () => {
+    setEditingBudgetItemId(null);
+    clearCanvas();
+    setWidth("1.00");
+    setHeight("1.00");
+    setItemQuantity("1");
+    setEstrutura("Não");
+    setAvulsoDesc("");
+    setAvulsoQty("1");
+    setAvulsoUnitPrice("");
+  };
+
   const handleRemoveBudgetItem = (id: string) => {
-    if (id.startsWith("inline-")) {
+    if (editingBudgetItemId === id) {
+      setEditingBudgetItemId(null);
+    }
+    if (id.startsWith("inline-") && !id.startsWith("inline-added-")) {
       handleRemoveInlineLine(id.replace(/^inline-/, ""));
       addToast("Item removido do orçamento.", "info");
       return;
@@ -1818,13 +2040,13 @@ export function OrcamentoView({
     }
   };
 
-  // Baixar PDF do Orçamento com Layout Comercial Profissional (Gráfica Top Print)
-  const handleDownloadPdf = (
-    targetItems?: BudgetItem[], 
-    clientNameParam?: string, 
-    cardTotalParam?: number, 
+  // Baixar PDF do Orçamento (mesmo visual moderno do Recibo de Venda, Via Única A4 Vertical, Validade 10 dias)
+  const handleDownloadPdf = async (
+    targetItems?: BudgetItem[],
+    clientNameParam?: string,
+    cardTotalParam?: number,
     installmentsParam?: number,
-    downPaymentParam?: number
+    _downPaymentParam?: number
   ) => {
     const items = targetItems || effectiveBudgetItems;
     if (items.length === 0) {
@@ -1838,233 +2060,146 @@ export function OrcamentoView({
       format: "a4",
     });
 
-    const pageWidth = 210;
-    const pageHeight = 297;
-    const totalCash = items.reduce((acc, curr) => acc + curr.itemTotal, 0);
-    const deposit =
-      downPaymentParam !== undefined
-        ? Math.max(0, Number(downPaymentParam) || 0)
-        : downPaymentValue;
-    const remCash = Math.max(0, totalCash - deposit);
-
+    const totalCash = items.reduce((acc, curr) => acc + (Number(curr.itemTotal) || 0), 0);
     const hasCardParam = cardTotalParam !== undefined && cardTotalParam > 0;
-    const rawTypedCard = hasCardParam ? cardTotalParam : (parseFloat(customCardTotal) > 0 ? parseFloat(customCardTotal) : 0);
-    const numInstallments = installmentsParam !== undefined ? installmentsParam : (installments || 1);
+    const rawTypedCard = hasCardParam
+      ? cardTotalParam
+      : parseFloat(customCardTotal) > 0
+        ? parseFloat(customCardTotal)
+        : 0;
+    const numInstallments =
+      installmentsParam !== undefined ? installmentsParam : installments || 1;
     const installmentVal = rawTypedCard > 0 ? rawTypedCard / Math.max(1, numInstallments) : 0;
     const clientTitle = clientNameParam || activeBudgetClient?.name || "Cliente Consumidor";
 
-    // Fundo branco base
-    doc.setFillColor(255, 255, 255);
-    doc.rect(0, 0, pageWidth, pageHeight, "F");
+    const budgetPaymentLabel =
+      rawTypedCard > 0
+        ? `CRÉDITO ${numInstallments}X DE R$ ${installmentVal.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | À VISTA PIX / DINHEIRO / DÉBITO`
+        : "PIX / DINHEIRO / DÉBITO / CRÉDITO";
 
-    const drawBudgetCopy = (yOffset: number, label: "VIA DO CLIENTE" | "VIA DA GRÁFICA / PRODUÇÃO") => {
-      // 1. Header background
-      doc.setFillColor(15, 23, 42);
-      doc.rect(10, yOffset, 190, 26, "F");
-      doc.setFillColor(245, 158, 11);
-      doc.rect(10, yOffset + 26, 190, 1.5, "F");
-
-      let brandX = 14;
-      if (company?.logo) {
-        try {
-          const logoFmt = company.logo.includes("image/jpeg") || company.logo.includes("image/jpg")
-            ? "JPEG"
-            : company.logo.includes("image/webp")
-              ? "WEBP"
-              : "PNG";
-          doc.addImage(company.logo, logoFmt, 14, yOffset + 3, 20, 20, undefined, "FAST");
-          brandX = 36;
-        } catch (e) {
-          brandX = 14;
-        }
-      }
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(13);
-      doc.setTextColor(255, 255, 255);
-      doc.text(pdfConfig.companyName || "GRÁFICA TOP PRINT", brandX, yOffset + 8);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6.5);
-      doc.setTextColor(245, 158, 11);
-      doc.text("COMUNICAÇÃO VISUAL • IMPRESSÃO DIGITAL • FACHADAS & ADESIVOS", brandX, yOffset + 12.5);
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6);
-      doc.setTextColor(203, 213, 225);
-      doc.text(`WhatsApp: ${pdfConfig.whatsapp || pdfConfig.phone}  |  Tel: ${pdfConfig.phone}  |  CNPJ: ${pdfConfig.cnpj}`, brandX, yOffset + 17);
-      doc.text(`Endereço: ${pdfConfig.address || "Não informado"}`, brandX, yOffset + 21);
-
-      // Metadata card right side
-      doc.setFillColor(30, 41, 59);
-      doc.roundedRect(148, yOffset + 3, 50, 20, 1.2, 1.2, "F");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.5);
-      doc.setTextColor(245, 158, 11);
-      doc.text("ORÇAMENTO", 173, yOffset + 8, { align: "center" });
-
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6);
-      doc.setTextColor(255, 255, 255);
-      doc.text(`Data: ${new Date().toLocaleDateString("pt-BR")}`, 151, yOffset + 12.5);
-      doc.text(`Validade: ${pdfConfig.validity || "15 dias"}`, 151, yOffset + 16);
-      doc.text(`Doc: #${Date.now().toString().slice(-6)}`, 151, yOffset + 19.5);
-
-      // Label pill
-      doc.setFillColor(label.includes("CLIENTE") ? 236 : 99, label.includes("CLIENTE") ? 72 : 102, label.includes("CLIENTE") ? 153 : 241);
-      doc.roundedRect(148, yOffset + 24.5, 50, 4, 1, 1, "F");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(5.8);
-      doc.setTextColor(255, 255, 255);
-      doc.text(label, 173, yOffset + 27.2, { align: "center" });
-
-      // Client block
-      const clientBoxY = yOffset + 29.5;
-      doc.setFillColor(248, 250, 252);
-      doc.setDrawColor(226, 232, 240);
-      doc.roundedRect(10, clientBoxY, 190, 8.5, 1, 1, "FD");
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.5);
-      doc.setTextColor(15, 23, 42);
-      doc.text("CLIENTE:", 13, clientBoxY + 5.5);
-      doc.setTextColor(2, 132, 199);
-      doc.text(clientTitle.toUpperCase(), 28, clientBoxY + 5.5);
-
-      if (activeBudgetClient?.phone) {
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(7);
-        doc.setTextColor(100, 116, 139);
-        doc.text(`CONTATO: ${activeBudgetClient.phone}`, 145, clientBoxY + 5.5);
-      }
-
-      // Items table header
-      let tableY = clientBoxY + 10.5;
-      doc.setFillColor(15, 23, 42);
-      doc.rect(10, tableY, 190, 5.5, "F");
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(6.8);
-      doc.setTextColor(255, 255, 255);
-      doc.text("#", 13, tableY + 3.8);
-      doc.text("DESCRIÇÃO DO PRODUTO / SERVIÇO", 22, tableY + 3.8);
-      doc.text("QTD", 120, tableY + 3.8, { align: "center" });
-      doc.text("UNITÁRIO", 145, tableY + 3.8, { align: "right" });
-      doc.text("TOTAL", 185, tableY + 3.8, { align: "right" });
-
-      // Items rows with auto-scaling
-      let itemY = tableY + 5.5;
-      const maxItemsH = 32;
-      const rowH = Math.max(3.5, Math.min(5.5, maxItemsH / Math.max(1, items.length)));
-      const fontSize = Math.max(5.0, Math.min(7.0, 7.0 * (rowH / 5.5)));
-
-      items.forEach((item, index) => {
-        if (index % 2 === 0) {
-          doc.setFillColor(248, 250, 252);
-          doc.rect(10, itemY, 190, rowH, "F");
-        }
-        doc.setDrawColor(226, 232, 240);
-        doc.line(10, itemY + rowH, 200, itemY + rowH);
-
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(fontSize);
-        doc.setTextColor(15, 23, 42);
-        doc.text(String(index + 1), 13, itemY + rowH * 0.7);
-
-        const desc = item.materialName || (item.isCustomText ? "Item Avulso" : "Produto");
-        doc.text(desc.substring(0, 48), 22, itemY + rowH * 0.7);
-
-        doc.setFont("helvetica", "bold");
-        doc.text(String(item.quantity), 120, itemY + rowH * 0.7, { align: "center" });
-
-        doc.setFont("helvetica", "normal");
-        const uPrice = item.isCustomText ? (item.unitPrice || 0) : (item.itemTotal / Math.max(1, item.quantity));
-        doc.text(`R$ ${uPrice.toFixed(2)}`, 145, itemY + rowH * 0.7, { align: "right" });
-
-        doc.setFont("helvetica", "bold");
-        doc.setTextColor(16, 185, 129);
-        doc.text(`R$ ${item.itemTotal.toFixed(2)}`, 185, itemY + rowH * 0.7, { align: "right" });
-
-        itemY += rowH;
-      });
-
-      // Financial summary box below items
-      const calcY = itemY + 2.0;
-      const calcBoxW = 75;
-      const calcBoxX = 125;
-
-      doc.setFillColor(248, 250, 252);
-      doc.setDrawColor(203, 213, 225);
-      doc.roundedRect(calcBoxX, calcY, calcBoxW, 14, 1, 1, "FD");
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7);
-      doc.setTextColor(15, 23, 42);
-      doc.text("VALOR TOTAL:", calcBoxX + 4, calcY + 5);
-      doc.setTextColor(16, 185, 129);
-      doc.text(`R$ ${totalCash.toFixed(2)}`, calcBoxX + calcBoxW - 4, calcY + 5, { align: "right" });
-
-      if (deposit > 0) {
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(6.5);
-        doc.setTextColor(180, 83, 9);
-        doc.text("Sinal / Entrada:", calcBoxX + 4, calcY + 9.5);
-        doc.text(`- R$ ${deposit.toFixed(2)}`, calcBoxX + calcBoxW - 4, calcY + 9.5, { align: "right" });
-
-        doc.setFont("helvetica", "bold");
-        doc.setFontSize(6.8);
-        doc.setTextColor(30, 58, 138);
-        doc.text("Saldo Restante:", calcBoxX + 4, calcY + 13);
-        doc.text(`R$ ${remCash.toFixed(2)}`, calcBoxX + calcBoxW - 4, calcY + 13, { align: "right" });
+    // Descrição completa dos itens preservando medidas, área (m²) e acabamentos
+    const formattedItems = items.map((item) => {
+      let fullDesc = "";
+      if (item.isCustomText) {
+        fullDesc = item.materialName || "Item Avulso";
       } else {
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(6.0);
-        doc.setTextColor(71, 85, 105);
-        doc.text("À vista no PIX ou Dinheiro", calcBoxX + 4, calcY + 9.5);
-        doc.text(`Validade: ${pdfConfig.validity || "15 dias"}`, calcBoxX + 4, calcY + 13);
+        const baseName = item.materialName || "Produto / Serviço";
+        const dims =
+          item.width && item.height
+            ? ` — ${Number(item.width).toFixed(2)}m x ${Number(item.height).toFixed(2)}m${
+                item.area ? ` (${Number(item.area).toFixed(2)}m²)` : ""
+              }`
+            : "";
+        const extras: string[] = [];
+        if (item.ilhoses === "Sim") extras.push("C/ Ilhós");
+        if (item.estrutura === "Sim") {
+          extras.push(
+            item.structureCost && Number(item.structureCost) > 0
+              ? `C/ Estrutura (+R$ ${Number(item.structureCost).toFixed(2)})`
+              : "C/ Estrutura"
+          );
+        }
+        const extraStr = extras.length > 0 ? ` [${extras.join(" • ")}]` : "";
+        fullDesc = `${baseName}${dims}${extraStr}`;
       }
 
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(6);
-      doc.setTextColor(100, 116, 139);
-      doc.text("Obrigado pela preferência!", 12, calcY + 5);
-      doc.text(`WhatsApp: ${pdfConfig.whatsapp || pdfConfig.phone}`, 12, calcY + 9);
-      doc.text(`Validade: ${pdfConfig.validity || "15 dias"}`, 12, calcY + 13);
+      const qty = Math.max(1, Number(item.quantity) || 1);
+      const tot = Number(item.itemTotal) || 0;
+      const uPrice = item.isCustomText
+        ? Number(item.unitPrice) || tot / qty
+        : tot / qty;
 
-      // Highlighted payment method / conditions strip
-      const payBannerY = calcY + 15.5;
-      doc.setFillColor(224, 242, 254); // sky-100
-      doc.setDrawColor(14, 165, 233); // sky-500
-      doc.setLineWidth(0.3);
-      doc.roundedRect(10, payBannerY, 190, 5.8, 1.2, 1.2, "FD");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.2);
-      doc.setTextColor(3, 105, 161); // sky-700
-      const budgetPaymentLabel =
-        rawTypedCard > 0
-          ? `CRÉDITO ${numInstallments}X DE R$ ${installmentVal.toFixed(2)} | À VISTA PIX / DINHEIRO / DÉBITO`
-          : "PIX / DINHEIRO / DÉBITO / CRÉDITO";
-      doc.text(`FORMA DE PAGAMENTO: ${budgetPaymentLabel}`, 14, payBannerY + 4.0);
+      return {
+        description: fullDesc,
+        quantity: qty,
+        unitValue: Number(uPrice.toFixed(2)),
+        totalValue: Number(tot.toFixed(2)),
+      };
+    });
+
+    const effectiveCompany: CompanyProfile = {
+      ...(company || ({} as CompanyProfile)),
+      tradingName: pdfConfig.companyName || company?.tradingName || "GRÁFICA TOP PRINT",
+      phone: pdfConfig.whatsapp || pdfConfig.phone || company?.phone || "",
+      cnpjCpf: pdfConfig.cnpj || company?.cnpjCpf || "",
+      address: pdfConfig.address || company?.address || "",
     };
 
-    // Draw Top Half - VIA DO CLIENTE
-    drawBudgetCopy(5, "VIA DO CLIENTE");
+    const companyLogoBase64 = await (async (): Promise<string | null> => {
+      const url = company?.logo;
+      if (!url || typeof url !== "string") return null;
+      if (url.startsWith("data:image/")) return url;
+      return new Promise<string | null>((resolve) => {
+        let settled = false;
+        const finish = (val: string | null) => {
+          if (!settled) {
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(val);
+          }
+        };
+        const timer = window.setTimeout(() => finish(null), 2000);
+        const img = new Image();
+        img.crossOrigin = "anonymous";
+        img.onload = () => {
+          try {
+            const canvas = document.createElement("canvas");
+            canvas.width = img.naturalWidth || img.width || 1;
+            canvas.height = img.naturalHeight || img.height || 1;
+            const ctx = canvas.getContext("2d");
+            if (ctx) {
+              ctx.drawImage(img, 0, 0);
+              finish(canvas.toDataURL("image/png"));
+            } else {
+              finish(null);
+            }
+          } catch {
+            finish(null);
+          }
+        };
+        img.onerror = () => finish(null);
+        img.src = url;
+      });
+    })();
 
-    // Dash Line Divider at y = 148.5mm
-    doc.setDrawColor(148, 163, 184);
-    doc.setLineWidth(0.4);
-    for (let i = 0; i < 210; i += 4) {
-      doc.line(i, 148.5, i + 2, 148.5);
-    }
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text("✂ Corte aqui", 105, 149.5, { align: "center" });
+    const formattedDocId = Date.now().toString().slice(-5);
+    const todayIso = new Date().toISOString().split("T")[0];
 
-    // Draw Bottom Half - VIA DA GRÁFICA / PRODUÇÃO
-    drawBudgetCopy(153.5, "VIA DA GRÁFICA / PRODUÇÃO");
+    // Converte apenas esboços realmente desenhados para fundo branco (impressão A4 limpa)
+    const sketchCandidates = items
+      .map((it) => (typeof it.dataUrl === "string" ? it.dataUrl.trim() : ""))
+      .filter((url) => url.startsWith("data:image/"))
+      .slice(0, 4);
+    const convertedSketches = await Promise.all(
+      sketchCandidates.map((url) => convertSketchToWhiteBackgroundPng(url))
+    );
+    const preloadedBase64s = convertedSketches.filter(
+      (img): img is string => Boolean(img && img.startsWith("data:image/"))
+    );
 
-    // Forçar download real imediato (Blob + <a download> com fallback doc.save, sem pop-up)
+    drawSingleCopyBudgetPdf({
+      doc,
+      company: effectiveCompany,
+      companyLogoBase64,
+      formattedDate: new Date().toLocaleDateString("pt-BR"),
+      formattedDocId,
+      isDelivery: false,
+      clientName: clientTitle,
+      clientPhone: activeBudgetClient?.phone || "",
+      orderDate: todayIso,
+      items: formattedItems,
+      subtotal: totalCash,
+      useMotoboy: false,
+      motoboyCost: 0,
+      finalTotalValue: totalCash,
+      discount: 0,
+      paymentMethod: "orçamento",
+      paymentConditionsText: budgetPaymentLabel,
+      validityDays: 10,
+      notes: saveNotes || undefined,
+      preloadedBase64s,
+    });
+
     const rawSlug = clientTitle
       ? clientTitle
           .toLowerCase()
@@ -2078,37 +2213,10 @@ export function OrcamentoView({
         ? `Orcamento_Grafica_${rawSlug}.pdf`
         : "Orcamento_Grafica.pdf";
 
-    let downloaded = false;
-    try {
-      const pdfBlob = doc.output("blob");
-      const blobUrl = URL.createObjectURL(pdfBlob);
-      const link = document.createElement("a");
-      link.href = blobUrl;
-      link.download = fileName;
-      link.rel = "noopener noreferrer";
-      link.style.display = "none";
-      document.body.appendChild(link);
-      link.click();
-      window.setTimeout(() => {
-        try {
-          document.body.removeChild(link);
-        } catch {}
-        URL.revokeObjectURL(blobUrl);
-      }, 2000);
-      downloaded = true;
-    } catch (blobErr) {
-      console.warn("Download via Blob falhou, tentando doc.save:", blobErr);
-    }
-
-    if (!downloaded) {
-      try {
-        doc.save(fileName);
-        downloaded = true;
-      } catch (saveErr) {
-        console.error("Erro ao baixar PDF:", saveErr);
-        addToast("Não foi possível baixar o arquivo PDF. Tente novamente.", "error");
-        return;
-      }
+    const ok = savePdfDocument(doc, fileName);
+    if (!ok) {
+      addToast("Não foi possível baixar o arquivo PDF. Tente novamente.", "error");
+      return;
     }
 
     addToast(`Download iniciado: ${fileName}`, "success");
@@ -3792,14 +3900,35 @@ export function OrcamentoView({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={calcMode === "m2" ? handleAddBudgetItem : handleAddAvulsoItem}
-              className="w-full py-2.5 bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 hover:brightness-110 text-slate-950 font-black rounded-full text-xs flex items-center justify-center gap-1.5 border border-amber-200/80 shadow-[0_0_24px_rgba(245,158,11,0.55)] cursor-pointer transition active:scale-95 uppercase tracking-wider"
-            >
-              <Plus className="h-4 w-4 stroke-[3]" />
-              <span>Adicionar ao Orçamento</span>
-            </button>
+            {editingBudgetItemId ? (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={calcMode === "m2" ? handleAddBudgetItem : handleAddAvulsoItem}
+                  className="flex-1 py-2.5 bg-gradient-to-r from-emerald-400 via-cyan-400 to-emerald-500 hover:brightness-110 text-slate-950 font-black rounded-full text-xs flex items-center justify-center gap-1.5 border border-emerald-200/80 shadow-[0_0_24px_rgba(16,185,129,0.5)] cursor-pointer transition active:scale-95 uppercase tracking-wider"
+                >
+                  <Check className="h-4 w-4 stroke-[3]" />
+                  <span>Salvar Alterações</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCancelEditBudgetItem}
+                  className="px-3.5 py-2.5 bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold rounded-full text-xs border border-slate-600/80 cursor-pointer transition active:scale-95 uppercase tracking-wider"
+                  title="Cancelar edição"
+                >
+                  Cancelar
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={calcMode === "m2" ? handleAddBudgetItem : handleAddAvulsoItem}
+                className="w-full py-2.5 bg-gradient-to-r from-amber-400 via-orange-400 to-amber-500 hover:brightness-110 text-slate-950 font-black rounded-full text-xs flex items-center justify-center gap-1.5 border border-amber-200/80 shadow-[0_0_24px_rgba(245,158,11,0.55)] cursor-pointer transition active:scale-95 uppercase tracking-wider"
+              >
+                <Plus className="h-4 w-4 stroke-[3]" />
+                <span>Adicionar ao Orçamento</span>
+              </button>
+            )}
           </div>
         </section>
 
@@ -3831,6 +3960,7 @@ export function OrcamentoView({
                   onClick={() => {
                     setBudgetItems([]);
                     setInlineLines([createEmptyInlineLine()]);
+                    setEditingBudgetItemId(null);
                   }}
                   className="text-[10px] font-bold text-rose-400 hover:underline cursor-pointer"
                 >
@@ -3878,10 +4008,12 @@ export function OrcamentoView({
               effectiveBudgetItems.map((item, idx) => (
                 <div
                   key={item.id}
-                  className={`bg-slate-950 p-2.5 rounded-xl border flex items-center justify-between gap-2.5 shadow-sm transition-colors ${
-                    item.id.startsWith("inline-")
-                      ? "border-cyan-500/40 hover:border-cyan-400/70"
-                      : "border-slate-800 hover:border-amber-500/30"
+                  className={`p-2.5 rounded-xl border flex items-center justify-between gap-2.5 shadow-sm transition-colors ${
+                    editingBudgetItemId === item.id
+                      ? "bg-cyan-950/35 border-cyan-400 ring-1 ring-cyan-400/50"
+                      : item.id.startsWith("inline-")
+                      ? "bg-slate-950 border-cyan-500/40 hover:border-cyan-400/70"
+                      : "bg-slate-950 border-slate-800 hover:border-amber-500/30"
                   }`}
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -3889,17 +4021,13 @@ export function OrcamentoView({
                       {idx + 1}
                     </span>
 
-                    {item.dataUrl ? (
+                    {item.dataUrl && item.dataUrl.trim().length > 0 && (
                       <img
                         src={item.dataUrl}
                         alt="Miniatura"
                         className="w-10 h-10 object-cover rounded-lg border border-slate-800 shrink-0 bg-slate-900"
                         title="Esboço"
                       />
-                    ) : (
-                      <div className="w-10 h-10 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-center text-slate-600 text-[8px] font-mono shrink-0">
-                        Sem Foto
-                      </div>
                     )}
 
                     <div className="min-w-0 space-y-0.5">
@@ -3921,15 +4049,29 @@ export function OrcamentoView({
                     </div>
                   </div>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
-                    <span className="text-xs font-mono font-black text-emerald-400">
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span className="text-xs font-mono font-black text-emerald-400 mr-1">
                       R$ {item.itemTotal.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
                     </span>
+                    <button
+                      type="button"
+                      onClick={() => handleEditBudgetItem(item)}
+                      className={`p-1 rounded cursor-pointer transition-colors ${
+                        editingBudgetItemId === item.id
+                          ? "text-cyan-300 bg-cyan-500/20"
+                          : "text-slate-400 hover:text-cyan-300 hover:bg-cyan-500/10"
+                      }`}
+                      title="Editar item"
+                      aria-label="Editar item"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                    </button>
                     <button
                       type="button"
                       onClick={() => handleRemoveBudgetItem(item.id)}
                       className="p-1 rounded text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                       title="Remover item"
+                      aria-label="Remover item"
                     >
                       <Trash2 className="h-3.5 w-3.5" />
                     </button>

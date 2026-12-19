@@ -2,7 +2,9 @@ import {
   drawModernReceiptHeader,
   drawModernCustomerBlock,
   drawModernReceiptFooter,
+  drawSingleCopyBudgetPdf,
   formatPaymentMethodPdfLabel,
+  savePdfDocument,
 } from "../utils/receiptPdfHelper";
 import { emitGlobalToast } from "../utils/globalFeedback";
 import {
@@ -672,368 +674,406 @@ export function SalesHistory({
 
   // Quick PDF generator helper for previous items
   const handleDownloadPDF = async (sale: Sale) => {
-    if (isCelularOsSale(sale)) {
-      await generateCelularOsPdf(sale, company, sales);
-      return;
-    }
-    // Preload company logo if it exists
-    const companyLogoBase64 = await (async () => {
-      if (!company?.logo) return "";
-      try {
-        return await new Promise<string>((resolve) => {
-          const url = company.logo!;
-          if (url.startsWith("data:image/")) {
-            resolve(url);
-            return;
-          }
+    try {
+      if (isCelularOsSale(sale)) {
+        await generateCelularOsPdf(sale, company, sales);
+        return;
+      }
+
+      const safeClientName = String(sale?.clientName || "Cliente").trim() || "Cliente";
+      const safeDocId = String(sale?.id || "00001").trim() || "00001";
+      const safeTotalValue = Number.isFinite(Number(sale?.totalValue)) ? Number(sale.totalValue) : 0;
+      const safeDownPayment = Number.isFinite(Number(sale?.downPayment)) ? Number(sale.downPayment) : 0;
+      const safeBalanceDue = Number.isFinite(Number(sale?.balanceDue)) ? Number(sale.balanceDue) : Math.max(0, safeTotalValue - safeDownPayment);
+      const safeDiscount = Number.isFinite(Number(sale?.discount)) ? Number(sale.discount) : 0;
+      const safeMotoboyCost = Number.isFinite(Number(sale?.motoboyCost)) ? Number(sale.motoboyCost) : 0;
+
+      const preloadImageWithTimeout = async (url?: string | null): Promise<string> => {
+        if (!url || typeof url !== "string") return "";
+        if (url.startsWith("data:image/")) return url;
+        return new Promise<string>((resolve) => {
+          let settled = false;
+          const finish = (val: string) => {
+            if (!settled) {
+              settled = true;
+              window.clearTimeout(timer);
+              resolve(val);
+            }
+          };
+          const timer = window.setTimeout(() => finish(""), 2500);
           const img = new Image();
           img.crossOrigin = "anonymous";
           img.onload = () => {
             try {
               const canvas = document.createElement("canvas");
-              canvas.width = img.naturalWidth || img.width;
-              canvas.height = img.naturalHeight || img.height;
+              canvas.width = img.naturalWidth || img.width || 1;
+              canvas.height = img.naturalHeight || img.height || 1;
               const ctx = canvas.getContext("2d");
               if (ctx) {
                 ctx.drawImage(img, 0, 0);
-                resolve(canvas.toDataURL("image/jpeg", 0.8));
+                finish(canvas.toDataURL("image/png"));
               } else {
-                resolve("");
+                finish("");
               }
-            } catch (e) {
-              resolve("");
+            } catch {
+              finish("");
             }
           };
           img.onerror = () => {
             fetch(url)
-              .then(res => res.blob())
-              .then(blob => {
+              .then((res) => (res.ok ? res.blob() : null))
+              .then((blob) => {
+                if (!blob) {
+                  finish("");
+                  return;
+                }
                 const reader = new FileReader();
-                reader.onloadend = () => {
-                  resolve(reader.result as string);
-                };
-                reader.onerror = () => resolve("");
+                reader.onloadend = () => finish(typeof reader.result === "string" ? reader.result : "");
+                reader.onerror = () => finish("");
                 reader.readAsDataURL(blob);
               })
-              .catch(() => resolve(""));
+              .catch(() => finish(""));
           };
           img.src = url;
         });
-      } catch (e) {
-        return "";
-      }
-    })();
+      };
 
-    // Preload client images to Base64 to support jsPDF synchronous adding
-    const parsedImages = parseClientImages(sale.clientImage);
-    const preloadedBase64s = await (async () => {
-      try {
-        const promises = (Array.isArray(parsedImages) ? parsedImages : []).map(async (url) => {
-          return new Promise<string>((resolve) => {
-            if (url.startsWith("data:image/")) {
-              resolve(url);
-              return;
-            }
-            const img = new Image();
-            img.crossOrigin = "anonymous";
-            img.onload = () => {
-              try {
-                const canvas = document.createElement("canvas");
-                canvas.width = img.naturalWidth || img.width;
-                canvas.height = img.naturalHeight || img.height;
-                const ctx = canvas.getContext("2d");
-                if (ctx) {
-                  ctx.drawImage(img, 0, 0);
-                  resolve(canvas.toDataURL("image/jpeg", 0.8));
-                } else {
-                  resolve("");
-                }
-              } catch (e) {
-                resolve("");
-              }
-            };
-            img.onerror = () => {
-              // Try fetching
-              fetch(url)
-                .then(res => res.blob())
-                .then(blob => {
-                  const reader = new FileReader();
-                  reader.onloadend = () => {
-                    resolve(reader.result as string);
-                  };
-                  reader.onerror = () => resolve("");
-                  reader.readAsDataURL(blob);
-                })
-                .catch(() => resolve(""));
-            };
-            img.src = url;
-          });
-        });
-        const results = await Promise.all(promises);
-        return results.filter(r => r !== "");
-      } catch (e) {
-        console.error("Error preloading images:", e);
-        return [];
-      }
-    })();
+      // Preload company logo & client images safely with timeout so PDF never hangs
+      const companyLogoBase64 = await preloadImageWithTimeout(company?.logo);
+      const parsedImages = parseClientImages(sale.clientImage);
+      const imageList = Array.isArray(parsedImages) ? parsedImages : [];
+      const preloadedBase64s = (
+        await Promise.all(imageList.slice(0, 2).map((url) => preloadImageWithTimeout(url)))
+      ).filter(Boolean);
 
-    const doc = new jsPDF();
-    const formattedDate = formatDate(sale.date);
-
-    const formatCurrency = (val: number) => {
-      return `R$ ${val.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-    };
-
-    const docId = sale.id;
-    const formattedDocId = (() => {
-      const rawId = docId || "";
-      const digits = rawId.replace(/\D/g, "");
-      if (digits) {
-        return digits.padStart(5, "0");
-      }
-      return String(rawId).padStart(5, "0");
-    })();
-
-    const safeSaleItems = Array.isArray(sale.items) && sale.items.length > 0
-      ? sale.items
-      : [{ id: "def_1", description: sale.deliveryReason || "Serviço / Produto", quantity: 1, unitValue: Number(sale.totalValue) || 0, totalValue: Number(sale.totalValue) || 0 }];
-    const subtotal = safeSaleItems.reduce((acc, current) => acc + (Number(current?.totalValue) || 0), 0);
-
-    // Helper to draw a single copy of the receipt at yOffset
-    const drawReceiptCopy = (yOffset: number, label: "VIA DO CLIENTE" | "VIA DA EMPRESA") => {
-      const resolvedDeliveryAddress = (sale.deliveryAddress || "").trim();
-      const isDelivery = Boolean(sale.useMotoboy || Number(sale.motoboyCost) > 0 || resolvedDeliveryAddress.length > 0);
-
-      const headerBottomY = drawModernReceiptHeader({
-        doc,
-        yOffset,
-        company,
-        companyLogoBase64,
-        docTitle: sale.isBudget ? "ORÇAMENTO" : "RECIBO DE VENDA",
-        formattedDate,
-        formattedDocId,
-        viaLabel: label,
-        isDelivery,
+      const doc = new jsPDF({
+        orientation: "portrait",
+        unit: "mm",
+        format: "a4",
       });
+      const formattedDate = formatDate(sale.date || new Date().toISOString());
 
-      const customerBottomY = drawModernCustomerBlock({
-        doc,
-        startY: headerBottomY + 2.2,
-        clientName: sale.clientName,
-        clientPhone: sale.clientPhone,
-        isDelivery,
-        deliveryAddress: resolvedDeliveryAddress,
-        orderDate: sale.orderDate,
-        deliveryDate: sale.deliveryDate,
-      });
+      const formatCurrency = (val: unknown) => {
+        const num = Number(val);
+        const safeNum = Number.isFinite(num) ? num : 0;
+        return `R$ ${safeNum.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+      };
 
-      const shiftY = Math.max(0, customerBottomY + 2.5 - (yOffset + 49));
-
-      // Products & Services Table
-      doc.setFillColor(15, 23, 42);
-      doc.rect(10, yOffset + 49 + shiftY, 190, 6, "F");
-
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.5);
-      doc.setTextColor(255, 255, 255);
-      doc.text("DESCRIÇÃO DO ITEM / SERVIÇO", 13, yOffset + 53 + shiftY);
-      doc.text("QTD", 115, yOffset + 53 + shiftY);
-      doc.text("V. UNITÁRIO", 138, yOffset + 53 + shiftY);
-      doc.text("V. TOTAL", 170, yOffset + 53 + shiftY);
-
-      let itemY = yOffset + 55 + shiftY;
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7.5);
-
-      const itemsToRender = safeSaleItems;
-      const maxItemsH = 36;
-      const rowH = Math.max(3.0, Math.min(5.0, maxItemsH / Math.max(1, itemsToRender.length)));
-      const fontSize = Math.max(5.0, Math.min(7.5, 7.5 * (rowH / 5.0)));
-
-      itemsToRender.forEach((item, idx) => {
-        if (idx % 2 === 0) {
-          doc.setFillColor(248, 250, 252);
-          doc.rect(10, itemY, 190, rowH, "F");
+      const formattedDocId = (() => {
+        const rawId = safeDocId;
+        const digits = rawId.replace(/\D/g, "");
+        if (digits) {
+          return digits.padStart(5, "0");
         }
-        doc.setTextColor(15, 23, 42);
-        doc.setFont("helvetica", "normal");
-        doc.setFontSize(fontSize);
-        const desc = item.description || "Sem descrição";
-        const truncatedDesc = desc.length > 55 ? desc.substring(0, 52) + "..." : desc;
-        doc.text(truncatedDesc, 13, itemY + rowH * 0.7);
-        doc.text(String(item.quantity), 115, itemY + rowH * 0.7);
-        doc.text(formatCurrency(item.unitValue), 138, itemY + rowH * 0.7);
-        doc.text(formatCurrency(item.totalValue), 170, itemY + rowH * 0.7);
-        itemY += rowH;
-      });
+        return String(rawId).padStart(5, "0");
+      })();
 
-      // Draw bottom table border
-      doc.setDrawColor(15, 23, 42);
-      doc.setLineWidth(0.3);
-      doc.line(10, itemY, 200, itemY);
+      const safeSaleItems =
+        Array.isArray(sale.items) && sale.items.length > 0
+          ? sale.items.map((it: any, idx: number) => {
+              const qty = Math.max(1, Number(it?.quantity) || 1);
+              const tot = Number.isFinite(Number(it?.totalValue)) ? Number(it.totalValue) : 0;
+              const unit = Number.isFinite(Number(it?.unitValue))
+                ? Number(it.unitValue)
+                : qty > 0 && tot > 0
+                  ? tot / qty
+                  : tot;
+              return {
+                id: it?.id || `item_${idx}`,
+                description: String(it?.description || "Sem descrição"),
+                quantity: qty,
+                unitValue: unit,
+                totalValue: tot > 0 ? tot : qty * unit,
+              };
+            })
+          : [
+              {
+                id: "def_1",
+                description: sale.deliveryReason || "Serviço / Produto",
+                quantity: 1,
+                unitValue: safeTotalValue,
+                totalValue: safeTotalValue,
+              },
+            ];
+      const subtotal = safeSaleItems.reduce((acc, current) => acc + (Number(current?.totalValue) || 0), 0);
 
-      // Financial Calculation box & Image placement
-      const calcY = itemY + 2.0;
-      const calcBoxX = 120;
-      
-      let topBoxHeight = 4.5;
-      if (sale.useMotoboy) topBoxHeight += 3.8;
+      const resolvedDeliveryAddress = (sale.deliveryAddress || "").trim();
+      const isDelivery = Boolean(
+        sale.useMotoboy || safeMotoboyCost > 0 || resolvedDeliveryAddress.length > 0
+      );
 
-      // Draw top neutral calculator box
-      doc.setFillColor(248, 250, 252);
-      doc.rect(calcBoxX, calcY, 80, topBoxHeight, "F");
-      doc.setDrawColor(226, 232, 240);
-      doc.rect(calcBoxX, calcY, 80, topBoxHeight, "D");
+      // Se for ORÇAMENTO: usa o novo layout em via única A4 vertical com validade de 10 dias (sem Sinal Pago/Resta)
+      if (sale.isBudget) {
+        drawSingleCopyBudgetPdf({
+          doc,
+          company,
+          companyLogoBase64,
+          formattedDate,
+          formattedDocId,
+          isDelivery,
+          clientName: safeClientName,
+          clientPhone: sale.clientPhone || "",
+          deliveryAddress: resolvedDeliveryAddress,
+          orderDate: sale.orderDate || (sale.date ? String(sale.date).split("T")[0] : undefined),
+          items: safeSaleItems,
+          subtotal,
+          useMotoboy: Boolean(sale.useMotoboy),
+          motoboyCost: safeMotoboyCost,
+          finalTotalValue: safeTotalValue,
+          discount: safeDiscount,
+          paymentMethod: sale.paymentMethod || "orçamento",
+          validityDays: 10,
+          preloadedBase64s,
+        });
 
-      doc.setFont("helvetica", "normal");
-      doc.setFontSize(7);
-      doc.setTextColor(71, 85, 105);
-
-      let calcRowY = calcY + 3.2;
-      doc.text("Subtotal:", calcBoxX + 3, calcRowY);
-      doc.text(formatCurrency(subtotal), calcBoxX + 77, calcRowY, { align: "right" });
-
-      if (sale.useMotoboy) {
-        calcRowY += 3.8;
-        doc.text("Motoboy:", calcBoxX + 3, calcRowY);
-        doc.text(formatCurrency(sale.motoboyCost), calcBoxX + 77, calcRowY, { align: "right" });
+        const budgetDocName = `Orcamento_${safeClientName.replace(/[^a-zA-Z0-9_-]+/g, "_")}_${formattedDocId}.pdf`;
+        const ok = savePdfDocument(doc, budgetDocName);
+        if (ok) {
+          emitGlobalToast(`PDF do orçamento gerado e baixado: ${budgetDocName}`, "quote");
+        } else {
+          emitGlobalToast("Não foi possível baixar o PDF do orçamento. Tente novamente.", "error");
+        }
+        return;
       }
 
-      // Stacked Colored Boxes for main metrics
-      let blockY = calcY + topBoxHeight + 1.2;
-      const cardH = 5.3;
-      const cardStep = 6.1;
-      const cardTextOffset = 3.75;
-
-      // 1. VALOR TOTAL (Green Highlight Frame)
-      doc.setFillColor(240, 253, 244); // emerald-50 (light green)
-      doc.rect(calcBoxX, blockY, 80, cardH, "F");
-      doc.setDrawColor(34, 197, 94); // green-500
-      doc.rect(calcBoxX, blockY, 80, cardH, "D");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.8);
-      doc.setTextColor(21, 128, 61); // green-700
-      doc.text("VALOR TOTAL:", calcBoxX + 3, blockY + cardTextOffset);
-      doc.text(formatCurrency(sale.totalValue), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
-
-      // 2. SINAL (Orange Highlight Frame)
-      blockY += cardStep;
-      doc.setFillColor(255, 247, 237); // orange-50 (light orange)
-      doc.rect(calcBoxX, blockY, 80, cardH, "F");
-      doc.setDrawColor(249, 115, 22); // orange-500
-      doc.rect(calcBoxX, blockY, 80, cardH, "D");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.8);
-      doc.setTextColor(194, 65, 12); // orange-700
-      doc.text("Sinal Pago:", calcBoxX + 3, blockY + cardTextOffset);
-      doc.text(formatCurrency(sale.downPayment), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
-
-      // 3. RESTA (Blue Highlight Frame)
-      blockY += cardStep;
-      doc.setFillColor(239, 246, 255); // blue-50 (light blue)
-      doc.rect(calcBoxX, blockY, 80, cardH, "F");
-      doc.setDrawColor(59, 130, 246); // blue-500
-      doc.rect(calcBoxX, blockY, 80, cardH, "D");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.8);
-      doc.setTextColor(30, 58, 138); // blue-900 (deep navy)
-      doc.text("Resta:", calcBoxX + 3, blockY + cardTextOffset);
-      doc.text(formatCurrency(sale.balanceDue), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
-
-      // 4. DESCONTO (Salmon Highlight Frame)
-      blockY += cardStep;
-      doc.setFillColor(254, 242, 242); // red-50 (light salmon/rose-50)
-      doc.rect(calcBoxX, blockY, 80, cardH, "F");
-      doc.setDrawColor(250, 128, 114); // salmon (#FA8072)
-      doc.rect(calcBoxX, blockY, 80, cardH, "D");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.8);
-      doc.setTextColor(153, 27, 27); // red-800
-      doc.text("Desconto:", calcBoxX + 3, blockY + cardTextOffset);
-      doc.text(formatCurrency(sale.discount), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
-
-      // 5. FORMA DE PAGAMENTO (Sky Highlight Frame)
-      const chosenPaymentLabel = formatPaymentMethodPdfLabel(sale.paymentMethod, sale.isBudget);
-      blockY += cardStep;
-      doc.setFillColor(224, 242, 254); // sky-100
-      doc.rect(calcBoxX, blockY, 80, cardH, "F");
-      doc.setDrawColor(14, 165, 233); // sky-500
-      doc.rect(calcBoxX, blockY, 80, cardH, "D");
-      doc.setFont("helvetica", "bold");
-      doc.setFontSize(7.2);
-      doc.setTextColor(3, 105, 161); // sky-700
-      doc.text("FORMA DE PAGAMENTO:", calcBoxX + 3, blockY + cardTextOffset);
-      doc.text(chosenPaymentLabel, calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
-
-      if (preloadedBase64s.length > 0) {
-        const imgWidth = 45;
-        const imgHeight = 22;
-        
-        preloadedBase64s.slice(0, 2).forEach((base64Data, imgIndex) => {
-          const shiftX = imgIndex * 48; // Shift to the right for the second image
-          const startX = 10 + shiftX;
-          
-          doc.setFillColor(248, 250, 252);
-          doc.rect(startX, calcY, imgWidth, imgHeight, "F");
-          doc.setDrawColor(226, 232, 240);
-          doc.rect(startX, calcY, imgWidth, imgHeight, "D");
-          
-          try {
-            let format = "JPEG";
-            if (base64Data.includes("image/png")) format = "PNG";
-            else if (base64Data.includes("image/webp")) format = "WEBP";
-            doc.addImage(base64Data, format, startX + 1, calcY + 1, imgWidth - 2, imgHeight - 2, undefined, "FAST");
-          } catch (err) {
-            doc.setTextColor(220, 38, 38);
-            doc.setFont("helvetica", "bold");
-            doc.setFontSize(6);
-            doc.text("Erro imagem.", startX + 2, calcY + 12);
-          }
+      // Helper to draw a single copy of the receipt at yOffset (layout RECIBO DE VENDA 100% preservado)
+      const drawReceiptCopy = (yOffset: number, label: "VIA DO CLIENTE" | "VIA DA EMPRESA") => {
+        const headerBottomY = drawModernReceiptHeader({
+          doc,
+          yOffset,
+          company,
+          companyLogoBase64,
+          docTitle: "RECIBO DE VENDA",
+          formattedDate,
+          formattedDocId,
+          viaLabel: label,
+          isDelivery,
         });
+
+        const customerBottomY = drawModernCustomerBlock({
+          doc,
+          startY: headerBottomY + 2.2,
+          clientName: safeClientName,
+          clientPhone: sale.clientPhone || "",
+          isDelivery,
+          deliveryAddress: resolvedDeliveryAddress,
+          orderDate: sale.orderDate,
+          deliveryDate: sale.deliveryDate,
+        });
+
+        const shiftY = Math.max(0, customerBottomY + 2.5 - (yOffset + 49));
+
+        // Products & Services Table
+        doc.setFillColor(15, 23, 42);
+        doc.rect(10, yOffset + 49 + shiftY, 190, 6, "F");
 
         doc.setFont("helvetica", "bold");
-        doc.setFontSize(6.5);
-        doc.setTextColor(15, 23, 42);
-        doc.text("COMPROVAÇÃO VISUAL DO SERVIÇO", 10, calcY + imgHeight + 3.5);
-      } else {
-        // Institutional text removed
+        doc.setFontSize(7.5);
+        doc.setTextColor(255, 255, 255);
+        doc.text("DESCRIÇÃO DO ITEM / SERVIÇO", 13, yOffset + 53 + shiftY);
+        doc.text("QTD", 115, yOffset + 53 + shiftY);
+        doc.text("V. UNITÁRIO", 138, yOffset + 53 + shiftY);
+        doc.text("V. TOTAL", 170, yOffset + 53 + shiftY);
+
+        let itemY = yOffset + 55 + shiftY;
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7.5);
+
+        const itemsToRender = safeSaleItems;
+        const maxItemsH = 36;
+        const rowH = Math.max(3.0, Math.min(5.0, maxItemsH / Math.max(1, itemsToRender.length)));
+        const fontSize = Math.max(5.0, Math.min(7.5, 7.5 * (rowH / 5.0)));
+
+        itemsToRender.forEach((item, idx) => {
+          if (idx % 2 === 0) {
+            doc.setFillColor(248, 250, 252);
+            doc.rect(10, itemY, 190, rowH, "F");
+          }
+          doc.setTextColor(15, 23, 42);
+          doc.setFont("helvetica", "normal");
+          doc.setFontSize(fontSize);
+          const desc = item.description || "Sem descrição";
+          const truncatedDesc = desc.length > 55 ? desc.substring(0, 52) + "..." : desc;
+          doc.text(truncatedDesc, 13, itemY + rowH * 0.7);
+          doc.text(String(item.quantity), 115, itemY + rowH * 0.7);
+          doc.text(formatCurrency(item.unitValue), 138, itemY + rowH * 0.7);
+          doc.text(formatCurrency(item.totalValue), 170, itemY + rowH * 0.7);
+          itemY += rowH;
+        });
+
+        // Draw bottom table border
+        doc.setDrawColor(15, 23, 42);
+        doc.setLineWidth(0.3);
+        doc.line(10, itemY, 200, itemY);
+
+        // Financial Calculation box & Image placement
+        const calcY = itemY + 2.0;
+        const calcBoxX = 120;
+
+        let topBoxHeight = 4.5;
+        if (sale.useMotoboy) topBoxHeight += 3.8;
+
+        // Draw top neutral calculator box
+        doc.setFillColor(248, 250, 252);
+        doc.rect(calcBoxX, calcY, 80, topBoxHeight, "F");
+        doc.setDrawColor(226, 232, 240);
+        doc.rect(calcBoxX, calcY, 80, topBoxHeight, "D");
+
+        doc.setFont("helvetica", "normal");
+        doc.setFontSize(7);
+        doc.setTextColor(71, 85, 105);
+
+        let calcRowY = calcY + 3.2;
+        doc.text("Subtotal:", calcBoxX + 3, calcRowY);
+        doc.text(formatCurrency(subtotal), calcBoxX + 77, calcRowY, { align: "right" });
+
+        if (sale.useMotoboy) {
+          calcRowY += 3.8;
+          doc.text("Motoboy:", calcBoxX + 3, calcRowY);
+          doc.text(formatCurrency(safeMotoboyCost), calcBoxX + 77, calcRowY, { align: "right" });
+        }
+
+        // Stacked Colored Boxes for main metrics
+        let blockY = calcY + topBoxHeight + 1.2;
+        const cardH = 5.3;
+        const cardStep = 6.1;
+        const cardTextOffset = 3.75;
+
+        // 1. VALOR TOTAL (Green Highlight Frame)
+        doc.setFillColor(240, 253, 244); // emerald-50 (light green)
+        doc.rect(calcBoxX, blockY, 80, cardH, "F");
+        doc.setDrawColor(34, 197, 94); // green-500
+        doc.rect(calcBoxX, blockY, 80, cardH, "D");
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(7.8);
+        doc.setTextColor(21, 128, 61); // green-700
+        doc.text("VALOR TOTAL:", calcBoxX + 3, blockY + cardTextOffset);
+        doc.text(formatCurrency(safeTotalValue), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
+
+        // 2. SINAL (Orange Highlight Frame)
+        blockY += cardStep;
+        doc.setFillColor(255, 247, 237); // orange-50 (light orange)
+        doc.rect(calcBoxX, blockY, 80, cardH, "F");
+        doc.setDrawColor(249, 115, 22); // orange-500
+        doc.rect(calcBoxX, blockY, 80, cardH, "D");
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(7.8);
+        doc.setTextColor(194, 65, 12); // orange-700
+        doc.text("Sinal Pago:", calcBoxX + 3, blockY + cardTextOffset);
+        doc.text(formatCurrency(safeDownPayment), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
+
+        // 3. RESTA (Blue Highlight Frame)
+        blockY += cardStep;
+        doc.setFillColor(239, 246, 255); // blue-50 (light blue)
+        doc.rect(calcBoxX, blockY, 80, cardH, "F");
+        doc.setDrawColor(59, 130, 246); // blue-500
+        doc.rect(calcBoxX, blockY, 80, cardH, "D");
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(7.8);
+        doc.setTextColor(30, 58, 138); // blue-900 (deep navy)
+        doc.text("Resta:", calcBoxX + 3, blockY + cardTextOffset);
+        doc.text(formatCurrency(safeBalanceDue), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
+
+        // 4. DESCONTO (Salmon Highlight Frame)
+        blockY += cardStep;
+        doc.setFillColor(254, 242, 242); // red-50 (light salmon/rose-50)
+        doc.rect(calcBoxX, blockY, 80, cardH, "F");
+        doc.setDrawColor(250, 128, 114); // salmon (#FA8072)
+        doc.rect(calcBoxX, blockY, 80, cardH, "D");
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(7.8);
+        doc.setTextColor(153, 27, 27); // red-800
+        doc.text("Desconto:", calcBoxX + 3, blockY + cardTextOffset);
+        doc.text(formatCurrency(safeDiscount), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
+
+        // 5. FORMA DE PAGAMENTO (Sky Highlight Frame)
+        const chosenPaymentLabel = formatPaymentMethodPdfLabel(sale.paymentMethod, false);
+        blockY += cardStep;
+        doc.setFillColor(224, 242, 254); // sky-100
+        doc.rect(calcBoxX, blockY, 80, cardH, "F");
+        doc.setDrawColor(14, 165, 233); // sky-500
+        doc.rect(calcBoxX, blockY, 80, cardH, "D");
+        doc.setFont("helvetica", "bold");
+        doc.setFontSize(7.2);
+        doc.setTextColor(3, 105, 161); // sky-700
+        doc.text("FORMA DE PAGAMENTO:", calcBoxX + 3, blockY + cardTextOffset);
+        doc.text(chosenPaymentLabel, calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
+
+        if (preloadedBase64s.length > 0) {
+          const imgWidth = 45;
+          const imgHeight = 22;
+
+          preloadedBase64s.slice(0, 2).forEach((base64Data, imgIndex) => {
+            const shiftX = imgIndex * 48;
+            const startX = 10 + shiftX;
+
+            doc.setFillColor(248, 250, 252);
+            doc.rect(startX, calcY, imgWidth, imgHeight, "F");
+            doc.setDrawColor(226, 232, 240);
+            doc.rect(startX, calcY, imgWidth, imgHeight, "D");
+
+            try {
+              let format = "JPEG";
+              if (base64Data.includes("image/png")) format = "PNG";
+              else if (base64Data.includes("image/webp")) format = "WEBP";
+              doc.addImage(base64Data, format, startX + 1, calcY + 1, imgWidth - 2, imgHeight - 2, undefined, "FAST");
+            } catch {
+              doc.setTextColor(220, 38, 38);
+              doc.setFont("helvetica", "bold");
+              doc.setFontSize(6);
+              doc.text("Erro imagem.", startX + 2, calcY + 12);
+            }
+          });
+
+          doc.setFont("helvetica", "bold");
+          doc.setFontSize(6.5);
+          doc.setTextColor(15, 23, 42);
+          doc.text("COMPROVAÇÃO VISUAL DO SERVIÇO", 10, calcY + imgHeight + 3.5);
+        }
+
+        // Bottom-left welcoming footer beside untouched financial values box
+        drawModernReceiptFooter({
+          doc,
+          startY:
+            preloadedBase64s.length > 0
+              ? Math.min(calcY + 26.2, yOffset + 118.2)
+              : calcY + 2.2,
+          companyPhone: company?.phone,
+          viaLabel: label,
+          compact: preloadedBase64s.length > 0,
+        });
+      };
+
+      // Draw Top Half - VIA DO CLIENTE
+      drawReceiptCopy(5, "VIA DO CLIENTE");
+
+      // Dash Line Divider exactly in the middle!
+      doc.setDrawColor(148, 163, 184); // slate-400
+      doc.setLineWidth(0.5);
+      for (let i = 0; i < 210; i += 4) {
+        doc.line(i, 148.5, i + 2, 148.5);
       }
 
-      // Bottom-left welcoming footer beside untouched financial values box
-      drawModernReceiptFooter({
-        doc,
-        startY:
-          preloadedBase64s.length > 0
-            ? Math.min(calcY + 26.2, yOffset + 118.2)
-            : calcY + 2.2,
-        companyPhone: company?.phone,
-        viaLabel: label,
-        compact: preloadedBase64s.length > 0,
-      });
-    };
+      doc.setFont("helvetica", "bold");
+      doc.setFontSize(6.5);
+      doc.setTextColor(100, 116, 139);
+      doc.text("✂ Corte aqui", 105, 149.5, { align: "center" });
 
-    // Draw Top Half - VIA DO CLIENTE
-    drawReceiptCopy(5, "VIA DO CLIENTE");
+      // Draw Bottom Half - VIA DA GRÁFICA / PRODUÇÃO
+      drawReceiptCopy(153.5, "VIA DA GRÁFICA / PRODUÇÃO");
 
-    // Dash Line Divider exactly in the middle!
-    doc.setDrawColor(148, 163, 184); // slate-400
-    doc.setLineWidth(0.5);
-    for (let i = 0; i < 210; i += 4) {
-      doc.line(i, 148.5, i + 2, 148.5);
+      // Save PDF file reliably
+      const docName = `Recibo_${safeClientName.replace(/[^a-zA-Z0-9_-]+/g, "_")}_${formattedDocId}.pdf`;
+      const ok = savePdfDocument(doc, docName);
+      if (ok) {
+        emitGlobalToast(`PDF gerado e baixado: ${docName}`, "quote");
+      } else {
+        emitGlobalToast("Não foi possível baixar o PDF do recibo. Tente novamente.", "error");
+      }
+    } catch (err: any) {
+      console.error("Erro ao gerar PDF da venda:", err);
+      emitGlobalToast(`Erro ao gerar PDF: ${err?.message || "falha inesperada"}`, "error");
     }
-
-    doc.setFont("helvetica", "bold");
-    doc.setFontSize(6.5);
-    doc.setTextColor(100, 116, 139);
-    doc.text("✂ Corte aqui", 105, 149.5, { align: "center" });
-
-    // Draw Bottom Half - VIA DA GRÁFICA / PRODUÇÃO
-    drawReceiptCopy(153.5, "VIA DA GRÁFICA / PRODUÇÃO");
-
-    // Save PDF file
-    const docName = `Recibo_${sale.clientName.replace(/\s+/g, "_")}_${docId}.pdf`;
-    doc.save(docName);
-    emitGlobalToast(`PDF gerado e baixado: ${docName}`, "quote");
   };
 
   const handleShareWhatsApp = (sale: Sale) => {
@@ -1839,7 +1879,11 @@ export function SalesHistory({
                           )}
 
                           <button
-                            onClick={() => handleDownloadPDF(sale)}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDownloadPDF(sale);
+                            }}
                             className="p-1 px-2 rounded bg-slate-900 border border-slate-800 text-brand-cyan hover:bg-slate-800 flex items-center gap-1 cursor-pointer transition-all"
                             title="Gerar e salvar recibo como PDF"
                           >
@@ -2022,7 +2066,11 @@ export function SalesHistory({
                           </button>
 
                           <button
-                            onClick={() => handleDownloadPDF(budget)}
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleDownloadPDF(budget);
+                            }}
                             className="p-1 px-2 rounded bg-slate-900 border border-slate-800 text-brand-cyan hover:bg-slate-800 flex items-center gap-1 cursor-pointer transition-all"
                             title="Gerar e salvar orçamento como PDF"
                           >

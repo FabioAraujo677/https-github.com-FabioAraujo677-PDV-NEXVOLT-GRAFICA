@@ -61,6 +61,12 @@ export interface CompanyProfile {
   cashClosingReminderEnabled?: boolean;
   cashClosingReminderTime?: string; // HH:MM format
   cashClosingReminderMessage?: string;
+  overduePickupAlertEnabled?: boolean;
+  overduePickupAlertMessage?: string;
+  todayDeliveryAlertEnabled?: boolean;
+  todayDeliveryAlertMessage?: string;
+  overdueBillsAlertEnabled?: boolean;
+  overdueBillsAlertMessage?: string;
   subscriptionStatus?: "trial" | "active" | "expired" | "blocked" | "past_due" | "lifetime" | "vitalicio" | string | null;
   subscription_status?: string | null;
   trialEndsAt?: string | null;

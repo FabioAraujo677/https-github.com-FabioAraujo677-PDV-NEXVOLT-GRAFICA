@@ -275,6 +275,30 @@ export function extractSettingsFromBusinessHours(rawBusinessHours: any): {
     extractedSettings.cashClosingReminderMessage =
       sys.cashClosingReminderMessage || rawBusinessHours.cashClosingReminderMessage;
   }
+  if (typeof (sys.overduePickupAlertEnabled ?? rawBusinessHours.overduePickupAlertEnabled) === "boolean") {
+    extractedSettings.overduePickupAlertEnabled =
+      sys.overduePickupAlertEnabled ?? rawBusinessHours.overduePickupAlertEnabled;
+  }
+  if (typeof (sys.overduePickupAlertMessage ?? rawBusinessHours.overduePickupAlertMessage) === "string") {
+    extractedSettings.overduePickupAlertMessage =
+      sys.overduePickupAlertMessage ?? rawBusinessHours.overduePickupAlertMessage;
+  }
+  if (typeof (sys.todayDeliveryAlertEnabled ?? rawBusinessHours.todayDeliveryAlertEnabled) === "boolean") {
+    extractedSettings.todayDeliveryAlertEnabled =
+      sys.todayDeliveryAlertEnabled ?? rawBusinessHours.todayDeliveryAlertEnabled;
+  }
+  if (typeof (sys.todayDeliveryAlertMessage ?? rawBusinessHours.todayDeliveryAlertMessage) === "string") {
+    extractedSettings.todayDeliveryAlertMessage =
+      sys.todayDeliveryAlertMessage ?? rawBusinessHours.todayDeliveryAlertMessage;
+  }
+  if (typeof (sys.overdueBillsAlertEnabled ?? rawBusinessHours.overdueBillsAlertEnabled) === "boolean") {
+    extractedSettings.overdueBillsAlertEnabled =
+      sys.overdueBillsAlertEnabled ?? rawBusinessHours.overdueBillsAlertEnabled;
+  }
+  if (typeof (sys.overdueBillsAlertMessage ?? rawBusinessHours.overdueBillsAlertMessage) === "string") {
+    extractedSettings.overdueBillsAlertMessage =
+      sys.overdueBillsAlertMessage ?? rawBusinessHours.overdueBillsAlertMessage;
+  }
   if (typeof (sys.goalsReminderEnabled ?? rawBusinessHours.goalsReminderEnabled) === "boolean") {
     extractedSettings.goalsReminderEnabled = sys.goalsReminderEnabled ?? rawBusinessHours.goalsReminderEnabled;
   }
@@ -328,6 +352,12 @@ export function packBusinessHoursWithSettings(profile: CompanyProfile): Record<s
     cashClosingReminderEnabled: Boolean(profile.cashClosingReminderEnabled),
     cashClosingReminderTime: profile.cashClosingReminderTime || "",
     cashClosingReminderMessage: profile.cashClosingReminderMessage || "",
+    overduePickupAlertEnabled: profile.overduePickupAlertEnabled ?? true,
+    overduePickupAlertMessage: profile.overduePickupAlertMessage || "",
+    todayDeliveryAlertEnabled: profile.todayDeliveryAlertEnabled ?? true,
+    todayDeliveryAlertMessage: profile.todayDeliveryAlertMessage || "",
+    overdueBillsAlertEnabled: profile.overdueBillsAlertEnabled ?? true,
+    overdueBillsAlertMessage: profile.overdueBillsAlertMessage || "",
     goalsReminderEnabled: Boolean(profile.goalsReminderEnabled),
     goalsReminderTime: profile.goalsReminderTime || "09:00",
     openingTime: profile.openingTime || "08:00",

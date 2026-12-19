@@ -86,7 +86,6 @@ import {
 } from "./utils/notificationTemplates";
 import {
   OverduePickupsModal,
-  OverdueBillsQueueModal,
 } from "./components/SequentialNotificationModals";
 import { AuthScreen } from "./components/AuthScreen";
 import { AdminMensalistas } from "./components/AdminMensalistas";
@@ -920,7 +919,7 @@ export default function App() {
   const [showDailyGoalPrompt, setShowDailyGoalPrompt] = useState(false);
   const [showCongratsOverlay, setShowCongratsOverlay] = useState(false);
   const [showDeliveryDueOverlay, setShowDeliveryDueOverlay] = useState(false);
-  const [notifQueue, setNotifQueue] = useState<Array<"overdue_pickups" | "today_deliveries" | "overdue_bills">>([]);
+  const [notifQueue, setNotifQueue] = useState<Array<"overdue_pickups" | "today_deliveries">>([]);
   const [notifQueueCompleted, setNotifQueueCompleted] = useState<number>(0);
   const notifQueueEnqueuedRef = useRef<Set<string>>(new Set());
   const [todaysDeliveries, setTodaysDeliveries] = useState<Sale[]>([]);
@@ -4668,14 +4667,15 @@ export default function App() {
     playAlertSound("success");
   };
 
-  // Compute overdue pickups: status "AGUARDANDO RETIRADA" (via isPendingRetiradaOrBaixa) and deliveryDate strictly before today
+  // Compute overdue sales/orders & approved budgets for the logged-in user: pending delivery/pickup and deliveryDate strictly before today
   const overduePickups = React.useMemo(() => {
+    if (!currentUser?.id) return [];
     const localDate = new Date();
     const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
     const safeSales = Array.isArray(sales) ? sales : [];
     return safeSales
       .filter((s) => {
-        if (!s || !isPendingRetiradaOrBaixa(s) || !s.deliveryDate) return false;
+        if (!s || s.isBudget || !isPendingRetiradaOrBaixa(s) || !s.deliveryDate) return false;
         const normalizedDelivery = normalizeDateToYmd(s.deliveryDate);
         return Boolean(normalizedDelivery && normalizedDelivery < todayStr);
       })
@@ -4684,28 +4684,11 @@ export default function App() {
         daysLate: calculateDaysLate(sale.deliveryDate),
       }))
       .sort((a, b) => b.daysLate - a.daysLate);
-  }, [sales]);
-
-  // Compute overdue bills / carnês with due date strictly before today
-  const overdueBills = React.useMemo(() => {
-    const localDate = new Date();
-    const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
-    const safeBills = Array.isArray(bills) ? bills : [];
-    return safeBills
-      .filter((b) => {
-        const ymd = normalizeDateToYmd(b.dueDate);
-        return Boolean(ymd && ymd < todayStr);
-      })
-      .map((bill) => ({
-        bill,
-        daysLate: calculateDaysLate(bill.dueDate),
-      }))
-      .sort((a, b) => b.daysLate - a.daysLate);
-  }, [bills]);
+  }, [sales, currentUser?.id]);
 
   const getDailyNotifSeenKey = (
     userId: string,
-    kind: "overdue_pickups" | "today_deliveries" | "overdue_bills",
+    kind: "overdue_pickups" | "today_deliveries",
     dateStr: string
   ) => `NUCLEO_NOTIF_SEEN_${userId}_${dateStr}_${kind}`;
 
@@ -4720,9 +4703,9 @@ export default function App() {
     const isCompanyReady = Boolean(companyLoadedForUserId.current || company?.tradingName);
     if (!isCompanyReady) return;
 
-    const candidates: Array<"overdue_pickups" | "today_deliveries" | "overdue_bills"> = [];
+    const candidates: Array<"overdue_pickups" | "today_deliveries"> = [];
 
-    // 1. Retiradas em Atraso
+    // 1. Entregas e Retiradas em Atraso (somente vendas/pedidos e orçamentos aprovados)
     if (
       company?.overduePickupAlertEnabled !== false &&
       overduePickups.length > 0 &&
@@ -4742,16 +4725,6 @@ export default function App() {
       candidates.push("today_deliveries");
     }
 
-    // 3. Contas / Carnês Vencidos ou Pendentes
-    if (
-      company?.overdueBillsAlertEnabled !== false &&
-      overdueBills.length > 0 &&
-      !localStorage.getItem(getDailyNotifSeenKey(userKey, "overdue_bills", todayStr)) &&
-      !notifQueueEnqueuedRef.current.has(`${userKey}_${todayStr}_overdue_bills`)
-    ) {
-      candidates.push("overdue_bills");
-    }
-
     if (candidates.length > 0) {
       candidates.forEach((kind) => {
         notifQueueEnqueuedRef.current.add(`${userKey}_${todayStr}_${kind}`);
@@ -4769,10 +4742,8 @@ export default function App() {
     company?.tradingName,
     company?.overduePickupAlertEnabled,
     company?.todayDeliveryAlertEnabled,
-    company?.overdueBillsAlertEnabled,
     overduePickups.length,
     todaysDeliveries.length,
-    overdueBills.length,
   ]);
 
   // Immediately skip any notification that the user disables in Empresa -> NOTIFICAÇÕES
@@ -4786,9 +4757,6 @@ export default function App() {
         if (kind === "today_deliveries") {
           return company?.todayDeliveryAlertEnabled !== false && todaysDeliveries.length > 0;
         }
-        if (kind === "overdue_bills") {
-          return company?.overdueBillsAlertEnabled !== false && overdueBills.length > 0;
-        }
         return false;
       });
       return filtered.length === prev.length ? prev : filtered;
@@ -4796,14 +4764,12 @@ export default function App() {
   }, [
     company?.overduePickupAlertEnabled,
     company?.todayDeliveryAlertEnabled,
-    company?.overdueBillsAlertEnabled,
     overduePickups.length,
     todaysDeliveries.length,
-    overdueBills.length,
   ]);
 
   const handleAcknowledgeQueuedNotif = (
-    kind: "overdue_pickups" | "today_deliveries" | "overdue_bills",
+    kind: "overdue_pickups" | "today_deliveries",
     onAfter?: () => void
   ) => {
     const localDate = new Date();
@@ -9519,28 +9485,6 @@ export default function App() {
               playAlertSound("info");
               handleAcknowledgeQueuedNotif("overdue_pickups", () => {
                 setShowPendingModal(true);
-              });
-            }}
-          />
-        )}
-      </AnimatePresence>
-
-      {/* Overdue Bills / Carnês Modal (strictly sequenced in queue, never overlaps) */}
-      <AnimatePresence>
-        {activeQueuedNotif === "overdue_bills" && overdueBills.length > 0 && (
-          <OverdueBillsQueueModal
-            entries={overdueBills}
-            queuePosition={activeQueuePosition}
-            queueTotal={activeQueueTotal}
-            onAcknowledge={() => {
-              playAlertSound("info");
-              handleAcknowledgeQueuedNotif("overdue_bills");
-            }}
-            onOpenMonthlyBills={() => {
-              playAlertSound("info");
-              handleAcknowledgeQueuedNotif("overdue_bills", () => {
-                setIsStandbyActive(false);
-                setActiveTab("gastosMeta");
               });
             }}
           />

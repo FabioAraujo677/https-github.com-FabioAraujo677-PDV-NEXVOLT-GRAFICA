@@ -4,7 +4,6 @@ import {
   AlertTriangle,
   MessageCircle,
   Phone,
-  Receipt,
   CheckCircle2,
   ArrowRight,
   Calendar,
@@ -12,7 +11,6 @@ import {
   X,
 } from "lucide-react";
 import type { Sale } from "../types";
-import type { MonthlyBill } from "./MonthlyExpensesMeta";
 import {
   DEFAULT_OVERDUE_PICKUP_MESSAGE,
   formatNotificationTemplate,
@@ -20,11 +18,6 @@ import {
 
 export interface OverduePickupEntry {
   sale: Sale;
-  daysLate: number;
-}
-
-export interface OverdueBillEntry {
-  bill: MonthlyBill;
   daysLate: number;
 }
 
@@ -99,7 +92,7 @@ export function OverduePickupsModal({
                   )}
                 </div>
                 <h2 className="text-xl md:text-2xl font-black text-white uppercase tracking-tight mt-2 leading-none">
-                  RETIRADAS EM ATRASO
+                  ENTREGAS E RETIRADAS EM ATRASO
                 </h2>
                 <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
                   Envie avisos pelo WhatsApp para quantos clientes quiser (a janela permanece aberta). Quando terminar, clique em{" "}
@@ -125,7 +118,7 @@ export function OverduePickupsModal({
           <div className="grid grid-cols-2 gap-3 p-3.5 rounded-2xl bg-slate-950/85 border border-slate-800 text-center font-mono">
             <div>
               <span className="text-[10px] uppercase tracking-wider text-slate-400 block font-bold">
-                Pedidos Atrasados
+                PEDIDOS EM ATRASO
               </span>
               <strong className="text-lg md:text-xl font-black text-rose-400 block mt-0.5">
                 {entries.length}
@@ -133,7 +126,7 @@ export function OverduePickupsModal({
             </div>
             <div className="border-l border-slate-800">
               <span className="text-[10px] uppercase tracking-wider text-slate-400 block font-bold">
-                Saldo Pendente Total
+                SALDO A RECEBER
               </span>
               <strong className="text-lg md:text-xl font-black text-amber-300 block mt-0.5">
                 {totalPendingValue.toLocaleString("pt-BR", {
@@ -240,7 +233,7 @@ export function OverduePickupsModal({
                         className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-emerald-500 to-green-500 hover:from-emerald-400 hover:to-green-400 text-slate-950 text-xs font-black uppercase tracking-wide shadow-lg shadow-emerald-500/20 transition-all active:scale-95 whitespace-nowrap"
                       >
                         <MessageCircle className="h-4 w-4 shrink-0" />
-                        <span>ENVIAR WHATSAPP</span>
+                        <span>WHATSAPP</span>
                       </a>
                     ) : (
                       <span className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-slate-500 text-[10px] font-bold uppercase text-center">
@@ -260,7 +253,7 @@ export function OverduePickupsModal({
               onClick={onOpenPending}
               className="w-full sm:w-auto px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold uppercase cursor-pointer transition-colors"
             >
-              Ver Painel de Retiradas
+              VER PEDIDOS EM ABERTO
             </button>
 
             <button
@@ -278,154 +271,3 @@ export function OverduePickupsModal({
   );
 }
 
-interface OverdueBillsQueueModalProps {
-  entries: OverdueBillEntry[];
-  queuePosition: number;
-  queueTotal: number;
-  onAcknowledge: () => void;
-  onOpenMonthlyBills: () => void;
-}
-
-export function OverdueBillsQueueModal({
-  entries,
-  queuePosition,
-  queueTotal,
-  onAcknowledge,
-  onOpenMonthlyBills,
-}: OverdueBillsQueueModalProps) {
-  const hasMore = queuePosition < queueTotal;
-  const totalValue = entries.reduce((sum, item) => sum + Number(item.bill.value || 0), 0);
-
-  return (
-    <div className="fixed inset-0 z-[999995] flex items-center justify-center p-3 md:p-5 bg-slate-950/92 backdrop-blur-xl overflow-y-auto">
-      <motion.div
-        initial={{ opacity: 0, scale: 0.93, y: 24 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.93, y: 24 }}
-        transition={{ type: "spring", damping: 22 }}
-        className="relative w-full max-w-2xl bg-slate-900/95 border border-fuchsia-500/45 rounded-3xl shadow-[0_0_55px_rgba(217,70,239,0.2)] overflow-hidden my-4"
-      >
-        <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-fuchsia-500 via-purple-500 to-cyan-400" />
-
-        <div className="p-5 md:p-7 space-y-5">
-          {/* Header */}
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-start gap-3.5 min-w-0">
-              <div className="p-3 rounded-2xl bg-fuchsia-500/15 border border-fuchsia-500/40 text-fuchsia-300 shrink-0 shadow-[0_0_20px_rgba(217,70,239,0.2)]">
-                <Receipt className="h-6 w-6" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full bg-fuchsia-500/15 border border-fuchsia-400/35 text-fuchsia-200 text-[10px] font-mono font-extrabold uppercase tracking-wider">
-                    1º Acesso do Dia
-                  </span>
-                  {queueTotal > 1 && (
-                    <span className="px-2.5 py-0.5 rounded-full bg-cyan-500/15 border border-cyan-400/40 text-cyan-200 text-[10px] font-mono font-black uppercase">
-                      Notificação {queuePosition} de {queueTotal}
-                    </span>
-                  )}
-                </div>
-                <h2 className="text-xl md:text-2xl font-black text-white uppercase tracking-tight mt-2 leading-none">
-                  CONTAS / CARNÊS VENCIDOS
-                </h2>
-                <p className="text-xs text-slate-400 mt-1.5 leading-relaxed">
-                  Você possui contas ou carnês pendentes com data de vencimento anterior a hoje.
-                </p>
-              </div>
-            </div>
-
-            <button
-              type="button"
-              onClick={onAcknowledge}
-              className="p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors cursor-pointer shrink-0"
-              title={hasMore ? "Avançar para a próxima notificação" : "Fechar aviso"}
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-
-          {/* Summary Bar */}
-          <div className="grid grid-cols-2 gap-3 p-3.5 rounded-2xl bg-slate-950/85 border border-slate-800 text-center font-mono">
-            <div>
-              <span className="text-[10px] uppercase tracking-wider text-slate-400 block font-bold">
-                Contas Pendentes
-              </span>
-              <strong className="text-lg md:text-xl font-black text-fuchsia-300 block mt-0.5">
-                {entries.length}
-              </strong>
-            </div>
-            <div className="border-l border-slate-800">
-              <span className="text-[10px] uppercase tracking-wider text-slate-400 block font-bold">
-                Total Vencido
-              </span>
-              <strong className="text-lg md:text-xl font-black text-amber-300 block mt-0.5">
-                {totalValue.toLocaleString("pt-BR", {
-                  style: "currency",
-                  currency: "BRL",
-                })}
-              </strong>
-            </div>
-          </div>
-
-          {/* Bills List */}
-          <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1 customize-scrollbar">
-            {entries.map(({ bill, daysLate }) => (
-              <div
-                key={bill.id}
-                className="p-3.5 rounded-2xl bg-slate-950/75 border border-slate-800 hover:border-fuchsia-500/35 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-2.5"
-              >
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-bold text-white">{bill.name}</span>
-                    <span
-                      className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-black uppercase border ${
-                        daysLate >= 3
-                          ? "bg-rose-500/20 border-rose-400/50 text-rose-200"
-                          : "bg-amber-500/20 border-amber-400/50 text-amber-200"
-                      }`}
-                    >
-                      {formatDaysLateBadge(daysLate)}
-                    </span>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono text-slate-400">
-                    <span>{bill.category}</span>
-                    {bill.dueDate && (
-                      <span>
-                        Venc.: {bill.dueDate.split("T")[0].split("-").reverse().join("/")}
-                      </span>
-                    )}
-                  </div>
-                </div>
-                <strong className="text-sm font-mono font-black text-amber-300 shrink-0">
-                  {Number(bill.value || 0).toLocaleString("pt-BR", {
-                    style: "currency",
-                    currency: "BRL",
-                  })}
-                </strong>
-              </div>
-            ))}
-          </div>
-
-          {/* Footer */}
-          <div className="flex flex-col sm:flex-row items-center justify-between gap-2.5 pt-3 border-t border-slate-800">
-            <button
-              type="button"
-              onClick={onOpenMonthlyBills}
-              className="w-full sm:w-auto px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-bold uppercase cursor-pointer transition-colors"
-            >
-              Ver Gastos / Contas
-            </button>
-            <button
-              type="button"
-              onClick={onAcknowledge}
-              className="w-full sm:w-auto px-6 py-3 rounded-xl bg-gradient-to-r from-fuchsia-500 to-purple-600 hover:brightness-110 text-white text-xs font-black uppercase tracking-wider shadow-[0_0_20px_rgba(217,70,239,0.3)] flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95"
-            >
-              <span>{hasMore ? "CIENTE / PRÓXIMA" : "CIENTE"}</span>
-              {hasMore && <ArrowRight className="h-4 w-4" />}
-            </button>
-          </div>
-        </div>
-      </motion.div>
-    </div>
-  );
-}

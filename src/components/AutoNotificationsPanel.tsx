@@ -4,7 +4,6 @@ import {
   Clock,
   Package,
   AlertTriangle,
-  Receipt,
   Sunset,
   RotateCcw,
   Save,
@@ -20,7 +19,6 @@ import { CompanyProfile } from "../types";
 import {
   DEFAULT_OVERDUE_PICKUP_MESSAGE,
   DEFAULT_TODAY_DELIVERY_MESSAGE,
-  DEFAULT_OVERDUE_BILLS_MESSAGE,
   DEFAULT_CASH_CLOSING_MESSAGE,
   formatNotificationTemplate,
 } from "../utils/notificationTemplates";
@@ -36,11 +34,6 @@ interface AutoNotificationsPanelProps {
   todayDeliveryAlertMessage: string;
   onChangeTodayDeliveryMessage: (next: string) => void;
 
-  overdueBillsAlertEnabled: boolean;
-  onChangeOverdueBillsEnabled: (next: boolean) => void;
-  overdueBillsAlertMessage: string;
-  onChangeOverdueBillsMessage: (next: string) => void;
-
   cashClosingReminderEnabled: boolean;
   onChangeCashClosingEnabled: (next: boolean) => void;
   cashClosingReminderTime: string;
@@ -55,7 +48,7 @@ interface AutoNotificationsPanelProps {
   feedbackBanner: { type: "success" | "error"; text: string } | null;
 }
 
-type NotificationCardId = "overdue_pickup" | "today_delivery" | "overdue_bills" | "cash_closing";
+type NotificationCardId = "overdue_pickup" | "today_delivery" | "cash_closing";
 
 export function AutoNotificationsPanel({
   overduePickupAlertEnabled,
@@ -66,10 +59,6 @@ export function AutoNotificationsPanel({
   onChangeTodayDeliveryEnabled,
   todayDeliveryAlertMessage,
   onChangeTodayDeliveryMessage,
-  overdueBillsAlertEnabled,
-  onChangeOverdueBillsEnabled,
-  overdueBillsAlertMessage,
-  onChangeOverdueBillsMessage,
   cashClosingReminderEnabled,
   onChangeCashClosingEnabled,
   cashClosingReminderTime,
@@ -85,19 +74,16 @@ export function AutoNotificationsPanel({
   const [previewOpen, setPreviewOpen] = useState<Record<NotificationCardId, boolean>>({
     overdue_pickup: false,
     today_delivery: false,
-    overdue_bills: false,
     cash_closing: false,
   });
   const [copiedId, setCopiedId] = useState<NotificationCardId | null>(null);
 
   const overduePickupRef = useRef<HTMLTextAreaElement>(null);
   const todayDeliveryRef = useRef<HTMLTextAreaElement>(null);
-  const overdueBillsRef = useRef<HTMLTextAreaElement>(null);
 
   const activeTotal = [
     overduePickupAlertEnabled,
     todayDeliveryAlertEnabled,
-    overdueBillsAlertEnabled,
     cashClosingReminderEnabled,
   ].filter(Boolean).length;
 
@@ -154,15 +140,6 @@ export function AutoNotificationsPanel({
     }
   );
 
-  const previewOverdueBills = formatNotificationTemplate(
-    overdueBillsAlertMessage || DEFAULT_OVERDUE_BILLS_MESSAGE,
-    {
-      cliente: "Ana Costa",
-      dias_atraso: 5,
-      valor_restante: "R$ 160,00",
-    }
-  );
-
   return (
     <div className="space-y-4 md:space-y-5 bg-slate-950/60 border border-cyan-500/25 rounded-2xl p-3.5 md:p-6 shadow-[0_0_30px_rgba(6,182,212,0.08)]">
       {/* Header */}
@@ -177,7 +154,7 @@ export function AutoNotificationsPanel({
                 Central de Avisos Automáticos do Sistema
               </h3>
               <span className="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-extrabold uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-400/35">
-                {activeTotal}/4 Ativas
+                {activeTotal}/3 Ativas
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
@@ -210,9 +187,9 @@ export function AutoNotificationsPanel({
         </div>
       )}
 
-      {/* Grid of 4 Automatic Notifications */}
+      {/* Grid of Automatic Notifications */}
       <div className="grid grid-cols-1 gap-4">
-        {/* A) AVISO DE RETIRADAS EM ATRASO (1º ACESSO DO DIA) */}
+        {/* A) AVISO DE ENTREGAS E RETIRADAS EM ATRASO (1º ACESSO DO DIA) */}
         <div
           className={`rounded-2xl border p-4 md:p-5 transition-all space-y-4 ${
             overduePickupAlertEnabled
@@ -234,7 +211,7 @@ export function AutoNotificationsPanel({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="text-xs md:text-sm font-black text-white uppercase tracking-wide">
-                    a) Aviso de Retiradas em Atraso (1º acesso do dia)
+                    a) Aviso de Entregas e Retiradas em Atraso (1º acesso do dia)
                   </h4>
                   <span
                     className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${
@@ -247,7 +224,7 @@ export function AutoNotificationsPanel({
                   </span>
                 </div>
                 <p className="text-[11px] text-slate-400 mt-1">
-                  Exibe um alerta no primeiro acesso do dia listando pedidos cuja data de entrega já passou e que ainda aguardam retirada ou pagamento, com atalho de envio no WhatsApp.
+                  Exibe um alerta no primeiro acesso do dia listando pedidos e orçamentos aprovados cuja data de entrega já passou e que ainda aguardam retirada ou pagamento, com atalho de envio no WhatsApp.
                 </p>
               </div>
             </div>
@@ -560,181 +537,7 @@ export function AutoNotificationsPanel({
           </div>
         </div>
 
-        {/* C) AVISO DE CONTAS / CARNÊS VENCIDOS OU PENDENTES */}
-        <div
-          className={`rounded-2xl border p-4 md:p-5 transition-all space-y-4 ${
-            overdueBillsAlertEnabled
-              ? "bg-gradient-to-br from-slate-950 via-slate-900/90 to-fuchsia-950/20 border-fuchsia-500/35 shadow-[0_0_20px_rgba(217,70,239,0.06)]"
-              : "bg-slate-950/70 border-slate-800/80 opacity-85"
-          }`}
-        >
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="flex items-start gap-3 min-w-0">
-              <div
-                className={`p-2.5 rounded-xl border shrink-0 ${
-                  overdueBillsAlertEnabled
-                    ? "bg-fuchsia-500/15 border-fuchsia-500/35 text-fuchsia-300"
-                    : "bg-slate-900 border-slate-800 text-slate-500"
-                }`}
-              >
-                <Receipt className="h-5 w-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h4 className="text-xs md:text-sm font-black text-white uppercase tracking-wide">
-                    c) Aviso de Contas / Carnês Vencidos ou Pendentes
-                  </h4>
-                  <span
-                    className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${
-                      overdueBillsAlertEnabled
-                        ? "bg-emerald-500/15 border-emerald-500/35 text-emerald-300"
-                        : "bg-slate-900 border-slate-700 text-slate-400"
-                    }`}
-                  >
-                    {overdueBillsAlertEnabled ? "Ativado" : "Desativado"}
-                  </span>
-                </div>
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Avisa sobre contas/carnês em atraso no primeiro acesso do dia e define o texto padrão de cobrança amigável para clientes.
-                </p>
-              </div>
-            </div>
-
-            <label className="relative inline-flex items-center gap-2.5 cursor-pointer select-none shrink-0 self-end sm:self-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                {savingKey === "overdueBills" ? "Salvando..." : overdueBillsAlertEnabled ? "Ligado" : "Desligado"}
-              </span>
-              <input
-                type="checkbox"
-                checked={overdueBillsAlertEnabled}
-                disabled={savingKey !== null}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  onChangeOverdueBillsEnabled(next);
-                  void onPersistPartial(
-                    { overdueBillsAlertEnabled: next },
-                    next
-                      ? "Aviso de Contas / Carnês Vencidos ATIVADO e salvo!"
-                      : "Aviso de Contas / Carnês Vencidos DESATIVADO e salvo!"
-                  );
-                }}
-                className="sr-only peer"
-              />
-              <div className="relative w-12 h-6 bg-slate-900 border border-slate-700 rounded-full peer peer-checked:bg-gradient-to-r peer-checked:from-fuchsia-500 peer-checked:to-purple-500 peer-checked:border-fuchsia-400 after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-[18px] after:w-[18px] after:transition-all peer-checked:after:translate-x-[24px] peer-disabled:opacity-60" />
-            </label>
-          </div>
-
-          <div className="space-y-2.5 pt-3 border-t border-slate-800/80">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label className="text-xs font-bold text-slate-200 flex items-center gap-1.5">
-                <MessageSquareText className="h-3.5 w-3.5 text-fuchsia-400" />
-                <span>Mensagem de Cobrança Amigável</span>
-              </label>
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPreviewOpen((prev) => ({ ...prev, overdue_bills: !prev.overdue_bills }))
-                  }
-                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-bold uppercase flex items-center gap-1 cursor-pointer transition-colors"
-                >
-                  <Eye className="h-3 w-3 text-cyan-400" />
-                  <span>{previewOpen.overdue_bills ? "Ocultar Prévia" : "Prévia"}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onChangeOverdueBillsMessage(DEFAULT_OVERDUE_BILLS_MESSAGE);
-                    void onPersistPartial(
-                      { overdueBillsAlertMessage: DEFAULT_OVERDUE_BILLS_MESSAGE },
-                      "Mensagem padrão de Cobrança Amigável restaurada!"
-                    );
-                  }}
-                  className="px-2.5 py-1 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-300 text-[10px] font-bold uppercase flex items-center gap-1 cursor-pointer transition-colors"
-                >
-                  <RotateCcw className="h-3 w-3" />
-                  <span>Restaurar</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={savingKey !== null}
-                  onClick={() =>
-                    void onPersistPartial(
-                      { overdueBillsAlertMessage },
-                      "Mensagem de Cobrança Amigável salva com sucesso!"
-                    )
-                  }
-                  className="px-3 py-1 rounded-lg bg-fuchsia-500/15 hover:bg-fuchsia-500/25 border border-fuchsia-400/40 text-fuchsia-200 text-[10px] font-extrabold uppercase flex items-center gap-1 cursor-pointer transition-colors disabled:opacity-50"
-                >
-                  <Save className="h-3 w-3" />
-                  <span>Salvar Mensagem</span>
-                </button>
-              </div>
-            </div>
-
-            <textarea
-              ref={overdueBillsRef}
-              rows={3}
-              value={overdueBillsAlertMessage}
-              onChange={(e) => onChangeOverdueBillsMessage(e.target.value)}
-              onBlur={() => {
-                void onPersistPartial(
-                  { overdueBillsAlertMessage },
-                  "Mensagem de Cobrança Amigável salva!"
-                );
-              }}
-              placeholder={DEFAULT_OVERDUE_BILLS_MESSAGE}
-              className="w-full bg-slate-950 border border-slate-700/90 focus:border-fuchsia-400 rounded-xl p-3 text-xs text-slate-100 placeholder-slate-500 focus:outline-none transition-colors resize-y leading-relaxed"
-            />
-
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[10px] font-semibold text-slate-400 mr-1">
-                Tags disponíveis (clique para inserir):
-              </span>
-              {["{cliente}", "{dias_atraso}", "{valor_restante}"].map((tag) => (
-                <button
-                  key={tag}
-                  type="button"
-                  onClick={() =>
-                    insertTagAtCursor(
-                      overdueBillsRef,
-                      overdueBillsAlertMessage,
-                      tag,
-                      onChangeOverdueBillsMessage
-                    )
-                  }
-                  className="px-2 py-0.5 rounded-md bg-fuchsia-500/10 hover:bg-fuchsia-500/20 border border-fuchsia-400/30 text-fuchsia-200 font-mono text-[10px] font-bold cursor-pointer transition-colors"
-                >
-                  {tag}
-                </button>
-              ))}
-            </div>
-
-            {previewOpen.overdue_bills && (
-              <div className="p-3 rounded-xl bg-emerald-950/25 border border-emerald-500/30 space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300 flex items-center gap-1">
-                    <Sparkles className="h-3 w-3" />
-                    Exemplo de como chega no WhatsApp
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopyPreview("overdue_bills", previewOverdueBills)}
-                    className="text-[10px] font-bold text-cyan-300 hover:text-cyan-200 flex items-center gap-1 cursor-pointer"
-                  >
-                    <Copy className="h-3 w-3" />
-                    <span>{copiedId === "overdue_bills" ? "Copiado!" : "Copiar"}</span>
-                  </button>
-                </div>
-                <p className="text-xs text-slate-100 leading-relaxed whitespace-pre-line">
-                  {previewOverdueBills}
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* D) LEMBRETE DE FECHAMENTO DE CAIXA (18:00) */}
+        {/* C) LEMBRETE DE FECHAMENTO DE CAIXA (18:00) */}
         <div
           className={`rounded-2xl border p-4 md:p-5 transition-all space-y-4 ${
             cashClosingReminderEnabled
@@ -756,7 +559,7 @@ export function AutoNotificationsPanel({
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h4 className="text-xs md:text-sm font-black text-white uppercase tracking-wide">
-                    d) Lembrete de Fechamento de Caixa ({effectiveClosingTime})
+                    c) Lembrete de Fechamento de Caixa ({effectiveClosingTime})
                   </h4>
                   <span
                     className={`px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase border ${

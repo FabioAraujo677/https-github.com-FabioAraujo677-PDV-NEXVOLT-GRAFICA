@@ -72,7 +72,6 @@ import { AutoNotificationsPanel } from "./AutoNotificationsPanel";
 import {
   DEFAULT_OVERDUE_PICKUP_MESSAGE,
   DEFAULT_TODAY_DELIVERY_MESSAGE,
-  DEFAULT_OVERDUE_BILLS_MESSAGE,
   DEFAULT_CASH_CLOSING_MESSAGE,
 } from "../utils/notificationTemplates";
 
@@ -172,12 +171,6 @@ export function CompanySettings({
   );
   const [todayDeliveryAlertMessage, setTodayDeliveryAlertMessage] = useState<string>(
     company.todayDeliveryAlertMessage?.trim() || DEFAULT_TODAY_DELIVERY_MESSAGE
-  );
-  const [overdueBillsAlertEnabled, setOverdueBillsAlertEnabled] = useState<boolean>(
-    company.overdueBillsAlertEnabled ?? true
-  );
-  const [overdueBillsAlertMessage, setOverdueBillsAlertMessage] = useState<string>(
-    company.overdueBillsAlertMessage?.trim() || DEFAULT_OVERDUE_BILLS_MESSAGE
   );
   const [companyViewTab, setCompanyViewTab] = useState<"empresa" | "notificacoes">("empresa");
   const [savingAutoNotifKey, setSavingAutoNotifKey] = useState<string | null>(null);
@@ -671,8 +664,6 @@ export function CompanySettings({
         overduePickupAlertMessage: compCandidate?.overduePickupAlertMessage,
         todayDeliveryAlertEnabled: compCandidate?.todayDeliveryAlertEnabled,
         todayDeliveryAlertMessage: compCandidate?.todayDeliveryAlertMessage,
-        overdueBillsAlertEnabled: compCandidate?.overdueBillsAlertEnabled,
-        overdueBillsAlertMessage: compCandidate?.overdueBillsAlertMessage,
       };
 
       const salesArr = Array.isArray(source) ? source : (source.sales || source.vendas || source.pedidos || parsed.sales || parsed.vendas || parsed.pedidos || []);
@@ -1351,8 +1342,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           if (data.overduePickupAlertMessage) setOverduePickupAlertMessage(data.overduePickupAlertMessage);
           if (data.todayDeliveryAlertEnabled !== undefined) setTodayDeliveryAlertEnabled(data.todayDeliveryAlertEnabled);
           if (data.todayDeliveryAlertMessage) setTodayDeliveryAlertMessage(data.todayDeliveryAlertMessage);
-          if (data.overdueBillsAlertEnabled !== undefined) setOverdueBillsAlertEnabled(data.overdueBillsAlertEnabled);
-          if (data.overdueBillsAlertMessage) setOverdueBillsAlertMessage(data.overdueBillsAlertMessage);
           if (data.printerFormat) {
             setPrinterFormat(data.printerFormat);
             savePrinterFormatLocal(data.printerFormat);
@@ -1440,8 +1429,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         setOverduePickupAlertMessage(initialProfile.overduePickupAlertMessage?.trim() || DEFAULT_OVERDUE_PICKUP_MESSAGE);
         setTodayDeliveryAlertEnabled(initialProfile.todayDeliveryAlertEnabled ?? true);
         setTodayDeliveryAlertMessage(initialProfile.todayDeliveryAlertMessage?.trim() || DEFAULT_TODAY_DELIVERY_MESSAGE);
-        setOverdueBillsAlertEnabled(initialProfile.overdueBillsAlertEnabled ?? true);
-        setOverdueBillsAlertMessage(initialProfile.overdueBillsAlertMessage?.trim() || DEFAULT_OVERDUE_BILLS_MESSAGE);
         const resolvedFormat = getSavedPrinterFormat(initialProfile);
         setPrinterFormat(resolvedFormat);
         savePrinterFormatLocal(resolvedFormat);
@@ -1654,8 +1641,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           overduePickupAlertMessage,
           todayDeliveryAlertEnabled,
           todayDeliveryAlertMessage,
-          overdueBillsAlertEnabled,
-          overdueBillsAlertMessage,
           printerFormat,
           enableGrafica,
           enable_grafica: enableGrafica,
@@ -1712,8 +1697,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       overduePickupAlertMessage: overduePickupAlertMessage,
       todayDeliveryAlertEnabled: todayDeliveryAlertEnabled,
       todayDeliveryAlertMessage: todayDeliveryAlertMessage,
-      overdueBillsAlertEnabled: overdueBillsAlertEnabled,
-      overdueBillsAlertMessage: overdueBillsAlertMessage,
       printerFormat: printerFormat,
       enableGrafica: enableGrafica,
       enable_grafica: enableGrafica,
@@ -1795,8 +1778,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         overduePickupAlertMessage,
         todayDeliveryAlertEnabled,
         todayDeliveryAlertMessage,
-        overdueBillsAlertEnabled,
-        overdueBillsAlertMessage,
         printerFormat,
         enableGrafica,
         enable_grafica: enableGrafica,
@@ -1851,8 +1832,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         ? "overduePickup"
         : overrides.todayDeliveryAlertEnabled !== undefined || overrides.todayDeliveryAlertMessage !== undefined
         ? "todayDelivery"
-        : overrides.overdueBillsAlertEnabled !== undefined || overrides.overdueBillsAlertMessage !== undefined
-        ? "overdueBills"
         : "cashClosing";
 
     setSavingAutoNotifKey(busyKey);
@@ -1889,8 +1868,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         overduePickupAlertMessage,
         todayDeliveryAlertEnabled,
         todayDeliveryAlertMessage,
-        overdueBillsAlertEnabled,
-        overdueBillsAlertMessage,
         printerFormat,
         enableGrafica,
         enable_grafica: enableGrafica,
@@ -1952,8 +1929,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         overduePickupAlertMessage,
         todayDeliveryAlertEnabled,
         todayDeliveryAlertMessage,
-        overdueBillsAlertEnabled,
-        overdueBillsAlertMessage,
         printerFormat,
         enableGrafica,
         enable_grafica: enableGrafica,
@@ -2129,10 +2104,9 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             {[
               overduePickupAlertEnabled,
               todayDeliveryAlertEnabled,
-              overdueBillsAlertEnabled,
               cashClosingReminderEnabled,
             ].filter(Boolean).length}
-            /4
+            /3
           </span>
         </button>
       </div>
@@ -2552,8 +2526,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                         overduePickupAlertMessage,
                         todayDeliveryAlertEnabled,
                         todayDeliveryAlertMessage,
-                        overdueBillsAlertEnabled,
-                        overdueBillsAlertMessage,
                         printerFormat,
                         enableGrafica: nextState.grafica,
                         enable_grafica: nextState.grafica,
@@ -2734,8 +2706,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                       overduePickupAlertMessage,
                       todayDeliveryAlertEnabled,
                       todayDeliveryAlertMessage,
-                      overdueBillsAlertEnabled,
-                      overdueBillsAlertMessage,
                       printerFormat: nextFormat,
                       enableGrafica,
                       enable_grafica: enableGrafica,
@@ -3770,10 +3740,6 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             onChangeTodayDeliveryEnabled={setTodayDeliveryAlertEnabled}
             todayDeliveryAlertMessage={todayDeliveryAlertMessage}
             onChangeTodayDeliveryMessage={setTodayDeliveryAlertMessage}
-            overdueBillsAlertEnabled={overdueBillsAlertEnabled}
-            onChangeOverdueBillsEnabled={setOverdueBillsAlertEnabled}
-            overdueBillsAlertMessage={overdueBillsAlertMessage}
-            onChangeOverdueBillsMessage={setOverdueBillsAlertMessage}
             cashClosingReminderEnabled={cashClosingReminderEnabled}
             onChangeCashClosingEnabled={setCashClosingReminderEnabled}
             cashClosingReminderTime={cashClosingReminderTime}

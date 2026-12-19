@@ -37,7 +37,14 @@ import {
   Smartphone,
 } from "lucide-react";
 import { CompanyProfile, User, resolveCompanyModules } from "../types";
-import standbyPrintshopBg from "../assets/images/standby_printshop_bg_1796673076636.jpg";
+import {
+  OFFICIAL_DEFAULT_BACKGROUND,
+  USER_CUSTOM_BG_UPDATED_EVENT,
+  clearUserCustomBackground,
+  compressBackgroundImageFile,
+  getUserCustomBackground,
+  saveUserCustomBackground,
+} from "../utils/backgroundPreferences";
 import { StandbyKiteScene } from "./StandbyKiteScene";
 
 export type StandbyDockTarget =
@@ -87,7 +94,6 @@ interface WeatherData {
 }
 
 const WEATHER_CACHE_PREFIX = "NUCLEO_STANDBY_WEATHER_";
-const CUSTOM_BG_PREFIX = "NUCLEO_STANDBY_CUSTOM_BG_";
 
 function mapWmoCodeToLabel(code: number): string {
   if (code === 0) return "Céu limpo";
@@ -208,78 +214,50 @@ export function StandbyScreen({
       setShowKiteScene(false);
     };
   }, []);
-  const tenantId =
-    companyProfile?.company_id ||
-    currentUser?.company_id ||
-    currentUser?.owner_id ||
-    currentUser?.id ||
-    "";
+  const activeUserId = currentUser?.id || "";
   const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}`;
 
-  // Custom configurable background image (per company in localStorage)
-  const [customBgUrl, setCustomBgUrl] = useState<string | null>(() => {
-    if (!tenantId) return null;
-    try {
-      return localStorage.getItem(`${CUSTOM_BG_PREFIX}${tenantId}`);
-    } catch {
-      return null;
-    }
-  });
+  // Custom configurable background image (scoped strictly to logged-in user_id in localStorage)
+  const [customBgUrl, setCustomBgUrl] = useState<string | null>(() =>
+    getUserCustomBackground(activeUserId)
+  );
 
   useEffect(() => {
-    if (!tenantId) {
-      setCustomBgUrl(null);
-      setBgError(false);
-      return;
-    }
-    try {
-      setCustomBgUrl(localStorage.getItem(`${CUSTOM_BG_PREFIX}${tenantId}`));
-      setBgError(false);
-    } catch {
-      setCustomBgUrl(null);
-    }
-  }, [tenantId]);
+    setCustomBgUrl(getUserCustomBackground(activeUserId));
+    setBgError(false);
+  }, [activeUserId]);
 
-  const handleSelectCustomBg = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file || !tenantId) return;
-    if (!file.type.startsWith("image/")) return;
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        try {
-          const maxW = 1600;
-          const scale = img.width > maxW ? maxW / img.width : 1;
-          const canvas = document.createElement("canvas");
-          canvas.width = Math.round(img.width * scale);
-          canvas.height = Math.round(img.height * scale);
-          const ctx = canvas.getContext("2d");
-          if (!ctx) return;
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const compressed = canvas.toDataURL("image/jpeg", 0.82);
-          localStorage.setItem(`${CUSTOM_BG_PREFIX}${tenantId}`, compressed);
-          setCustomBgUrl(compressed);
-          setBgError(false);
-        } catch {
-          // Ignore storage quota errors
-        }
-      };
-      if (typeof reader.result === "string") {
-        img.src = reader.result;
+  useEffect(() => {
+    const handleBgUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ userId?: string; bgUrl?: string | null }>).detail;
+      if (!detail || detail.userId === activeUserId) {
+        setCustomBgUrl(getUserCustomBackground(activeUserId));
+        setBgError(false);
       }
     };
-    reader.readAsDataURL(file);
+    window.addEventListener(USER_CUSTOM_BG_UPDATED_EVENT, handleBgUpdated);
+    return () => window.removeEventListener(USER_CUSTOM_BG_UPDATED_EVENT, handleBgUpdated);
+  }, [activeUserId]);
+
+  const handleSelectCustomBg = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
     e.target.value = "";
+    if (!file || !activeUserId) return;
+    if (!file.type.startsWith("image/")) return;
+
+    try {
+      const compressed = await compressBackgroundImageFile(file);
+      if (saveUserCustomBackground(activeUserId, compressed)) {
+        setCustomBgUrl(compressed);
+        setBgError(false);
+      }
+    } catch {
+      // Ignore storage quota / compression errors
+    }
   };
 
   const handleResetCustomBg = () => {
-    if (tenantId) {
-      try {
-        localStorage.removeItem(`${CUSTOM_BG_PREFIX}${tenantId}`);
-      } catch {}
-    }
+    clearUserCustomBackground(activeUserId);
     setCustomBgUrl(null);
     setBgError(false);
   };
@@ -523,7 +501,7 @@ export function StandbyScreen({
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - ringPercent / 100);
 
-  const activeBgSrc = customBgUrl || standbyPrintshopBg;
+  const activeBgSrc = customBgUrl || OFFICIAL_DEFAULT_BACKGROUND;
 
   const dockItems: Array<{
     id: StandbyDockTarget;
@@ -564,22 +542,25 @@ export function StandbyScreen({
         aria-label="Selecionar imagem de fundo personalizada"
       />
 
-      {/* IMMERSIVE NEON PRINT-SHOP BACKGROUND */}
-      <div className="fixed lg:absolute inset-0 pointer-events-none z-0">
-        {!bgError ? (
-          <img
-            src={activeBgSrc}
-            alt="Ambiente de gráfica moderno com iluminação neon"
-            onError={() => setBgError(true)}
-            referrerPolicy="no-referrer"
-            className="w-full h-full object-cover object-center scale-[1.01]"
-          />
-        ) : (
+      {/* IMMERSIVE OFFICIAL PRINT-SHOP BACKGROUND */}
+      <div
+        className="fixed lg:absolute inset-0 pointer-events-none z-0"
+        style={
+          !bgError
+            ? {
+                backgroundImage: `url(${activeBgSrc})`,
+                backgroundSize: "cover",
+                backgroundPosition: "center",
+                backgroundRepeat: "no-repeat",
+              }
+            : undefined
+        }
+      >
+        {bgError && (
           <div className="w-full h-full bg-[radial-gradient(ellipse_at_center,#0f1f42_0%,#050914_68%,#02040a_100%)]" />
         )}
-        {/* Balanced atmospheric scrim for legibility while keeping side equipment & glowing pedestal vibrant */}
-        <div className="absolute inset-0 bg-gradient-to-b from-[#030712]/80 via-[#040917]/28 to-[#020611]/88" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_50%_48%,rgba(6,182,212,0.12)_0%,transparent_70%)]" />
+        {/* Balanced atmospheric scrim for legibility while keeping plotter & shelves vibrant */}
+        <div className="absolute inset-0 bg-gradient-to-b from-[#04050c]/65 via-[#060812]/22 to-[#04050c]/75" />
       </div>
 
       {/* TOP HEADER BAR */}

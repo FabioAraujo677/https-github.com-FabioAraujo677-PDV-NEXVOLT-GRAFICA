@@ -46,7 +46,9 @@ import {
   Printer,
   Smartphone,
   Pencil,
-  Settings2
+  Settings2,
+  ImagePlus,
+  RotateCcw
 } from "lucide-react";
 import { CompanyProfile, PrinterFormat, User, CustomReminder, CashRegisterState, CashRegisterSession, BusinessHours, DailyAutoBackupMode, DailyAutoBackupMeta, DailyLocalBackupSnapshot, resolveCompanyModules, type BusinessModuleId } from "../types";
 import {
@@ -74,6 +76,14 @@ import {
   DEFAULT_TODAY_DELIVERY_MESSAGE,
   DEFAULT_CASH_CLOSING_MESSAGE,
 } from "../utils/notificationTemplates";
+import {
+  OFFICIAL_DEFAULT_BACKGROUND,
+  USER_CUSTOM_BG_UPDATED_EVENT,
+  clearUserCustomBackground,
+  compressBackgroundImageFile,
+  getUserCustomBackground,
+  saveUserCustomBackground,
+} from "../utils/backgroundPreferences";
 
 const WEEKDAYS = [
   { key: "monday", label: "Segunda-feira" },
@@ -189,6 +199,64 @@ export function CompanySettings({
     () => resolveCompanyModules(company).celular
   );
   const [savingModuleKey, setSavingModuleKey] = useState<BusinessModuleId | null>(null);
+  const bgFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [customUserBg, setCustomUserBg] = useState<string | null>(() =>
+    getUserCustomBackground(currentUser?.id)
+  );
+  const [uploadingCustomBg, setUploadingCustomBg] = useState(false);
+
+  useEffect(() => {
+    setCustomUserBg(getUserCustomBackground(currentUser?.id));
+  }, [currentUser?.id]);
+
+  useEffect(() => {
+    const onBgUpdated = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ userId?: string }>).detail;
+      if (!detail || detail.userId === currentUser?.id) {
+        setCustomUserBg(getUserCustomBackground(currentUser?.id));
+      }
+    };
+    window.addEventListener(USER_CUSTOM_BG_UPDATED_EVENT, onBgUpdated);
+    return () => window.removeEventListener(USER_CUSTOM_BG_UPDATED_EVENT, onBgUpdated);
+  }, [currentUser?.id]);
+
+  const handleUploadUserBackground = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    if (!currentUser?.id) {
+      emitGlobalToast("Faça login para personalizar o fundo da sua conta.", "warning");
+      return;
+    }
+
+    setUploadingCustomBg(true);
+    try {
+      const compressed = await compressBackgroundImageFile(file);
+      const saved = saveUserCustomBackground(currentUser.id, compressed);
+      if (!saved) {
+        throw new Error("Não foi possível salvar a imagem no armazenamento local.");
+      }
+      setCustomUserBg(compressed);
+      emitGlobalToast(
+        "Imagem de fundo personalizada salva exclusivamente para a sua conta!",
+        "success"
+      );
+    } catch (err: any) {
+      emitGlobalToast(err?.message || "Erro ao processar a imagem de fundo.", "error");
+    } finally {
+      setUploadingCustomBg(false);
+    }
+  };
+
+  const handleRestoreDefaultBackground = () => {
+    if (!currentUser?.id) return;
+    clearUserCustomBackground(currentUser.id);
+    setCustomUserBg(null);
+    emitGlobalToast(
+      "Fundo Padrão Oficial da gráfica restaurado imediatamente!",
+      "info"
+    );
+  };
   
   const [businessHours, setBusinessHours] = useState<BusinessHours>(() => {
     return company.businessHours || defaultBusinessHours;
@@ -2583,6 +2651,99 @@ CREATE TABLE IF NOT EXISTS meus_dados (
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* 🖼️ IMAGEM DE FUNDO DO SISTEMA (STANDBY E AVISOS INICIAIS) */}
+      <div className="space-y-4 bg-slate-950/40 border border-slate-850 rounded-2xl p-3.5 md:p-6">
+        <input
+          ref={bgFileInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleUploadUserBackground}
+          className="hidden"
+          aria-label="Selecionar imagem de fundo personalizada para sua conta"
+        />
+
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex items-start gap-3 min-w-0">
+            <div className="p-2 rounded-xl bg-purple-500/15 border border-purple-400/35 text-purple-300 shrink-0">
+              <ImagePlus className="h-5 w-5" />
+            </div>
+            <div className="min-w-0 space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm md:text-base font-bold text-white uppercase tracking-wider">
+                  Imagem de Fundo da Conta (Standby e Avisos)
+                </h3>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold uppercase border ${
+                    customUserBg
+                      ? "bg-purple-500/15 border-purple-400/40 text-purple-200"
+                      : "bg-emerald-500/15 border-emerald-400/35 text-emerald-300"
+                  }`}
+                >
+                  {customUserBg ? "Personalizado (Seu Usuário)" : "Padrão Oficial da Gráfica"}
+                </span>
+              </div>
+              <p className="text-xs text-slate-400 leading-relaxed">
+                O sistema utiliza o cenário oficial da gráfica por padrão. Caso queira substituir apenas na sua conta, envie uma imagem própria abaixo ou restaure o padrão a qualquer momento.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              disabled={uploadingCustomBg}
+              onClick={() => bgFileInputRef.current?.click()}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs text-white bg-gradient-to-r from-purple-600 via-fuchsia-500 to-orange-500 hover:brightness-110 shadow-md shadow-purple-950/40 active:scale-95 transition-all cursor-pointer disabled:opacity-60"
+            >
+              <Upload className="h-4 w-4 shrink-0" />
+              <span>{uploadingCustomBg ? "Enviando..." : "Enviar Imagem Própria"}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={!customUserBg}
+              onClick={handleRestoreDefaultBackground}
+              className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs border transition-all cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-200 active:scale-95"
+              title="Voltar imediatamente para o cenário oficial da gráfica"
+            >
+              <RotateCcw className="h-4 w-4 shrink-0 text-amber-300" />
+              <span>Restaurar Fundo Padrão</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center pt-1">
+          <div className="md:col-span-5 lg:col-span-4">
+            <div
+              className="relative w-full aspect-video rounded-xl overflow-hidden border border-white/15 shadow-lg"
+              style={{
+                backgroundImage: `url(${customUserBg || OFFICIAL_DEFAULT_BACKGROUND})`,
+                backgroundSize: "cover",
+                backgroundPosition: "center",
+                backgroundRepeat: "no-repeat",
+              }}
+            >
+              <div className="absolute inset-0 bg-gradient-to-t from-slate-950/75 via-transparent to-transparent" />
+              <span className="absolute bottom-2 left-2.5 px-2 py-0.5 rounded bg-slate-950/80 border border-white/15 text-[10px] font-mono text-slate-200">
+                Pré-visualização Ativa
+              </span>
+            </div>
+          </div>
+
+          <div className="md:col-span-7 lg:col-span-8 text-xs text-slate-400 space-y-1.5">
+            <p className="text-slate-300 font-semibold">
+              Como funciona a personalização:
+            </p>
+            <p>
+              • A imagem enviada fica salva exclusivamente para o seu usuário logado, sem alterar os demais cadastros ou a tela inicial de Login.
+            </p>
+            <p>
+              • Ao clicar em <strong className="text-slate-200">Restaurar Fundo Padrão</strong>, a tela de Standby e os modais de aviso voltam imediatamente para o cenário oficial da gráfica.
+            </p>
+          </div>
         </div>
       </div>
 

@@ -36,7 +36,7 @@ import {
   resolveCompanyId,
   sanitizeApiErrorMessage
 } from "../superdb";
-import nexvoltLoginBg from "../assets/images/nexvolt_login_bg_1796674639085.jpg";
+import { OFFICIAL_DEFAULT_BACKGROUND } from "../utils/backgroundPreferences";
 import nexvoltRobotMascot from "../assets/images/nexvolt_robot_mascot_1796674638553.jpg";
 
 interface AuthScreenProps {
@@ -649,18 +649,19 @@ export function AuthScreen({
 
   return (
     <div className="relative min-h-[100dvh] w-full max-w-[100vw] bg-[#040814] text-slate-100 flex items-center justify-center px-4 py-5 sm:px-6 md:px-10 landscape:py-2 landscape:px-4 overflow-y-auto overflow-x-hidden select-none">
-      {/* Full-bleed dark neon office background */}
-      <div className="fixed inset-0 pointer-events-none z-0">
-        <img
-          src={nexvoltLoginBg}
-          alt="Ambiente corporativo NEXVOLT ORA"
-          referrerPolicy="no-referrer"
-          className="w-full h-full object-cover object-center"
-        />
-        {/* Balanced atmospheric gradient overlays for high legibility */}
-        <div className="absolute inset-0 bg-gradient-to-r from-[#030712]/80 via-[#050b1c]/55 to-[#060918]/78" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_55%_60%_at_25%_45%,rgba(34,211,238,0.12)_0%,transparent_70%)]" />
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_55%_60%_at_75%_50%,rgba(217,70,239,0.16)_0%,transparent_70%)]" />
+      {/* Full-bleed official print-shop background */}
+      <div
+        className="fixed inset-0 pointer-events-none z-0"
+        style={{
+          backgroundImage: `url(${OFFICIAL_DEFAULT_BACKGROUND})`,
+          backgroundSize: "cover",
+          backgroundPosition: "center",
+          backgroundRepeat: "no-repeat",
+        }}
+      >
+        {/* Balanced atmospheric gradient overlays keeping plotter and shelves vibrant */}
+        <div className="absolute inset-0 bg-[#05060e]/35" />
+        <div className="absolute inset-0 bg-gradient-to-r from-[#060711]/60 via-[#070814]/25 to-[#060711]/55" />
       </div>
 
       {/* Main Responsive Split Container:
@@ -759,16 +760,29 @@ export function AuthScreen({
           transition={{ duration: 0.4, delay: 0.06 }}
           className="lg:col-span-6 landscape:col-span-7 w-full max-w-[490px] mx-auto min-w-0"
         >
-          <div className="relative rounded-3xl sm:rounded-[34px] p-[2px] bg-gradient-to-br from-cyan-300 via-fuchsia-400 to-cyan-300 shadow-[0_0_48px_rgba(34,211,238,0.28),0_0_48px_rgba(217,70,239,0.26),0_20px_50px_rgba(0,0,0,0.65)]">
-            <div className="relative rounded-[22px] sm:rounded-[32px] bg-gradient-to-br from-[#06182d]/84 via-[#0f1331]/82 to-[#240a34]/82 backdrop-blur-2xl px-5 py-6 sm:px-8 sm:py-8 [@media(orientation:landscape)_and_(max-height:520px)]:px-5 [@media(orientation:landscape)_and_(max-height:520px)]:py-3.5 overflow-hidden">
+          <div
+            className="relative rounded-3xl sm:rounded-[34px] p-[1.5px] shadow-[0_0_46px_rgba(168,85,247,0.34),0_0_38px_rgba(249,115,22,0.24),0_24px_60px_rgba(0,0,0,0.75)]"
+            style={{
+              background:
+                "linear-gradient(135deg, rgba(168,85,247,0.92) 0%, rgba(236,72,153,0.85) 45%, rgba(249,115,22,0.92) 100%)",
+            }}
+          >
+            <div
+              className="relative rounded-[22.5px] sm:rounded-[32.5px] px-5 py-6 sm:px-8 sm:py-8 [@media(orientation:landscape)_and_(max-height:520px)]:px-5 [@media(orientation:landscape)_and_(max-height:520px)]:py-3.5 overflow-hidden"
+              style={{
+                background: "rgba(15, 16, 28, 0.78)",
+                backdropFilter: "blur(14px)",
+                WebkitBackdropFilter: "blur(14px)",
+              }}
+            >
               {/* Subtle internal ambient glows */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -top-20 -right-16 w-48 h-48 rounded-full bg-fuchsia-500/25 blur-3xl"
+                className="pointer-events-none absolute -top-20 -right-16 w-48 h-48 rounded-full bg-orange-500/18 blur-3xl"
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -bottom-20 -left-16 w-48 h-48 rounded-full bg-cyan-400/20 blur-3xl"
+                className="pointer-events-none absolute -bottom-20 -left-16 w-48 h-48 rounded-full bg-purple-500/20 blur-3xl"
               />
 
               <div className="relative z-10">

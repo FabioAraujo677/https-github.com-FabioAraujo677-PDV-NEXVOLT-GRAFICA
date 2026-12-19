@@ -87,6 +87,9 @@ import {
 import {
   OverduePickupsModal,
 } from "./components/SequentialNotificationModals";
+import {
+  resolveUserBackgroundUrl,
+} from "./utils/backgroundPreferences";
 import { AuthScreen } from "./components/AuthScreen";
 import { AdminMensalistas } from "./components/AdminMensalistas";
 import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil, Printer, Smartphone } from "lucide-react";
@@ -9330,10 +9333,17 @@ export default function App() {
           !showDailyGoalPrompt &&
           activeQueuedNotif !== "overdue_pickups" &&
           todaysDeliveries.length > 0 && (
-          <div className="fixed inset-0 bg-slate-950/96 backdrop-blur-2xl z-[999995] flex items-center justify-center p-4 overflow-y-auto">
-            {/* Ambient Animated Spotlights */}
-            <div className="absolute top-1/4 right-1/4 w-[500px] h-[500px] rounded-full bg-brand-cyan/20 blur-[130px] pointer-events-none animate-pulse" />
-            <div className="absolute bottom-1/4 left-1/4 w-[400px] h-[400px] rounded-full bg-brand-magenta/10 blur-[150px] pointer-events-none" />
+          <div
+            className="fixed inset-0 bg-[#060711] z-[999995] flex items-center justify-center p-4 overflow-y-auto"
+            style={{
+              backgroundImage: `url(${resolveUserBackgroundUrl(currentUser?.id)})`,
+              backgroundSize: "cover",
+              backgroundPosition: "center",
+              backgroundRepeat: "no-repeat",
+            }}
+          >
+            {/* Subtle atmospheric scrim */}
+            <div className="fixed inset-0 bg-[#05060e]/40 pointer-events-none" />
 
             {/* Custom Interactive Floating Cargo Packages Shower */}
             {Array.from({ length: 15 }).map((_, idx) => {
@@ -9369,10 +9379,20 @@ export default function App() {
               animate={{ scale: 1, opacity: 1, y: 0 }}
               exit={{ scale: 0.9, opacity: 0, y: 30 }}
               transition={{ type: "spring", damping: 20 }}
-              className="bg-slate-900/90 border border-brand-cyan/35 rounded-[36px] max-w-2xl w-full p-8 md:p-10 space-y-8 relative shadow-[0_0_50px_rgba(34,211,238,0.06)] overflow-hidden my-8 z-10"
+              className="rounded-[34px] p-[1.5px] max-w-2xl w-full relative my-8 z-10 shadow-[0_0_52px_rgba(168,85,247,0.32),0_0_40px_rgba(249,115,22,0.24),0_26px_70px_rgba(0,0,0,0.82)]"
+              style={{
+                background:
+                  "linear-gradient(135deg, rgba(168,85,247,0.95) 0%, rgba(236,72,153,0.85) 48%, rgba(249,115,22,0.95) 100%)",
+              }}
             >
-              {/* Top gradient glowing border */}
-              <div className="absolute top-0 inset-x-0 h-1.5 bg-gradient-to-r from-brand-cyan via-brand-magenta to-emerald-400" />
+              <div
+                className="rounded-[32.5px] p-8 md:p-10 space-y-8 relative overflow-hidden"
+                style={{
+                  background: "rgba(15, 16, 28, 0.78)",
+                  backdropFilter: "blur(14px)",
+                  WebkitBackdropFilter: "blur(14px)",
+                }}
+              >
 
               <button
                 type="button"
@@ -9380,7 +9400,7 @@ export default function App() {
                   playAlertSound("info");
                   handleAcknowledgeQueuedNotif("today_deliveries");
                 }}
-                className="absolute right-5 top-5 text-slate-400 hover:text-white p-2.5 rounded-2xl hover:bg-slate-800/80 transition-all cursor-pointer z-10"
+                className="absolute right-5 top-5 text-slate-300 hover:text-white p-2.5 rounded-2xl hover:bg-white/10 transition-all cursor-pointer z-10"
                 title={activeQueuePosition < activeQueueTotal ? "Avançar para próxima notificação" : "Fechar Alerta de Entrega"}
               >
                 <X className="h-5 w-5" />
@@ -9522,6 +9542,7 @@ export default function App() {
                   Ir Para o Painel de Vendas
                 </button>
               </div>
+              </div>
             </motion.div>
           </div>
         )}
@@ -9533,6 +9554,7 @@ export default function App() {
           <OverduePickupsModal
             entries={overduePickups}
             messageTemplate={company?.overduePickupAlertMessage}
+            userId={currentUser?.id}
             queuePosition={activeQueuePosition}
             queueTotal={activeQueueTotal}
             onAcknowledge={() => {

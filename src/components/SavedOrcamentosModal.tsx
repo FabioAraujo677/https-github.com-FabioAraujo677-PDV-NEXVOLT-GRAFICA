@@ -73,6 +73,9 @@ interface SavedOrcamentosModalProps {
   userId?: string;
   addToast: (msg: string, type?: "success" | "error" | "info") => void;
   budgets?: Sale[];
+  sales?: Sale[];
+  initialDbOrcamentos?: SavedOrcamento[];
+  onDbOrcamentosChange?: (list: SavedOrcamento[]) => void;
   onOrcamentosCountChange?: (count: number) => void;
   onEditOrcamento: (saved: SavedOrcamento) => void;
   onEditSaleBudget?: (sale: Sale) => void;
@@ -89,6 +92,9 @@ export function SavedOrcamentosModal({
   userId,
   addToast,
   budgets = [],
+  sales = [],
+  initialDbOrcamentos,
+  onDbOrcamentosChange,
   onOrcamentosCountChange,
   onEditOrcamento,
   onEditSaleBudget,
@@ -96,7 +102,9 @@ export function SavedOrcamentosModal({
   onAuthorizeBudget,
   onDeleteBudget,
 }: SavedOrcamentosModalProps) {
-  const [dbOrcamentos, setDbOrcamentos] = useState<SavedOrcamento[]>([]);
+  const [dbOrcamentos, setDbOrcamentos] = useState<SavedOrcamento[]>(() =>
+    Array.isArray(initialDbOrcamentos) ? initialDbOrcamentos : []
+  );
   const [isLoading, setIsLoading] = useState<boolean>(false);
   const [searchTerm, setSearchTerm] = useState<string>("");
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -125,9 +133,11 @@ export function SavedOrcamentosModal({
       const res = await dbGetOrcamentos(tenantRef);
       if (!res.error && Array.isArray(res.data)) {
         setDbOrcamentos(res.data);
+        onDbOrcamentosChange?.(res.data);
       } else {
         const cached = loadOfflineMirror<SavedOrcamento>("orcamentos", companyOwnerId);
         setDbOrcamentos(cached);
+        onDbOrcamentosChange?.(cached);
       }
     } catch {
       const cached = loadOfflineMirror<SavedOrcamento>("orcamentos", companyOwnerId);
@@ -136,6 +146,12 @@ export function SavedOrcamentosModal({
       setIsLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (Array.isArray(initialDbOrcamentos)) {
+      setDbOrcamentos(initialDbOrcamentos);
+    }
+  }, [initialDbOrcamentos]);
 
   useEffect(() => {
     if (isOpen) {
@@ -150,12 +166,17 @@ export function SavedOrcamentosModal({
   const unifiedList = useMemo<UnifiedBudgetEntry[]>(() => {
     const list: UnifiedBudgetEntry[] = [];
     const seenIds = new Set<string>();
+    const convertedSaleIds = new Set<string>(
+      (Array.isArray(sales) ? sales : [])
+        .filter((s) => s && !s.isBudget && s.id)
+        .map((s) => String(s.id))
+    );
 
     // 1. Add budgets from Nova Venda (sales table with is_budget = true)
     if (Array.isArray(budgets)) {
       for (const sale of budgets) {
-        if (!sale || !sale.id) continue;
-        seenIds.add(sale.id);
+        if (!sale || !sale.id || sale.isBudget === false || convertedSaleIds.has(String(sale.id)) || seenIds.has(String(sale.id))) continue;
+        seenIds.add(String(sale.id));
 
         const items = safeExtractItemsArray(sale);
         const itemsSummary = items.length > 0
@@ -193,8 +214,8 @@ export function SavedOrcamentosModal({
     // 2. Add budgets from Orçamentos e Medidas (orcamentos table)
     if (Array.isArray(dbOrcamentos)) {
       for (const orc of dbOrcamentos) {
-        if (!orc || !orc.id || seenIds.has(orc.id)) continue;
-        seenIds.add(orc.id);
+        if (!orc || !orc.id || convertedSaleIds.has(String(orc.id)) || seenIds.has(String(orc.id))) continue;
+        seenIds.add(String(orc.id));
 
         const items = safeExtractItemsArray(orc);
         const itemsSummary = items.length > 0
@@ -235,12 +256,14 @@ export function SavedOrcamentosModal({
       const timeB = new Date(b.createdAt).getTime() || 0;
       return timeB - timeA;
     });
-  }, [budgets, dbOrcamentos]);
+  }, [budgets, sales, dbOrcamentos]);
 
-  // Update total count
+  // Update total count only when modal is open & loaded (never clobber with partial closed state)
   useEffect(() => {
-    onOrcamentosCountChange?.(unifiedList.length);
-  }, [unifiedList.length, onOrcamentosCountChange]);
+    if (isOpen && !isLoading) {
+      onOrcamentosCountChange?.(unifiedList.length);
+    }
+  }, [isOpen, isLoading, unifiedList.length, onOrcamentosCountChange]);
 
   const handleDelete = async (entry: UnifiedBudgetEntry) => {
     if (!window.confirm(`Tem certeza que deseja excluir o orçamento de "${entry.clientName}"?`)) {
@@ -253,7 +276,9 @@ export function SavedOrcamentosModal({
         if (res.error) {
           addToast(`Erro ao excluir orçamento: ${res.error}`, "error");
         } else {
-          setDbOrcamentos((prev) => prev.filter((o) => o.id !== entry.id));
+          const nextDbOrcamentos = dbOrcamentos.filter((o) => o.id !== entry.id);
+          setDbOrcamentos(nextDbOrcamentos);
+          onDbOrcamentosChange?.(nextDbOrcamentos);
           addToast(`Orçamento de "${entry.clientName}" excluído com sucesso! 🗑️`, "info");
         }
       } else {

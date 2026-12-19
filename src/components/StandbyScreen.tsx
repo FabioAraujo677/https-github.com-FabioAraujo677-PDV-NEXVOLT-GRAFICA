@@ -37,7 +37,6 @@ import {
   Smartphone,
 } from "lucide-react";
 import { CompanyProfile, User, resolveCompanyModules } from "../types";
-import { dbGetOrcamentos, getSuperdb } from "../superdb";
 import standbyPrintshopBg from "../assets/images/standby_printshop_bg_1796673076636.jpg";
 import { StandbyKiteScene } from "./StandbyKiteScene";
 
@@ -67,6 +66,7 @@ interface StandbyScreenProps {
   onOpenCashRegister?: () => void;
   pendingSalesCount?: number;
   todaysDeliveriesCount?: number;
+  orcamentosCount?: number;
   artQueueCount?: number;
   dailyGoalValue?: number;
   todaySalesTotal?: number;
@@ -176,6 +176,7 @@ export function StandbyScreen({
   onOpenCashRegister,
   pendingSalesCount = 0,
   todaysDeliveriesCount = 0,
+  orcamentosCount = 0,
   artQueueCount = 0,
   dailyGoalValue = 0,
   todaySalesTotal = 0,
@@ -190,7 +191,6 @@ export function StandbyScreen({
     () => typeof document !== "undefined" && !!document.fullscreenElement
   );
   const [isExiting, setIsExiting] = useState(false);
-  const [orcamentosCount, setOrcamentosCount] = useState<number>(0);
   const [bgError, setBgError] = useState(false);
   const [showKiteScene, setShowKiteScene] = useState(false);
 
@@ -420,72 +420,6 @@ export function StandbyScreen({
     const weatherTimer = window.setInterval(fetchWeather, 15 * 60 * 1000);
     return () => window.clearInterval(weatherTimer);
   }, [fetchWeather]);
-
-  // Real-time Orçamentos count from SuperDB
-  useEffect(() => {
-    if (!currentUser) {
-      setOrcamentosCount(0);
-      return;
-    }
-
-    let isMounted = true;
-
-    const fetchOrcamentosCount = async () => {
-      try {
-        const { data, error } = await dbGetOrcamentos(currentUser);
-        if (!error && isMounted) {
-          setOrcamentosCount(Array.isArray(data) ? data.length : 0);
-        }
-      } catch {
-        // Ignore transient network errors on standby polling
-      }
-    };
-
-    fetchOrcamentosCount();
-
-    const intervalId = window.setInterval(fetchOrcamentosCount, 15000);
-    const handleVisibility = () => {
-      if (document.visibilityState === "visible") {
-        fetchOrcamentosCount();
-      }
-    };
-    window.addEventListener("focus", fetchOrcamentosCount);
-    document.addEventListener("visibilitychange", handleVisibility);
-
-    let realtimeChannel: any = null;
-    try {
-      const client = getSuperdb();
-      if (client && typeof client.channel === "function") {
-        realtimeChannel = client
-          .channel(`standby-orcamentos-${currentUser.id || "tenant"}`)
-          .on(
-            "postgres_changes",
-            { event: "*", schema: "public", table: "orcamentos" },
-            () => {
-              fetchOrcamentosCount();
-            }
-          )
-          .subscribe();
-      }
-    } catch {
-      // Fallback gracefully to polling
-    }
-
-    return () => {
-      isMounted = false;
-      window.clearInterval(intervalId);
-      window.removeEventListener("focus", fetchOrcamentosCount);
-      document.removeEventListener("visibilitychange", handleVisibility);
-      try {
-        const client = getSuperdb();
-        if (realtimeChannel && client && typeof client.removeChannel === "function") {
-          client.removeChannel(realtimeChannel);
-        } else if (realtimeChannel && typeof realtimeChannel.unsubscribe === "function") {
-          realtimeChannel.unsubscribe();
-        }
-      } catch {}
-    };
-  }, [tenantKey]);
 
   const resolvedModules = resolveCompanyModules({
     ...(companyProfile || {}),

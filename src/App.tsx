@@ -778,18 +778,23 @@ export default function App() {
 
   const [showSavedOrcamentosModal, setShowSavedOrcamentosModal] = useState<boolean>(false);
   const [pendingOrcamentoToEdit, setPendingOrcamentoToEdit] = useState<SavedOrcamento | null>(null);
-  const [savedOrcamentosCount, setSavedOrcamentosCount] = useState<number>(0);
   const [dbSavedOrcamentos, setDbSavedOrcamentos] = useState<SavedOrcamento[]>([]);
 
   useEffect(() => {
     if (!currentUser) {
-      setSavedOrcamentosCount(0);
       setDbSavedOrcamentos([]);
       return;
     }
 
     let cancelled = false;
     const companyOwnerId = resolveCompanyId(currentUser);
+
+    if (companyOwnerId) {
+      const initialCached = loadOfflineMirror<SavedOrcamento>("orcamentos", companyOwnerId);
+      if (initialCached.length > 0) {
+        setDbSavedOrcamentos((prev) => (prev.length > 0 ? prev : initialCached));
+      }
+    }
 
     const refreshOrcamentosCount = async () => {
       if (!isSuperDbConfigured() || !isBrowserOnline()) {
@@ -802,6 +807,9 @@ export default function App() {
         if (!cancelled) {
           if (!res.error && Array.isArray(res.data)) {
             setDbSavedOrcamentos(res.data);
+            if (companyOwnerId) {
+              saveOfflineMirror("orcamentos", companyOwnerId, res.data);
+            }
           } else {
             const cached = loadOfflineMirror<SavedOrcamento>("orcamentos", companyOwnerId);
             setDbSavedOrcamentos(cached);
@@ -815,11 +823,32 @@ export default function App() {
 
     void refreshOrcamentosCount();
 
-    const handleSyncEvent = () => {
+    const handleSyncEvent = (e?: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail) {
+        if (Array.isArray(detail.savedOrcamentos)) {
+          setDbSavedOrcamentos(detail.savedOrcamentos);
+        } else if (detail.upsert && detail.upsert.id) {
+          setDbSavedOrcamentos((prev) => [
+            detail.upsert,
+            ...prev.filter((o) => o.id !== detail.upsert.id),
+          ]);
+        } else if (detail.deletedId) {
+          setDbSavedOrcamentos((prev) => prev.filter((o) => o.id !== detail.deletedId));
+          setBudgets((prev) => prev.filter((b) => b.id !== detail.deletedId));
+        }
+      }
       void refreshOrcamentosCount();
+    };
+    const handleVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void refreshOrcamentosCount();
+      }
     };
     window.addEventListener("orcamentos_updated", handleSyncEvent);
     window.addEventListener("app_remote_sync", handleSyncEvent);
+    window.addEventListener("focus", handleSyncEvent);
+    document.addEventListener("visibilitychange", handleVisibility);
 
     const sb = getSuperdb();
     let channel: any = null;
@@ -836,6 +865,8 @@ export default function App() {
       cancelled = true;
       window.removeEventListener("orcamentos_updated", handleSyncEvent);
       window.removeEventListener("app_remote_sync", handleSyncEvent);
+      window.removeEventListener("focus", handleSyncEvent);
+      document.removeEventListener("visibilitychange", handleVisibility);
       if (sb && channel) {
         try {
           sb.removeChannel(channel);
@@ -1019,15 +1050,29 @@ export default function App() {
   budgetsRef.current = budgets;
 
   // Unified budgets: combines Nova Venda budgets (sales with is_budget = true)
-  // and Orçamentos e Medidas (orcamentos table), deduplicating by ID
+  // and Orçamentos e Medidas (orcamentos table), deduplicating by ID and excluding converted sales
   const unifiedBudgets = useMemo<Sale[]>(() => {
-    const list: Sale[] = Array.isArray(budgets) ? [...budgets] : [];
-    const seenIds = new Set<string>(list.map((b) => b.id));
+    if (!currentUser) return [];
+    const convertedSaleIds = new Set<string>(
+      (Array.isArray(sales) ? sales : [])
+        .filter((s) => s && !s.isBudget && s.id)
+        .map((s) => String(s.id))
+    );
+    const list: Sale[] = [];
+    const seenIds = new Set<string>();
+
+    if (Array.isArray(budgets)) {
+      for (const b of budgets) {
+        if (!b || !b.id || b.isBudget === false || convertedSaleIds.has(String(b.id)) || seenIds.has(String(b.id))) continue;
+        seenIds.add(String(b.id));
+        list.push(b);
+      }
+    }
 
     if (Array.isArray(dbSavedOrcamentos)) {
       for (const saved of dbSavedOrcamentos) {
-        if (!saved || !saved.id || seenIds.has(saved.id)) continue;
-        seenIds.add(saved.id);
+        if (!saved || !saved.id || convertedSaleIds.has(String(saved.id)) || seenIds.has(String(saved.id))) continue;
+        seenIds.add(String(saved.id));
         list.push(convertSavedOrcamentoToSale(saved));
       }
     }
@@ -1037,11 +1082,9 @@ export default function App() {
       const tB = new Date(b.date || b.orderDate || 0).getTime() || 0;
       return tB - tA;
     });
-  }, [budgets, dbSavedOrcamentos]);
+  }, [currentUser, sales, budgets, dbSavedOrcamentos]);
 
-  useEffect(() => {
-    setSavedOrcamentosCount(unifiedBudgets.length);
-  }, [unifiedBudgets.length]);
+  const savedOrcamentosCount = unifiedBudgets.length;
 
   // Real-time check of user status directly from SuperDB 'users' table
   useEffect(() => {
@@ -6720,7 +6763,6 @@ export default function App() {
       window.dispatchEvent(new CustomEvent("products_updated"));
     }
 
-    // 4. Update React state & localStorage after SuperDB save
     setSales((prev) => {
       const existsInPrev = prev.some((s) => s.id === attributedSale.id);
       if (existsInPrev) {
@@ -6728,6 +6770,10 @@ export default function App() {
       }
       return [attributedSale, ...prev];
     });
+    if (!attributedSale.isBudget && attributedSale.id) {
+      setBudgets((prev) => prev.filter((b) => b.id !== attributedSale.id));
+      setDbSavedOrcamentos((prev) => prev.filter((o) => o.id !== attributedSale.id));
+    }
 
     if (!exists) {
       setSalesStatusFilter("all");
@@ -7952,6 +7998,7 @@ export default function App() {
           }}
           pendingSalesCount={sales.filter(isPendingRetiradaOrBaixa).length}
           todaysDeliveriesCount={todaysDeliveries.length}
+          orcamentosCount={savedOrcamentosCount}
           artQueueCount={artQueuePendingCount}
           dailyGoalValue={todayEffectiveGoal > 0 ? todayEffectiveGoal : (goalType === "daily" ? goalValue : 0)}
           todaySalesTotal={todayFinancialSummary.revenue}
@@ -8629,7 +8676,6 @@ export default function App() {
                     onSaleSaved={handleSaleSaved}
                     onBudgetSaved={handleBudgetSaved}
                     onOrcamentoCreated={() => {
-                      setSavedOrcamentosCount((prev) => Math.max(1, prev + 1));
                       setShowSavedOrcamentosModal(true);
                     }}
                     onBudgetExecuted={handleBudgetExecuted}
@@ -8649,6 +8695,19 @@ export default function App() {
                     clearActiveEditing={() => setActiveEditingSale(null)}
                     company={company}
                     catalogProducts={catalogProducts}
+                    onCatalogProductAdded={(newProduct) => {
+                      setCatalogProducts((prev) => {
+                        const exists = prev.some(
+                          (p) =>
+                            String(p.id) === String(newProduct.id) ||
+                            p.description.trim().toLowerCase() === newProduct.description.trim().toLowerCase()
+                        );
+                        if (exists) return prev;
+                        const updated = [newProduct, ...prev];
+                        syncTenantProductsCache(resolveCompanyId(currentUser), updated);
+                        return updated;
+                      });
+                    }}
                     existingSales={sales}
                     locateClientClicks={locateClientClicks}
                     currentUser={currentUser}
@@ -8935,7 +8994,6 @@ export default function App() {
                     userId={currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : undefined}
                     initialEditOrcamento={pendingOrcamentoToEdit}
                     onInitialEditConsumed={() => setPendingOrcamentoToEdit(null)}
-                    onOrcamentosCountChange={setSavedOrcamentosCount}
                     onClose={() => {
                       setPendingOrcamentoToEdit(null);
                       setActiveTab("sale");
@@ -10569,7 +10627,9 @@ export default function App() {
         userId={currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : undefined}
         addToast={addToast}
         budgets={budgets}
-        onOrcamentosCountChange={setSavedOrcamentosCount}
+        sales={sales}
+        initialDbOrcamentos={dbSavedOrcamentos}
+        onDbOrcamentosChange={setDbSavedOrcamentos}
         onEditOrcamento={(saved) => {
           setShowSavedOrcamentosModal(false);
           setIsStandbyActive(false);

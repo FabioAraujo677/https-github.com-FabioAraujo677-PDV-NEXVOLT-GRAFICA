@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect, useMemo } from "react";
-import { Ruler, Plus, Minus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings, Type, Move, Maximize2, Minimize2, LayoutGrid, Palette, Package, Square, Circle } from "lucide-react";
+import { Ruler, Plus, Minus, Trash2, RotateCcw, Copy, Printer, Check, X, Calculator, Sparkles, Layers, Send, ShoppingCart, FileText, Download, CheckCircle2, Pencil, FolderOpen, BookmarkPlus, Save, Search, Eye, Calendar, User, Phone, CheckSquare, Edit3, CreditCard, Settings, Type, Move, Maximize2, Minimize2, LayoutGrid, Palette, Package, Square, Circle, Loader2 } from "lucide-react";
 import { jsPDF } from "jspdf";
 import {
   dbGetOrcamentos,
@@ -414,44 +414,16 @@ export function OrcamentoView({
     );
   };
 
-  // Autocomplete e busca ao digitar no seletor "+ Adicionar Produto Já Cadastrado"
-  const [catalogSearchQuery, setCatalogSearchQuery] = useState("");
-  const [isCatalogSearchOpen, setIsCatalogSearchOpen] = useState(false);
-  const [catalogSearchRect, setCatalogSearchRect] = useState<{
-    top: number;
-    left: number;
-    width: number;
-  } | null>(null);
-  const catalogSearchInputRef = useRef<HTMLInputElement | null>(null);
-  const catalogSearchDropdownRef = useRef<HTMLDivElement | null>(null);
+  const [savingInlineCatalogId, setSavingInlineCatalogId] = useState<string | null>(null);
 
-  const updateCatalogSearchPosition = () => {
-    const el = catalogSearchInputRef.current;
-    if (!el) return;
-    const rect = el.getBoundingClientRect();
-    setCatalogSearchRect({
-      top: rect.bottom + 4,
-      left: Math.max(8, rect.left),
-      width: Math.max(rect.width, 320),
+  const existingCatalogNamesSet = useMemo(() => {
+    const names = new Set<string>();
+    (Array.isArray(dbCatalogProducts) ? dbCatalogProducts : []).forEach((p) => {
+      const clean = String(p?.description || "").trim().toLowerCase();
+      if (clean) names.add(clean);
     });
-  };
-
-  const catalogSearchSuggestions = useMemo(() => {
-    const q = catalogSearchQuery.trim().toLowerCase();
-    if (!q) {
-      return graficaCatalogProducts.slice(0, 15);
-    }
-    return graficaCatalogProducts
-      .filter((p) => (p.description || "").toLowerCase().includes(q))
-      .slice(0, 20);
-  }, [catalogSearchQuery, graficaCatalogProducts]);
-
-  const handleSelectCatalogSearchProduct = (prod: CatalogProduct) => {
-    handleSelectCatalogProductForInline(prod.id);
-    setCatalogSearchQuery("");
-    setIsCatalogSearchOpen(false);
-    setCatalogSearchRect(null);
-  };
+    return names;
+  }, [dbCatalogProducts]);
 
   // Autocomplete opcional para formulário Avulso puro (avulsoDesc)
   const [isAvulsoDescOpen, setIsAvulsoDescOpen] = useState(false);
@@ -498,16 +470,6 @@ export function OrcamentoView({
       }
 
       if (
-        catalogSearchDropdownRef.current &&
-        !catalogSearchDropdownRef.current.contains(target) &&
-        catalogSearchInputRef.current &&
-        !catalogSearchInputRef.current.contains(target)
-      ) {
-        setIsCatalogSearchOpen(false);
-        setCatalogSearchRect(null);
-      }
-
-      if (
         avulsoDropdownRef.current &&
         !avulsoDropdownRef.current.contains(target) &&
         avulsoDescInputRef.current &&
@@ -520,7 +482,6 @@ export function OrcamentoView({
 
     const handleScrollOrResize = () => {
       if (activeInlineDescId) updateInlineDescPosition(activeInlineDescId);
-      if (isCatalogSearchOpen) updateCatalogSearchPosition();
       if (isAvulsoDescOpen) updateAvulsoDescPosition();
     };
 
@@ -533,7 +494,7 @@ export function OrcamentoView({
       window.removeEventListener("scroll", handleScrollOrResize, true);
       window.removeEventListener("resize", handleScrollOrResize);
     };
-  }, [activeInlineDescId, isCatalogSearchOpen, isAvulsoDescOpen]);
+  }, [activeInlineDescId, isAvulsoDescOpen]);
 
   // Saved Budgets synced directly with SuperDB SQL
   const [savedOrcamentos, setSavedOrcamentos] = useState<SavedOrcamento[]>([]);
@@ -631,18 +592,24 @@ export function OrcamentoView({
       loadMaterialsFromDb(true);
       loadCatalogProductsFromDb();
     };
+    const handleOrcamentosUpdated = (e: Event) => {
+      const detail = (e as CustomEvent)?.detail;
+      if (detail?.source === "orcamento_view") return;
+      loadOrcamentosFromDb(true);
+    };
     window.addEventListener("app_remote_sync", handleRemoteSync);
+    window.addEventListener("orcamentos_updated", handleOrcamentosUpdated);
     window.addEventListener("products_updated", loadCatalogProductsFromDb);
     return () => {
       cancelled = true;
       window.removeEventListener("app_remote_sync", handleRemoteSync);
+      window.removeEventListener("orcamentos_updated", handleOrcamentosUpdated);
       window.removeEventListener("products_updated", loadCatalogProductsFromDb);
     };
   }, [tenantKey]);
 
-  useEffect(() => {
-    onOrcamentosCountChange?.(savedOrcamentos.length);
-  }, [savedOrcamentos.length]);
+  // Nota: A contagem global exibida nos menus/Standby é unificada no App.tsx (budgets + orcamentos)
+  void onOrcamentosCountChange;
 
   // Currently active/loaded budget client metadata
   const [activeBudgetClient, setActiveBudgetClient] = useState<{ id?: string; name: string; phone?: string } | null>(null);
@@ -1350,34 +1317,88 @@ export function OrcamentoView({
     });
   };
 
-  const handleSelectCatalogProductForInline = (productId: string) => {
-    if (!productId) return;
-    const prod =
-      graficaCatalogProducts.find((p) => String(p.id) === String(productId)) ||
-      dbCatalogProducts.find((p) => String(p.id) === String(productId));
-    if (!prod) return;
+  const saveDirectProductToCatalog = async (
+    rawDescription: string,
+    rawCost: number,
+    rawSalePrice: number,
+    rowKey: string
+  ): Promise<boolean> => {
+    const cleanName = String(rawDescription || "").trim();
+    if (!cleanName) {
+      addToast("Informe a descrição do produto para cadastrar.", "error");
+      return false;
+    }
+    const normalized = cleanName.toLowerCase();
+    if (existingCatalogNamesSet.has(normalized)) {
+      addToast(`"${cleanName}" já está cadastrado na aba Produtos.`, "info");
+      return false;
+    }
+    if (rawSalePrice <= 0 && rawCost <= 0) {
+      addToast("Informe o preço de venda ou custo para cadastrar o produto.", "error");
+      return false;
+    }
 
-    const newRow: InlineServiceLine = {
-      id: `inline-cat-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      description: prod.description || "",
-      quantity: "1",
-      unitCost: String(Number(prod.costPrice || 0)),
-      unitPrice: String(Number(prod.salePrice || 0)),
-      fromCatalog: true,
+    const targetCompanyScope =
+      companyScopeId || (currentUser?.id as string) || "";
+
+    const newProd: CatalogProduct = {
+      id: `prod-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
+      description: cleanName,
+      costPrice: Number(Math.max(0, rawCost).toFixed(2)),
+      salePrice: Number(Math.max(0, rawSalePrice).toFixed(2)),
+      profit: Number((Math.max(0, rawSalePrice) - Math.max(0, rawCost)).toFixed(2)),
+      minStock: 2,
+      currentStock: 10,
+      status: "ativo",
+      is_draft: false,
+      segmento: "Gráfica",
+      segment: "Gráfica",
     };
 
-    setInlineLines((prev) => {
-      const emptyIdx = prev.findIndex(
-        (r) => !r.description.trim() && (!r.unitPrice || parseFloat(r.unitPrice) === 0)
-      );
-      if (emptyIdx >= 0) {
-        const next = [...prev];
-        next[emptyIdx] = newRow;
-        return next;
+    setSavingInlineCatalogId(rowKey);
+    try {
+      if (targetCompanyScope) {
+        setProductSegmentInCache(targetCompanyScope, newProd.id, "Gráfica");
       }
-      return [...prev, newRow];
-    });
-    addToast(`Produto "${prod.description}" adicionado nas linhas!`, "success");
+      if (isSuperDbConfigured() && targetCompanyScope) {
+        const res = await dbSaveCatalogProduct(newProd, targetCompanyScope);
+        if (res && res.error) {
+          addToast(`Erro ao salvar produto no banco: ${res.error}`, "error");
+          return false;
+        }
+      }
+
+      setDbCatalogProducts((prev) => {
+        const next = [newProd, ...prev];
+        if (targetCompanyScope) {
+          try {
+            localStorage.setItem(`NUCLEO_PRODUCTS_${targetCompanyScope}`, JSON.stringify(next));
+            localStorage.removeItem("NUCLEO_PRODUCTS");
+          } catch {}
+        }
+        return next;
+      });
+      onCatalogProductAdded?.(newProd);
+      window.dispatchEvent(new CustomEvent("products_updated"));
+      addToast(`Produto "${cleanName}" salvo direto na aba Produtos!`, "success");
+      return true;
+    } catch (err: any) {
+      addToast(err?.message || "Erro ao cadastrar produto.", "error");
+      return false;
+    } finally {
+      setSavingInlineCatalogId(null);
+    }
+  };
+
+  const handleRegisterSingleInlineProduct = async (row: InlineServiceLine) => {
+    const rowCost = Math.max(0, parseFloat(String(row.unitCost || "").replace(",", ".")) || 0);
+    const rowPrice = Math.max(0, parseFloat(String(row.unitPrice || "").replace(",", ".")) || 0);
+    const ok = await saveDirectProductToCatalog(row.description, rowCost, rowPrice, row.id);
+    if (ok) {
+      setInlineLines((prev) =>
+        prev.map((it) => (it.id === row.id ? { ...it, fromCatalog: true } : it))
+      );
+    }
   };
 
   const handlePushInlineLinesOnly = () => {
@@ -1997,6 +2018,13 @@ export function OrcamentoView({
 
       setSavedOrcamentos(updated);
       saveOfflineMirror("orcamentos", companyScopeId, updated);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("orcamentos_updated", {
+            detail: { source: "orcamento_view", savedOrcamentos: updated, upsert: newRecord },
+          })
+        );
+      }
       setActiveBudgetClient({ id: newRecord.id, name: newRecord.clientName, phone: newRecord.clientPhone });
       setIsSaveModalOpen(false);
       addToast(
@@ -2055,7 +2083,16 @@ export function OrcamentoView({
         addToast(`Erro ao excluir orçamento no banco: ${res.error || "tente novamente"}`, "error");
         return;
       }
-      setSavedOrcamentos((prev) => prev.filter(o => o.id !== id));
+      const nextAfterDelete = savedOrcamentos.filter((o) => o.id !== id);
+      setSavedOrcamentos(nextAfterDelete);
+      saveOfflineMirror("orcamentos", companyScopeId, nextAfterDelete);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("orcamentos_updated", {
+            detail: { source: "orcamento_view", savedOrcamentos: nextAfterDelete, deletedId: id },
+          })
+        );
+      }
       if (viewingSavedOrcamento?.id === id) {
         setViewingSavedOrcamento(null);
       }
@@ -2729,7 +2766,7 @@ export function OrcamentoView({
       {/* 2. CONTEÚDO PRINCIPAL: GRADE INTELIGENTE QUE CABE 100% NA TELA            */}
       {/* ========================================================================= */}
       <main
-        className={`relative z-10 flex-1 min-h-0 w-full p-2 md:p-3 flex flex-col lg:flex-row gap-2.5 md:gap-3 ${
+        className={`relative z-10 flex-1 min-h-0 w-full p-2 md:p-3 pb-24 lg:pb-[76px] flex flex-col lg:flex-row gap-2.5 md:gap-3 ${
           expandedPanel !== null ? "overflow-hidden" : "overflow-y-auto lg:overflow-hidden"
         }`}
       >
@@ -3580,11 +3617,19 @@ export function OrcamentoView({
                   </div>
 
                   {/* Lista compacta com rolagem interna suave */}
-                  <div className="max-h-36 overflow-y-auto space-y-1.5 pr-0.5 custom-scrollbar">
+                  <div className="max-h-40 overflow-y-auto space-y-1.5 pr-0.5 custom-scrollbar">
                     {inlineLines.map((row) => {
                       const rowQty = Math.max(1, parseInt(row.quantity) || 1);
+                      const rowCost = Math.max(0, parseFloat(String(row.unitCost || "").replace(",", ".")) || 0);
                       const rowPrice = Math.max(0, parseFloat(String(row.unitPrice || "").replace(",", ".")) || 0);
                       const rowTotal = rowQty * rowPrice;
+                      const trimmedDesc = String(row.description || "").trim();
+                      const canRegisterDirect =
+                        trimmedDesc.length >= 1 &&
+                        !existingCatalogNamesSet.has(trimmedDesc.toLowerCase()) &&
+                        (rowPrice > 0 || rowCost > 0);
+                      const isSavingThisRow = savingInlineCatalogId === row.id;
+
                       return (
                         <div
                           key={row.id}
@@ -3613,7 +3658,7 @@ export function OrcamentoView({
                                 }
                               }}
                               className="flex-1 min-w-0 bg-slate-950 border border-slate-800 focus:border-cyan-400 rounded-md px-2 py-1 text-[10px] text-white font-medium outline-none"
-                              placeholder="Descrição do produto/serviço..."
+                              placeholder="Digite ou busque produto/serviço..."
                             />
                             <span
                               className="px-1.5 py-1 rounded-md bg-emerald-950/50 border border-emerald-500/35 text-[10px] font-mono font-black text-emerald-300 shrink-0 tabular-nums"
@@ -3679,76 +3724,28 @@ export function OrcamentoView({
                               </span>
                             </div>
                           </div>
+
+                          {canRegisterDirect && (
+                            <div className="flex justify-end pt-0.5">
+                              <button
+                                type="button"
+                                disabled={isSavingThisRow}
+                                onClick={() => handleRegisterSingleInlineProduct(row)}
+                                className="px-2 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/30 disabled:opacity-50 border border-cyan-400/50 text-cyan-200 hover:text-white text-[9px] font-extrabold flex items-center gap-1 cursor-pointer transition active:scale-95"
+                                title="Salvar este item diretamente na aba Produtos (sem criar botão em Vendas Rápidas)"
+                              >
+                                {isSavingThisRow ? (
+                                  <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                                ) : (
+                                  <Plus className="h-2.5 w-2.5" />
+                                )}
+                                <span>{isSavingThisRow ? "Cadastrando..." : "+ Cadastrar Produto"}</span>
+                              </button>
+                            </div>
+                          )}
                         </div>
                       );
                     })}
-                  </div>
-
-                  {/* Seletor de Produto Já Cadastrado no SuperDB (com Busca e Autocomplete Exclusivo da Gráfica) */}
-                  <div className="pt-1 border-t border-slate-800/80 space-y-1">
-                    <div className="flex items-center justify-between">
-                      <label className="text-[9px] font-black uppercase tracking-wider text-cyan-300/90 flex items-center gap-1">
-                        <Plus className="h-2.5 w-2.5 text-cyan-400" />
-                        <span>Adicionar Produto Já Cadastrado:</span>
-                      </label>
-                      <span className="text-[8px] font-bold text-cyan-400/80 uppercase tracking-wider bg-cyan-950/60 px-1.5 py-0.5 rounded border border-cyan-800/50">
-                        Gráfica
-                      </span>
-                    </div>
-                    <div className="relative">
-                      <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-3 w-3 text-cyan-400 pointer-events-none" />
-                      <input
-                        ref={catalogSearchInputRef}
-                        type="text"
-                        value={catalogSearchQuery}
-                        onFocus={() => {
-                          setIsCatalogSearchOpen(true);
-                          updateCatalogSearchPosition();
-                        }}
-                        onClick={() => {
-                          setIsCatalogSearchOpen(true);
-                          updateCatalogSearchPosition();
-                        }}
-                        onChange={(e) => {
-                          setCatalogSearchQuery(e.target.value);
-                          setIsCatalogSearchOpen(true);
-                          updateCatalogSearchPosition();
-                        }}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") {
-                            setIsCatalogSearchOpen(false);
-                            setCatalogSearchRect(null);
-                          }
-                        }}
-                        placeholder="Buscar produto da gráfica (ex: adesivo, cartão, banner)..."
-                        className="w-full bg-[#060d1f] border border-cyan-500/40 focus:border-cyan-300 rounded-lg pl-7 pr-7 py-1 text-[10px] text-slate-200 placeholder-slate-500 font-medium outline-none transition cursor-text"
-                      />
-                      {catalogSearchQuery ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setCatalogSearchQuery("");
-                            catalogSearchInputRef.current?.focus();
-                          }}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-slate-400 hover:text-white rounded cursor-pointer"
-                          title="Limpar busca"
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsCatalogSearchOpen((prev) => !prev);
-                            updateCatalogSearchPosition();
-                          }}
-                          className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 text-cyan-400 hover:text-cyan-200 rounded cursor-pointer"
-                          title="Ver produtos da gráfica"
-                        >
-                          <Plus className="h-3 w-3" />
-                        </button>
-                      )}
-                    </div>
                   </div>
 
                   {/* Soma Parcial dos Itens + Atalho opcional para lançar só os itens */}
@@ -3843,6 +3840,33 @@ export function OrcamentoView({
                   placeholder="Ex: Instalação / Arte Final / Placa PVC"
                   required
                 />
+                {avulsoDesc.trim().length >= 1 &&
+                  !existingCatalogNamesSet.has(avulsoDesc.trim().toLowerCase()) &&
+                  (parseFloat(String(avulsoUnitPrice || "0").replace(",", ".")) || 0) > 0 && (
+                    <div className="flex justify-end pt-1">
+                      <button
+                        type="button"
+                        disabled={savingInlineCatalogId === "avulso-direct"}
+                        onClick={() =>
+                          saveDirectProductToCatalog(
+                            avulsoDesc,
+                            0,
+                            parseFloat(String(avulsoUnitPrice || "0").replace(",", ".")) || 0,
+                            "avulso-direct"
+                          )
+                        }
+                        className="px-2 py-0.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/30 disabled:opacity-50 border border-cyan-400/50 text-cyan-200 hover:text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition active:scale-95"
+                        title="Salvar este item diretamente na aba Produtos (sem criar botão em Vendas Rápidas)"
+                      >
+                        {savingInlineCatalogId === "avulso-direct" ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Plus className="h-3 w-3" />
+                        )}
+                        <span>{savingInlineCatalogId === "avulso-direct" ? "Cadastrando..." : "+ Cadastrar Produto"}</span>
+                      </button>
+                    </div>
+                  )}
               </div>
 
               <div className="grid grid-cols-2 gap-2">
@@ -4290,6 +4314,7 @@ export function OrcamentoView({
             </div>
           </div>
         </section>
+        <div className="h-16 shrink-0 lg:hidden" aria-hidden="true" />
       </main>
 
       {/* Modal Cadastrar Novo Material */}
@@ -4924,65 +4949,6 @@ export function OrcamentoView({
               </div>
             </button>
           ))}
-        </div>
-      )}
-
-      {/* Dropdown Autocomplete do Seletor + Adicionar Produto Já Cadastrado */}
-      {isCatalogSearchOpen && catalogSearchRect && (
-        <div
-          ref={catalogSearchDropdownRef}
-          style={{
-            position: "fixed",
-            top: catalogSearchRect.top,
-            left: catalogSearchRect.left,
-            width: Math.min(catalogSearchRect.width, window.innerWidth - catalogSearchRect.left - 16),
-            maxWidth: "440px",
-            zIndex: 9999,
-          }}
-          className="bg-slate-950/98 backdrop-blur-md border border-cyan-500/70 rounded-xl shadow-[0_16px_40px_rgba(0,0,0,0.85),0_0_20px_rgba(34,211,238,0.2)] overflow-hidden max-h-60 overflow-y-auto animate-in fade-in zoom-in-95 duration-100"
-        >
-          <div className="px-3 py-1.5 bg-slate-900/95 border-b border-slate-800 text-[10px] font-black uppercase tracking-wider text-cyan-300 flex items-center justify-between">
-            <span className="flex items-center gap-1.5">
-              <Package className="h-3 w-3 text-cyan-400" />
-              <span>Produtos da Gráfica ({catalogSearchSuggestions.length})</span>
-            </span>
-            <span className="text-slate-400 font-normal text-[9px]">Clique para adicionar na linha</span>
-          </div>
-
-          {catalogSearchSuggestions.length === 0 ? (
-            <div className="px-3 py-3 text-center text-[10px] text-slate-400">
-              Nenhum produto da gráfica encontrado com &quot;{catalogSearchQuery}&quot;
-            </div>
-          ) : (
-            catalogSearchSuggestions.map((prod) => (
-              <button
-                key={prod.id}
-                type="button"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  handleSelectCatalogSearchProduct(prod);
-                }}
-                className="w-full px-3 py-2 text-left hover:bg-cyan-950/60 border-b border-slate-800/60 last:border-b-0 flex items-center justify-between gap-3 cursor-pointer transition group"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-bold text-white group-hover:text-cyan-200 truncate">
-                    {prod.description}
-                  </p>
-                  <p className="text-[10px] text-slate-400 font-mono flex items-center gap-2 mt-0.5">
-                    <span className="text-rose-400/90 font-semibold">Custo: R$ {formatBRL(Number(prod.costPrice || 0))}</span>
-                    <span className="text-slate-600">·</span>
-                    <span className="text-slate-400">Estoque: {prod.currentStock ?? 0}</span>
-                  </p>
-                </div>
-                <div className="text-right shrink-0">
-                  <span className="text-xs font-mono font-black text-emerald-400">
-                    R$ {formatBRL(Number(prod.salePrice || 0))}
-                  </span>
-                  <span className="block text-[8px] font-mono text-slate-500 uppercase">Venda</span>
-                </div>
-              </button>
-            ))
-          )}
         </div>
       )}
 

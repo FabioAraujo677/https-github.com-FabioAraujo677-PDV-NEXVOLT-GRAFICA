@@ -37,7 +37,6 @@ import {
   Edit,
   Search,
   ArrowUpRight,
-  Boxes,
   Layers,
   Zap,
   Settings,
@@ -54,8 +53,9 @@ import {
 import React, { useState, useEffect, useRef, useMemo } from "react";
 import { ProductSaleItem, Sale, CompanyProfile, CostItem, CatalogProduct, User, CashRegisterState, SaleAuditEntry, formatSaleReceiptNumber, getSaleSequenceNumber, isQuickSaleClient } from "../types";
 import { jsPDF } from "jspdf";
-import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, dbGetClientes, dbSaveCliente, parsePriceInput, resolveCompanyId, isValidTenantToken, doesClientRowBelongToTenant } from "../superdb";
+import { dbUploadImages, parseClientImages, isSuperDbConfigured, getSuperdb, dbGetQuickSales, dbSaveAllQuickSales, dbSaveQuickSale, dbDeleteQuickSale, dbGetClientes, dbSaveCliente, dbSaveCatalogProduct, parsePriceInput, resolveCompanyId, isValidTenantToken, doesClientRowBelongToTenant } from "../superdb";
 import { loadProductMetaMap, resolveProductSegment } from "../utils/productCategories";
+import { setProductSegmentInCache } from "../utils/segmentStorage";
 
 const formatCurrency = (val: number) => {
   return `R$ ${val.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
@@ -514,6 +514,7 @@ interface SaleFormProps {
   onBudgetSaved: (budget: Sale) => void | Promise<boolean | void>;
   onBudgetExecuted?: (id: string) => void;
   onRefreshCatalog?: () => void | Promise<void>;
+  onCatalogProductAdded?: (product: CatalogProduct) => void;
   activeEditingSale: Sale | null;
   clearActiveEditing: () => void;
   company: CompanyProfile;
@@ -553,6 +554,7 @@ export function SaleForm({
   onBudgetSaved,
   onBudgetExecuted,
   onRefreshCatalog,
+  onCatalogProductAdded,
   activeEditingSale,
   clearActiveEditing,
   company,
@@ -1177,8 +1179,9 @@ export function SaleForm({
     localStorage.setItem("NUCLEO_CART_PAYMENT_METHOD", paymentMethod);
   }, [paymentMethod]);
   
-  // Product Catalog States (Visual alerts only)
-  const [catalogSuccessMessage, setCatalogSuccessMessage] = useState<string | null>(null);
+  // Direct item -> Catalog registration state
+  const [savingCatalogItemId, setSavingCatalogItemId] = useState<string | null>(null);
+  const [localSavedCatalogProducts, setLocalSavedCatalogProducts] = useState<CatalogProduct[]>([]);
   
   // Flags and UI helpers
   const [dragActive, setDragActive] = useState(false);
@@ -1779,40 +1782,104 @@ export function SaleForm({
     }
   };
 
-  // Product Catalog Core Actions
-  const handleAddCatalogProductToSale = (prod: CatalogProduct) => {
-    if (!checkRegisterBeforeAction("adicionar produtos do catálogo")) return;
-    const hasEmptyFirstRow = items.length === 1 && items[0].description === "" && items[0].unitValue === "0";
-    
-    const newItem = {
-      id: Math.random().toString(36).substring(2, 9),
-      description: prod.description,
-      quantity: "1",
-      unitValue: String(prod.salePrice),
-      totalValue: prod.salePrice,
-      unitCost: String(prod.costPrice || 0),
-    };
-    
-    if (hasEmptyFirstRow) {
-      setItems([newItem]);
-    } else {
-      setItems([...items, newItem]);
+  // Cadastro direto na aba "Produtos" (sem criar botão em Vendas Rápidas)
+  const handleRegisterItemToCatalog = async (item: ProductSaleItem) => {
+    const cleanName = String(item.description || "").trim();
+    if (!cleanName) {
+      emitGlobalToast("Informe a descrição do produto para cadastrar.", "error");
+      return;
     }
-    
-    setCatalogSuccessMessage(`"${prod.description}" adicionado à sua lista de itens! 🚀`);
-    setTimeout(() => setCatalogSuccessMessage(null), 3500);
+    const normalized = cleanName.toLowerCase();
+    if (existingCatalogNamesSet.has(normalized)) {
+      emitGlobalToast(`"${cleanName}" já está cadastrado na aba Produtos.`, "info");
+      return;
+    }
+
+    const salePrice = Math.max(0, parsePriceInput(item.unitValue));
+    const costPrice = Math.max(0, parsePriceInput(item.unitCost));
+    if (salePrice <= 0 && costPrice <= 0) {
+      emitGlobalToast("Preencha o preço de venda ou custo para cadastrar o produto.", "warning");
+      return;
+    }
+
+    const companyOwnerId = resolveCompanyId(currentUser || company?.company_id || "");
+    const newProd: CatalogProduct = {
+      id: `prod-${Date.now()}-${Math.random().toString(36).substring(2, 8).toUpperCase()}`,
+      description: cleanName,
+      costPrice: Number(costPrice.toFixed(2)),
+      salePrice: Number(salePrice.toFixed(2)),
+      profit: Number((salePrice - costPrice).toFixed(2)),
+      minStock: 2,
+      currentStock: 10,
+      status: "ativo",
+      is_draft: false,
+      segmento: "Gráfica",
+      segment: "Gráfica",
+    };
+
+    setSavingCatalogItemId(item.id);
+    try {
+      if (companyOwnerId) {
+        setProductSegmentInCache(companyOwnerId, newProd.id, "Gráfica");
+      }
+      if (isSuperDbConfigured() && companyOwnerId) {
+        const res = await dbSaveCatalogProduct(newProd, companyOwnerId);
+        if (res && res.error) {
+          emitGlobalToast(`Erro ao cadastrar produto: ${res.error}`, "error");
+          return;
+        }
+      }
+
+      setLocalSavedCatalogProducts((prev) => [newProd, ...prev]);
+      setItems((prev) =>
+        (Array.isArray(prev) ? prev : []).map((it) =>
+          it.id === item.id ? { ...it, productId: newProd.id } : it
+        )
+      );
+      onCatalogProductAdded?.(newProd);
+      if (onRefreshCatalog) {
+        Promise.resolve(onRefreshCatalog()).catch(() => {});
+      }
+      window.dispatchEvent(new CustomEvent("products_updated"));
+      emitGlobalToast(`Produto "${cleanName}" salvo direto na aba Produtos!`, "success");
+    } catch (err: any) {
+      emitGlobalToast(err?.message || "Erro ao cadastrar produto.", "error");
+    } finally {
+      setSavingCatalogItemId(null);
+    }
   };
 
   // Add Product list item
   const handleAddItem = () => {
     if (!checkRegisterBeforeAction("adicionar produtos ou serviços")) return;
     if (isPricingLocked) {
-      emitGlobalToast("Atendentes só podem vender produtos previamente cadastrados no Catálogo ou nas Vendas Rápidas.", "warning");
-      const catalogSelect = document.getElementById("catalog-product-selector");
-      if (catalogSelect) {
-        catalogSelect.focus();
-        catalogSelect.scrollIntoView({ behavior: "smooth", block: "center" });
+      const safeList = Array.isArray(items) ? items : [];
+      const emptyRow = safeList.find((it) => !String(it.description || "").trim());
+      let targetId = emptyRow?.id;
+      if (!targetId) {
+        targetId = Math.random().toString(36).substring(2, 9);
+        setItems([
+          ...safeList,
+          {
+            id: targetId,
+            description: "",
+            quantity: "1",
+            unitValue: "0",
+            totalValue: 0,
+            unitCost: "0",
+          },
+        ]);
       }
+      emitGlobalToast("Selecione um produto já cadastrado no campo de descrição.", "info");
+      setTimeout(() => {
+        const inputEl = descInputRefs.current[targetId!];
+        if (inputEl) {
+          inputEl.focus();
+          inputEl.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+        setActiveDescAutocompleteId(targetId!);
+        updateDescAutocompletePosition(targetId!);
+      }, 60);
       return;
     }
     const newItem = {
@@ -1911,16 +1978,39 @@ export function SaleForm({
     [currentUser, company?.company_id]
   );
 
-  const graficaCatalogProducts = useMemo(() => {
+  const mergedCatalogProducts = useMemo(() => {
     const safeCatalog = Array.isArray(catalogProducts) ? catalogProducts : [];
+    const seen = new Set<string>();
+    const combined: CatalogProduct[] = [];
+    [...localSavedCatalogProducts, ...safeCatalog].forEach((p) => {
+      if (!p || !p.description) return;
+      const key = String(p.id || p.description.trim().toLowerCase());
+      if (!seen.has(key)) {
+        seen.add(key);
+        combined.push(p);
+      }
+    });
+    return combined;
+  }, [catalogProducts, localSavedCatalogProducts]);
+
+  const existingCatalogNamesSet = useMemo(() => {
+    const set = new Set<string>();
+    mergedCatalogProducts.forEach((p) => {
+      const clean = String(p.description || "").trim().toLowerCase();
+      if (clean) set.add(clean);
+    });
+    return set;
+  }, [mergedCatalogProducts]);
+
+  const graficaCatalogProducts = useMemo(() => {
     const metaMap = loadProductMetaMap(graficaScopeId);
-    return safeCatalog.filter((p) => {
+    return mergedCatalogProducts.filter((p) => {
       if (p.is_draft || p.status === "rascunho") return false;
       const resolvedSeg = resolveProductSegment(p, metaMap, graficaScopeId);
       if (resolvedSeg === "Papelaria" || resolvedSeg === "Celular") return false;
       return isGraficaOrLegacyQuickSale(p) || resolvedSeg === "Gráfica";
     });
-  }, [catalogProducts, graficaScopeId]);
+  }, [mergedCatalogProducts, graficaScopeId]);
 
   const activeDescAutocompleteItem = useMemo(
     () =>
@@ -1935,11 +2025,13 @@ export function SaleForm({
     const q = String(activeDescAutocompleteItem.description || "")
       .trim()
       .toLowerCase();
-    if (q.length < 2) return [];
+    if (q.length < 1) {
+      return isPricingLocked ? graficaCatalogProducts.slice(0, 20) : [];
+    }
     return graficaCatalogProducts
       .filter((p) => (p.description || "").toLowerCase().includes(q))
-      .slice(0, 10);
-  }, [activeDescAutocompleteItem, graficaCatalogProducts]);
+      .slice(0, 12);
+  }, [activeDescAutocompleteItem, graficaCatalogProducts, isPricingLocked]);
 
   const handleSelectGraficaSuggestion = (itemId: string, prod: CatalogProduct) => {
     const safeItems = Array.isArray(items) ? items : [];
@@ -3211,7 +3303,7 @@ export function SaleForm({
   };
 
   return (
-    <div className="space-y-3 md:space-y-6 max-w-full overflow-x-hidden">
+    <div className="space-y-3 md:space-y-6 max-w-full overflow-x-hidden pb-24">
       {/* Closed register banner */}
       {!isRegisterOpen && (
         <div className="p-3 md:p-4 bg-amber-500/10 border-2 border-amber-500/30 rounded-xl md:rounded-2xl flex flex-col md:flex-row items-start md:items-center justify-between gap-2.5 md:gap-3 text-amber-300 animate-fade-in">
@@ -3863,7 +3955,18 @@ export function SaleForm({
 
             {/* Dynamic Items list */}
             <div className="space-y-2.5 md:space-y-3">
-              {(Array.isArray(items) ? items : []).map((item, index) => (
+              {(Array.isArray(items) ? items : []).map((item, index) => {
+                const trimmedDesc = String(item.description || "").trim();
+                const saleNum = parsePriceInput(item.unitValue);
+                const costNum = parsePriceInput(item.unitCost);
+                const canRegisterDirect =
+                  !isPricingLocked &&
+                  trimmedDesc.length >= 1 &&
+                  !existingCatalogNamesSet.has(trimmedDesc.toLowerCase()) &&
+                  (saleNum > 0 || costNum > 0);
+                const isSavingThisItem = savingCatalogItemId === item.id;
+
+                return (
                 <div
                   key={item.id}
                   className="bg-slate-950/55 p-2.5 md:p-3 rounded-xl border border-slate-850 grid grid-cols-1 md:grid-cols-12 gap-2 md:gap-3 items-center"
@@ -3878,14 +3981,16 @@ export function SaleForm({
                         descInputRefs.current[item.id] = el;
                       }}
                       type="text"
-                      placeholder="Descrição do produto ou serviço"
+                      placeholder={isPricingLocked ? "Clique para selecionar produto cadastrado" : "Digite ou busque produto ou serviço"}
                       value={item.description}
                       readOnly={isPricingLocked}
                       onFocus={() => {
-                        if (!isPricingLocked) {
-                          setActiveDescAutocompleteId(item.id);
-                          updateDescAutocompletePosition(item.id);
-                        }
+                        setActiveDescAutocompleteId(item.id);
+                        updateDescAutocompletePosition(item.id);
+                      }}
+                      onClick={() => {
+                        setActiveDescAutocompleteId(item.id);
+                        updateDescAutocompletePosition(item.id);
                       }}
                       onBlur={() => {
                         setTimeout(() => {
@@ -3907,9 +4012,9 @@ export function SaleForm({
                         }
                       }}
                       className={`w-full bg-slate-900/90 border border-slate-800 rounded-lg py-2 px-3 text-xs text-slate-200 placeholder-slate-500 focus:outline-none focus:border-slate-750 focus:ring-1 focus:ring-slate-700 font-medium ${
-                        isPricingLocked ? "cursor-not-allowed text-slate-300 bg-slate-950/40" : ""
+                        isPricingLocked ? "cursor-pointer text-slate-300 bg-slate-950/40" : ""
                       }`}
-                      title={isPricingLocked ? "Descrição fixa cadastrada pelo Administrador" : "Descrição do produto ou serviço"}
+                      title={isPricingLocked ? "Clique para selecionar produto cadastrado pelo Administrador" : "Descrição do produto ou serviço"}
                     />
                   </div>
 
@@ -3997,53 +4102,32 @@ export function SaleForm({
                       <Trash2 className="h-4 w-4" />
                     </button>
                   </div>
-                </div>
-              ))}
-            </div>
 
-            {/* Quick Catalog Item Injection Selector (Segmento Gráfica) */}
-            {Array.isArray(graficaCatalogProducts) && graficaCatalogProducts.length > 0 && (
-              <div className="mt-4 p-3 bg-slate-900/60 border border-slate-850 rounded-xl space-y-2">
-                <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-350 uppercase tracking-wide">
-                  <Boxes className="h-3.5 w-3.5 text-brand-cyan" />
-                  <span>Adicionar Produto Já Cadastrado:</span>
+                  {canRegisterDirect && (
+                    <div className="col-span-1 md:col-span-12 flex items-center justify-between gap-2 pt-1 border-t border-slate-800/70">
+                      <span className="text-[10px] text-slate-400 truncate">
+                        Item novo ainda não cadastrado em &quot;Produtos&quot;
+                      </span>
+                      <button
+                        type="button"
+                        disabled={isSavingThisItem}
+                        onClick={() => handleRegisterItemToCatalog(item)}
+                        className="px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 disabled:opacity-50 border border-cyan-400/50 text-cyan-200 hover:text-white text-[10px] font-extrabold flex items-center gap-1 cursor-pointer transition active:scale-95 shrink-0"
+                        title="Salvar este item diretamente na aba Produtos (sem criar botão em Vendas Rápidas)"
+                      >
+                        {isSavingThisItem ? (
+                          <Loader2 className="h-3 w-3 animate-spin" />
+                        ) : (
+                          <Plus className="h-3 w-3" />
+                        )}
+                        <span>{isSavingThisItem ? "Cadastrando..." : "+ Cadastrar Produto"}</span>
+                      </button>
+                    </div>
+                  )}
                 </div>
-                {catalogSuccessMessage && (
-                  <div className="text-[10px] text-emerald-450 font-bold bg-emerald-950/20 border border-emerald-940/30 px-2 py-1 rounded-lg animate-fade-in flex items-center gap-1.5">
-                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-400"></span>
-                    <span>{catalogSuccessMessage}</span>
-                  </div>
-                )}
-                <div className="relative">
-                  <select
-                    id="catalog-product-selector"
-                    disabled={!isRegisterOpen}
-                    onChange={(e) => {
-                      if (!checkRegisterBeforeAction("adicionar produtos do catálogo")) {
-                        e.target.value = "";
-                        return;
-                      }
-                      const val = e.target.value;
-                      if (val) {
-                        const prod = graficaCatalogProducts.find(p => p.id === val);
-                        if (prod) {
-                          handleAddCatalogProductToSale(prod);
-                        }
-                        e.target.value = ""; // Reset
-                      }
-                    }}
-                    className={`w-full bg-slate-950/90 border ${!isRegisterOpen ? 'border-red-900/40 text-slate-500 cursor-not-allowed' : 'border-slate-800 text-slate-300'} rounded-lg py-2 px-3 text-xs focus:outline-none focus:border-brand-cyan transition-all cursor-pointer`}
-                  >
-                    <option value="">{isRegisterOpen ? "-- Selecione do catálogo de produtos (Gráfica) --" : "🔒 Abra o caixa para selecionar do catálogo"}</option>
-                    {graficaCatalogProducts.map(p => (
-                      <option key={p.id} value={p.id} className="text-slate-200">
-                        {p.description} (Preço de Venda: R$ {p.salePrice.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} | Estoque Disponível: {p.currentStock})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            )}
+                );
+              })}
+            </div>
 
             {/* List subtotal helper */}
             <div className="mt-4 pt-3 border-t border-slate-850 flex justify-between items-center text-xs text-slate-400 font-mono">
@@ -5541,8 +5625,7 @@ export function SaleForm({
       </div>
 
       {/* Autocomplete Dropdown Filtrado para Segmento: 'Gráfica' */}
-      {!isPricingLocked &&
-        activeDescAutocompleteId &&
+      {activeDescAutocompleteId &&
         descAutocompleteRect &&
         descAutocompleteSuggestions.length > 0 && (
           <div

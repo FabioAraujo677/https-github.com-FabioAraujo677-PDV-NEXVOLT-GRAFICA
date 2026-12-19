@@ -3174,7 +3174,6 @@ export default function App() {
         setGoalValue(0);
         setTempGoalValue("");
         setDbSavedOrcamentos([]);
-        setSavedOrcamentosCount(0);
         setArtQueueItems([]);
         setActiveArtAlarmItem(null);
         setCheckedLogisticsItems({});
@@ -7475,7 +7474,6 @@ export default function App() {
             setGoalValue(0);
             setTempGoalValue("");
             setDbSavedOrcamentos([]);
-            setSavedOrcamentosCount(0);
             setArtQueueItems([]);
             setActiveArtAlarmItem(null);
             setCheckedLogisticsItems({});
@@ -7531,7 +7529,6 @@ export default function App() {
     setGoalValue(0);
     setTempGoalValue("");
     setDbSavedOrcamentos([]);
-    setSavedOrcamentosCount(0);
     setCheckedLogisticsItems({});
     setDeletionAuditRecords([]);
     setArtQueueItems([]);

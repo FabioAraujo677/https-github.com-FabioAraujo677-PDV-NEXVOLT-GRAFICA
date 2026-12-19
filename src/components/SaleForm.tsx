@@ -2270,7 +2270,6 @@ export function SaleForm({
     setOperationCostInput("0");
     setCostBreakdownItems([]);
     setShowCostBreakdown(false);
-    setCatalogSuccessMessage(null);
     setClientSearchTerm("");
     setShowLocateClientModal(false);
     setClientType("fisica");

@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from "react";
+import React, { useState, useMemo, useEffect, useRef } from "react";
 import { X, Wallet, ShieldAlert, CheckCircle, Info, Calculator, FileText, ArrowRightLeft, Landmark, Users, Printer, Check, Loader2 } from "lucide-react";
 import { CashRegisterState, Sale, CashRegisterSession, Expense, getSaleOperationCost, getSaleOrderDate } from "../types";
 import { getSuperdb, dbUpsertCaixaStatus, resolveCompanyId, isMissingColumnError } from "../superdb";
@@ -158,6 +158,17 @@ export function CashRegisterModal({
   }, [isOpen]);
 
   const [caixaDbStatus, setCaixaDbStatus] = useState<"ABERTO" | "FECHADO" | null>(null);
+  const onRefreshRegisterRef = useRef(onRefreshRegister);
+  const currentSessionRef = useRef(cashRegister.currentSession);
+  const autoRefreshAttemptedRef = useRef(false);
+
+  useEffect(() => {
+    onRefreshRegisterRef.current = onRefreshRegister;
+  }, [onRefreshRegister]);
+
+  useEffect(() => {
+    currentSessionRef.current = cashRegister.currentSession;
+  }, [cashRegister.currentSession]);
 
   // Global Realtime channel for sessoes_caixa & caixa_status tables
   useEffect(() => {
@@ -195,7 +206,7 @@ export function CashRegisterModal({
           setCaixaDbStatus("ABERTO");
           return;
         } else if (st === "FECHADO") {
-          const cur = cashRegister.currentSession;
+          const cur = currentSessionRef.current;
           if (cur && cur.status === "aberto") {
             setCaixaDbStatus("ABERTO");
             return;
@@ -231,25 +242,25 @@ export function CashRegisterModal({
         if (isOpen) {
           setCaixaDbStatus("ABERTO");
         } else {
-          const cur = cashRegister.currentSession;
+          const cur = currentSessionRef.current;
           setCaixaDbStatus(cur && cur.status === "aberto" ? "ABERTO" : "FECHADO");
         }
       } else {
-        const cur = cashRegister.currentSession;
+        const cur = currentSessionRef.current;
         setCaixaDbStatus(cur && cur.status === "aberto" ? "ABERTO" : "FECHADO");
       }
     })();
 
     // 2. Local cross-tab & window sync listener (WebSocket .channel disabled)
     const handleCashSync = () => {
-      onRefreshRegister?.();
+      onRefreshRegisterRef.current?.();
     };
     window.addEventListener("cash_register_remote_sync", handleCashSync);
 
     return () => {
       window.removeEventListener("cash_register_remote_sync", handleCashSync);
     };
-  }, [currentUser, onRefreshRegister, cashRegister.currentSession]);
+  }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id, cashRegister.currentSession?.id, cashRegister.currentSession?.status]);
 
   // Active session resolution: handles multi-terminal sync and strictly enforces daily order
   const activeSession: CashRegisterSession | null = useMemo(() => {
@@ -277,12 +288,17 @@ export function CashRegisterModal({
 
   const isClosed = !activeSession;
 
-  // Auto-refresh when opening modal if state was out of sync
+  // Auto-refresh once when opening modal if state was out of sync
   React.useEffect(() => {
-    if (isOpen && isCashRegisterOpen && !cashRegister.currentSession) {
-      onRefreshRegister?.();
+    if (!isOpen) {
+      autoRefreshAttemptedRef.current = false;
+      return;
     }
-  }, [isOpen, isCashRegisterOpen, cashRegister.currentSession, onRefreshRegister]);
+    if (isCashRegisterOpen && !cashRegister.currentSession && !autoRefreshAttemptedRef.current) {
+      autoRefreshAttemptedRef.current = true;
+      onRefreshRegisterRef.current?.();
+    }
+  }, [isOpen, isCashRegisterOpen, cashRegister.currentSession?.id]);
 
   const dailyMetaGoal = useMemo(() => {
     try {

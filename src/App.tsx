@@ -1099,11 +1099,21 @@ export default function App() {
             if (pPlan || pTrialEnd) {
               setCurrentUser(prev => {
                 if (!prev) return null;
+                const nextPlano = pPlan || (prev as any).plano;
+                const nextPlan = pPlan || (prev as any).plan;
+                const nextTrialEnd = pTrialEnd !== undefined ? pTrialEnd : (prev as any).trial_end;
+                if (
+                  (prev as any).plano === nextPlano &&
+                  (prev as any).plan === nextPlan &&
+                  (prev as any).trial_end === nextTrialEnd
+                ) {
+                  return prev;
+                }
                 return {
                   ...prev,
-                  plano: pPlan || (prev as any).plano,
-                  plan: pPlan || (prev as any).plan,
-                  trial_end: pTrialEnd !== undefined ? pTrialEnd : (prev as any).trial_end
+                  plano: nextPlano,
+                  plan: nextPlan,
+                  trial_end: nextTrialEnd
                 };
               });
             }
@@ -1830,30 +1840,33 @@ export default function App() {
       try {
         const profileData = await dbGetCompanyProfile(targetCompanyId || companyOwnerId);
         if (profileData) {
-          setCompany((prev) => {
-            const merged: CompanyProfile = {
-              ...prev,
-              ...profileData,
-              tradingName: profileData.tradingName || prev.tradingName,
-              logo: profileData.logo !== undefined ? profileData.logo : prev.logo,
-              subscriptionStatus:
-                profileData.subscriptionStatus ?? profileData.subscription_status ?? prev.subscriptionStatus,
-              trialEndsAt:
-                profileData.trialEndsAt ?? profileData.trial_ends_at ?? prev.trialEndsAt,
-              paidUntil:
-                profileData.paidUntil ?? profileData.paid_until ?? prev.paidUntil,
-              lastPaymentId:
-                profileData.lastPaymentId ?? profileData.last_payment_id ?? prev.lastPaymentId,
-              isLifetime:
-                profileData.isLifetime ?? profileData.is_lifetime ?? prev.isLifetime,
-              is_lifetime:
-                profileData.is_lifetime ?? profileData.isLifetime ?? prev.is_lifetime,
-            };
-            try {
-              localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
-            } catch {}
-            return merged;
-          });
+            setCompany((prev) => {
+              const merged: CompanyProfile = {
+                ...prev,
+                ...profileData,
+                tradingName: profileData.tradingName || prev.tradingName,
+                logo: profileData.logo !== undefined ? profileData.logo : prev.logo,
+                subscriptionStatus:
+                  profileData.subscriptionStatus ?? profileData.subscription_status ?? prev.subscriptionStatus,
+                trialEndsAt:
+                  profileData.trialEndsAt ?? profileData.trial_ends_at ?? prev.trialEndsAt,
+                paidUntil:
+                  profileData.paidUntil ?? profileData.paid_until ?? prev.paidUntil,
+                lastPaymentId:
+                  profileData.lastPaymentId ?? profileData.last_payment_id ?? prev.lastPaymentId,
+                isLifetime:
+                  profileData.isLifetime ?? profileData.is_lifetime ?? prev.isLifetime,
+                is_lifetime:
+                  profileData.is_lifetime ?? profileData.isLifetime ?? prev.is_lifetime,
+              };
+              try {
+                if (JSON.stringify(prev) === JSON.stringify(merged)) {
+                  return prev;
+                }
+                localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
+              } catch {}
+              return merged;
+            });
         }
       } catch (e) {
         console.warn("Aviso ao buscar perfil da empresa:", e);
@@ -2011,6 +2024,12 @@ export default function App() {
       checkingRegisterRef.current = null;
     }
   };
+
+  const checkGlobalRegisterStatusRef = useRef(checkGlobalRegisterStatus);
+  checkGlobalRegisterStatusRef.current = checkGlobalRegisterStatus;
+  const handleRefreshRegisterStable = useCallback(() => {
+    void checkGlobalRegisterStatusRef.current();
+  }, []);
 
   const isRegisterOpenForToday = useMemo(() => {
     if (isCheckingCashStatus && isSuperDbConfigured() && !isOpenCooldownActive()) {
@@ -7386,6 +7405,27 @@ export default function App() {
     };
   }, [isAttendant, adminUnlocked, currentUser]);
 
+  // Safe redirect out of /admin/mensalistas for non-admin users (never mutate history/state during render)
+  const isAdminAccess = Boolean(
+    currentUser && (
+      currentUser.role === "admin" ||
+      currentUser.role === "administrador" ||
+      currentUser.is_admin === true ||
+      !currentUser.owner_id ||
+      currentUser.owner_id === currentUser.id ||
+      currentUser.email === "vendas.impactodigital2@gmail.com" ||
+      currentUser.email === "sistemavendaadm@gmail.com" ||
+      currentUser.email === "sistemadevendaadm@gmail.com"
+    )
+  );
+
+  useEffect(() => {
+    if (!isInitialLoading && isAdminPath && currentUser?.id && !isMasterUser && !isAdminAccess) {
+      window.history.replaceState({}, "", "/");
+      addToast("Acesso restrito: área exclusiva para administradores. Redirecionando...", "error");
+    }
+  }, [isInitialLoading, isAdminPath, currentUser?.id, isMasterUser, isAdminAccess, addToast]);
+
   // Sessão de autenticação e caixa permanecem ativos ao atualizar (F5) ou minimizar o navegador;
   // o caixa só fecha quando o usuário clica explicitamente em "Fechar Caixa".
 
@@ -7772,10 +7812,7 @@ export default function App() {
         </main>
       );
     } else if (!isAdmin) {
-      window.history.replaceState({}, "", "/");
-      setTimeout(() => {
-        addToast("Acesso restrito: área exclusiva para administradores. Redirecionando...", "error");
-      }, 50);
+      // Redirect handled cleanly inside useEffect above to avoid updating state during render
     } else {
       return (
         <AdminMensalistas 
@@ -7979,9 +8016,7 @@ export default function App() {
           currentUser={currentUser}
           adminUnlocked={adminUnlocked}
           isCashRegisterOpen={isRegisterOpenForToday}
-          onRefreshRegister={() => {
-            checkGlobalRegisterStatus();
-          }}
+          onRefreshRegister={handleRefreshRegisterStable}
           exitFlowActive={isExitCashCheckActive}
           onShiftSwitchLogout={() => {
             setShowCashRegisterModal(false);
@@ -10423,9 +10458,7 @@ export default function App() {
         currentUser={currentUser}
         adminUnlocked={adminUnlocked}
         isCashRegisterOpen={isRegisterOpenForToday}
-        onRefreshRegister={() => {
-          checkGlobalRegisterStatus();
-        }}
+        onRefreshRegister={handleRefreshRegisterStable}
         exitFlowActive={isExitCashCheckActive}
         onShiftSwitchLogout={() => {
           setShowCashRegisterModal(false);

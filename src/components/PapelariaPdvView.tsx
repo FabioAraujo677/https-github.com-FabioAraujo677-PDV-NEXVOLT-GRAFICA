@@ -455,7 +455,10 @@ export function PapelariaPdvView({
       loadStoredCustomPdvColors(companyScopeId),
       Array.isArray(company?.customPdvColors) ? company.customPdvColors : []
     );
-    setCustomPdvColors(merged);
+    const mergedJson = JSON.stringify(merged);
+    setCustomPdvColors((prev) =>
+      JSON.stringify(prev) === mergedJson ? prev : merged
+    );
     saveStoredCustomPdvColors(companyScopeId, merged);
   }, [companyScopeId, company?.customPdvColors]);
 

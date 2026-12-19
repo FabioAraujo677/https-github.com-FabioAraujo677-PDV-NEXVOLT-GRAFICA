@@ -1119,12 +1119,20 @@ export function SaleForm({
         p => String(p.description).trim().toLowerCase() === desc
       );
 
-      // If matched and unitCost is currently empty, "0" or undefined, populate it
-      if (matchedProd && (!item.unitCost || item.unitCost === "0" || item.unitCost === "")) {
+      // If matched and unitCost is currently empty or zero, only populate when catalog costPrice > 0
+      // (prevents infinite setItems loop when matchedProd.costPrice is 0/empty -> "0")
+      const catalogCostNum = Number(matchedProd?.costPrice || 0);
+      const itemCostNum = Number(item.unitCost || 0);
+      if (
+        matchedProd &&
+        Number.isFinite(catalogCostNum) &&
+        catalogCostNum > 0 &&
+        (!item.unitCost || item.unitCost === "" || itemCostNum <= 0)
+      ) {
         itemsChanged = true;
         return {
           ...item,
-          unitCost: String(matchedProd.costPrice || 0)
+          unitCost: String(catalogCostNum)
         };
       }
       return item;

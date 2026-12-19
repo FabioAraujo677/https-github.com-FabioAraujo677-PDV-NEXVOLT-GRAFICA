@@ -310,7 +310,23 @@ export function OrcamentoView({
             if (!mergedMap.has(key)) mergedMap.set(key, p);
           }
         });
-        return Array.from(mergedMap.values());
+        const next = Array.from(mergedMap.values());
+        if (
+          next.length === prev.length &&
+          next.every((item, idx) => {
+            const p = prev[idx];
+            return (
+              p &&
+              String(p.id || "") === String(item.id || "") &&
+              p.description === item.description &&
+              p.salePrice === item.salePrice &&
+              p.costPrice === item.costPrice
+            );
+          })
+        ) {
+          return prev;
+        }
+        return next;
       });
     }
   }, [catalogProducts]);
@@ -570,7 +586,17 @@ export function OrcamentoView({
       setMaterialsFromDb(true);
       setSelectedMaterial((curr) => {
         const match = data.find((m) => m.id === curr.id || m.name === curr.name);
-        return match || data[0];
+        const next = match || data[0];
+        if (
+          next &&
+          curr &&
+          next.id === curr.id &&
+          next.name === curr.name &&
+          next.pricePerM2 === curr.pricePerM2
+        ) {
+          return curr;
+        }
+        return next;
       });
     } else {
       setMaterials(DEFAULT_MATERIALS);

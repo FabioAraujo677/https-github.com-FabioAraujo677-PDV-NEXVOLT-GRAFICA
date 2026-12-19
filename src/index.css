@@ -63,6 +63,43 @@ body:not(.light) textarea:focus {
   outline: none;
 }
 
+/* Scoped dark styling + autofill lock strictly for AuthScreen Login inputs */
+input.auth-dark-input,
+body.light input.auth-dark-input,
+body:not(.light) input.auth-dark-input {
+  background-color: #0e0e16 !important;
+  color: #f8fafc !important;
+  border: 1px solid rgba(192, 132, 252, 0.55) !important;
+  caret-color: #f8fafc !important;
+  color-scheme: dark;
+}
+
+input.auth-dark-input::placeholder,
+body.light input.auth-dark-input::placeholder {
+  color: #94a3b8 !important;
+}
+
+input.auth-dark-input:focus,
+body.light input.auth-dark-input:focus,
+body:not(.light) input.auth-dark-input:focus {
+  background-color: #0e0e16 !important;
+  border-color: #d946ef !important;
+  box-shadow: 0 0 0 2px rgba(217, 70, 239, 0.26), 0 0 16px rgba(192, 132, 252, 0.28) !important;
+  outline: none !important;
+}
+
+input.auth-dark-input:-webkit-autofill,
+input.auth-dark-input:-webkit-autofill:hover,
+input.auth-dark-input:-webkit-autofill:focus,
+input.auth-dark-input:-webkit-autofill:active {
+  -webkit-box-shadow: 0 0 0 1000px #0e0e16 inset !important;
+  box-shadow: 0 0 0 1000px #0e0e16 inset !important;
+  -webkit-text-fill-color: #f8fafc !important;
+  caret-color: #f8fafc !important;
+  border: 1px solid rgba(192, 132, 252, 0.55) !important;
+  transition: background-color 99999s ease-in-out 0s;
+}
+
 /* Comprehensive light mode styling */
 body.light {
   background-color: #f8fafc !important; /* Slate 50 */

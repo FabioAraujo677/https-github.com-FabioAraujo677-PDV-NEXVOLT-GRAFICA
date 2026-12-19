@@ -761,28 +761,30 @@ export function AuthScreen({
           className="lg:col-span-6 landscape:col-span-7 w-full max-w-[490px] mx-auto min-w-0"
         >
           <div
-            className="relative rounded-3xl sm:rounded-[34px] p-[1.5px] shadow-[0_0_46px_rgba(168,85,247,0.34),0_0_38px_rgba(249,115,22,0.24),0_24px_60px_rgba(0,0,0,0.75)]"
+            className="relative rounded-3xl sm:rounded-[34px] p-[2px]"
             style={{
               background:
-                "linear-gradient(135deg, rgba(168,85,247,0.92) 0%, rgba(236,72,153,0.85) 45%, rgba(249,115,22,0.92) 100%)",
+                "linear-gradient(135deg, #a855f7 0%, #e879f9 30%, #ec4899 58%, #f97316 86%, #fbbf24 100%)",
+              boxShadow:
+                "-12px -10px 36px rgba(168, 85, 247, 0.42), 12px 12px 38px rgba(249, 115, 22, 0.34), 0 24px 60px rgba(0, 0, 0, 0.82)",
             }}
           >
             <div
-              className="relative rounded-[22.5px] sm:rounded-[32.5px] px-5 py-6 sm:px-8 sm:py-8 [@media(orientation:landscape)_and_(max-height:520px)]:px-5 [@media(orientation:landscape)_and_(max-height:520px)]:py-3.5 overflow-hidden"
+              className="relative rounded-[22px] sm:rounded-[32px] px-5 py-6 sm:px-8 sm:py-8 [@media(orientation:landscape)_and_(max-height:520px)]:px-5 [@media(orientation:landscape)_and_(max-height:520px)]:py-3.5 overflow-hidden"
               style={{
-                background: "rgba(15, 16, 28, 0.78)",
-                backdropFilter: "blur(14px)",
-                WebkitBackdropFilter: "blur(14px)",
+                background: "rgba(8, 8, 14, 0.88)",
+                backdropFilter: "blur(12px)",
+                WebkitBackdropFilter: "blur(12px)",
               }}
             >
               {/* Subtle internal ambient glows */}
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -top-20 -right-16 w-48 h-48 rounded-full bg-orange-500/18 blur-3xl"
+                className="pointer-events-none absolute -top-24 -left-20 w-52 h-52 rounded-full bg-purple-600/15 blur-3xl"
               />
               <div
                 aria-hidden="true"
-                className="pointer-events-none absolute -bottom-20 -left-16 w-48 h-48 rounded-full bg-purple-500/20 blur-3xl"
+                className="pointer-events-none absolute -bottom-24 -right-20 w-52 h-52 rounded-full bg-orange-500/15 blur-3xl"
               />
 
               <div className="relative z-10">
@@ -1016,7 +1018,7 @@ export function AuthScreen({
                     >
                       <div className="text-center space-y-1.5 [@media(orientation:landscape)_and_(max-height:520px)]:space-y-0.5">
                         <h2 className="text-2xl sm:text-[28px] [@media(orientation:landscape)_and_(max-height:520px)]:text-lg font-extrabold text-white inline-flex items-center justify-center gap-2.5 tracking-tight">
-                          <UserRound className="h-7 w-7 [@media(orientation:landscape)_and_(max-height:520px)]:h-5 [@media(orientation:landscape)_and_(max-height:520px)]:w-5 text-cyan-300 shrink-0 drop-shadow-[0_0_12px_rgba(34,211,238,0.85)]" />
+                          <UserRound className="h-7 w-7 [@media(orientation:landscape)_and_(max-height:520px)]:h-5 [@media(orientation:landscape)_and_(max-height:520px)]:w-5 text-[#e838f5] shrink-0 drop-shadow-[0_0_14px_rgba(232,56,245,0.9)]" />
                           <span>Iniciar Sessão</span>
                         </h2>
                         <p className="text-xs sm:text-[13px] [@media(orientation:landscape)_and_(max-height:520px)]:text-[11px] text-slate-200/90 leading-snug max-w-[330px] mx-auto">
@@ -1056,7 +1058,7 @@ export function AuthScreen({
                             <span>E-mail de Acesso</span>
                           </label>
                           <div className="relative">
-                            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-300/85">
+                            <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#c084fc] drop-shadow-[0_0_8px_rgba(192,132,252,0.65)]">
                               <Mail className="h-4 w-4" />
                             </span>
                             <input
@@ -1066,7 +1068,7 @@ export function AuthScreen({
                               value={username}
                               onChange={(e) => setUsername(e.target.value)}
                               placeholder="Ex: seuemail@provedor.com"
-                              className="w-full bg-[#091326]/65 font-medium text-white placeholder-slate-400 text-sm border border-white/30 rounded-xl py-3 [@media(orientation:landscape)_and_(max-height:520px)]:py-2 pl-10 pr-4 outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-400/30 transition-all"
+                              className="auth-dark-input w-full bg-[#0e0e16] font-medium text-white placeholder-slate-400 text-sm border border-[#c084fc]/55 rounded-xl py-3 [@media(orientation:landscape)_and_(max-height:520px)]:py-2 pl-10 pr-4 outline-none transition-all"
                             />
                           </div>
                         </div>
@@ -1080,13 +1082,13 @@ export function AuthScreen({
                             <button
                               type="button"
                               onClick={handleOpenForgotModal}
-                              className="text-xs font-bold text-cyan-300 hover:text-cyan-200 hover:underline bg-transparent border-none cursor-pointer p-0"
+                              className="text-xs font-bold text-[#f02cf2] hover:text-[#f580ff] hover:underline bg-transparent border-none cursor-pointer p-0 drop-shadow-[0_0_8px_rgba(240,44,242,0.45)]"
                             >
                               Esqueci minha senha
                             </button>
                           </div>
                           <div className="relative">
-                            <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-300/85">
+                            <span className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-[#c084fc] drop-shadow-[0_0_8px_rgba(192,132,252,0.65)]">
                               <Lock className="h-4 w-4" />
                             </span>
                             <input
@@ -1095,13 +1097,13 @@ export function AuthScreen({
                               value={password}
                               onChange={(e) => setPassword(e.target.value)}
                               placeholder="Insira sua senha"
-                              className="w-full bg-[#091326]/65 font-medium text-white placeholder-slate-400 text-sm border border-white/30 rounded-xl py-3 [@media(orientation:landscape)_and_(max-height:520px)]:py-2 pl-10 pr-12 outline-none focus:border-cyan-300 focus:ring-2 focus:ring-cyan-400/30 transition-all"
+                              className="auth-dark-input w-full bg-[#0e0e16] font-medium text-white placeholder-slate-400 text-sm border border-[#c084fc]/55 rounded-xl py-3 [@media(orientation:landscape)_and_(max-height:520px)]:py-2 pl-10 pr-12 outline-none transition-all"
                             />
                             <button
                               type="button"
                               onClick={() => setShowPassword(!showPassword)}
                               aria-label={showPassword ? "Ocultar senha" : "Mostrar senha"}
-                              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-200/85 hover:text-cyan-300 cursor-pointer p-1 transition-colors"
+                              className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-300/85 hover:text-[#e879f9] cursor-pointer p-1 transition-colors"
                             >
                               {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                             </button>
@@ -1112,7 +1114,13 @@ export function AuthScreen({
                           <button
                             type="submit"
                             disabled={loading}
-                            className="w-full py-3.5 [@media(orientation:landscape)_and_(max-height:520px)]:py-2.5 px-5 rounded-2xl font-extrabold text-white text-sm sm:text-base bg-gradient-to-r from-[#e600c8] via-[#b829ff] to-[#00b4ff] hover:brightness-110 border border-white/35 shadow-[0_0_28px_rgba(230,0,200,0.48),0_0_24px_rgba(0,180,255,0.38)] transition-all cursor-pointer active:scale-[0.985] flex items-center justify-center gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                            className="w-full py-3.5 [@media(orientation:landscape)_and_(max-height:520px)]:py-2.5 px-5 rounded-2xl font-extrabold text-white text-sm sm:text-base hover:brightness-110 border border-white/25 transition-all cursor-pointer active:scale-[0.985] flex items-center justify-center gap-2.5 disabled:opacity-50 disabled:cursor-not-allowed"
+                            style={{
+                              background:
+                                "linear-gradient(90deg, #4f22f2 0%, #9b24e8 28%, #eb149a 58%, #ff6b1a 88%, #ff8a1f 100%)",
+                              boxShadow:
+                                "0 0 28px rgba(155, 36, 232, 0.5), 0 0 26px rgba(255, 107, 26, 0.42)",
+                            }}
                           >
                             {loading ? (
                               <RefreshCw className="h-5 w-5 text-white animate-spin" />
@@ -1124,7 +1132,7 @@ export function AuthScreen({
                         </div>
                       </form>
 
-                      <div className="pt-4 [@media(orientation:landscape)_and_(max-height:520px)]:pt-2 border-t border-white/20 text-center">
+                      <div className="pt-4 [@media(orientation:landscape)_and_(max-height:520px)]:pt-2 border-t border-purple-300/20 text-center">
                         <p className="text-xs sm:text-[13px] text-slate-200/90">
                           Ainda não possui conta?{" "}
                           <button
@@ -1141,7 +1149,7 @@ export function AuthScreen({
                               setPendingRegister(null);
                               setIsRegister(true);
                             }}
-                            className="text-cyan-300 hover:text-cyan-200 hover:underline font-extrabold bg-transparent border-none cursor-pointer p-0.5"
+                            className="text-[#f02cf2] hover:text-[#f580ff] hover:underline font-extrabold bg-transparent border-none cursor-pointer p-0.5 drop-shadow-[0_0_8px_rgba(240,44,242,0.45)]"
                           >
                             Criar Novo Cadastro
                           </button>

@@ -88,11 +88,18 @@ function registerApiRoutes(app: express.Express) {
     if (!key) {
       throw new Error("A chave GEMINI_API_KEY não está configurada no servidor.");
     }
-    return new GoogleGenAI({ apiKey: key });
+    return new GoogleGenAI({
+      apiKey: key,
+      httpOptions: {
+        headers: {
+          "User-Agent": "aistudio-build",
+        },
+      },
+    });
   };
 
-  const PRIMARY_RECEIPT_MODEL = "gemini-2.5-flash";
-  const FALLBACK_RECEIPT_MODEL = "gemini-2.5-flash-lite";
+  const PRIMARY_RECEIPT_MODEL = "gemini-3.5-flash-lite";
+  const FALLBACK_RECEIPT_MODEL = "gemini-helium";
 
   const isServiceUnavailable503Error = (error: any): boolean => {
     if (!error) return false;

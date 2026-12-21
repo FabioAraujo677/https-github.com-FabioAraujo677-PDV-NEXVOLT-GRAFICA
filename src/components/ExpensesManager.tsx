@@ -173,6 +173,14 @@ const getSaleOrderDate = (sale: Sale): string => {
   return sale.date;
 };
 
+interface ReceiptPhotoPart {
+  id: string;
+  dataUrl: string;
+  base64: string;
+  mimeType: string;
+  fileName: string;
+}
+
 export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales, bills = [], daysWorked = 1, cashRegister, onRequestOpenRegister, currentUser, adminUnlocked }: ExpensesManagerProps) {
   const isAttendant = currentUser && (
     currentUser.role === "atendente" ||
@@ -214,6 +222,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   const [isPreRegistered, setIsPreRegistered] = useState(false);
   const [scannedFileName, setScannedFileName] = useState("");
   const [image, setImage] = useState<string | null>(null);
+  const [receiptParts, setReceiptParts] = useState<ReceiptPhotoPart[]>([]);
   const [extractedItems, setExtractedItems] = useState<ExpenseItemDetail[]>([]);
   const [receiptPhone, setReceiptPhone] = useState("");
   const [showAiConfirmModal, setShowAiConfirmModal] = useState(false);
@@ -221,6 +230,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
   // Live Camera Viewfinder Modal states
   const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
+  const [cameraJustCapturedPartId, setCameraJustCapturedPartId] = useState<string | null>(null);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const [availableCameras, setAvailableCameras] = useState<MediaDeviceInfo[]>([]);
   const [selectedCameraId, setSelectedCameraId] = useState<string>("");
@@ -244,35 +254,12 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       activeObjectUrlRef.current = null;
     }
     setImage(null);
-    setActiveViewingReceipt((prev) => (prev && prev.startsWith("blob:") ? null : prev));
+    setReceiptParts([]);
+    setCameraJustCapturedPartId(null);
+    setActiveViewingReceipt((prev) =>
+      prev && (prev.startsWith("blob:") || prev.startsWith("data:image/")) ? null : prev
+    );
     setScannedFileName("");
-  };
-
-  const createTemporaryPreview = (fileOrBlob: File | Blob) => {
-    if (imageCleanupTimerRef.current) {
-      clearTimeout(imageCleanupTimerRef.current);
-      imageCleanupTimerRef.current = null;
-    }
-    if (activeObjectUrlRef.current) {
-      URL.revokeObjectURL(activeObjectUrlRef.current);
-      activeObjectUrlRef.current = null;
-    }
-
-    const tempObjectUrl = URL.createObjectURL(fileOrBlob);
-    activeObjectUrlRef.current = tempObjectUrl;
-    setImage(tempObjectUrl);
-
-    // Destruição automática após 5 minutos: apaga apenas a imagem/preview e mantém os campos de texto extraídos intactos
-    imageCleanupTimerRef.current = setTimeout(() => {
-      if (activeObjectUrlRef.current === tempObjectUrl) {
-        URL.revokeObjectURL(tempObjectUrl);
-        activeObjectUrlRef.current = null;
-      }
-      setImage(null);
-      setActiveViewingReceipt((prev) => (prev === tempObjectUrl ? null : prev));
-      setScannedFileName("");
-      imageCleanupTimerRef.current = null;
-    }, 5 * 60 * 1000);
   };
 
   useEffect(() => {
@@ -293,7 +280,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   }, []);
 
   useEffect(() => {
-    if (!isCameraActive) return;
+    if (!isCameraActive || cameraJustCapturedPartId) return;
     const attachStream = () => {
       if (videoRef.current && streamRef.current && videoRef.current.srcObject !== streamRef.current) {
         videoRef.current.srcObject = streamRef.current;
@@ -303,7 +290,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     attachStream();
     const timer = setTimeout(attachStream, 80);
     return () => clearTimeout(timer);
-  }, [isCameraActive]);
+  }, [isCameraActive, cameraJustCapturedPartId]);
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -311,6 +298,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       streamRef.current = null;
     }
     setIsCameraActive(false);
+    setCameraJustCapturedPartId(null);
     setCameraError(null);
   };
 
@@ -465,6 +453,16 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     return { dataUrl: bestDataUrl, pureBase64: bestBase64 };
   };
 
+  const schedulePartsAutoCleanup = () => {
+    if (imageCleanupTimerRef.current) {
+      clearTimeout(imageCleanupTimerRef.current);
+    }
+    imageCleanupTimerRef.current = setTimeout(() => {
+      clearTemporaryImage();
+      imageCleanupTimerRef.current = null;
+    }, 5 * 60 * 1000);
+  };
+
   const captureCameraPhoto = () => {
     if (!videoRef.current) return;
     try {
@@ -478,23 +476,32 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         800,
         0.65
       );
-      stopCamera();
 
       if (!pureBase64) {
+        stopCamera();
         setScanError(
           formatTechnicalScanError(undefined, "Falha ao codificar imagem capturada via canvas.")
         );
         return;
       }
 
-      fetch(dataUrl)
-        .then((r) => r.blob())
-        .then((blob) => createTemporaryPreview(blob))
-        .catch(() => {});
+      const partId = `part_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const newPart: ReceiptPhotoPart = {
+        id: partId,
+        dataUrl: dataUrl || `data:image/jpeg;base64,${pureBase64}`,
+        base64: pureBase64,
+        mimeType: "image/jpeg",
+        fileName: `parte_${receiptParts.length + 1}.jpg`,
+      };
 
-      processReceiptImage(pureBase64, "image/jpeg", "foto_camera.jpg");
+      setReceiptParts((prev) => [...prev, newPart]);
+      setImage(newPart.dataUrl);
+      setScannedFileName(`${receiptParts.length + 1} parte(s) da nota`);
+      schedulePartsAutoCleanup();
+      setCameraJustCapturedPartId(partId);
     } catch (err: any) {
       console.error("Capture photo error:", err);
+      stopCamera();
       setScanError(formatTechnicalScanError(undefined, err?.message || "Erro ao capturar foto."));
     }
   };
@@ -503,20 +510,24 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     file: File,
     maxWidth = 800,
     maxHeight = 800
-  ): Promise<{ base64: string; type: string }> => {
+  ): Promise<{ base64: string; type: string; dataUrl: string }> => {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.readAsDataURL(file);
       reader.onload = (event) => {
         const resultStr = event.target?.result as string;
         if (!resultStr) {
-          resolve({ base64: "", type: file.type || "image/jpeg" });
+          resolve({ base64: "", type: file.type || "image/jpeg", dataUrl: "" });
           return;
         }
 
         if (!file.type.startsWith("image/")) {
           const parts = resultStr.split(",");
-          resolve({ base64: parts[1] || "", type: file.type || "application/octet-stream" });
+          resolve({
+            base64: parts[1] || "",
+            type: file.type || "application/octet-stream",
+            dataUrl: resultStr,
+          });
           return;
         }
 
@@ -524,7 +535,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         img.onload = () => {
           try {
             const maxDim = Math.min(maxWidth, maxHeight);
-            const { pureBase64 } = encodeImageSourceUnder300KB(
+            const { dataUrl, pureBase64 } = encodeImageSourceUnder300KB(
               img,
               img.width || 800,
               img.height || 600,
@@ -532,19 +543,31 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
               0.65
             );
             if (pureBase64) {
-              resolve({ base64: pureBase64, type: "image/jpeg" });
+              resolve({ base64: pureBase64, type: "image/jpeg", dataUrl });
             } else {
               const fallbackParts = resultStr.split(",");
-              resolve({ base64: fallbackParts[1] || "", type: file.type || "image/jpeg" });
+              resolve({
+                base64: fallbackParts[1] || "",
+                type: file.type || "image/jpeg",
+                dataUrl: resultStr,
+              });
             }
           } catch {
             const parts = resultStr.split(",");
-            resolve({ base64: parts[1] || "", type: file.type || "image/jpeg" });
+            resolve({
+              base64: parts[1] || "",
+              type: file.type || "image/jpeg",
+              dataUrl: resultStr,
+            });
           }
         };
         img.onerror = () => {
           const parts = resultStr.split(",");
-          resolve({ base64: parts[1] || "", type: file.type || "image/jpeg" });
+          resolve({
+            base64: parts[1] || "",
+            type: file.type || "image/jpeg",
+            dataUrl: resultStr,
+          });
         };
         img.src = resultStr;
       };
@@ -563,24 +586,38 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     return "";
   };
 
-  const processReceiptImage = async (base64: string, type: string, fileName: string) => {
+  const processReceiptImages = async (partsToAnalyze: ReceiptPhotoPart[]) => {
+    if (!Array.isArray(partsToAnalyze) || partsToAnalyze.length === 0) {
+      setScanError("Adicione ou fotografe ao menos uma foto do comprovante antes de analisar.");
+      return;
+    }
+
     setIsScanning(true);
     setScanError(null);
-    setScannedFileName(fileName);
+    setScannedFileName(
+      partsToAnalyze.length === 1
+        ? partsToAnalyze[0].fileName
+        : `${partsToAnalyze.length} partes do comprovante`
+    );
     setIsPreRegistered(true);
 
     try {
-      const pureBase64 = base64
-        .replace(/^data:[^;]+;base64,/i, "")
-        .replace(/\s+/g, "");
+      const cleanedImages = partsToAnalyze.map((part) => ({
+        imageBase64: part.base64
+          .replace(/^data:[^;]+;base64,/i, "")
+          .replace(/\s+/g, ""),
+        mimeType: part.mimeType || "image/jpeg",
+      }));
+
       const response = await fetch("/api/analyze-expense", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          imageBase64: pureBase64,
-          mimeType: type || "image/jpeg",
+          images: cleanedImages,
+          imageBase64: cleanedImages[0].imageBase64,
+          mimeType: cleanedImages[0].mimeType,
         }),
       });
 
@@ -691,17 +728,61 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     }
   };
 
+  const appendReceiptFilesToQueue = async (files: File[]) => {
+    if (!files || files.length === 0) return;
+    setScanError(null);
+    const newParts: ReceiptPhotoPart[] = [];
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const { base64, type, dataUrl } = await compressAndResizeImage(file);
+      if (base64) {
+        newParts.push({
+          id: `file_${Date.now()}_${i}_${Math.random().toString(36).slice(2, 6)}`,
+          dataUrl: dataUrl || `data:${type || "image/jpeg"};base64,${base64}`,
+          base64,
+          mimeType: type || "image/jpeg",
+          fileName: file.name || `parte_${receiptParts.length + i + 1}.jpg`,
+        });
+      }
+    }
+    if (newParts.length > 0) {
+      setReceiptParts((prev) => {
+        const updated = [...prev, ...newParts];
+        setImage(updated[0].dataUrl);
+        setScannedFileName(
+          updated.length === 1 ? updated[0].fileName : `${updated.length} partes da nota`
+        );
+        return updated;
+      });
+      schedulePartsAutoCleanup();
+    }
+  };
+
+  const removeReceiptPart = (partId: string) => {
+    setReceiptParts((prev) => {
+      const next = prev.filter((p) => p.id !== partId);
+      if (next.length === 0) {
+        setImage(null);
+        setScannedFileName("");
+      } else {
+        setImage(next[0].dataUrl);
+        setScannedFileName(
+          next.length === 1 ? next[0].fileName : `${next.length} partes da nota`
+        );
+      }
+      return next;
+    });
+  };
+
   const handleScanReceipt = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const fileList = Array.from(e.target.files || []);
+    if (fileList.length === 0) return;
 
     try {
-      createTemporaryPreview(file);
-      const { base64, type } = await compressAndResizeImage(file);
-      await processReceiptImage(base64, type, file.name);
+      await appendReceiptFilesToQueue(fileList);
     } catch (err: any) {
       console.error(err);
-      setScanError(err.message || "Falha ao processar arquivo de imagem.");
+      setScanError(formatTechnicalScanError(undefined, err?.message || "Falha ao processar arquivo de imagem."));
     } finally {
       e.target.value = "";
     }
@@ -1660,14 +1741,12 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             onDrop={async (e) => {
               e.preventDefault();
               e.stopPropagation();
-              const file = e.dataTransfer.files?.[0];
-              if (file) {
+              const droppedFiles = Array.from(e.dataTransfer.files || []);
+              if (droppedFiles.length > 0) {
                 try {
-                  createTemporaryPreview(file);
-                  const { base64, type } = await compressAndResizeImage(file);
-                  await processReceiptImage(base64, type, file.name);
+                  await appendReceiptFilesToQueue(droppedFiles);
                 } catch (err: any) {
-                  setScanError(err.message || "Falha ao processar imagem arrastada.");
+                  setScanError(formatTechnicalScanError(undefined, err?.message || "Falha ao processar imagens arrastadas."));
                 }
               }
             }}
@@ -1683,13 +1762,14 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
               </span>
             </div>
             <p className="text-[10.5px] text-slate-400 leading-relaxed">
-              Arraste, faça upload ou tire uma foto do recibo para ler estabelecimento, valor, data e itens com IA. A imagem é usada apenas em memória e descartada em 5 min.
+              Arraste, faça upload ou tire fotos em partes da notinha (Parte 1, Parte 2...) para ler estabelecimento, telefone, data, itens sem duplicar e total com IA.
             </p>
 
             {/* Hidden file inputs */}
             <input
               ref={fileInputRef}
               type="file"
+              multiple
               accept="image/*,application/pdf"
               onChange={handleScanReceipt}
               disabled={isScanning}
@@ -1717,11 +1797,12 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                 <span>Upload</span>
               </button>
 
-              {/* Camera Button (Live Webcam on desktop or native camera capture) */}
+              {/* Camera Button (Live Webcam on desktop or fullscreen mobile camera) */}
               <button
                 type="button"
                 onClick={() => {
                   if (navigator?.mediaDevices?.getUserMedia) {
+                    setCameraJustCapturedPartId(null);
                     startCamera();
                   } else if (mobileCameraInputRef.current) {
                     mobileCameraInputRef.current.click();
@@ -1735,44 +1816,101 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
               </button>
             </div>
 
-            {/* Thumbnail preview temporário (removido automaticamente após 5 min) */}
-            {image && (
-              <div className="flex items-center justify-between p-2 bg-slate-900/90 border border-slate-700/60 rounded-lg gap-2">
-                <div className="flex items-center gap-2 overflow-hidden">
-                  <img
-                    src={image}
-                    alt="Comprovante temporário"
-                    className="h-10 w-10 object-cover rounded border border-slate-700 cursor-pointer hover:opacity-80 transition-opacity shrink-0"
-                    onClick={() => setActiveViewingReceipt(image)}
-                    title="Clique para ampliar"
-                  />
-                  <div className="min-w-0">
-                    <span className="text-[10px] font-bold text-slate-200 block truncate">
-                      {scannedFileName || "Comprovante temporário"}
-                    </span>
-                    <span className="text-[9px] text-emerald-400 font-medium flex items-center gap-1">
-                      <CheckCircle2 className="h-3 w-3 shrink-0" /> Preview temporário (auto-remove em 5 min)
-                    </span>
-                  </div>
-                </div>
-                <div className="flex items-center gap-1 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setActiveViewingReceipt(image)}
-                    className="p-1 text-slate-400 hover:text-white hover:bg-slate-800 rounded transition-colors"
-                    title="Ver em tamanho real"
-                  >
-                    <Eye className="h-3.5 w-3.5" />
-                  </button>
+            {/* Numbered Thumbnails for Multi-Part Receipt Queue */}
+            {receiptParts.length > 0 && (
+              <div className="p-2.5 bg-slate-900/90 border border-slate-700/70 rounded-xl space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-black uppercase tracking-wider text-sky-400">
+                    Fotos do Comprovante ({receiptParts.length}{" "}
+                    {receiptParts.length === 1 ? "parte" : "partes"})
+                  </span>
                   <button
                     type="button"
                     onClick={() => clearTemporaryImage()}
-                    className="p-1 text-rose-400 hover:text-rose-300 hover:bg-rose-950/40 rounded transition-colors"
-                    title="Remover foto temporária (mantém dados em texto)"
+                    disabled={isScanning}
+                    className="text-[10px] text-rose-400 hover:text-rose-300 font-semibold cursor-pointer disabled:opacity-50"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    Limpar fotos
                   </button>
                 </div>
+
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                  {receiptParts.map((part, idx) => (
+                    <div
+                      key={part.id}
+                      className="relative group rounded-lg overflow-hidden border border-slate-700 bg-black aspect-[3/4]"
+                    >
+                      <img
+                        src={part.dataUrl}
+                        alt={`Parte ${idx + 1}`}
+                        onClick={() => setActiveViewingReceipt(part.dataUrl)}
+                        className="w-full h-full object-cover cursor-pointer hover:opacity-85 transition-opacity"
+                        title="Clique para ampliar"
+                      />
+                      <span className="absolute bottom-1 left-1 px-1.5 py-0.5 rounded bg-black/80 text-[9px] font-bold text-white border border-white/15">
+                        Parte {idx + 1}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeReceiptPart(part.id)}
+                        disabled={isScanning}
+                        aria-label={`Remover Parte ${idx + 1}`}
+                        title={`Remover Parte ${idx + 1}`}
+                        className="absolute top-1 right-1 p-1 rounded-full bg-rose-600/90 hover:bg-rose-500 text-white shadow cursor-pointer disabled:opacity-50"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={isScanning}
+                    className="flex-1 py-2 px-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-slate-200 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    <Plus className="h-3.5 w-3.5 text-sky-400" />
+                    <span>+ Adicionar mais foto</span>
+                  </button>
+                  {typeof navigator !== "undefined" && Boolean(navigator?.mediaDevices?.getUserMedia) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCameraJustCapturedPartId(null);
+                        startCamera();
+                      }}
+                      disabled={isScanning}
+                      className="flex-1 py-2 px-2.5 rounded-lg bg-slate-950 hover:bg-slate-800 border border-slate-700 text-[11px] font-bold text-sky-300 flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-50"
+                    >
+                      <Camera className="h-3.5 w-3.5" />
+                      <span>+ Tirar Próxima Parte</span>
+                    </button>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => processReceiptImages(receiptParts)}
+                  disabled={isScanning}
+                  className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-fuchsia-600 via-purple-600 to-amber-500 hover:from-fuchsia-500 hover:via-purple-500 hover:to-amber-400 text-white font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg shadow-purple-950/50 cursor-pointer disabled:opacity-60"
+                >
+                  {isScanning ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      <span>Analisando {receiptParts.length} {receiptParts.length === 1 ? "foto" : "fotos"}...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Receipt className="h-4 w-4" />
+                      <span>
+                        Analisar Comprovante ({receiptParts.length}{" "}
+                        {receiptParts.length === 1 ? "foto" : "fotos"})
+                      </span>
+                    </>
+                  )}
+                </button>
               </div>
             )}
 
@@ -2658,138 +2796,252 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         )}
       </AnimatePresence>
 
-      {/* LIVE CAMERA CAPTURE MODAL (FULLSCREEN MOBILE VIEWFINDER) */}
+      {/* LIVE CAMERA CAPTURE MODAL (FULLSCREEN MOBILE VIEWFINDER WITH SEQUENTIAL MULTI-PART CAPTURE) */}
       {isCameraActive &&
         typeof document !== "undefined" &&
         createPortal(
           <div className="fixed inset-0 w-screen h-[100dvh] z-[200] bg-black overflow-hidden md:flex md:items-center md:justify-center md:bg-slate-950/95 md:backdrop-blur-md md:p-6">
             <div className="relative w-full h-full bg-black overflow-hidden md:max-w-3xl md:h-[85dvh] md:rounded-2xl md:border md:border-slate-800 md:shadow-2xl">
-              {/* Fullscreen video feed */}
-              <video
-                ref={videoRef}
-                autoPlay
-                playsInline
-                muted
-                className="w-full h-full object-cover"
-              />
+              {(() => {
+                const justCapturedPart = cameraJustCapturedPartId
+                  ? receiptParts.find((p) => p.id === cameraJustCapturedPartId) || null
+                  : null;
+                const photoCountLabel =
+                  receiptParts.length === 1
+                    ? "1 foto capturada"
+                    : `${receiptParts.length} fotos capturadas`;
 
-              {/* Subtle framing guide for the entire receipt */}
-              <div className="absolute inset-x-4 top-20 bottom-36 md:inset-x-10 md:top-20 md:bottom-36 border-2 border-dashed border-sky-400/45 rounded-2xl pointer-events-none flex items-start justify-center pt-3">
-                <span className="text-[11px] font-medium text-white/85 bg-black/55 px-3 py-1 rounded-full backdrop-blur-sm border border-white/10">
-                  Enquadre todo o comprovante aqui
-                </span>
-              </div>
+                return (
+                  <>
+                    {/* Fullscreen video feed OR just-captured snapshot preview */}
+                    {justCapturedPart ? (
+                      <img
+                        src={justCapturedPart.dataUrl}
+                        alt="Foto capturada"
+                        className="w-full h-full object-contain bg-black"
+                      />
+                    ) : (
+                      <video
+                        ref={videoRef}
+                        autoPlay
+                        playsInline
+                        muted
+                        className="w-full h-full object-cover"
+                      />
+                    )}
 
-              {/* Floating top HUD bar */}
-              <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-2 px-4 pt-[calc(0.85rem+env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent">
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="p-2 rounded-full bg-black/50 border border-white/15 text-sky-400 backdrop-blur-md shrink-0">
-                    <Camera className="h-4 w-4" />
-                  </div>
-                  <div className="min-w-0">
-                    <h4 className="text-xs sm:text-sm font-bold text-white truncate drop-shadow">
-                      Tirar Foto do Comprovante
-                    </h4>
-                  </div>
-                </div>
+                    {/* Subtle framing guide while aiming live camera */}
+                    {!justCapturedPart && (
+                      <div className="absolute inset-x-4 top-20 bottom-36 md:inset-x-10 md:top-20 md:bottom-36 border-2 border-dashed border-sky-400/45 rounded-2xl pointer-events-none flex items-start justify-center pt-3">
+                        <span className="text-[11px] font-medium text-white/85 bg-black/55 px-3 py-1 rounded-full backdrop-blur-sm border border-white/10">
+                          {receiptParts.length === 0
+                            ? "Enquadre a Parte 1 do comprovante"
+                            : `Enquadre a Parte ${receiptParts.length + 1} (continuação)`}
+                        </span>
+                      </div>
+                    )}
 
-                <div className="flex items-center gap-2 shrink-0">
-                  {availableCameras.length > 1 && (
-                    <select
-                      value={selectedCameraId}
-                      onChange={(e) => startCamera(e.target.value)}
-                      aria-label="Selecionar câmera"
-                      className="max-w-[140px] sm:max-w-[190px] bg-black/60 backdrop-blur-md border border-white/20 rounded-full px-3 py-1.5 text-[11px] text-white outline-none"
-                    >
-                      {(Array.isArray(availableCameras) ? availableCameras : []).map((cam, idx) => (
-                        <option key={cam.deviceId || idx} value={cam.deviceId} className="bg-slate-900 text-white">
-                          {cam.label || `Câmera ${idx + 1}`}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <button
-                    type="button"
-                    onClick={stopCamera}
-                    aria-label="Fechar câmera"
-                    className="p-2.5 rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/20 backdrop-blur-md transition-colors cursor-pointer"
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
-              </div>
+                    {/* Floating top HUD bar */}
+                    <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-2 px-4 pt-[calc(0.85rem+env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/85 via-black/45 to-transparent">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <div className="p-2 rounded-full bg-black/50 border border-white/15 text-sky-400 backdrop-blur-md shrink-0">
+                          <Camera className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <h4 className="text-xs sm:text-sm font-bold text-white truncate drop-shadow">
+                            {justCapturedPart ? "Foto Capturada!" : "Tirar Foto do Comprovante"}
+                          </h4>
+                          {receiptParts.length > 0 && (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-black text-emerald-300 bg-emerald-500/20 border border-emerald-400/40 px-2 py-0.5 rounded-full mt-0.5">
+                              <CheckCircle2 className="h-3 w-3" />
+                              {photoCountLabel}
+                            </span>
+                          )}
+                        </div>
+                      </div>
 
-              {/* Error banner if camera fails */}
-              {cameraError && (
-                <div className="absolute inset-x-4 top-1/2 -translate-y-1/2 z-30 space-y-2.5 bg-slate-950/90 border border-red-500/40 p-4 rounded-2xl backdrop-blur-md max-w-md mx-auto">
-                  <div className="text-red-300 text-xs text-center">{cameraError}</div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      stopCamera();
-                      mobileCameraInputRef.current?.click();
-                    }}
-                    className="w-full py-2.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer shadow"
-                  >
-                    <Camera className="h-4 w-4" />
-                    <span>Abrir Câmera do Dispositivo / Galeria</span>
-                  </button>
-                </div>
-              )}
+                      <div className="flex items-center gap-2 shrink-0">
+                        {!justCapturedPart && availableCameras.length > 1 && (
+                          <select
+                            value={selectedCameraId}
+                            onChange={(e) => startCamera(e.target.value)}
+                            aria-label="Selecionar câmera"
+                            className="max-w-[140px] sm:max-w-[190px] bg-black/60 backdrop-blur-md border border-white/20 rounded-full px-3 py-1.5 text-[11px] text-white outline-none"
+                          >
+                            {(Array.isArray(availableCameras) ? availableCameras : []).map((cam, idx) => (
+                              <option key={cam.deviceId || idx} value={cam.deviceId} className="bg-slate-900 text-white">
+                                {cam.label || `Câmera ${idx + 1}`}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                        <button
+                          type="button"
+                          onClick={stopCamera}
+                          aria-label="Fechar câmera"
+                          className="p-2.5 rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/20 backdrop-blur-md transition-colors cursor-pointer"
+                        >
+                          <X className="h-5 w-5" />
+                        </button>
+                      </div>
+                    </div>
 
-              {/* Floating bottom capture controls respecting mobile safe area */}
-              <div className="absolute bottom-0 inset-x-0 z-20 px-5 pt-12 pb-[calc(1.75rem+env(safe-area-inset-bottom))] bg-gradient-to-t from-black/90 via-black/55 to-transparent flex items-center justify-between gap-4">
-                <div className="flex-1 flex justify-start">
-                  <button
-                    type="button"
-                    onClick={stopCamera}
-                    className="px-4 py-2.5 rounded-full bg-black/60 hover:bg-black/80 border border-white/25 backdrop-blur-md text-xs font-bold text-white flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
-                  >
-                    <X className="h-4 w-4" />
-                    <span>Cancelar</span>
-                  </button>
-                </div>
+                    {/* Error banner if camera fails */}
+                    {cameraError && (
+                      <div className="absolute inset-x-4 top-1/2 -translate-y-1/2 z-30 space-y-2.5 bg-slate-950/90 border border-red-500/40 p-4 rounded-2xl backdrop-blur-md max-w-md mx-auto">
+                        <div className="text-red-300 text-xs text-center">{cameraError}</div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopCamera();
+                            mobileCameraInputRef.current?.click();
+                          }}
+                          className="w-full py-2.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer shadow"
+                        >
+                          <Camera className="h-4 w-4" />
+                          <span>Abrir Câmera do Dispositivo / Galeria</span>
+                        </button>
+                      </div>
+                    )}
 
-                <div className="shrink-0 flex flex-col items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={captureCameraPhoto}
-                    aria-label="Capturar Foto"
-                    title="Capturar Foto"
-                    className="h-20 w-20 rounded-full border-4 border-white bg-white/20 p-1.5 shadow-2xl shadow-black/70 active:scale-90 transition-transform flex items-center justify-center cursor-pointer"
-                  >
-                    <span className="w-full h-full rounded-full bg-white hover:bg-sky-50 flex items-center justify-center text-slate-950 shadow-inner transition-colors">
-                      <Camera className="h-7 w-7" />
-                    </span>
-                  </button>
-                  <span className="text-[11px] font-bold text-white tracking-wide drop-shadow">
-                    Capturar Foto
-                  </span>
-                </div>
+                    {/* Floating bottom controls: Post-Capture Multi-Part Options OR Live Shutter */}
+                    {justCapturedPart ? (
+                      <div className="absolute bottom-0 inset-x-0 z-20 px-4 pt-12 pb-[calc(1.5rem+env(safe-area-inset-bottom))] bg-gradient-to-t from-black/95 via-black/80 to-transparent space-y-3">
+                        {/* Mini strip of captured parts */}
+                        <div className="flex items-center justify-center gap-2 overflow-x-auto pb-1">
+                          {receiptParts.map((part, idx) => (
+                            <div
+                              key={part.id}
+                              className={`relative h-12 w-10 rounded-md overflow-hidden border shrink-0 ${
+                                part.id === justCapturedPart.id
+                                  ? "border-sky-400 ring-2 ring-sky-400/50"
+                                  : "border-white/30 opacity-80"
+                              }`}
+                            >
+                              <img src={part.dataUrl} alt={`Parte ${idx + 1}`} className="w-full h-full object-cover" />
+                              <span className="absolute bottom-0 inset-x-0 bg-black/75 text-[8px] font-bold text-white text-center">
+                                P{idx + 1}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
 
-                <div className="flex-1 flex justify-end">
-                  {availableCameras.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const currentIndex = availableCameras.findIndex(
-                          (cam) => cam.deviceId === selectedCameraId
-                        );
-                        const nextCam =
-                          availableCameras[(currentIndex + 1) % availableCameras.length];
-                        if (nextCam?.deviceId) {
-                          startCamera(nextCam.deviceId);
-                        }
-                      }}
-                      aria-label="Alternar câmera"
-                      title="Alternar câmera"
-                      className="p-3 rounded-full bg-black/60 hover:bg-black/80 border border-white/25 backdrop-blur-md text-white active:scale-95 transition-all cursor-pointer"
-                    >
-                      <RefreshCw className="h-5 w-5" />
-                    </button>
-                  )}
-                </div>
-              </div>
+                        <div className="flex flex-col sm:flex-row gap-2.5 max-w-lg mx-auto">
+                          <button
+                            type="button"
+                            onClick={() => setCameraJustCapturedPartId(null)}
+                            className="flex-1 py-3 px-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 border-2 border-sky-400/60 text-sky-200 font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 shadow-lg active:scale-95 transition-all cursor-pointer"
+                          >
+                            <Plus className="h-4 w-4 text-sky-400" />
+                            <span>+ TIRAR PRÓXIMA PARTE</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const allCaptured = [...receiptParts];
+                              stopCamera();
+                              processReceiptImages(allCaptured);
+                            }}
+                            className="flex-1 py-3 px-4 rounded-xl bg-gradient-to-r from-fuchsia-600 via-purple-600 to-amber-500 hover:from-fuchsia-500 hover:via-purple-500 hover:to-amber-400 text-white font-black text-xs uppercase tracking-wide flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(192,38,211,0.5)] active:scale-95 transition-all cursor-pointer"
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                            <span>CONCLUIR E LER COMPROVANTE ({receiptParts.length})</span>
+                          </button>
+                        </div>
+
+                        <div className="flex items-center justify-center gap-6 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              removeReceiptPart(justCapturedPart.id);
+                              setCameraJustCapturedPartId(null);
+                            }}
+                            className="text-[11px] font-semibold text-amber-300 hover:text-amber-200 underline cursor-pointer"
+                          >
+                            Refazer esta foto
+                          </button>
+                          <button
+                            type="button"
+                            onClick={stopCamera}
+                            className="text-[11px] font-semibold text-slate-300 hover:text-white cursor-pointer"
+                          >
+                            Voltar ao formulário
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="absolute bottom-0 inset-x-0 z-20 px-5 pt-12 pb-[calc(1.75rem+env(safe-area-inset-bottom))] bg-gradient-to-t from-black/90 via-black/55 to-transparent flex items-center justify-between gap-3">
+                        <div className="flex-1 flex justify-start">
+                          <button
+                            type="button"
+                            onClick={stopCamera}
+                            className="px-4 py-2.5 rounded-full bg-black/60 hover:bg-black/80 border border-white/25 backdrop-blur-md text-xs font-bold text-white flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                          >
+                            <X className="h-4 w-4" />
+                            <span>Cancelar</span>
+                          </button>
+                        </div>
+
+                        <div className="shrink-0 flex flex-col items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={captureCameraPhoto}
+                            aria-label="Capturar Foto"
+                            title="Capturar Foto"
+                            className="h-20 w-20 rounded-full border-4 border-white bg-white/20 p-1.5 shadow-2xl shadow-black/70 active:scale-90 transition-transform flex items-center justify-center cursor-pointer"
+                          >
+                            <span className="w-full h-full rounded-full bg-white hover:bg-sky-50 flex items-center justify-center text-slate-950 shadow-inner transition-colors">
+                              <Camera className="h-7 w-7" />
+                            </span>
+                          </button>
+                          <span className="text-[11px] font-bold text-white tracking-wide drop-shadow">
+                            {receiptParts.length === 0
+                              ? "Capturar Parte 1"
+                              : `Capturar Parte ${receiptParts.length + 1}`}
+                          </span>
+                        </div>
+
+                        <div className="flex-1 flex justify-end items-center gap-2">
+                          {receiptParts.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const allCaptured = [...receiptParts];
+                                stopCamera();
+                                processReceiptImages(allCaptured);
+                              }}
+                              className="px-3 py-2 rounded-full bg-gradient-to-r from-fuchsia-600 to-amber-500 text-white text-[11px] font-black shadow-lg active:scale-95 transition-all cursor-pointer"
+                            >
+                              Ler ({receiptParts.length})
+                            </button>
+                          )}
+                          {availableCameras.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const currentIndex = availableCameras.findIndex(
+                                  (cam) => cam.deviceId === selectedCameraId
+                                );
+                                const nextCam =
+                                  availableCameras[(currentIndex + 1) % availableCameras.length];
+                                if (nextCam?.deviceId) {
+                                  startCamera(nextCam.deviceId);
+                                }
+                              }}
+                              aria-label="Alternar câmera"
+                              title="Alternar câmera"
+                              className="p-3 rounded-full bg-black/60 hover:bg-black/80 border border-white/25 backdrop-blur-md text-white active:scale-95 transition-all cursor-pointer"
+                            >
+                              <RefreshCw className="h-5 w-5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>,
           document.body

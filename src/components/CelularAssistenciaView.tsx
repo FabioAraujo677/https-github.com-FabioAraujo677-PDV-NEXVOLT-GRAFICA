@@ -824,6 +824,18 @@ export function CelularAssistenciaView({
     }
   };
 
+  const [catalogMetaVersion, setCatalogMetaVersion] = useState(0);
+
+  useEffect(() => {
+    const bumpMeta = () => setCatalogMetaVersion((v) => v + 1);
+    window.addEventListener("products_updated", bumpMeta);
+    window.addEventListener("categories_updated", bumpMeta);
+    return () => {
+      window.removeEventListener("products_updated", bumpMeta);
+      window.removeEventListener("categories_updated", bumpMeta);
+    };
+  }, []);
+
   const celularCatalogProducts = useMemo(() => {
     const list = Array.isArray(catalogProducts) ? catalogProducts : [];
     const metaMap = loadProductMetaMap(companyScopeId);
@@ -833,7 +845,7 @@ export function CelularAssistenciaView({
         p.status !== "rascunho" &&
         resolveProductSegment(p, metaMap, companyScopeId) === "Celular"
     );
-  }, [catalogProducts, companyScopeId]);
+  }, [catalogProducts, companyScopeId, catalogMetaVersion]);
 
   const activeAutocompleteLine = useMemo(
     () => lines.find((l) => l.id === activeAutocompleteLineId) || null,
@@ -843,9 +855,15 @@ export function CelularAssistenciaView({
   const lineAutocompleteSuggestions = useMemo(() => {
     if (!activeAutocompleteLine) return [];
     const q = activeAutocompleteLine.description.trim().toLowerCase();
-    if (q.length < 2) return [];
+    if (q.length < 1) return celularCatalogProducts.slice(0, 10);
     return celularCatalogProducts
       .filter((p) => (p.description || "").toLowerCase().includes(q))
+      .sort((a, b) => {
+        const aStarts = (a.description || "").toLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = (b.description || "").toLowerCase().startsWith(q) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return (a.description || "").localeCompare(b.description || "", "pt-BR");
+      })
       .slice(0, 10);
   }, [activeAutocompleteLine, celularCatalogProducts]);
 
@@ -876,6 +894,12 @@ export function CelularAssistenciaView({
           (p.barcode || p.codigo_barras || "").toLowerCase().includes(q) ||
           (p.category || p.categoria || "").toLowerCase().includes(q)
       )
+      .sort((a, b) => {
+        const aStarts = (a.description || "").toLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = (b.description || "").toLowerCase().startsWith(q) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return (a.description || "").localeCompare(b.description || "", "pt-BR");
+      })
       .slice(0, 8);
   }, [celularCatalogProducts, partSearch]);
 

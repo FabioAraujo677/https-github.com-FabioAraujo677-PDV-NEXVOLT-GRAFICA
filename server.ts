@@ -1342,15 +1342,22 @@ function registerApiRoutes(app: express.Express) {
     }
   });
 
-  // API to analyze expense receipt/invoice
+  // API to analyze expense receipt/invoice (supports single or multi-part sequential receipt photos)
   app.post("/api/analyze-expense", async (req, res) => {
     try {
-      const { imageBase64, mimeType } = req.body || {};
-      if (!imageBase64) {
+      const { imageBase64, mimeType, images } = req.body || {};
+      const rawInputs: Array<{ imageBase64?: unknown; mimeType?: unknown }> =
+        Array.isArray(images) && images.length > 0
+          ? images
+          : imageBase64
+          ? [{ imageBase64, mimeType }]
+          : [];
+
+      if (rawInputs.length === 0) {
         return res.status(400).json({
-          error: "Nenhuma imagem foi recebida. Detalhe técnico: 400 - imageBase64 ausente.",
+          error: "Nenhuma imagem foi recebida. Detalhe técnico: 400 - imageBase64/images ausente.",
           statusCode: 400,
-          technicalMessage: "Campo imageBase64 ausente no corpo da requisição.",
+          technicalMessage: "Nenhuma imagem enviada no corpo da requisição.",
         });
       }
 
@@ -1364,12 +1371,24 @@ function registerApiRoutes(app: express.Express) {
         });
       }
 
-      const rawStr = String(imageBase64).trim();
-      const cleanBase64 = rawStr
-        .replace(/^data:[^;]+;base64,/i, "")
-        .replace(/\s+/g, "");
+      const normalizedImages = rawInputs
+        .map((entry) => {
+          const rawStr = String(entry?.imageBase64 || "").trim();
+          const cleanBase64 = rawStr
+            .replace(/^data:[^;]+;base64,/i, "")
+            .replace(/\s+/g, "");
+          const entryMime = entry?.mimeType;
+          const cleanMimeType =
+            typeof entryMime === "string" && /^image\/[a-z0-9.+-]+$/i.test(entryMime.trim())
+              ? entryMime.trim()
+              : rawStr.startsWith("data:")
+              ? rawStr.slice(5, rawStr.indexOf(";")) || "image/jpeg"
+              : "image/jpeg";
+          return { data: cleanBase64, mimeType: cleanMimeType };
+        })
+        .filter((img) => img.data.length > 0);
 
-      if (!cleanBase64) {
+      if (normalizedImages.length === 0) {
         return res.status(400).json({
           error: "Imagem em base64 vazia ou inválida. Detalhe técnico: 400 - Base64 vazio após remoção do prefixo.",
           statusCode: 400,
@@ -1377,30 +1396,31 @@ function registerApiRoutes(app: express.Express) {
         });
       }
 
-      const cleanMimeType =
-        typeof mimeType === "string" && /^image\/[a-z0-9.+-]+$/i.test(mimeType.trim())
-          ? mimeType.trim()
-          : rawStr.startsWith("data:")
-          ? rawStr.slice(5, rawStr.indexOf(";")) || "image/jpeg"
-          : "image/jpeg";
+      const multiPartInstruction =
+        normalizedImages.length > 1
+          ? `Estas ${normalizedImages.length} imagens são partes sequenciais de um único cupom fiscal/recibo longo (Parte 1, Parte 2, etc.). Una os dados de todas as fotos em um único registro: extraia o nome do estabelecimento, telefone, data, a lista unificada de todos os produtos (eliminando qualquer item duplicado caso apareça repetido na emenda entre uma foto e outra) e o valor total final do cupom.\n\n`
+          : "";
+
+      const imageContentParts = normalizedImages.map((img) => ({
+        inlineData: {
+          data: img.data,
+          mimeType: img.mimeType,
+        },
+      }));
 
       const ai = getAiInstance();
       const response = await generateReceiptContentWithFallback(ai, {
         contents: [
-          {
-            inlineData: {
-              data: cleanBase64,
-              mimeType: cleanMimeType,
-            },
-          },
+          ...imageContentParts,
           {
             text:
+              multiPartInstruction +
               "Você é um leitor especialista de cupons fiscais brasileiros (NFC-e, SAT, Cupom Não-Fiscal, NF-e e recibos comerciais).\n" +
-              "Analise a imagem enviada com máxima atenção ao texto impresso (mesmo em fontes pequenas ou cupom térmico) e extraia EXATAMENTE estes campos:\n\n" +
+              "Analise a(s) imagem(ns) enviada(s) com máxima atenção ao texto impresso (mesmo em fontes pequenas ou cupom térmico) e extraia EXATAMENTE estes campos:\n\n" +
               "1. 'estabelecimento': Nome da empresa/loja impresso no cabeçalho do cupom (Ex: 'LARA ACESSORIOS EIRELI ME', 'POSTO IPIRANGA', 'KALUNGA'). NÃO invente texto genérico; leia exatamente o nome do emissor.\n" +
               "2. 'valor_total': Valor total final pago pelo consumidor no cupom (Ex: procure 'VALOR TOTAL R$', 'TOTAL R$', 'VALOR A PAGAR', 'DINHEIRO', 'CARTÃO'). Retorne número decimal puro (Ex: 6.00 para R$ 6,00).\n" +
               "3. 'data': Data de emissão do cupom convertida estritamente para o formato YYYY-MM-DD (Ex: se no cupom estiver '10/07/2019', retorne '2019-07-10'). Se não houver data legível, retorne string vazia ''.\n" +
-              "4. 'itens': Lista com cada produto/serviço discriminado no corpo do cupom contendo obrigatoriamente:\n" +
+              "4. 'itens': Lista unificada com cada produto/serviço discriminado no corpo do cupom (sem duplicar itens repetidos nas bordas entre fotos) contendo obrigatoriamente:\n" +
               "   - 'produto': Nome/descrição limpa do produto (Ex: 'ANEL', 'PAPEL A4 500FL').\n" +
               "   - 'qtd': Quantidade numérica comprada (Ex: 1, 2). Se não explícito, use 1.\n" +
               "   - 'valor': Valor numérico do item em Reais (Ex: 6.00 para 1 UN x 6,00).\n" +

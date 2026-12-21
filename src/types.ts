@@ -371,7 +371,7 @@ export function normalizeBusinessSegment(val: unknown): BusinessSegment | null {
     .toLowerCase()
     .trim();
   if (!clean) return null;
-  if (clean === "grafica" || clean.includes("grafica")) return "Gráfica";
+  if (clean === "grafica" || clean === "grafico" || clean.includes("grafica") || clean.includes("grafico")) return "Gráfica";
   if (clean === "papelaria" || clean.includes("papelaria") || clean.includes("balcao")) return "Papelaria";
   if (clean === "celular" || clean.includes("celular") || clean.includes("assistencia") || clean === "os") return "Celular";
   return null;

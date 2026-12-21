@@ -2002,15 +2002,27 @@ export function SaleForm({
     return set;
   }, [mergedCatalogProducts]);
 
+  const [catalogMetaVersion, setCatalogMetaVersion] = useState(0);
+
+  useEffect(() => {
+    const bumpMeta = () => setCatalogMetaVersion((v) => v + 1);
+    window.addEventListener("products_updated", bumpMeta);
+    window.addEventListener("categories_updated", bumpMeta);
+    return () => {
+      window.removeEventListener("products_updated", bumpMeta);
+      window.removeEventListener("categories_updated", bumpMeta);
+    };
+  }, []);
+
   const graficaCatalogProducts = useMemo(() => {
     const metaMap = loadProductMetaMap(graficaScopeId);
     return mergedCatalogProducts.filter((p) => {
       if (p.is_draft || p.status === "rascunho") return false;
       const resolvedSeg = resolveProductSegment(p, metaMap, graficaScopeId);
       if (resolvedSeg === "Papelaria" || resolvedSeg === "Celular") return false;
-      return isGraficaOrLegacyQuickSale(p) || resolvedSeg === "Gráfica";
+      return resolvedSeg === "Gráfica" || isGraficaOrLegacyQuickSale(p);
     });
-  }, [mergedCatalogProducts, graficaScopeId]);
+  }, [mergedCatalogProducts, graficaScopeId, catalogMetaVersion]);
 
   const activeDescAutocompleteItem = useMemo(
     () =>
@@ -2026,12 +2038,18 @@ export function SaleForm({
       .trim()
       .toLowerCase();
     if (q.length < 1) {
-      return isPricingLocked ? graficaCatalogProducts.slice(0, 20) : [];
+      return graficaCatalogProducts.slice(0, 15);
     }
     return graficaCatalogProducts
       .filter((p) => (p.description || "").toLowerCase().includes(q))
+      .sort((a, b) => {
+        const aStarts = (a.description || "").toLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = (b.description || "").toLowerCase().startsWith(q) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return (a.description || "").localeCompare(b.description || "", "pt-BR");
+      })
       .slice(0, 12);
-  }, [activeDescAutocompleteItem, graficaCatalogProducts, isPricingLocked]);
+  }, [activeDescAutocompleteItem, graficaCatalogProducts]);
 
   const handleSelectGraficaSuggestion = (itemId: string, prod: CatalogProduct) => {
     const safeItems = Array.isArray(items) ? items : [];

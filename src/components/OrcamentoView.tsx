@@ -343,6 +343,18 @@ export function OrcamentoView({
     } catch {}
   };
 
+  const [catalogMetaVersion, setCatalogMetaVersion] = useState(0);
+
+  useEffect(() => {
+    const bumpMeta = () => setCatalogMetaVersion((v) => v + 1);
+    window.addEventListener("products_updated", bumpMeta);
+    window.addEventListener("categories_updated", bumpMeta);
+    return () => {
+      window.removeEventListener("products_updated", bumpMeta);
+      window.removeEventListener("categories_updated", bumpMeta);
+    };
+  }, []);
+
   // Filtro Exclusivo da Gráfica: catálogo exclusivo do módulo Gráfica (sem Papelaria e sem Celular)
   const graficaCatalogProducts = useMemo(() => {
     const safeCatalog = Array.isArray(dbCatalogProducts) ? dbCatalogProducts : [];
@@ -353,7 +365,7 @@ export function OrcamentoView({
         p.status !== "rascunho" &&
         resolveProductSegment(p, metaMap, companyScopeId) === "Gráfica"
     );
-  }, [dbCatalogProducts, companyScopeId]);
+  }, [dbCatalogProducts, companyScopeId, catalogMetaVersion]);
 
   // Autocomplete para o campo "Descrição do produto/serviço..." das linhas de itens avulsos
   const [activeInlineDescId, setActiveInlineDescId] = useState<string | null>(null);
@@ -384,9 +396,15 @@ export function OrcamentoView({
   const inlineDescSuggestions = useMemo(() => {
     if (!activeInlineRow) return [];
     const q = (activeInlineRow.description || "").trim().toLowerCase();
-    if (q.length < 1) return [];
+    if (q.length < 1) return graficaCatalogProducts.slice(0, 10);
     return graficaCatalogProducts
       .filter((p) => (p.description || "").toLowerCase().includes(q))
+      .sort((a, b) => {
+        const aStarts = (a.description || "").toLowerCase().startsWith(q) ? 0 : 1;
+        const bStarts = (b.description || "").toLowerCase().startsWith(q) ? 0 : 1;
+        if (aStarts !== bStarts) return aStarts - bStarts;
+        return (a.description || "").localeCompare(b.description || "", "pt-BR");
+      })
       .slice(0, 10);
   }, [activeInlineRow, graficaCatalogProducts]);
 

@@ -2874,6 +2874,8 @@ export function PapelariaPdvView({
         extractedItems={batchExtractedItems}
         availableCategories={availableCategories}
         defaultCategory={selectedCategory !== "Todas" ? selectedCategory : "Geral"}
+        defaultSegment="Papelaria"
+        availableSegments={["Papelaria"]}
         onCreateCategory={(newCat) => {
           ensureCategoryExists(newCat);
         }}

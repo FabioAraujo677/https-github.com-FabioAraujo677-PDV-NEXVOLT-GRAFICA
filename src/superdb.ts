@@ -2629,7 +2629,7 @@ export async function dbGetCatalogProducts(userId?: string): Promise<CatalogProd
               companyId: row.company_id || row.companyId || companyId
             } as unknown as CatalogProduct;
             const pSeg =
-              normalizeBusinessSegment(row.segmento ?? row.segment ?? prodSegMap[prodId]) ||
+              normalizeBusinessSegment(row.segmento ?? row.segment ?? row.modulo ?? prodSegMap[prodId]) ||
               inferProductSegment(baseProd);
             return {
               ...baseProd,

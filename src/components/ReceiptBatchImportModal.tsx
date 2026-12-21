@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import { BusinessSegment } from "../types";
 import { ExtractedReceiptItem } from "../utils/receiptPhotoReader";
 import { normalizeCategoryKey } from "../utils/productCategories";
 
@@ -23,6 +24,7 @@ export interface BatchImportDraftRow {
   costPrice: string;
   salePrice: string;
   category: string;
+  segmento: BusinessSegment;
 }
 
 export interface BatchConfirmedProduct {
@@ -32,6 +34,7 @@ export interface BatchConfirmedProduct {
   costPrice: number;
   salePrice: number;
   category: string;
+  segmento: BusinessSegment;
 }
 
 interface ReceiptBatchImportModalProps {
@@ -40,6 +43,9 @@ interface ReceiptBatchImportModalProps {
   extractedItems: ExtractedReceiptItem[];
   availableCategories: string[];
   defaultCategory?: string;
+  defaultSegment?: BusinessSegment;
+  availableSegments?: BusinessSegment[];
+  onSegmentChange?: (segment: BusinessSegment) => void;
   onCreateCategory: (name: string) => void;
   onSaveSelected: (items: BatchConfirmedProduct[]) => Promise<boolean>;
   addToast: (
@@ -83,15 +89,27 @@ export function ReceiptBatchImportModal({
   extractedItems,
   availableCategories,
   defaultCategory = "Geral",
+  defaultSegment = "Gráfica",
+  availableSegments = ["Gráfica", "Papelaria", "Celular"],
+  onSegmentChange,
   onCreateCategory,
   onSaveSelected,
   addToast,
 }: ReceiptBatchImportModalProps) {
   const [rows, setRows] = useState<BatchImportDraftRow[]>([]);
   const [bulkCategory, setBulkCategory] = useState<string>(defaultCategory);
+  const [bulkSegment, setBulkSegment] = useState<BusinessSegment>(defaultSegment);
   const [showNewBulkCat, setShowNewBulkCat] = useState(false);
   const [newBulkCatName, setNewBulkCatName] = useState("");
   const [isSaving, setIsSaving] = useState(false);
+
+  const segmentChoices = useMemo<BusinessSegment[]>(() => {
+    const base =
+      Array.isArray(availableSegments) && availableSegments.length > 0
+        ? availableSegments
+        : (["Gráfica", "Papelaria", "Celular"] as BusinessSegment[]);
+    return base.includes(defaultSegment) ? base : [defaultSegment, ...base];
+  }, [availableSegments, defaultSegment]);
 
   const categoryChoices = useMemo(() => {
     const clean = availableCategories.filter(
@@ -106,7 +124,9 @@ export function ReceiptBatchImportModal({
       defaultCategory && normalizeCategoryKey(defaultCategory) !== "todas"
         ? defaultCategory
         : "Geral";
+    const initSeg: BusinessSegment = defaultSegment || "Gráfica";
     setBulkCategory(initCat);
+    setBulkSegment(initSeg);
     setRows(
       (Array.isArray(extractedItems) ? extractedItems : []).map((it) => ({
         id: generateRowId(),
@@ -118,9 +138,10 @@ export function ReceiptBatchImportModal({
           : "0,00",
         salePrice: "",
         category: initCat,
+        segmento: initSeg,
       }))
     );
-  }, [isOpen, extractedItems, defaultCategory]);
+  }, [isOpen, extractedItems, defaultCategory, defaultSegment]);
 
   const selectedRows = useMemo(() => rows.filter((r) => r.selected), [rows]);
   const allSelected = rows.length > 0 && selectedRows.length === rows.length;
@@ -153,6 +174,14 @@ export function ReceiptBatchImportModal({
   const toggleAll = () => {
     const nextState = !allSelected;
     setRows((prev) => prev.map((r) => ({ ...r, selected: nextState })));
+  };
+
+  const applyBulkSegment = (seg: BusinessSegment) => {
+    setBulkSegment(seg);
+    onSegmentChange?.(seg);
+    setRows((prev) =>
+      prev.map((r) => (r.selected ? { ...r, segmento: seg } : r))
+    );
   };
 
   const applyBulkCategory = (targetCat?: string) => {
@@ -229,6 +258,7 @@ export function ReceiptBatchImportModal({
       costPrice: Number(parseCurrency(r.costPrice).toFixed(2)),
       salePrice: Number(parseCurrency(r.salePrice).toFixed(2)),
       category: r.category.trim() || "Geral",
+      segmento: r.segmento || bulkSegment || defaultSegment || "Gráfica",
     }));
 
     setIsSaving(true);
@@ -310,6 +340,43 @@ export function ReceiptBatchImportModal({
                 </button>
               ))}
             </div>
+              <div className="h-4 w-px bg-slate-800 hidden sm:block" />
+
+              {/* Segmento Destino Selector */}
+              <div className="flex items-center gap-1 flex-wrap">
+                <span className="text-[11px] font-bold text-slate-400 mr-0.5">
+                  Segmento:
+                </span>
+                {segmentChoices.map((seg) => {
+                  const isActive = bulkSegment === seg;
+                  const segLabel =
+                    seg === "Gráfica"
+                      ? "GRÁFICO"
+                      : seg === "Papelaria"
+                      ? "PAPELARIA"
+                      : "CELULAR";
+                  const activeCls =
+                    seg === "Gráfica"
+                      ? "bg-fuchsia-500/25 border-fuchsia-400 text-fuchsia-200 shadow-[0_0_10px_rgba(217,70,239,0.28)]"
+                      : seg === "Papelaria"
+                      ? "bg-emerald-500/25 border-emerald-400 text-emerald-200 shadow-[0_0_10px_rgba(16,185,129,0.25)]"
+                      : "bg-sky-500/25 border-sky-400 text-sky-200 shadow-[0_0_10px_rgba(56,189,248,0.25)]";
+                  return (
+                    <button
+                      key={seg}
+                      type="button"
+                      onClick={() => applyBulkSegment(seg)}
+                      className={`px-2 py-1 rounded-lg border text-[10px] font-black uppercase tracking-wider cursor-pointer transition ${
+                        isActive
+                          ? activeCls
+                          : "bg-slate-900 border-slate-700 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      {segLabel}
+                    </button>
+                  );
+                })}
+              </div>
           </div>
 
           {/* Bulk Category Assignment */}

@@ -8929,6 +8929,7 @@ export default function App() {
                     setCatalogProducts={setCatalogProducts}
                     addToast={addToast}
                     currentUser={currentUser}
+                    company={company}
                   />
                 </React.Suspense>
               ) : activeTab === "clientes" ? (

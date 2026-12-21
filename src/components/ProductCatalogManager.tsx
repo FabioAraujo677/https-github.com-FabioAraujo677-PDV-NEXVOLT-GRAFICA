@@ -24,7 +24,7 @@ import {
   Pencil,
   Smartphone
 } from "lucide-react";
-import { BusinessSegment, CatalogProduct, DeletionAuditRecord, User, inferProductSegment } from "../types";
+import { BusinessSegment, CatalogProduct, CompanyProfile, DeletionAuditRecord, User, inferProductSegment, resolveCompanyModules } from "../types";
 import { getSuperdb, isSuperDbConfigured, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput, resolveCompanyId } from "../superdb";
 import { saveLocalDeletionAuditRecord } from "../utils/deletionAudit";
 import { dedupeById } from "../utils/dedupe";
@@ -51,6 +51,9 @@ import {
   ReceiptBatchImportModal,
 } from "./ReceiptBatchImportModal";
 
+const getSegmentBadgeLabel = (seg: BusinessSegment): string =>
+  seg === "Gráfica" ? "GRÁFICO" : seg === "Papelaria" ? "PAPELARIA" : "CELULAR";
+
 // Helper to generate a valid RFC4122 v4 UUID
 const generateProductUUID = (): string => {
   if (typeof window !== "undefined" && window.crypto && typeof window.crypto.randomUUID === "function") {
@@ -68,23 +71,34 @@ interface ProductCatalogManagerProps {
   setCatalogProducts: React.Dispatch<React.SetStateAction<CatalogProduct[]>>;
   addToast: (message: string, type?: "success" | "info" | "warning" | "error" | "goal") => void;
   currentUser: User | null;
+  company?: CompanyProfile | null;
 }
 
 export function ProductCatalogManager({
   catalogProducts,
   setCatalogProducts,
   addToast,
-  currentUser
+  currentUser,
+  company
 }: ProductCatalogManagerProps) {
   const companyOwnerId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
   const categoryScopeId = companyOwnerId;
   const productsCacheKey = companyOwnerId ? `NUCLEO_PRODUCTS_${companyOwnerId}` : "";
   const deletedProductsCacheKey = companyOwnerId ? `NUCLEO_DELETED_PRODUCTS_${companyOwnerId}` : "";
 
+  const companyModules = React.useMemo(() => resolveCompanyModules(company), [company]);
+  const activeSegments = React.useMemo<BusinessSegment[]>(() => {
+    const list: BusinessSegment[] = [];
+    if (companyModules.grafica) list.push("Gráfica");
+    if (companyModules.papelaria) list.push("Papelaria");
+    if (companyModules.celular) list.push("Celular");
+    return list.length > 0 ? list : ["Gráfica"];
+  }, [companyModules]);
+
   // Form Fields State
   const [editingId, setEditingId] = useState<string | null>(null);
   const [description, setDescription] = useState("");
-  const [productSegment, setProductSegment] = useState<BusinessSegment>("Gráfica");
+  const [productSegment, setProductSegment] = useState<BusinessSegment>(() => activeSegments[0] || "Gráfica");
   const [productCategory, setProductCategory] = useState("Geral");
   const [costPrice, setCostPrice] = useState("");
   const [salePrice, setSalePrice] = useState("");
@@ -104,6 +118,15 @@ export function ProductCatalogManager({
   const [inlineNewCatName, setInlineNewCatName] = useState("");
   const [deleteConfirmCategory, setDeleteConfirmCategory] = useState<string | null>(null);
   const [isDeletingCategory, setIsDeletingCategory] = useState(false);
+
+  useEffect(() => {
+    if (!editingId && !activeSegments.includes(productSegment)) {
+      setProductSegment(activeSegments[0] || "Gráfica");
+    }
+    if (selectedSegmentFilter !== "Todos" && !activeSegments.includes(selectedSegmentFilter)) {
+      setSelectedSegmentFilter("Todos");
+    }
+  }, [activeSegments, editingId, productSegment, selectedSegmentFilter]);
 
   // Filtering and Success States
   const [searchTerm, setSearchTerm] = useState("");
@@ -312,8 +335,7 @@ export function ProductCatalogManager({
       ) {
         nextCats.push(cat);
       }
-      const batchSeg: BusinessSegment =
-        selectedSegmentFilter !== "Todos" ? selectedSegmentFilter : productSegment;
+      const batchSeg: BusinessSegment = item.segmento || productSegment || activeSegments[0] || "Gráfica";
       const prod: CatalogProduct = {
         id,
         description: item.description.trim(),
@@ -417,10 +439,16 @@ export function ProductCatalogManager({
     }
   };
 
-  const resetForm = () => {
+  const resetForm = (preserveActiveSegment = false) => {
     setEditingId(null);
     setDescription("");
-    setProductSegment(selectedSegmentFilter !== "Todos" ? selectedSegmentFilter : "Gráfica");
+    if (!preserveActiveSegment) {
+      setProductSegment(
+        selectedSegmentFilter !== "Todos" && activeSegments.includes(selectedSegmentFilter)
+          ? selectedSegmentFilter
+          : activeSegments[0] || "Gráfica"
+      );
+    }
     setProductCategory("Geral");
     setShowInlineNewCat(false);
     setInlineNewCatName("");
@@ -532,7 +560,7 @@ export function ProductCatalogManager({
     }
     window.dispatchEvent(new CustomEvent("products_updated"));
 
-    resetForm();
+    resetForm(!editingId);
   };
 
   const handleRestoreProduct = async (product: CatalogProduct) => {
@@ -790,13 +818,15 @@ export function ProductCatalogManager({
                 />
               </div>
 
-              {/* Segmento Selector (Gráfica / Papelaria / Celular) */}
+              {/* Segmento Selector (GRÁFICO / PAPELARIA / CELULAR) */}
               <div>
                 <label className="block text-[10px] uppercase font-bold text-slate-400 mb-1.5 tracking-wider">
                   Segmento <span className="text-brand-magenta">*</span>
                 </label>
                 <div className="grid grid-cols-3 gap-1.5">
-                  {(["Gráfica", "Papelaria", "Celular"] as BusinessSegment[]).map((seg) => {
+                  {(["Gráfica", "Papelaria", "Celular"] as BusinessSegment[])
+                    .filter((seg) => activeSegments.includes(seg) || (Boolean(editingId) && productSegment === seg))
+                    .map((seg) => {
                     const isActive = productSegment === seg;
                     const activeClass =
                       seg === "Gráfica"
@@ -809,13 +839,20 @@ export function ProductCatalogManager({
                         key={seg}
                         type="button"
                         onClick={() => setProductSegment(seg)}
-                        className={`py-2 px-2 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                        className={`py-2 px-2 rounded-xl border text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer flex items-center justify-center gap-1 ${
                           isActive
                             ? activeClass
                             : "bg-slate-950 border-slate-850 text-slate-400 hover:text-white hover:border-slate-700"
                         }`}
                       >
-                        {seg === "Gráfica" ? "🖨️ Gráfica" : seg === "Papelaria" ? "✏️ Papelaria" : "📱 Celular"}
+                        {seg === "Gráfica" ? (
+                          <Printer className="h-3.5 w-3.5 shrink-0" />
+                        ) : seg === "Papelaria" ? (
+                          <Pencil className="h-3.5 w-3.5 shrink-0" />
+                        ) : (
+                          <Smartphone className="h-3.5 w-3.5 shrink-0" />
+                        )}
+                        <span>{getSegmentBadgeLabel(seg)}</span>
                       </button>
                     );
                   })}
@@ -1079,72 +1116,6 @@ export function ProductCatalogManager({
             </div>
           </div>
 
-          {/* Barra de Filtros do Catálogo (4 pílulas neon por segmento) */}
-          {!showDeletedLog && (
-            <div className="flex flex-wrap items-center gap-2 px-0.5">
-              {(
-                [
-                  {
-                    seg: "Todos" as const,
-                    label: "Todas",
-                    icon: LayoutGrid,
-                    activeClass:
-                      "bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-600 text-white border-cyan-300/80 shadow-lg shadow-cyan-500/40",
-                    inactiveClass:
-                      "bg-cyan-950/35 hover:bg-cyan-950/60 text-cyan-200 border-cyan-500/50 shadow-[0_0_12px_rgba(34,211,238,0.16)]",
-                  },
-                  {
-                    seg: "Gráfica" as const,
-                    label: "Gráfica",
-                    icon: Printer,
-                    activeClass:
-                      "bg-gradient-to-r from-pink-500 via-fuchsia-500 to-rose-600 text-white border-pink-300/80 shadow-lg shadow-pink-500/40",
-                    inactiveClass:
-                      "bg-pink-950/35 hover:bg-pink-950/60 text-pink-200 border-pink-500/55 shadow-[0_0_12px_rgba(236,72,153,0.18)]",
-                  },
-                  {
-                    seg: "Papelaria" as const,
-                    label: "Papelaria",
-                    icon: Pencil,
-                    activeClass:
-                      "bg-gradient-to-r from-amber-500 via-orange-500 to-amber-600 text-white border-amber-300/80 shadow-lg shadow-amber-500/40",
-                    inactiveClass:
-                      "bg-amber-950/35 hover:bg-amber-950/60 text-amber-200 border-amber-500/55 shadow-[0_0_12px_rgba(245,158,11,0.18)]",
-                  },
-                  {
-                    seg: "Celular" as const,
-                    label: "Assistência Técnica",
-                    icon: Smartphone,
-                    activeClass:
-                      "bg-gradient-to-r from-violet-500 via-purple-600 to-indigo-600 text-white border-violet-300/80 shadow-lg shadow-violet-500/40",
-                    inactiveClass:
-                      "bg-violet-950/35 hover:bg-violet-950/60 text-violet-200 border-violet-500/55 shadow-[0_0_12px_rgba(139,92,246,0.18)]",
-                  },
-                ] as const
-              ).map((btn) => {
-                const Icon = btn.icon;
-                const isSelected = selectedSegmentFilter === btn.seg;
-                return (
-                  <button
-                    key={btn.seg}
-                    type="button"
-                    onClick={() => {
-                      setSelectedSegmentFilter(btn.seg);
-                      setSelectedCategoryFilter("Todas");
-                    }}
-                    title={`${btn.label} (${segmentCounts[btn.seg]} itens)`}
-                    className={`px-4 py-1.5 rounded-full border text-xs font-semibold transition-all cursor-pointer active:scale-95 flex items-center gap-1.5 whitespace-nowrap ${
-                      isSelected ? btn.activeClass : btn.inactiveClass
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span>{btn.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
           {/* Active vs Deleted Toggle Bar */}
           <div className="flex items-center justify-between px-1 select-none">
             <span className="text-[11px] font-bold text-slate-400 uppercase tracking-widest font-mono">
@@ -1163,6 +1134,84 @@ export function ProductCatalogManager({
               {showDeletedLog ? "Ver Catálogo Ativo" : `Ver Itens Excluídos (${deletedProducts.length})`}
             </button>
           </div>
+
+          {/* Filtros rápidos por segmento no topo da lista (respeitando módulos ativos na aba Empresa) */}
+          {!showDeletedLog && (
+            <div className="flex flex-wrap items-center gap-2 px-0.5">
+              {(
+                [
+                  {
+                    seg: "Todos" as const,
+                    label: "TODOS",
+                    visible: true,
+                    icon: LayoutGrid,
+                    activeClass:
+                      "bg-gradient-to-r from-cyan-400 via-sky-500 to-blue-600 text-white border-cyan-300/80 shadow-lg shadow-cyan-500/40",
+                    inactiveClass:
+                      "bg-cyan-950/35 hover:bg-cyan-950/60 text-cyan-200 border-cyan-500/50 shadow-[0_0_12px_rgba(34,211,238,0.16)]",
+                  },
+                  {
+                    seg: "Gráfica" as const,
+                    label: "GRÁFICO",
+                    visible: companyModules.grafica,
+                    icon: Printer,
+                    activeClass:
+                      "bg-gradient-to-r from-pink-500 via-fuchsia-500 to-rose-600 text-white border-pink-300/80 shadow-lg shadow-pink-500/40",
+                    inactiveClass:
+                      "bg-pink-950/35 hover:bg-pink-950/60 text-pink-200 border-pink-500/55 shadow-[0_0_12px_rgba(236,72,153,0.18)]",
+                  },
+                  {
+                    seg: "Papelaria" as const,
+                    label: "PAPELARIA",
+                    visible: companyModules.papelaria,
+                    icon: Pencil,
+                    activeClass:
+                      "bg-gradient-to-r from-emerald-500 via-teal-500 to-emerald-600 text-white border-emerald-300/80 shadow-lg shadow-emerald-500/40",
+                    inactiveClass:
+                      "bg-emerald-950/35 hover:bg-emerald-950/60 text-emerald-200 border-emerald-500/55 shadow-[0_0_12px_rgba(16,185,129,0.18)]",
+                  },
+                  {
+                    seg: "Celular" as const,
+                    label: "CELULAR",
+                    visible: companyModules.celular,
+                    icon: Smartphone,
+                    activeClass:
+                      "bg-gradient-to-r from-sky-500 via-violet-600 to-indigo-600 text-white border-sky-300/80 shadow-lg shadow-sky-500/40",
+                    inactiveClass:
+                      "bg-sky-950/35 hover:bg-sky-950/60 text-sky-200 border-sky-500/55 shadow-[0_0_12px_rgba(56,189,248,0.18)]",
+                  },
+                ] as const
+              )
+                .filter((btn) => btn.visible)
+                .map((btn) => {
+                  const Icon = btn.icon;
+                  const isSelected = selectedSegmentFilter === btn.seg;
+                  return (
+                    <button
+                      key={btn.seg}
+                      type="button"
+                      onClick={() => {
+                        setSelectedSegmentFilter(btn.seg);
+                        setSelectedCategoryFilter("Todas");
+                        if (btn.seg !== "Todos" && !editingId && !description.trim()) {
+                          setProductSegment(btn.seg);
+                        }
+                      }}
+                      title={`${btn.label} (${segmentCounts[btn.seg]} itens)`}
+                      className={`px-3.5 py-1.5 rounded-full border text-[11px] font-black uppercase tracking-wider transition-all cursor-pointer active:scale-95 flex items-center gap-1.5 whitespace-nowrap ${
+                        isSelected ? btn.activeClass : btn.inactiveClass
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span>{btn.label}</span>
+                      <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-mono ${isSelected ? "bg-black/25 text-white" : "bg-black/30 text-slate-300"}`}>
+                        {segmentCounts[btn.seg]}
+                      </span>
+                    </button>
+                  );
+                })}
+            </div>
+          )}
 
           {/* Directory Listings container */}
           <div className="bg-brand-card border border-slate-800 rounded-2xl overflow-hidden shadow-lg shadow-black/20">
@@ -1278,7 +1327,7 @@ export function ProductCatalogManager({
                                     : "bg-sky-500/10 border-sky-500/35 text-sky-300";
                                 return (
                                   <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[9.5px] font-bold uppercase ${segBadgeClass}`}>
-                                    {seg}
+                                    {getSegmentBadgeLabel(seg)}
                                   </span>
                                 );
                               })()}
@@ -1514,6 +1563,9 @@ export function ProductCatalogManager({
         defaultCategory={
           selectedCategoryFilter !== "Todas" ? selectedCategoryFilter : "Geral"
         }
+        defaultSegment={productSegment}
+        availableSegments={activeSegments}
+        onSegmentChange={(seg) => setProductSegment(seg)}
         onCreateCategory={(newCat) => {
           ensureCategoryExists(newCat);
         }}

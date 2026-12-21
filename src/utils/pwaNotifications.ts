@@ -2,6 +2,81 @@
 
 export type DeviceNotificationStatus = "granted" | "default" | "denied" | "unsupported";
 
+const DEVICE_MASTER_NOTIF_KEY = "NUCLEO_DEVICE_MASTER_NOTIFS_ENABLED";
+const DEVICE_MASTER_NOTIF_EVENT = "nexvolt:device-master-notifs-changed";
+
+export function isDeviceNotificationsMasterEnabled(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    return window.localStorage.getItem(DEVICE_MASTER_NOTIF_KEY) !== "false";
+  } catch {
+    return true;
+  }
+}
+
+export function setDeviceNotificationsMasterEnabled(enabled: boolean): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(DEVICE_MASTER_NOTIF_KEY, String(enabled));
+  } catch {
+    // ignore storage errors
+  }
+  window.dispatchEvent(
+    new CustomEvent<boolean>(DEVICE_MASTER_NOTIF_EVENT, { detail: enabled })
+  );
+}
+
+export function subscribeDeviceNotificationsMaster(
+  callback: (enabled: boolean) => void
+): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onCustom = (e: Event) => {
+    const detail = (e as CustomEvent<boolean>).detail;
+    callback(typeof detail === "boolean" ? detail : isDeviceNotificationsMasterEnabled());
+  };
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === DEVICE_MASTER_NOTIF_KEY) {
+      callback(e.newValue !== "false");
+    }
+  };
+  window.addEventListener(DEVICE_MASTER_NOTIF_EVENT, onCustom);
+  window.addEventListener("storage", onStorage);
+  return () => {
+    window.removeEventListener(DEVICE_MASTER_NOTIF_EVENT, onCustom);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+export function unlockDeviceAudioSync(): void {
+  if (typeof window === "undefined") return;
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.0001, ctx.currentTime);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.01);
+    setTimeout(() => {
+      try {
+        void ctx.close();
+      } catch {
+        // ignore
+      }
+    }, 150);
+  } catch {
+    // ignore audio unlock errors
+  }
+}
+
 export function isNotificationSupported(): boolean {
   return typeof window !== "undefined" && "Notification" in window;
 }
@@ -105,6 +180,10 @@ export interface PwaNotificationPayload {
 export async function sendPwaNotification(
   payload: PwaNotificationPayload
 ): Promise<{ sent: boolean; via: "sw" | "window" | "none" }> {
+  if (!isDeviceNotificationsMasterEnabled()) {
+    return { sent: false, via: "none" };
+  }
+
   const icon = payload.icon || "/icon-512.png";
   const badge = payload.badge || "/icon-512.png";
   const vibrate = payload.vibrate || [220, 100, 220];

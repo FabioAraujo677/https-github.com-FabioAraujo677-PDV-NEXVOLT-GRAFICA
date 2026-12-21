@@ -70,6 +70,25 @@ function getAudioContext(): AudioContext | null {
   }
 }
 
+export function unlockWebAudio(): void {
+  const ctx = getAudioContext();
+  if (!ctx) return;
+  try {
+    if (ctx.state === "suspended") {
+      void ctx.resume().catch(() => {});
+    }
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, ctx.currentTime);
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    osc.start(ctx.currentTime);
+    osc.stop(ctx.currentTime + 0.01);
+  } catch {
+    // ignore autoplay unlock errors
+  }
+}
+
 export function isSoundEffectsEnabled(): boolean {
   if (typeof window === "undefined") return true;
   try {

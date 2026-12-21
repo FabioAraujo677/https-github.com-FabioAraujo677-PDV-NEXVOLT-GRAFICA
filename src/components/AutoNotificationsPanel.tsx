@@ -1,4 +1,4 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   BellRing,
   Clock,
@@ -14,6 +14,11 @@ import {
   ShieldCheck,
   Copy,
   Bell,
+  Smartphone,
+  Volume2,
+  VolumeX,
+  Lock,
+  Share,
 } from "lucide-react";
 import { CompanyProfile } from "../types";
 import {
@@ -22,6 +27,22 @@ import {
   DEFAULT_CASH_CLOSING_MESSAGE,
   formatNotificationTemplate,
 } from "../utils/notificationTemplates";
+import {
+  setSoundEffectsEnabled,
+  unlockWebAudio,
+} from "../utils/globalFeedback";
+import {
+  DeviceNotificationStatus,
+  getDeviceNotificationStatus,
+  isDeviceNotificationsMasterEnabled,
+  isIosDevice,
+  isStandalonePwa,
+  playReminderNotificationSound,
+  sendPwaNotification,
+  setDeviceNotificationsMasterEnabled,
+  subscribeDeviceNotificationsMaster,
+  unlockDeviceAudioSync,
+} from "../utils/pwaNotifications";
 
 interface AutoNotificationsPanelProps {
   overduePickupAlertEnabled: boolean;
@@ -46,6 +67,9 @@ interface AutoNotificationsPanelProps {
   onPersistPartial: (overrides: Partial<CompanyProfile>, feedbackText: string) => Promise<void>;
   savingKey: string | null;
   feedbackBanner: { type: "success" | "error"; text: string } | null;
+  soundEnabled?: boolean;
+  onToggleSound?: (enabled: boolean) => void;
+  companyName?: string;
 }
 
 type NotificationCardId = "overdue_pickup" | "today_delivery" | "cash_closing";
@@ -70,6 +94,9 @@ export function AutoNotificationsPanel({
   onPersistPartial,
   savingKey,
   feedbackBanner,
+  soundEnabled = true,
+  onToggleSound,
+  companyName,
 }: AutoNotificationsPanelProps) {
   const [previewOpen, setPreviewOpen] = useState<Record<NotificationCardId, boolean>>({
     overdue_pickup: false,
@@ -77,6 +104,140 @@ export function AutoNotificationsPanel({
     cash_closing: false,
   });
   const [copiedId, setCopiedId] = useState<NotificationCardId | null>(null);
+  const [permStatus, setPermStatus] = useState<DeviceNotificationStatus>(() =>
+    getDeviceNotificationStatus()
+  );
+  const [masterPrefEnabled, setMasterPrefEnabled] = useState<boolean>(() =>
+    isDeviceNotificationsMasterEnabled()
+  );
+  const [requestingPerm, setRequestingPerm] = useState(false);
+  const [masterFeedback, setMasterFeedback] = useState<{
+    type: "success" | "info" | "denied";
+    text: string;
+  } | null>(null);
+
+  useEffect(() => {
+    const syncPerm = () => setPermStatus(getDeviceNotificationStatus());
+    syncPerm();
+    window.addEventListener("focus", syncPerm);
+    document.addEventListener("visibilitychange", syncPerm);
+    return () => {
+      window.removeEventListener("focus", syncPerm);
+      document.removeEventListener("visibilitychange", syncPerm);
+    };
+  }, []);
+
+  useEffect(() => {
+    return subscribeDeviceNotificationsMaster((enabled) => {
+      setMasterPrefEnabled(enabled);
+    });
+  }, []);
+
+  const showIosStandaloneHint = isIosDevice() && !isStandalonePwa();
+  const isDeviceActive =
+    masterPrefEnabled &&
+    soundEnabled !== false &&
+    (permStatus === "granted" || (showIosStandaloneHint && permStatus === "unsupported"));
+
+  const handleToggleMasterNotifications = () => {
+    if (isDeviceActive) {
+      setDeviceNotificationsMasterEnabled(false);
+      setMasterPrefEnabled(false);
+      setSoundEffectsEnabled(false);
+      onToggleSound?.(false);
+      setMasterFeedback({
+        type: "info",
+        text: "Notificações nativas e alertas sonoros silenciados neste aparelho.",
+      });
+      return;
+    }
+
+    // Desbloqueia Web Audio e ativa preferências imediatamente no toque do usuário
+    unlockWebAudio();
+    unlockDeviceAudioSync();
+    setDeviceNotificationsMasterEnabled(true);
+    setMasterPrefEnabled(true);
+    setSoundEffectsEnabled(true);
+    onToggleSound?.(true);
+
+    if (typeof window !== "undefined" && "Notification" in window) {
+      const currentPerm = getDeviceNotificationStatus();
+      if (currentPerm === "granted") {
+        setPermStatus("granted");
+        playReminderNotificationSound();
+        void sendPwaNotification({
+          title: companyName || "Central de Notificações",
+          body: "Notificações ativadas com sucesso neste aparelho!",
+          tag: "nucleo-device-master-on",
+          vibrate: [200, 100, 200],
+        });
+        setMasterFeedback({
+          type: "success",
+          text: "Notificações ativadas com sucesso neste aparelho!",
+        });
+        return;
+      }
+
+      if (currentPerm === "denied") {
+        setPermStatus("denied");
+        setMasterFeedback({
+          type: "denied",
+          text: "Permissão bloqueada no aparelho: toque no ícone de cadeado/ajustes ao lado do endereço do site -> Permissões -> Permitir Notificações.",
+        });
+        return;
+      }
+
+      // Chama Notification.requestPermission() diretamente dentro do evento de clique
+      setRequestingPerm(true);
+      Notification.requestPermission()
+        .then((result) => {
+          const normalized: DeviceNotificationStatus =
+            result === "granted" || result === "denied" || result === "default"
+              ? result
+              : "default";
+          setPermStatus(normalized);
+          if (normalized === "granted") {
+            playReminderNotificationSound();
+            void sendPwaNotification({
+              title: companyName || "Central de Notificações",
+              body: "Notificações ativadas com sucesso neste aparelho!",
+              tag: "nucleo-device-master-on",
+              vibrate: [200, 100, 200],
+            });
+            setMasterFeedback({
+              type: "success",
+              text: "Notificações ativadas com sucesso neste aparelho!",
+            });
+          } else if (normalized === "denied") {
+            setMasterFeedback({
+              type: "denied",
+              text: "Permissão bloqueada no aparelho: toque no ícone de cadeado/ajustes ao lado do endereço do site -> Permissões -> Permitir Notificações.",
+            });
+          } else {
+            setMasterFeedback({
+              type: "info",
+              text: "Permissão não confirmada. Toque em LIGAR novamente e escolha 'Permitir'.",
+            });
+          }
+        })
+        .catch(() => {
+          setPermStatus(getDeviceNotificationStatus());
+        })
+        .finally(() => {
+          setRequestingPerm(false);
+        });
+      return;
+    }
+
+    playReminderNotificationSound();
+    setPermStatus("unsupported");
+    setMasterFeedback({
+      type: "info",
+      text: showIosStandaloneHint
+        ? "No iPhone: toque em Compartilhar (↑) -> Adicionar à Tela de Início para ativar as notificações."
+        : "Alertas sonoros ativados neste aparelho.",
+    });
+  };
 
   const overduePickupRef = useRef<HTMLTextAreaElement>(null);
   const todayDeliveryRef = useRef<HTMLTextAreaElement>(null);
@@ -189,6 +350,149 @@ export function AutoNotificationsPanel({
 
       {/* Grid of Automatic Notifications */}
       <div className="grid grid-cols-1 gap-4">
+        {/* CHAVE MESTRA GERAL: LIGA / DESLIGA NOTIFICAÇÕES NESTE APARELHO */}
+        <div
+          className={`relative rounded-2xl border p-4 md:p-5 transition-all space-y-3.5 overflow-hidden ${
+            isDeviceActive
+              ? "bg-gradient-to-br from-slate-950 via-[#0c152b] to-cyan-950/35 border-cyan-400/55 shadow-[0_0_28px_rgba(6,182,212,0.18)]"
+              : permStatus === "denied"
+                ? "bg-gradient-to-br from-slate-950 via-[#1a0f18] to-rose-950/25 border-rose-500/45 shadow-[0_0_22px_rgba(244,63,94,0.12)]"
+                : "bg-gradient-to-br from-slate-950 via-slate-900/95 to-purple-950/25 border-purple-500/35 shadow-[0_0_22px_rgba(168,85,247,0.12)]"
+          }`}
+        >
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div
+                className={`p-3 rounded-xl border shrink-0 transition-all ${
+                  isDeviceActive
+                    ? "bg-cyan-500/20 border-cyan-400/50 text-cyan-300 shadow-[0_0_16px_rgba(34,211,238,0.3)]"
+                    : permStatus === "denied"
+                      ? "bg-rose-500/15 border-rose-500/40 text-rose-300"
+                      : "bg-purple-500/15 border-purple-400/40 text-purple-300"
+                }`}
+              >
+                <Smartphone className="h-6 w-6" />
+              </div>
+
+              <div className="min-w-0 space-y-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h4 className="text-xs md:text-sm font-black text-white uppercase tracking-wider">
+                    LIGA / DESLIGA NOTIFICAÇÕES NESTE APARELHO (CELULAR / COMPUTADOR)
+                  </h4>
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[10px] font-mono font-extrabold uppercase border inline-flex items-center gap-1 ${
+                      isDeviceActive
+                        ? "bg-emerald-500/15 border-emerald-400/45 text-emerald-300"
+                        : permStatus === "denied"
+                          ? "bg-rose-500/15 border-rose-400/45 text-rose-300"
+                          : "bg-slate-900 border-slate-700 text-slate-300"
+                    }`}
+                  >
+                    {isDeviceActive ? (
+                      <>
+                        <Volume2 className="h-3 w-3" />
+                        <span>Ativado Neste Aparelho</span>
+                      </>
+                    ) : permStatus === "denied" ? (
+                      <>
+                        <Lock className="h-3 w-3" />
+                        <span>Bloqueado no Navegador</span>
+                      </>
+                    ) : (
+                      <>
+                        <VolumeX className="h-3 w-3" />
+                        <span>Desligado</span>
+                      </>
+                    )}
+                  </span>
+                </div>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Ativa os alertas sonoros e notificações nativas na barra deste dispositivo
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              disabled={requestingPerm}
+              onClick={handleToggleMasterNotifications}
+              aria-pressed={isDeviceActive}
+              className={`shrink-0 inline-flex items-center justify-between gap-4 px-5 py-3 rounded-2xl border font-black text-xs uppercase tracking-wider transition-all cursor-pointer active:scale-95 disabled:opacity-60 min-w-[205px] ${
+                isDeviceActive
+                  ? "bg-gradient-to-r from-emerald-500/20 via-cyan-500/20 to-sky-500/20 border-cyan-400/60 text-white shadow-[0_0_22px_rgba(6,182,212,0.3)] hover:brightness-110"
+                  : "bg-gradient-to-r from-purple-600/25 via-fuchsia-500/20 to-orange-500/25 border-purple-400/55 text-white shadow-[0_0_18px_rgba(168,85,247,0.25)] hover:brightness-115"
+              }`}
+            >
+              <span className="flex items-center gap-2">
+                {isDeviceActive ? (
+                  <Volume2 className="h-4 w-4 text-emerald-300 shrink-0" />
+                ) : (
+                  <BellRing className="h-4 w-4 text-fuchsia-300 shrink-0" />
+                )}
+                <span>
+                  {requestingPerm
+                    ? "Solicitando..."
+                    : isDeviceActive
+                      ? "DESLIGAR"
+                      : "LIGAR"}
+                </span>
+              </span>
+
+              <span
+                className={`relative w-14 h-7 rounded-full border transition-all flex items-center px-1 ${
+                  isDeviceActive
+                    ? "bg-gradient-to-r from-emerald-400 to-cyan-400 border-cyan-200/70"
+                    : "bg-slate-900 border-slate-600"
+                }`}
+              >
+                <span
+                  className={`w-5 h-5 rounded-full bg-white shadow-md transition-transform ${
+                    isDeviceActive ? "translate-x-7" : "translate-x-0"
+                  }`}
+                />
+              </span>
+            </button>
+          </div>
+
+          {/* Orientação caso a permissão esteja bloqueada no aparelho */}
+          {permStatus === "denied" && (
+            <div className="p-3 rounded-xl bg-rose-950/45 border border-rose-500/45 text-rose-200 text-xs flex items-start gap-2.5 leading-relaxed">
+              <Lock className="h-4 w-4 text-rose-400 shrink-0 mt-0.5" />
+              <span>
+                Permissão bloqueada no aparelho: toque no ícone de cadeado/ajustes ao lado do endereço do site -&gt; Permissões -&gt; Permitir Notificações.
+              </span>
+            </div>
+          )}
+
+          {/* Dica automática para iPhone aberto fora da Tela de Início */}
+          {showIosStandaloneHint && (
+            <div className="p-3 rounded-xl bg-cyan-950/40 border border-cyan-400/40 text-cyan-200 text-xs flex items-start gap-2.5 leading-relaxed">
+              <Share className="h-4 w-4 text-cyan-300 shrink-0 mt-0.5" />
+              <span>
+                No iPhone: toque em Compartilhar (↑) -&gt; Adicionar à Tela de Início para ativar as notificações.
+              </span>
+            </div>
+          )}
+
+          {/* Feedback imediato da última interação no botão mestre */}
+          {masterFeedback && masterFeedback.type !== "denied" && (
+            <div
+              className={`p-2.5 rounded-xl text-xs font-semibold border flex items-center gap-2 ${
+                masterFeedback.type === "success"
+                  ? "bg-emerald-500/15 border-emerald-400/40 text-emerald-200"
+                  : "bg-slate-900/80 border-slate-700 text-slate-200"
+              }`}
+            >
+              {masterFeedback.type === "success" ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
+              ) : (
+                <Bell className="h-4 w-4 text-cyan-300 shrink-0" />
+              )}
+              <span>{masterFeedback.text}</span>
+            </div>
+          )}
+        </div>
+
         {/* A) AVISO DE ENTREGAS E RETIRADAS EM ATRASO (1º ACESSO DO DIA) */}
         <div
           className={`rounded-2xl border p-4 md:p-5 transition-all space-y-4 ${

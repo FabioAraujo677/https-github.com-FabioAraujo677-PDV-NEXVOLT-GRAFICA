@@ -3912,6 +3912,9 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             onPersistPartial={handleSaveAutoNotificationSetting}
             savingKey={savingAutoNotifKey}
             feedbackBanner={autoNotifFeedback}
+            soundEnabled={soundEnabled}
+            onToggleSound={onToggleSound}
+            companyName={tradingName || company.tradingName}
           />
 
           <NotificationCenterSection

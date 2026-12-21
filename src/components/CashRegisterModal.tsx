@@ -1277,9 +1277,9 @@ export function CashRegisterModal({
           <form onSubmit={handleCloseSubmit} className="flex flex-col flex-grow overflow-hidden">
             <div className="flex-grow overflow-y-auto p-3 space-y-3">
               {exitFlowActive && (
-                <div className="p-3 rounded-xl bg-amber-500/15 border border-amber-400/60 shadow-[0_0_20px_rgba(245,158,11,0.2)] flex items-start gap-2.5">
-                  <ShieldAlert className="h-5 w-5 text-amber-300 shrink-0 mt-0.5" />
-                  <p className="text-xs font-extrabold text-amber-200 leading-snug">
+                <div className="cash-exit-attention-blink p-3 rounded-xl bg-amber-500/20 border-2 border-amber-300 shadow-[0_0_24px_rgba(245,158,11,0.35)] flex items-start gap-2.5">
+                  <ShieldAlert className="h-5 w-5 text-amber-300 shrink-0 mt-0.5 animate-pulse" />
+                  <p className="text-xs font-extrabold text-amber-100 leading-snug animate-pulse">
                     ⚠️ Atenção: Seu caixa ainda está aberto! Confira os valores e feche o caixa antes de sair.
                   </p>
                 </div>

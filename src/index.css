@@ -305,3 +305,26 @@ body.light .recharts-legend-item-text {
     min-width: 0;
   }
 }
+
+/* ========================================================= */
+/* ALERTA PISCANTE DO FECHAMENTO DE CAIXA NO FLUXO DE SAÍDA  */
+/* ========================================================= */
+@keyframes cashExitAttentionBlink {
+  0%, 100% {
+    background-color: rgba(245, 158, 11, 0.34);
+    border-color: rgba(253, 224, 71, 0.98);
+    box-shadow: 0 0 26px rgba(245, 158, 11, 0.55), inset 0 0 14px rgba(253, 224, 71, 0.22);
+    opacity: 1;
+  }
+  50% {
+    background-color: rgba(245, 158, 11, 0.08);
+    border-color: rgba(245, 158, 11, 0.35);
+    box-shadow: 0 0 6px rgba(245, 158, 11, 0.12);
+    opacity: 0.58;
+  }
+}
+
+.cash-exit-attention-blink {
+  animation: cashExitAttentionBlink 1.05s ease-in-out infinite;
+}
+

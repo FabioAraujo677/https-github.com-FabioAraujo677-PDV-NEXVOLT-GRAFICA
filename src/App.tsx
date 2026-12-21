@@ -1775,8 +1775,11 @@ export default function App() {
 
             if (remoteCash._isOpen && remoteCash.currentSession) {
               if (remoteTsMs > 0) recordLastCashActionTimestamp(remoteTsMs);
+              const wasOpenLocally = !!cashRegisterRef.current?.currentSession && isCashSessionActiveOrOpen(cashRegisterRef.current.currentSession);
               setIsGlobalRegisterOpen(true);
-              setShowCashRegisterModal(false);
+              if (!isExitCashCheckActiveRef.current && !wasOpenLocally) {
+                setShowCashRegisterModal(false);
+              }
 
               const activeSession: CashRegisterSession = {
                 id: remoteCash.currentSession.id || "session_" + Date.now(),
@@ -1999,8 +2002,11 @@ export default function App() {
 
           if (remoteCash._isOpen && remoteCash.currentSession) {
             if (remoteTsMs > 0) recordLastCashActionTimestamp(remoteTsMs);
+            const wasOpenLocally = !!cashRegisterRef.current?.currentSession && isCashSessionActiveOrOpen(cashRegisterRef.current.currentSession);
             setIsGlobalRegisterOpen(true);
-            setShowCashRegisterModal(false);
+            if (!isExitCashCheckActiveRef.current && !wasOpenLocally) {
+              setShowCashRegisterModal(false);
+            }
 
             setCashRegister((prev) => {
               const currentSession = prev?.currentSession;
@@ -4314,7 +4320,9 @@ export default function App() {
                 setIsStandbyActive(false);
                 addToast("🔓 Caixa aberto! Sistema liberado para todos os computadores em tempo real.", "success");
               }
-              setShowCashRegisterModal(false);
+              if (!isExitCashCheckActiveRef.current && !currentIsOpen) {
+                setShowCashRegisterModal(false);
+              }
             } else {
               if (currentIsOpen) {
                 addToast("🔒 Caixa encerrado em outro terminal.", "info");
@@ -4328,7 +4336,9 @@ export default function App() {
             if (evTs > 0) recordLastCashActionTimestamp(evTs);
             const s = data.session;
             setIsGlobalRegisterOpen(true);
-            setShowCashRegisterModal(false);
+            if (!isExitCashCheckActiveRef.current && !currentIsOpen) {
+              setShowCashRegisterModal(false);
+            }
             if (!currentIsOpen) {
               setIsStandbyActive(false);
               addToast(`🔓 Caixa aberto por ${s.operador || "Operador"}! Sincronizado em tempo real.`, "success");

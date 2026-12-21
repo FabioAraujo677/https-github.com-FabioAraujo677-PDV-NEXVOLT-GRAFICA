@@ -1,4 +1,5 @@
 import React, { useState, useMemo, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { motion, AnimatePresence } from "motion/react";
 import { emitGlobalToast } from "../utils/globalFeedback";
 import {
@@ -280,8 +281,25 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         URL.revokeObjectURL(activeObjectUrlRef.current);
         activeObjectUrlRef.current = null;
       }
+      if (streamRef.current) {
+        streamRef.current.getTracks().forEach((track) => track.stop());
+        streamRef.current = null;
+      }
     };
   }, []);
+
+  useEffect(() => {
+    if (!isCameraActive) return;
+    const attachStream = () => {
+      if (videoRef.current && streamRef.current && videoRef.current.srcObject !== streamRef.current) {
+        videoRef.current.srcObject = streamRef.current;
+        videoRef.current.play().catch(() => {});
+      }
+    };
+    attachStream();
+    const timer = setTimeout(attachStream, 80);
+    return () => clearTimeout(timer);
+  }, [isCameraActive]);
 
   const stopCamera = () => {
     if (streamRef.current) {
@@ -306,13 +324,36 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
       const constraints: MediaStreamConstraints = {
         video: deviceId
-          ? { deviceId: { exact: deviceId } }
-          : { facingMode: "environment", width: { ideal: 1920 }, height: { ideal: 1080 } },
+          ? {
+              deviceId: { exact: deviceId },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+            }
+          : {
+              facingMode: { ideal: "environment" },
+              width: { ideal: 1920 },
+              height: { ideal: 1080 },
+            },
         audio: false,
       };
 
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
       streamRef.current = stream;
+
+      const primaryTrack = stream.getVideoTracks()[0];
+      if (primaryTrack) {
+        try {
+          const capabilities = primaryTrack.getCapabilities?.() as any;
+          if (capabilities?.focusMode?.includes?.("continuous")) {
+            await primaryTrack.applyConstraints({
+              advanced: [{ focusMode: "continuous" } as any],
+            });
+          }
+        } catch {
+          // ignore unsupported continuous focus constraint
+        }
+      }
+
       setIsCameraActive(true);
 
       // Enumerate cameras for user selection if multiple cameras exist
@@ -320,8 +361,11 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         const devices = await navigator.mediaDevices.enumerateDevices();
         const videoDevices = devices.filter((d) => d.kind === "videoinput");
         setAvailableCameras(videoDevices);
+        const activeDeviceId = primaryTrack?.getSettings?.()?.deviceId;
         if (deviceId) {
           setSelectedCameraId(deviceId);
+        } else if (activeDeviceId) {
+          setSelectedCameraId(activeDeviceId);
         } else if (videoDevices.length > 0) {
           setSelectedCameraId(videoDevices[0].deviceId);
         }
@@ -335,7 +379,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       }, 150);
     } catch (err: any) {
       console.warn("Live camera start failed, fallback to native picker:", err);
-      setCameraError(err.message || "Não foi possível acessar a câmera do computador.");
+      setCameraError(err.message || "Não foi possível acessar a câmera do dispositivo.");
       // If mobile or permission issue, trigger mobile camera directly
       if (mobileCameraInputRef.current) {
         mobileCameraInputRef.current.click();
@@ -343,18 +387,46 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     }
   };
 
+  const FRIENDLY_503_MSG =
+    "Servidor de leitura ocupado no momento. Tente novamente em instantes ou preencha os campos abaixo manualmente.";
+
+  const normalizeReceiptScanError = (rawMessage?: string, statusCode?: number): string => {
+    const msg = String(rawMessage || "").trim();
+    const lower = msg.toLowerCase();
+    if (
+      statusCode === 503 ||
+      lower.includes("503") ||
+      lower.includes("unavailable") ||
+      lower.includes("high demand") ||
+      lower.includes("overloaded")
+    ) {
+      return FRIENDLY_503_MSG;
+    }
+    if (!msg || msg.startsWith("{") || msg.includes('"error"')) {
+      return "Não foi possível ler o comprovante automaticamente. Tente novamente ou preencha os campos abaixo manualmente.";
+    }
+    return msg;
+  };
+
   const captureCameraPhoto = () => {
     if (!videoRef.current) return;
     try {
       const video = videoRef.current;
       const canvas = document.createElement("canvas");
-      const width = video.videoWidth > 0 ? video.videoWidth : 1280;
-      const height = video.videoHeight > 0 ? video.videoHeight : 720;
-      canvas.width = width;
-      canvas.height = height;
+      const rawWidth = video.videoWidth > 0 ? video.videoWidth : 1280;
+      const rawHeight = video.videoHeight > 0 ? video.videoHeight : 720;
+      const maxWidth = 1024;
+      let width = rawWidth;
+      let height = rawHeight;
+      if (width > maxWidth) {
+        height = Math.round((height * maxWidth) / width);
+        width = maxWidth;
+      }
+      canvas.width = Math.max(1, width);
+      canvas.height = Math.max(1, height);
       const ctx = canvas.getContext("2d");
       if (!ctx) return;
-      ctx.drawImage(video, 0, 0, width, height);
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
       stopCamera();
 
       canvas.toBlob(
@@ -373,7 +445,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
           reader.readAsDataURL(blob);
         },
         "image/jpeg",
-        0.85
+        0.8
       );
     } catch (err: any) {
       console.error("Capture photo error:", err);
@@ -381,7 +453,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     }
   };
 
-  const compressAndResizeImage = (file: File, maxWidth = 1600, maxHeight = 1600): Promise<{ base64: string, type: string }> => {
+  const compressAndResizeImage = (file: File, maxWidth = 1024, maxHeight = 2048): Promise<{ base64: string, type: string }> => {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.readAsDataURL(file);
@@ -402,23 +474,20 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         img.onload = () => {
           try {
             const canvas = document.createElement("canvas");
-            let width = img.width || 1200;
-            let height = img.height || 800;
+            let width = img.width || 1024;
+            let height = img.height || 768;
 
-            if (width > height) {
-              if (width > maxWidth) {
-                height = Math.round((height * maxWidth) / width);
-                width = maxWidth;
-              }
-            } else {
-              if (height > maxHeight) {
-                width = Math.round((width * maxHeight) / height);
-                height = maxHeight;
-              }
+            if (width > maxWidth) {
+              height = Math.round((height * maxWidth) / width);
+              width = maxWidth;
+            }
+            if (height > maxHeight) {
+              width = Math.round((width * maxHeight) / height);
+              height = maxHeight;
             }
 
-            canvas.width = width;
-            canvas.height = height;
+            canvas.width = Math.max(1, width);
+            canvas.height = Math.max(1, height);
 
             const ctx = canvas.getContext("2d");
             if (!ctx) {
@@ -427,8 +496,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
               return;
             }
 
-            ctx.drawImage(img, 0, 0, width, height);
-            const dataUrl = canvas.toDataURL("image/jpeg", 0.88);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
             const parts = dataUrl.split(",");
             if (parts.length > 1) {
               resolve({ base64: parts[1], type: "image/jpeg" });
@@ -484,7 +553,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       const data = await response.json().catch(() => ({}));
 
       if (!response.ok) {
-        const msg = data?.error || "Não foi possível ler o cupom automaticamente. Confira ou preencha os campos manualmente.";
+        const msg = normalizeReceiptScanError(data?.error, response.status);
         setScanError(msg);
         return;
       }
@@ -556,7 +625,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       setTimeout(() => setSuccessMsg(null), 5000);
     } catch (err: any) {
       console.warn("Aviso na análise com IA:", err);
-      setScanError(err?.message || "Erro ao comunicar com o servidor de leitura de comprovantes.");
+      setScanError(normalizeReceiptScanError(err?.message));
     } finally {
       setIsScanning(false);
     }
@@ -2477,49 +2546,13 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         )}
       </AnimatePresence>
 
-      {/* LIVE CAMERA CAPTURE MODAL */}
-      {isCameraActive && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-2.5 md:p-4 bg-slate-950/90 backdrop-blur-md animate-fade-in">
-          <div className="relative max-w-lg w-full max-h-[92dvh] overflow-y-auto bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl space-y-3 md:space-y-4 p-3.5 md:p-5">
-            <div className="flex items-center justify-between border-b border-slate-800 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="p-2 rounded-xl bg-sky-500/10 border border-sky-500/20 text-sky-400">
-                  <Camera className="h-5 w-5" />
-                </div>
-                <div>
-                  <h4 className="text-sm font-bold text-white">Tirar Foto do Comprovante</h4>
-                  <p className="text-[11px] text-slate-400">Posicione o recibo ou nota fiscal na frente da câmera</p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={stopCamera}
-                className="p-1.5 text-slate-400 hover:text-white rounded-lg hover:bg-slate-800 transition-colors"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
-            {/* Camera selector if multiple */}
-            {availableCameras.length > 1 && (
-              <div className="flex items-center gap-2">
-                <label className="text-[10px] text-slate-400 uppercase font-bold">Câmera:</label>
-                <select
-                  value={selectedCameraId}
-                  onChange={(e) => startCamera(e.target.value)}
-                  className="flex-1 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1 text-xs text-slate-300"
-                >
-                  {(Array.isArray(availableCameras) ? availableCameras : []).map((cam, idx) => (
-                    <option key={cam.deviceId || idx} value={cam.deviceId}>
-                      {cam.label || `Câmera ${idx + 1}`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {/* Video feed */}
-            <div className="relative rounded-xl overflow-hidden bg-black aspect-video flex items-center justify-center border border-slate-800">
+      {/* LIVE CAMERA CAPTURE MODAL (FULLSCREEN MOBILE VIEWFINDER) */}
+      {isCameraActive &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 w-screen h-[100dvh] z-[200] bg-black overflow-hidden md:flex md:items-center md:justify-center md:bg-slate-950/95 md:backdrop-blur-md md:p-6">
+            <div className="relative w-full h-full bg-black overflow-hidden md:max-w-3xl md:h-[85dvh] md:rounded-2xl md:border md:border-slate-800 md:shadow-2xl">
+              {/* Fullscreen video feed */}
               <video
                 ref={videoRef}
                 autoPlay
@@ -2527,55 +2560,128 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                 muted
                 className="w-full h-full object-cover"
               />
-              {/* Viewfinder overlay guide */}
-              <div className="absolute inset-4 border-2 border-dashed border-sky-400/40 rounded-lg pointer-events-none flex items-center justify-center">
-                <span className="text-[10px] text-white/60 bg-black/50 px-2 py-1 rounded backdrop-blur-sm">
-                  Alinhe o comprovante aqui
+
+              {/* Subtle framing guide for the entire receipt */}
+              <div className="absolute inset-x-4 top-20 bottom-36 md:inset-x-10 md:top-20 md:bottom-36 border-2 border-dashed border-sky-400/45 rounded-2xl pointer-events-none flex items-start justify-center pt-3">
+                <span className="text-[11px] font-medium text-white/85 bg-black/55 px-3 py-1 rounded-full backdrop-blur-sm border border-white/10">
+                  Enquadre todo o comprovante aqui
                 </span>
               </div>
-            </div>
 
-            {cameraError && (
-              <div className="space-y-2">
-                <div className="p-2.5 bg-red-950/40 border border-red-850 rounded-lg text-red-300 text-xs">
-                  {cameraError}
+              {/* Floating top HUD bar */}
+              <div className="absolute top-0 inset-x-0 z-20 flex items-center justify-between gap-2 px-4 pt-[calc(0.85rem+env(safe-area-inset-top))] pb-6 bg-gradient-to-b from-black/80 via-black/40 to-transparent">
+                <div className="flex items-center gap-2 min-w-0">
+                  <div className="p-2 rounded-full bg-black/50 border border-white/15 text-sky-400 backdrop-blur-md shrink-0">
+                    <Camera className="h-4 w-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h4 className="text-xs sm:text-sm font-bold text-white truncate drop-shadow">
+                      Tirar Foto do Comprovante
+                    </h4>
+                  </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    stopCamera();
-                    mobileCameraInputRef.current?.click();
-                  }}
-                  className="w-full py-2 bg-sky-600 hover:bg-sky-500 text-white rounded-lg text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer shadow"
-                >
-                  <Camera className="h-4 w-4" />
-                  <span>Abrir Câmera do Dispositivo / Galeria</span>
-                </button>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  {availableCameras.length > 1 && (
+                    <select
+                      value={selectedCameraId}
+                      onChange={(e) => startCamera(e.target.value)}
+                      aria-label="Selecionar câmera"
+                      className="max-w-[140px] sm:max-w-[190px] bg-black/60 backdrop-blur-md border border-white/20 rounded-full px-3 py-1.5 text-[11px] text-white outline-none"
+                    >
+                      {(Array.isArray(availableCameras) ? availableCameras : []).map((cam, idx) => (
+                        <option key={cam.deviceId || idx} value={cam.deviceId} className="bg-slate-900 text-white">
+                          {cam.label || `Câmera ${idx + 1}`}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    aria-label="Fechar câmera"
+                    className="p-2.5 rounded-full bg-black/55 hover:bg-black/80 text-white border border-white/20 backdrop-blur-md transition-colors cursor-pointer"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
               </div>
-            )}
 
-            {/* Capture controls */}
-            <div className="flex items-center justify-between gap-3 pt-2">
-              <button
-                type="button"
-                onClick={stopCamera}
-                className="px-4 py-2 text-xs font-semibold text-slate-400 hover:text-white transition-colors"
-              >
-                Cancelar
-              </button>
+              {/* Error banner if camera fails */}
+              {cameraError && (
+                <div className="absolute inset-x-4 top-1/2 -translate-y-1/2 z-30 space-y-2.5 bg-slate-950/90 border border-red-500/40 p-4 rounded-2xl backdrop-blur-md max-w-md mx-auto">
+                  <div className="text-red-300 text-xs text-center">{cameraError}</div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopCamera();
+                      mobileCameraInputRef.current?.click();
+                    }}
+                    className="w-full py-2.5 bg-sky-600 hover:bg-sky-500 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer shadow"
+                  >
+                    <Camera className="h-4 w-4" />
+                    <span>Abrir Câmera do Dispositivo / Galeria</span>
+                  </button>
+                </div>
+              )}
 
-              <button
-                type="button"
-                onClick={captureCameraPhoto}
-                className="flex-1 py-2.5 bg-gradient-to-r from-sky-500 to-blue-600 hover:from-sky-400 hover:to-blue-500 text-white font-bold rounded-xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-sky-500/20 active:scale-98 transition-all cursor-pointer"
-              >
-                <Camera className="h-4 w-4" />
-                <span>Capturar Foto e Analisar</span>
-              </button>
+              {/* Floating bottom capture controls respecting mobile safe area */}
+              <div className="absolute bottom-0 inset-x-0 z-20 px-5 pt-12 pb-[calc(1.75rem+env(safe-area-inset-bottom))] bg-gradient-to-t from-black/90 via-black/55 to-transparent flex items-center justify-between gap-4">
+                <div className="flex-1 flex justify-start">
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    className="px-4 py-2.5 rounded-full bg-black/60 hover:bg-black/80 border border-white/25 backdrop-blur-md text-xs font-bold text-white flex items-center gap-1.5 active:scale-95 transition-all cursor-pointer"
+                  >
+                    <X className="h-4 w-4" />
+                    <span>Cancelar</span>
+                  </button>
+                </div>
+
+                <div className="shrink-0 flex flex-col items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={captureCameraPhoto}
+                    aria-label="Capturar Foto"
+                    title="Capturar Foto"
+                    className="h-20 w-20 rounded-full border-4 border-white bg-white/20 p-1.5 shadow-2xl shadow-black/70 active:scale-90 transition-transform flex items-center justify-center cursor-pointer"
+                  >
+                    <span className="w-full h-full rounded-full bg-white hover:bg-sky-50 flex items-center justify-center text-slate-950 shadow-inner transition-colors">
+                      <Camera className="h-7 w-7" />
+                    </span>
+                  </button>
+                  <span className="text-[11px] font-bold text-white tracking-wide drop-shadow">
+                    Capturar Foto
+                  </span>
+                </div>
+
+                <div className="flex-1 flex justify-end">
+                  {availableCameras.length > 1 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const currentIndex = availableCameras.findIndex(
+                          (cam) => cam.deviceId === selectedCameraId
+                        );
+                        const nextCam =
+                          availableCameras[(currentIndex + 1) % availableCameras.length];
+                        if (nextCam?.deviceId) {
+                          startCamera(nextCam.deviceId);
+                        }
+                      }}
+                      aria-label="Alternar câmera"
+                      title="Alternar câmera"
+                      className="p-3 rounded-full bg-black/60 hover:bg-black/80 border border-white/25 backdrop-blur-md text-white active:scale-95 transition-all cursor-pointer"
+                    >
+                      <RefreshCw className="h-5 w-5" />
+                    </button>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
 
       {/* VIEW RECEIPT HIGH-RES MODAL */}
       {activeViewingReceipt && (

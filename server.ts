@@ -89,6 +89,66 @@ function registerApiRoutes(app: express.Express) {
     });
   };
 
+  const PRIMARY_RECEIPT_MODEL = "gemini-2.5-flash";
+  const FALLBACK_RECEIPT_MODEL = "gemini-2.5-flash-lite";
+  const FRIENDLY_503_RECEIPT_ERROR =
+    "Servidor de leitura ocupado no momento. Tente novamente em instantes ou preencha os campos abaixo manualmente.";
+
+  const isServiceUnavailable503Error = (error: any): boolean => {
+    if (!error) return false;
+    const numericStatus = Number(error?.status ?? error?.code ?? error?.error?.code);
+    if (numericStatus === 503) return true;
+    const statusText = String(error?.error?.status || error?.statusText || "").toUpperCase();
+    if (statusText.includes("UNAVAILABLE")) return true;
+    let combined = String(error?.message || "");
+    try {
+      combined += " " + JSON.stringify(error);
+    } catch {
+      // ignore circular stringify errors
+    }
+    const normalized = combined.toLowerCase();
+    return (
+      normalized.includes("503") ||
+      normalized.includes("unavailable") ||
+      normalized.includes("high demand") ||
+      normalized.includes("overloaded")
+    );
+  };
+
+  const formatReceiptServerError = (error: any, defaultMsg: string): string => {
+    if (isServiceUnavailable503Error(error)) {
+      return FRIENDLY_503_RECEIPT_ERROR;
+    }
+    const msg = typeof error?.message === "string" ? error.message.trim() : "";
+    if (!msg || msg.startsWith("{") || msg.includes('"error"')) {
+      return defaultMsg;
+    }
+    return msg;
+  };
+
+  const generateReceiptContentWithFallback = async (
+    ai: GoogleGenAI,
+    params: { contents: any; config?: any }
+  ) => {
+    try {
+      return await ai.models.generateContent({
+        model: PRIMARY_RECEIPT_MODEL,
+        ...params,
+      });
+    } catch (primaryError: any) {
+      if (isServiceUnavailable503Error(primaryError)) {
+        console.warn(
+          `[Gemini Receipt] ${PRIMARY_RECEIPT_MODEL} indisponível (503). Tentando fallback automático com ${FALLBACK_RECEIPT_MODEL}...`
+        );
+        return await ai.models.generateContent({
+          model: FALLBACK_RECEIPT_MODEL,
+          ...params,
+        });
+      }
+      throw primaryError;
+    }
+  };
+
   // API to analyze receipts / invoices and extract all purchased products for batch registration
   app.post("/api/analyze-receipt", async (req, res) => {
     try {
@@ -114,8 +174,7 @@ function registerApiRoutes(app: express.Express) {
           : "image/jpeg");
 
       const ai = getAiInstance();
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+      const response = await generateReceiptContentWithFallback(ai, {
         contents: [
           {
             inlineData: {
@@ -187,7 +246,13 @@ function registerApiRoutes(app: express.Express) {
       return res.json({ items: normalizedItems });
     } catch (error: any) {
       console.error("Gemini analysis error:", error);
-      return res.status(500).json({ error: error?.message || "Erro interno no servidor de IA." });
+      const status = isServiceUnavailable503Error(error) ? 503 : 500;
+      return res.status(status).json({
+        error: formatReceiptServerError(
+          error,
+          "Não foi possível ler o comprovante no momento. Tente novamente em instantes ou preencha os campos manualmente."
+        ),
+      });
     }
   });
 
@@ -1214,8 +1279,7 @@ function registerApiRoutes(app: express.Express) {
         : String(imageBase64);
 
       const ai = getAiInstance();
-      const response = await ai.models.generateContent({
-        model: "gemini-4-hydrogen",
+      const response = await generateReceiptContentWithFallback(ai, {
         contents: {
           parts: [
             {
@@ -1374,8 +1438,12 @@ function registerApiRoutes(app: express.Express) {
       return res.json(normalizedResponse);
     } catch (error: any) {
       console.error("Gemini expense analysis error:", error);
-      return res.status(500).json({
-        error: error?.message || "Erro interno ao analisar o comprovante com Gemini Vision.",
+      const status = isServiceUnavailable503Error(error) ? 503 : 500;
+      return res.status(status).json({
+        error: formatReceiptServerError(
+          error,
+          "Não foi possível analisar o comprovante no momento. Tente novamente ou preencha os campos abaixo manualmente."
+        ),
       });
     }
   });

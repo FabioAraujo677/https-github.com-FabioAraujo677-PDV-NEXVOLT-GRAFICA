@@ -25,7 +25,8 @@ import {
   RefreshCw,
   FileImage,
   CheckCircle2,
-  Edit
+  Edit,
+  Phone
 } from "lucide-react";
 import { Expense, ExpenseItemDetail, ExpenseSegment, Sale, getSaleOperationCost, CashRegisterState, User, inferExpenseSegment, inferSaleSegment } from "../types";
 import { dbSaveExpense, isSuperDbConfigured, resolveCompanyId } from "../superdb";
@@ -214,6 +215,9 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   const [scannedFileName, setScannedFileName] = useState("");
   const [image, setImage] = useState<string | null>(null);
   const [extractedItems, setExtractedItems] = useState<ExpenseItemDetail[]>([]);
+  const [receiptPhone, setReceiptPhone] = useState("");
+  const [showAiConfirmModal, setShowAiConfirmModal] = useState(false);
+  const [isConfirmSaving, setIsConfirmSaving] = useState(false);
 
   // Live Camera Viewfinder Modal states
   const [isCameraActive, setIsCameraActive] = useState<boolean>(false);
@@ -562,12 +566,15 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         typeof data.estabelecimento === "string" ? data.estabelecimento.trim() : "";
       const fallbackDescricao =
         typeof data.descricao === "string" ? data.descricao.trim() : "";
+      const extractedPhone =
+        typeof data.telefone === "string" ? data.telefone.trim() : "";
 
       if (estabelecimento) {
         setDescription(estabelecimento);
       } else if (fallbackDescricao) {
         setDescription(fallbackDescricao);
       }
+      setReceiptPhone(extractedPhone);
 
       const rawTotal = data.valor_total ?? data.valor;
       const parsedTotal = typeof rawTotal === "number"
@@ -621,8 +628,9 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         setExtractedItems([]);
       }
 
-      setSuccessMsg("Cupom lido com sucesso! Confira os campos preenchidos (foto temporária expira em 5 min).");
+      setSuccessMsg("Cupom lido com sucesso! Confirme ou revise os campos extraídos.");
       setTimeout(() => setSuccessMsg(null), 5000);
+      setShowAiConfirmModal(true);
     } catch (err: any) {
       console.warn("Aviso na análise com IA:", err);
       setScanError(normalizeReceiptScanError(err?.message));
@@ -649,6 +657,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
   const handleDiscardPreRegister = () => {
     setDescription("");
+    setReceiptPhone("");
     setValue("");
     setCategory("Materiais/Insumos");
     setPaymentMethod("dinheiro");
@@ -658,6 +667,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     const day = String(localDate.getDate()).padStart(2, '0');
     setDate(`${year}-${month}-${day}`);
     setIsPreRegistered(false);
+    setShowAiConfirmModal(false);
     setExtractedItems([]);
     clearTemporaryImage();
     setScanError(null);
@@ -710,18 +720,16 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   // Show report modal or inline report section
   const [showLargeReport, setShowLargeReport] = useState(false);
 
-  // Form submit registering
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const saveExpenseEntry = async (): Promise<boolean> => {
     if (!cashRegister?.currentSession) {
       emitGlobalToast("Caixa Fechado! Abra o caixa antes de registrar qualquer despesa.", "error");
       onRequestOpenRegister?.();
-      return;
+      return false;
     }
     const numValue = parseFloat(value);
     if (!description.trim() || isNaN(numValue) || numValue <= 0) {
       emitGlobalToast("Por favor, preencha a descrição e um valor de gasto válido.", "error");
-      return;
+      return false;
     }
 
     const generateExpenseUUID = (): string => {
@@ -735,11 +743,18 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       });
     };
 
+    const baseDesc = description.trim();
+    const cleanPhone = receiptPhone.trim();
+    const descWithPhone =
+      cleanPhone && !baseDesc.includes(cleanPhone)
+        ? `${baseDesc} • Tel: ${cleanPhone}`
+        : baseDesc;
+
     const prefix = paymentMethod === "dinheiro" ? "[Dinheiro] " : paymentMethod === "pix" ? "[Pix] " : "[Cartão] ";
     const targetId = editingExpenseId || generateExpenseUUID();
     const newExpense: Expense = {
       id: targetId,
-      description: prefix + description.trim(),
+      description: prefix + descWithPhone,
       value: numValue,
       date,
       category,
@@ -756,31 +771,55 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     const saveOk = await onAddExpense(newExpense);
     if (saveOk === false) {
       setScanError("⚠️ Falha ao sincronizar a despesa com o SuperDB. Verifique sua conexão.");
-      return;
+      emitGlobalToast("Falha ao sincronizar a despesa com o SuperDB.", "error");
+      return false;
     }
 
-    setSuccessMsg(
-      editingExpenseId
-        ? "Despesa atualizada e sincronizada com sucesso!"
-        : "Despesa cadastrada e sincronizada com sucesso!"
-    );
-    setTimeout(() => setSuccessMsg(null), 3000);
+    const feedbackText = editingExpenseId
+      ? "Despesa atualizada e sincronizada com sucesso!"
+      : "Despesa cadastrada e sincronizada com sucesso!";
+    setSuccessMsg(feedbackText);
+    emitGlobalToast(feedbackText, "success");
+    setTimeout(() => setSuccessMsg(null), 3500);
 
     // Reset form
     setEditingExpenseId(null);
     setDescription("");
+    setReceiptPhone("");
     setValue("");
     setSegmento("Geral");
     setPaymentMethod("dinheiro");
     setIsPreRegistered(false);
+    setShowAiConfirmModal(false);
     setExtractedItems([]);
     clearTemporaryImage();
+    return true;
+  };
+
+  // Form submit registering
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await saveExpenseEntry();
+  };
+
+  const handleConfirmAiExpense = async () => {
+    if (isConfirmSaving) return;
+    setIsConfirmSaving(true);
+    try {
+      const ok = await saveExpenseEntry();
+      if (!ok && !cashRegister?.currentSession) {
+        setShowAiConfirmModal(false);
+      }
+    } finally {
+      setIsConfirmSaving(false);
+    }
   };
 
   const handleEditExpense = (expense: Expense) => {
     const { cleanDesc, method } = parseExpenseDescription(expense.description);
     setEditingExpenseId(expense.id);
     setDescription(cleanDesc);
+    setReceiptPhone("");
     setValue(String(expense.value || ""));
     setCategory(expense.category || "Materiais/Insumos");
     setSegmento(getExpenseSeg(expense));
@@ -788,17 +827,20 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     setDate(getLocalDateFromISO(expense.date) || date);
     setExtractedItems(Array.isArray(expense.itens_detalhados) ? expense.itens_detalhados : []);
     setIsPreRegistered(false);
+    setShowAiConfirmModal(false);
     setScanError(null);
   };
 
   const handleCancelEdit = () => {
     setEditingExpenseId(null);
     setDescription("");
+    setReceiptPhone("");
     setValue("");
     setSegmento("Geral");
     setPaymentMethod("dinheiro");
     setExtractedItems([]);
     setIsPreRegistered(false);
+    setShowAiConfirmModal(false);
     setScanError(null);
   };
 
@@ -1727,7 +1769,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             {/* Description */}
             <div className="space-y-1">
               <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
-                Descrição do Gasto *
+                Descrição do Gasto / Estabelecimento *
               </label>
               <input
                 type="text"
@@ -1740,6 +1782,24 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                 }`}
               />
             </div>
+
+            {(isPreRegistered || receiptPhone) && (
+              <div className="space-y-1">
+                <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest block">
+                  Telefone do Estabelecimento (Cupom)
+                </label>
+                <div className="relative">
+                  <Phone className="h-3.5 w-3.5 text-fuchsia-400 absolute left-3 top-2.5 pointer-events-none" />
+                  <input
+                    type="text"
+                    placeholder="Ex: (11) 3333-4444"
+                    value={receiptPhone}
+                    onChange={(e) => setReceiptPhone(e.target.value)}
+                    className="w-full bg-slate-950 border border-amber-500/40 focus:border-amber-500 rounded-xl pl-8 pr-3 py-2 text-xs text-white focus:outline-none transition-all placeholder:text-slate-600"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 md:gap-3">
               {/* Value */}
@@ -2676,6 +2736,160 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                       <RefreshCw className="h-5 w-5" />
                     </button>
                   )}
+                </div>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* AI RECEIPT READING CONFIRMATION MODAL */}
+      {showAiConfirmModal &&
+        typeof document !== "undefined" &&
+        createPortal(
+          <div className="fixed inset-0 z-[210] flex items-center justify-center p-3 sm:p-4 bg-slate-950/85 backdrop-blur-md">
+            <div className="w-full max-w-lg rounded-2xl p-[1.5px] bg-gradient-to-br from-fuchsia-500 via-purple-500 to-amber-500 shadow-[0_0_45px_rgba(168,85,247,0.38)]">
+              <div className="w-full max-h-[90dvh] overflow-y-auto rounded-[15px] bg-[#0a0c16]/95 backdrop-blur-xl p-4 sm:p-5 space-y-4">
+                {/* Modal Header */}
+                <div className="flex items-start justify-between gap-3 border-b border-purple-500/20 pb-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className="p-2.5 rounded-xl bg-fuchsia-500/15 border border-fuchsia-400/35 text-fuchsia-300 shrink-0 shadow-[0_0_16px_rgba(217,70,239,0.25)]">
+                      <Receipt className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-[10px] font-black uppercase tracking-widest text-fuchsia-400 block">
+                        Leitura de Comprovante via IA
+                      </span>
+                      <h4 className="text-sm sm:text-base font-bold text-white truncate">
+                        Conferência do Cupom Lido
+                      </h4>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowAiConfirmModal(false)}
+                    disabled={isConfirmSaving}
+                    aria-label="Fechar confirmação"
+                    className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/10 transition-colors cursor-pointer disabled:opacity-50"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                </div>
+
+                {/* Extracted Store, Phone & Total */}
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div className="bg-slate-950/90 border border-purple-500/25 rounded-xl p-3">
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">
+                        Estabelecimento
+                      </span>
+                      <span className="text-xs sm:text-sm font-bold text-white mt-0.5 block break-words">
+                        {description.trim() || "Não identificado"}
+                      </span>
+                    </div>
+                    <div className="bg-slate-950/90 border border-purple-500/25 rounded-xl p-3">
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">
+                        Telefone
+                      </span>
+                      <span className="text-xs sm:text-sm font-semibold text-fuchsia-300 mt-0.5 flex items-center gap-1.5 break-words">
+                        <Phone className="h-3.5 w-3.5 text-fuchsia-400 shrink-0" />
+                        <span>{receiptPhone.trim() || "Não informado no cupom"}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-950/90 border border-amber-500/35 rounded-xl p-3 flex items-center justify-between gap-3">
+                    <div>
+                      <span className="text-[10px] uppercase font-bold tracking-wider text-slate-400 block">
+                        Valor Total Identificado
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        Categoria: <strong className="text-slate-200">{category}</strong> • Data:{" "}
+                        <strong className="text-slate-200 font-mono">{formatDisplayDate(date)}</strong>
+                      </span>
+                    </div>
+                    <span className="text-lg sm:text-xl font-mono font-black text-amber-400 shrink-0">
+                      {formatBRL(parseFloat(value) || 0)}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Extracted Items List */}
+                <div className="bg-slate-950/85 border border-slate-800 rounded-xl p-3 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-purple-300">
+                      Itens Extraídos ({extractedItems.length})
+                    </span>
+                  </div>
+                  {extractedItems.length > 0 ? (
+                    <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1 text-[11px]">
+                      {extractedItems.map((itemObj, idx) => (
+                        <li
+                          key={`${idx}-${itemObj.produto.slice(0, 16)}`}
+                          className="flex items-center justify-between gap-2 bg-slate-900/80 border border-slate-800/80 rounded-lg px-2.5 py-1.5"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <span className="font-mono text-amber-400 font-bold mr-1.5">
+                              {itemObj.qtd}x
+                            </span>
+                            <span className="text-slate-200 font-medium break-words">
+                              {itemObj.produto}
+                            </span>
+                          </div>
+                          <span className="font-mono text-emerald-400 font-bold shrink-0">
+                            {formatBRL(itemObj.valor)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 italic">
+                      Nenhum item discriminado separadamente (apenas o valor total do cupom).
+                    </p>
+                  )}
+                </div>
+
+                {/* Direct Confirmation Prompt */}
+                <div className="p-3.5 rounded-xl bg-gradient-to-r from-purple-950/60 via-fuchsia-950/40 to-amber-950/40 border border-purple-400/35 text-center">
+                  <p className="text-xs sm:text-sm font-bold text-white leading-relaxed">
+                    Leitura concluída! Deseja cadastrar este gasto de{" "}
+                    <span className="text-amber-300 font-black">
+                      {formatBRL(parseFloat(value) || 0)}
+                    </span>{" "}
+                    no sistema agora?
+                  </p>
+                </div>
+
+                {/* Action Buttons */}
+                <div className="flex flex-col-reverse sm:flex-row gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowAiConfirmModal(false)}
+                    disabled={isConfirmSaving}
+                    className="sm:w-auto flex-1 py-2.5 px-4 rounded-xl bg-slate-900/90 hover:bg-slate-800 border border-purple-500/35 text-slate-200 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
+                  >
+                    <Edit className="h-4 w-4 text-purple-400" />
+                    <span>NÃO (Revisar / Editar)</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleConfirmAiExpense}
+                    disabled={isConfirmSaving}
+                    className="flex-[1.3] py-2.5 px-4 rounded-xl bg-gradient-to-r from-fuchsia-600 via-purple-600 to-amber-500 hover:from-fuchsia-500 hover:via-purple-500 hover:to-amber-400 text-white font-black text-xs flex items-center justify-center gap-2 shadow-[0_0_24px_rgba(192,38,211,0.45)] active:scale-98 transition-all cursor-pointer disabled:opacity-60"
+                  >
+                    {isConfirmSaving ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>CADASTRANDO...</span>
+                      </>
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>SIM, CADASTRAR GASTO</span>
+                      </>
+                    )}
+                  </button>
                 </div>
               </div>
             </div>

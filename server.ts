@@ -1299,7 +1299,8 @@ function registerApiRoutes(app: express.Express) {
                 "   - 'produto': Nome/descrição limpa do produto (Ex: 'ANEL', 'PAPEL A4 500FL').\n" +
                 "   - 'qtd': Quantidade numérica comprada (Ex: 1, 2). Se não explícito, use 1.\n" +
                 "   - 'valor': Valor numérico do item em Reais (Ex: 6.00 para 1 UN x 6,00).\n" +
-                "5. 'categoria': Classifique em exatamente uma das opções: 'Materiais/Insumos', 'Ferramentas', 'Combustível/Viagem', 'Luz/Água/Aluguel', 'Alimentação', 'Comissões/Mão de Obra', 'Manutenção' ou 'Outros'.\n\n" +
+                "5. 'categoria': Classifique em exatamente uma das opções: 'Materiais/Insumos', 'Ferramentas', 'Combustível/Viagem', 'Luz/Água/Aluguel', 'Alimentação', 'Comissões/Mão de Obra', 'Manutenção' ou 'Outros'.\n" +
+                "6. 'telefone': Telefone ou WhatsApp do estabelecimento impresso no cabeçalho ou rodapé do cupom (Ex: '(11) 3333-4444'). Se não houver telefone visível, retorne string vazia ''.\n\n" +
                 "Retorne exclusivamente JSON válido seguindo o schema.",
             },
           ],
@@ -1312,6 +1313,10 @@ function registerApiRoutes(app: express.Express) {
               estabelecimento: {
                 type: Type.STRING,
                 description: "Exact store or establishment name from the receipt header.",
+              },
+              telefone: {
+                type: Type.STRING,
+                description: "Store phone or WhatsApp printed on the receipt, or empty string.",
               },
               valor_total: {
                 type: Type.NUMBER,
@@ -1429,6 +1434,7 @@ function registerApiRoutes(app: express.Express) {
 
       const normalizedResponse = {
         estabelecimento,
+        telefone: typeof parsed.telefone === "string" ? parsed.telefone.trim() : "",
         valor_total: Number(valorTotal.toFixed(2)),
         data: normalizeDate(parsed.data),
         itens: normalizedItens,

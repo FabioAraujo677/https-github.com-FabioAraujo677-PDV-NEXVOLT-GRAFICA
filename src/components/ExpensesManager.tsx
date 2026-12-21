@@ -391,73 +391,119 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     }
   };
 
-  const FRIENDLY_503_MSG =
-    "Servidor de leitura ocupado no momento. Tente novamente em instantes ou preencha os campos abaixo manualmente.";
+  const formatTechnicalScanError = (
+    statusCode: number | undefined,
+    rawMessage?: string
+  ): string => {
+    const codeLabel = statusCode ? String(statusCode) : "rede/cliente";
+    const msg = String(rawMessage || "").trim() || "Erro desconhecido ao processar comprovante.";
+    if (msg.includes("Detalhe técnico:")) {
+      return msg;
+    }
+    if (statusCode === 413) {
+      return `A imagem excedeu o limite de tamanho do servidor. Detalhe técnico: 413 - ${msg}`;
+    }
+    if (statusCode === 503) {
+      return `Servidor de leitura ocupado no momento. Detalhe técnico: 503 - ${msg}`;
+    }
+    return `Não foi possível ler o comprovante automaticamente. Detalhe técnico: ${codeLabel} - ${msg}`;
+  };
 
-  const normalizeReceiptScanError = (rawMessage?: string, statusCode?: number): string => {
-    const msg = String(rawMessage || "").trim();
-    const lower = msg.toLowerCase();
-    if (
-      statusCode === 503 ||
-      lower.includes("503") ||
-      lower.includes("unavailable") ||
-      lower.includes("high demand") ||
-      lower.includes("overloaded")
-    ) {
-      return FRIENDLY_503_MSG;
+  const MAX_RECEIPT_BYTES = 290 * 1024; // Garante envio abaixo de 300KB (limite Vercel)
+
+  const encodeImageSourceUnder300KB = (
+    source: CanvasImageSource,
+    srcWidth: number,
+    srcHeight: number,
+    maxDimension = 800,
+    initialQuality = 0.65
+  ): { dataUrl: string; pureBase64: string } => {
+    let targetW = Math.max(1, srcWidth);
+    let targetH = Math.max(1, srcHeight);
+    if (targetW > maxDimension || targetH > maxDimension) {
+      const ratio = Math.min(maxDimension / targetW, maxDimension / targetH);
+      targetW = Math.max(1, Math.round(targetW * ratio));
+      targetH = Math.max(1, Math.round(targetH * ratio));
     }
-    if (!msg || msg.startsWith("{") || msg.includes('"error"')) {
-      return "Não foi possível ler o comprovante automaticamente. Tente novamente ou preencha os campos abaixo manualmente.";
+
+    const canvas = document.createElement("canvas");
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      return { dataUrl: "", pureBase64: "" };
     }
-    return msg;
+    ctx.drawImage(source, 0, 0, targetW, targetH);
+
+    const qualities = [initialQuality, 0.55, 0.45, 0.35];
+    let bestDataUrl = "";
+    let bestBase64 = "";
+
+    for (const q of qualities) {
+      const url = canvas.toDataURL("image/jpeg", q);
+      const b64 = url.includes(",") ? url.split(",")[1] : url;
+      bestDataUrl = url;
+      bestBase64 = b64;
+      const estimatedBytes = Math.ceil((b64.length * 3) / 4);
+      if (estimatedBytes <= MAX_RECEIPT_BYTES) {
+        return { dataUrl: bestDataUrl, pureBase64: bestBase64 };
+      }
+    }
+
+    // Fallback: reduz dimensões extras se imagem muito densa ainda passar de 290KB
+    const smallCanvas = document.createElement("canvas");
+    smallCanvas.width = Math.max(1, Math.round(targetW * 0.75));
+    smallCanvas.height = Math.max(1, Math.round(targetH * 0.75));
+    const smallCtx = smallCanvas.getContext("2d");
+    if (smallCtx) {
+      smallCtx.drawImage(canvas, 0, 0, smallCanvas.width, smallCanvas.height);
+      const url = smallCanvas.toDataURL("image/jpeg", 0.55);
+      const b64 = url.includes(",") ? url.split(",")[1] : url;
+      return { dataUrl: url, pureBase64: b64 };
+    }
+
+    return { dataUrl: bestDataUrl, pureBase64: bestBase64 };
   };
 
   const captureCameraPhoto = () => {
     if (!videoRef.current) return;
     try {
       const video = videoRef.current;
-      const canvas = document.createElement("canvas");
       const rawWidth = video.videoWidth > 0 ? video.videoWidth : 1280;
       const rawHeight = video.videoHeight > 0 ? video.videoHeight : 720;
-      const maxWidth = 1024;
-      let width = rawWidth;
-      let height = rawHeight;
-      if (width > maxWidth) {
-        height = Math.round((height * maxWidth) / width);
-        width = maxWidth;
-      }
-      canvas.width = Math.max(1, width);
-      canvas.height = Math.max(1, height);
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const { dataUrl, pureBase64 } = encodeImageSourceUnder300KB(
+        video,
+        rawWidth,
+        rawHeight,
+        800,
+        0.65
+      );
       stopCamera();
 
-      canvas.toBlob(
-        (blob) => {
-          if (!blob) {
-            setScanError("Erro ao capturar foto da câmera. Tente novamente.");
-            return;
-          }
-          createTemporaryPreview(blob);
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            const resultStr = reader.result as string;
-            const pureBase64 = resultStr?.includes(",") ? resultStr.split(",")[1] : "";
-            processReceiptImage(pureBase64 || "", "image/jpeg", "foto_camera.jpg");
-          };
-          reader.readAsDataURL(blob);
-        },
-        "image/jpeg",
-        0.8
-      );
+      if (!pureBase64) {
+        setScanError(
+          formatTechnicalScanError(undefined, "Falha ao codificar imagem capturada via canvas.")
+        );
+        return;
+      }
+
+      fetch(dataUrl)
+        .then((r) => r.blob())
+        .then((blob) => createTemporaryPreview(blob))
+        .catch(() => {});
+
+      processReceiptImage(pureBase64, "image/jpeg", "foto_camera.jpg");
     } catch (err: any) {
       console.error("Capture photo error:", err);
-      setScanError("Erro ao capturar foto: " + (err.message || "tente novamente"));
+      setScanError(formatTechnicalScanError(undefined, err?.message || "Erro ao capturar foto."));
     }
   };
 
-  const compressAndResizeImage = (file: File, maxWidth = 1024, maxHeight = 2048): Promise<{ base64: string, type: string }> => {
+  const compressAndResizeImage = (
+    file: File,
+    maxWidth = 800,
+    maxHeight = 800
+  ): Promise<{ base64: string; type: string }> => {
     return new Promise((resolve, reject) => {
       const reader = new FileReader();
       reader.readAsDataURL(file);
@@ -477,34 +523,16 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         const img = new Image();
         img.onload = () => {
           try {
-            const canvas = document.createElement("canvas");
-            let width = img.width || 1024;
-            let height = img.height || 768;
-
-            if (width > maxWidth) {
-              height = Math.round((height * maxWidth) / width);
-              width = maxWidth;
-            }
-            if (height > maxHeight) {
-              width = Math.round((width * maxHeight) / height);
-              height = maxHeight;
-            }
-
-            canvas.width = Math.max(1, width);
-            canvas.height = Math.max(1, height);
-
-            const ctx = canvas.getContext("2d");
-            if (!ctx) {
-              const parts = resultStr.split(",");
-              resolve({ base64: parts[1] || "", type: file.type || "image/jpeg" });
-              return;
-            }
-
-            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-            const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
-            const parts = dataUrl.split(",");
-            if (parts.length > 1) {
-              resolve({ base64: parts[1], type: "image/jpeg" });
+            const maxDim = Math.min(maxWidth, maxHeight);
+            const { pureBase64 } = encodeImageSourceUnder300KB(
+              img,
+              img.width || 800,
+              img.height || 600,
+              maxDim,
+              0.65
+            );
+            if (pureBase64) {
+              resolve({ base64: pureBase64, type: "image/jpeg" });
             } else {
               const fallbackParts = resultStr.split(",");
               resolve({ base64: fallbackParts[1] || "", type: file.type || "image/jpeg" });
@@ -542,7 +570,9 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
     setIsPreRegistered(true);
 
     try {
-      const pureBase64 = base64.includes(",") ? base64.split(",")[1] : base64;
+      const pureBase64 = base64
+        .replace(/^data:[^;]+;base64,/i, "")
+        .replace(/\s+/g, "");
       const response = await fetch("/api/analyze-expense", {
         method: "POST",
         headers: {
@@ -554,11 +584,33 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         }),
       });
 
-      const data = await response.json().catch(() => ({}));
+      const rawResponseText = await response.text();
+      let data: any = null;
+      try {
+        data = rawResponseText ? JSON.parse(rawResponseText) : {};
+      } catch {
+        data = null;
+      }
 
       if (!response.ok) {
-        const msg = normalizeReceiptScanError(data?.error, response.status);
-        setScanError(msg);
+        const realMessage =
+          data?.technicalMessage ||
+          data?.error ||
+          data?.message ||
+          (rawResponseText ? rawResponseText.slice(0, 280) : "") ||
+          response.statusText ||
+          "Erro HTTP sem corpo de resposta";
+        setScanError(formatTechnicalScanError(response.status, realMessage));
+        return;
+      }
+
+      if (!data || typeof data !== "object") {
+        setScanError(
+          formatTechnicalScanError(
+            response.status,
+            `Resposta inválida (não-JSON): ${rawResponseText.slice(0, 200)}`
+          )
+        );
         return;
       }
 
@@ -633,7 +685,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       setShowAiConfirmModal(true);
     } catch (err: any) {
       console.warn("Aviso na análise com IA:", err);
-      setScanError(normalizeReceiptScanError(err?.message));
+      setScanError(formatTechnicalScanError(undefined, err?.message || String(err)));
     } finally {
       setIsScanning(false);
     }
@@ -1738,7 +1790,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             {scanError && (
               <div className="flex items-start gap-2 p-2.5 bg-red-950/50 border border-red-850 rounded-lg text-red-300 text-[11px] leading-snug">
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-red-400" />
-                <span>{scanError}</span>
+                <span className="break-words whitespace-pre-wrap min-w-0 flex-1">{scanError}</span>
               </div>
             )}
           </div>

@@ -4,31 +4,27 @@ export interface ExtractedReceiptItem {
   valor_unitario_custo: number;
 }
 
-const FRIENDLY_503_MSG =
-  "Servidor de leitura ocupado no momento. Tente novamente em instantes ou preencha os campos abaixo manualmente.";
+const MAX_RECEIPT_BYTES = 290 * 1024;
 
-const normalizeReceiptReaderError = (rawMessage?: string, statusCode?: number): string => {
-  const msg = String(rawMessage || "").trim();
-  const lower = msg.toLowerCase();
-  if (
-    statusCode === 503 ||
-    lower.includes("503") ||
-    lower.includes("unavailable") ||
-    lower.includes("high demand") ||
-    lower.includes("overloaded")
-  ) {
-    return FRIENDLY_503_MSG;
+const formatTechnicalReaderError = (
+  statusCode: number | undefined,
+  rawMessage?: string
+): string => {
+  const codeLabel = statusCode ? String(statusCode) : "rede/cliente";
+  const msg = String(rawMessage || "").trim() || "Erro desconhecido ao processar comprovante.";
+  if (msg.includes("Detalhe técnico:")) {
+    return msg;
   }
-  if (!msg || msg.startsWith("{") || msg.includes('"error"')) {
-    return "Não foi possível ler o comprovante no momento. Tente novamente ou preencha os campos manualmente.";
+  if (statusCode === 413) {
+    return `Imagem excedeu o limite de tamanho. Detalhe técnico: 413 - ${msg}`;
   }
-  return msg;
+  return `Falha ao analisar notinha. Detalhe técnico: ${codeLabel} - ${msg}`;
 };
 
 export const compressImageFileToBase64 = (
   file: File,
-  maxWidth = 1024,
-  maxHeight = 2048
+  maxWidth = 800,
+  maxHeight = 800
 ): Promise<{ base64: string; mimeType: string }> => {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -37,21 +33,19 @@ export const compressImageFileToBase64 = (
       const resultStr = String(event.target?.result || "");
       const img = new Image();
       img.onload = () => {
+        const maxDim = Math.min(maxWidth, maxHeight);
+        let width = img.width || 800;
+        let height = img.height || 600;
+
+        if (width > maxDim || height > maxDim) {
+          const ratio = Math.min(maxDim / width, maxDim / height);
+          width = Math.max(1, Math.round(width * ratio));
+          height = Math.max(1, Math.round(height * ratio));
+        }
+
         const canvas = document.createElement("canvas");
-        let width = img.width || 1024;
-        let height = img.height || 768;
-
-        if (width > maxWidth) {
-          height = Math.round((height * maxWidth) / width);
-          width = maxWidth;
-        }
-        if (height > maxHeight) {
-          width = Math.round((width * maxHeight) / height);
-          height = maxHeight;
-        }
-
-        canvas.width = Math.max(1, width);
-        canvas.height = Math.max(1, height);
+        canvas.width = width;
+        canvas.height = height;
 
         const ctx = canvas.getContext("2d");
         if (!ctx) {
@@ -64,10 +58,33 @@ export const compressImageFileToBase64 = (
         }
 
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const dataUrl = canvas.toDataURL("image/jpeg", 0.8);
-        const parts = dataUrl.split(",");
+
+        const qualities = [0.65, 0.55, 0.45, 0.35];
+        let bestBase64 = "";
+        for (const q of qualities) {
+          const dataUrl = canvas.toDataURL("image/jpeg", q);
+          const b64 = dataUrl.includes(",") ? dataUrl.split(",")[1] : dataUrl;
+          bestBase64 = b64;
+          if (Math.ceil((b64.length * 3) / 4) <= MAX_RECEIPT_BYTES) {
+            resolve({ base64: b64, mimeType: "image/jpeg" });
+            return;
+          }
+        }
+
+        const smallCanvas = document.createElement("canvas");
+        smallCanvas.width = Math.max(1, Math.round(width * 0.75));
+        smallCanvas.height = Math.max(1, Math.round(height * 0.75));
+        const smallCtx = smallCanvas.getContext("2d");
+        if (smallCtx) {
+          smallCtx.drawImage(canvas, 0, 0, smallCanvas.width, smallCanvas.height);
+          const url = smallCanvas.toDataURL("image/jpeg", 0.55);
+          const b64 = url.includes(",") ? url.split(",")[1] : url;
+          resolve({ base64: b64, mimeType: "image/jpeg" });
+          return;
+        }
+
         resolve({
-          base64: parts[1] || resultStr.split(",")[1] || "",
+          base64: bestBase64 || resultStr.split(",")[1] || "",
           mimeType: "image/jpeg",
         });
       };
@@ -89,7 +106,10 @@ export async function analyzeReceiptImageFile(
   file: File
 ): Promise<ExtractedReceiptItem[]> {
   const { base64, mimeType } = await compressImageFileToBase64(file);
-  if (!base64) {
+  const pureBase64 = base64
+    .replace(/^data:[^;]+;base64,/i, "")
+    .replace(/\s+/g, "");
+  if (!pureBase64) {
     throw new Error("Não foi possível preparar a imagem para análise.");
   }
 
@@ -97,7 +117,7 @@ export async function analyzeReceiptImageFile(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      imageBase64: base64,
+      imageBase64: pureBase64,
       mimeType,
     }),
   });
@@ -105,18 +125,24 @@ export async function analyzeReceiptImageFile(
   const text = await res.text();
   let data: any = null;
   try {
-    data = JSON.parse(text);
+    data = text ? JSON.parse(text) : null;
   } catch {
-    if (res.status === 503) {
-      throw new Error(FRIENDLY_503_MSG);
-    }
     throw new Error(
-      "Não foi possível interpretar a resposta do servidor. Tente novamente em instantes."
+      formatTechnicalReaderError(
+        res.status,
+        `Resposta não-JSON do servidor: ${text.slice(0, 200)}`
+      )
     );
   }
 
   if (!res.ok) {
-    throw new Error(normalizeReceiptReaderError(data?.error, res.status));
+    const rawErr =
+      data?.technicalMessage ||
+      data?.error ||
+      data?.message ||
+      text.slice(0, 250) ||
+      res.statusText;
+    throw new Error(formatTechnicalReaderError(res.status, rawErr));
   }
 
   const rawItems = Array.isArray(data?.items)

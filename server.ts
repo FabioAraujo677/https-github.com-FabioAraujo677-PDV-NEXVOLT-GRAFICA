@@ -73,30 +73,30 @@ function registerApiRoutes(app: express.Express) {
 
 
 
+  const sanitizeSecretValue = (val?: string): string => {
+    if (!val) return "";
+    let s = String(val).trim();
+    if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
+      s = s.slice(1, -1).trim();
+    }
+    return s;
+  };
+
   // Lazy Gemini client helper to avoid load-time failure and support dynamic updates
   const getAiInstance = () => {
-    const key = process.env.GEMINI_API_KEY;
+    const key = sanitizeSecretValue(process.env.GEMINI_API_KEY);
     if (!key) {
       throw new Error("A chave GEMINI_API_KEY não está configurada no servidor.");
     }
-    return new GoogleGenAI({
-      apiKey: key,
-      httpOptions: {
-        headers: {
-          "User-Agent": "aistudio-build",
-        },
-      },
-    });
+    return new GoogleGenAI({ apiKey: key });
   };
 
   const PRIMARY_RECEIPT_MODEL = "gemini-2.5-flash";
   const FALLBACK_RECEIPT_MODEL = "gemini-2.5-flash-lite";
-  const FRIENDLY_503_RECEIPT_ERROR =
-    "Servidor de leitura ocupado no momento. Tente novamente em instantes ou preencha os campos abaixo manualmente.";
 
   const isServiceUnavailable503Error = (error: any): boolean => {
     if (!error) return false;
-    const numericStatus = Number(error?.status ?? error?.code ?? error?.error?.code);
+    const numericStatus = Number(error?.status ?? error?.statusCode ?? error?.code ?? error?.error?.code);
     if (numericStatus === 503) return true;
     const statusText = String(error?.error?.status || error?.statusText || "").toUpperCase();
     if (statusText.includes("UNAVAILABLE")) return true;
@@ -115,15 +115,61 @@ function registerApiRoutes(app: express.Express) {
     );
   };
 
-  const formatReceiptServerError = (error: any, defaultMsg: string): string => {
-    if (isServiceUnavailable503Error(error)) {
-      return FRIENDLY_503_RECEIPT_ERROR;
+  const extractRealGeminiError = (error: any): { statusCode: number; message: string } => {
+    let statusCode = Number(
+      error?.status ?? error?.statusCode ?? error?.code ?? error?.error?.code
+    );
+    if (!Number.isFinite(statusCode) || statusCode < 400 || statusCode > 599) {
+      statusCode = isServiceUnavailable503Error(error) ? 503 : 500;
     }
-    const msg = typeof error?.message === "string" ? error.message.trim() : "";
-    if (!msg || msg.startsWith("{") || msg.includes('"error"')) {
-      return defaultMsg;
+
+    let rawMsg =
+      (typeof error?.error?.message === "string" && error.error.message.trim()) ||
+      (typeof error?.message === "string" && error.message.trim()) ||
+      "";
+
+    if (rawMsg.startsWith("{")) {
+      try {
+        const parsedErr = JSON.parse(rawMsg);
+        const nestedCode = Number(parsedErr?.error?.code ?? parsedErr?.code);
+        if (Number.isFinite(nestedCode) && nestedCode >= 400 && nestedCode <= 599) {
+          statusCode = nestedCode;
+        }
+        if (typeof parsedErr?.error?.message === "string" && parsedErr.error.message.trim()) {
+          rawMsg = parsedErr.error.message.trim();
+        } else if (typeof parsedErr?.message === "string" && parsedErr.message.trim()) {
+          rawMsg = parsedErr.message.trim();
+        }
+      } catch {
+        // keep rawMsg
+      }
     }
-    return msg;
+
+    if (!rawMsg) {
+      try {
+        rawMsg = JSON.stringify(error);
+      } catch {
+        rawMsg = "Erro desconhecido ao processar comprovante.";
+      }
+    }
+
+    return { statusCode, message: rawMsg };
+  };
+
+  const formatReceiptServerErrorResponse = (error: any) => {
+    const { statusCode, message } = extractRealGeminiError(error);
+    const prefix =
+      statusCode === 503
+        ? "Servidor de leitura ocupado no momento. Tente novamente em instantes ou preencha manualmente."
+        : "Não foi possível ler o comprovante.";
+    return {
+      statusCode,
+      payload: {
+        error: `${prefix} Detalhe técnico: ${statusCode} - ${message}`,
+        statusCode,
+        technicalMessage: message,
+      },
+    };
   };
 
   const generateReceiptContentWithFallback = async (
@@ -157,21 +203,34 @@ function registerApiRoutes(app: express.Express) {
         return res.status(400).json({ error: "Nenhuma imagem foi recebida." });
       }
 
-      const activeApiKey = process.env.GEMINI_API_KEY;
+      const activeApiKey = sanitizeSecretValue(process.env.GEMINI_API_KEY);
       if (!activeApiKey) {
         return res.status(500).json({
           error:
-            "A chave GEMINI_API_KEY não está configurada no servidor. Cadastre-a nas Configurações de Segredos para ativar.",
+            "A chave GEMINI_API_KEY não está configurada no servidor. Detalhe técnico: 500 - GEMINI_API_KEY ausente.",
+          statusCode: 500,
+          technicalMessage: "GEMINI_API_KEY ausente no ambiente do servidor.",
         });
       }
 
       const rawStr = String(imageBase64).trim();
-      const cleanedBase64 = rawStr.includes(",") ? rawStr.split(",")[1] : rawStr;
+      const cleanedBase64 = rawStr
+        .replace(/^data:[^;]+;base64,/i, "")
+        .replace(/\s+/g, "");
+      if (!cleanedBase64) {
+        return res.status(400).json({
+          error: "Imagem inválida. Detalhe técnico: 400 - Base64 vazio após remoção do prefixo.",
+          statusCode: 400,
+          technicalMessage: "Base64 vazio após remoção do prefixo.",
+        });
+      }
+
       const detectedMime =
-        mimeType ||
-        (rawStr.startsWith("data:")
+        typeof mimeType === "string" && /^image\/[a-z0-9.+-]+$/i.test(mimeType.trim())
+          ? mimeType.trim()
+          : rawStr.startsWith("data:")
           ? rawStr.slice(5, rawStr.indexOf(";")) || "image/jpeg"
-          : "image/jpeg");
+          : "image/jpeg";
 
       const ai = getAiInstance();
       const response = await generateReceiptContentWithFallback(ai, {
@@ -226,8 +285,30 @@ function registerApiRoutes(app: express.Express) {
         },
       });
 
-      const responseText = response?.text || "{}";
-      const parsed = JSON.parse(responseText.trim());
+      const rawText = (response?.text || "").trim();
+      const cleanJsonText = rawText
+        .replace(/^```json\s*/i, "")
+        .replace(/^```\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
+      const jsonStart = cleanJsonText.indexOf("{");
+      const jsonEnd = cleanJsonText.lastIndexOf("}");
+      const jsonCandidate =
+        jsonStart >= 0 && jsonEnd > jsonStart
+          ? cleanJsonText.slice(jsonStart, jsonEnd + 1)
+          : cleanJsonText || "{}";
+
+      let parsed: any = {};
+      try {
+        parsed = JSON.parse(jsonCandidate);
+      } catch (jsonErr: any) {
+        return res.status(502).json({
+          error: `Resposta da IA não está em JSON válido. Detalhe técnico: 502 - ${jsonErr?.message || "JSON inválido"}`,
+          statusCode: 502,
+          technicalMessage: jsonErr?.message || "JSON inválido retornado pelo modelo.",
+        });
+      }
+
       const rawItems = Array.isArray(parsed?.items) ? parsed.items : [];
       const normalizedItems = rawItems
         .filter((it: any) => String(it?.nome || "").trim().length > 0)
@@ -246,13 +327,8 @@ function registerApiRoutes(app: express.Express) {
       return res.json({ items: normalizedItems });
     } catch (error: any) {
       console.error("Gemini analysis error:", error);
-      const status = isServiceUnavailable503Error(error) ? 503 : 500;
-      return res.status(status).json({
-        error: formatReceiptServerError(
-          error,
-          "Não foi possível ler o comprovante no momento. Tente novamente em instantes ou preencha os campos manualmente."
-        ),
-      });
+      const { statusCode, payload } = formatReceiptServerErrorResponse(error);
+      return res.status(statusCode).json(payload);
     }
   });
 
@@ -1262,49 +1338,70 @@ function registerApiRoutes(app: express.Express) {
   // API to analyze expense receipt/invoice
   app.post("/api/analyze-expense", async (req, res) => {
     try {
-      const { imageBase64, mimeType } = req.body;
+      const { imageBase64, mimeType } = req.body || {};
       if (!imageBase64) {
-        return res.status(400).json({ error: "Nenhuma imagem foi recebida." });
-      }
-
-      const activeApiKey = process.env.GEMINI_API_KEY;
-      if (!activeApiKey) {
-        return res.status(500).json({
-          error: "A chave GEMINI_API_KEY não está configurada no servidor. Configure a chave para habilitar a leitura via IA."
+        return res.status(400).json({
+          error: "Nenhuma imagem foi recebida. Detalhe técnico: 400 - imageBase64 ausente.",
+          statusCode: 400,
+          technicalMessage: "Campo imageBase64 ausente no corpo da requisição.",
         });
       }
 
-      const cleanBase64 = String(imageBase64).includes(",")
-        ? String(imageBase64).split(",")[1]
-        : String(imageBase64);
+      const activeApiKey = sanitizeSecretValue(process.env.GEMINI_API_KEY);
+      if (!activeApiKey) {
+        return res.status(500).json({
+          error:
+            "A chave GEMINI_API_KEY não está configurada no servidor. Detalhe técnico: 500 - GEMINI_API_KEY ausente.",
+          statusCode: 500,
+          technicalMessage: "GEMINI_API_KEY não configurada no ambiente do servidor.",
+        });
+      }
+
+      const rawStr = String(imageBase64).trim();
+      const cleanBase64 = rawStr
+        .replace(/^data:[^;]+;base64,/i, "")
+        .replace(/\s+/g, "");
+
+      if (!cleanBase64) {
+        return res.status(400).json({
+          error: "Imagem em base64 vazia ou inválida. Detalhe técnico: 400 - Base64 vazio após remoção do prefixo.",
+          statusCode: 400,
+          technicalMessage: "Base64 vazio após remoção do prefixo data:image/...",
+        });
+      }
+
+      const cleanMimeType =
+        typeof mimeType === "string" && /^image\/[a-z0-9.+-]+$/i.test(mimeType.trim())
+          ? mimeType.trim()
+          : rawStr.startsWith("data:")
+          ? rawStr.slice(5, rawStr.indexOf(";")) || "image/jpeg"
+          : "image/jpeg";
 
       const ai = getAiInstance();
       const response = await generateReceiptContentWithFallback(ai, {
-        contents: {
-          parts: [
-            {
-              inlineData: {
-                data: cleanBase64,
-                mimeType: mimeType || "image/jpeg",
-              },
+        contents: [
+          {
+            inlineData: {
+              data: cleanBase64,
+              mimeType: cleanMimeType,
             },
-            {
-              text:
-                "Você é um leitor especialista de cupons fiscais brasileiros (NFC-e, SAT, Cupom Não-Fiscal, NF-e e recibos comerciais).\n" +
-                "Analise a imagem enviada com máxima atenção ao texto impresso (mesmo em fontes pequenas ou cupom térmico) e extraia EXATAMENTE estes campos:\n\n" +
-                "1. 'estabelecimento': Nome da empresa/loja impresso no cabeçalho do cupom (Ex: 'LARA ACESSORIOS EIRELI ME', 'POSTO IPIRANGA', 'KALUNGA'). NÃO invente texto genérico; leia exatamente o nome do emissor.\n" +
-                "2. 'valor_total': Valor total final pago pelo consumidor no cupom (Ex: procure 'VALOR TOTAL R$', 'TOTAL R$', 'VALOR A PAGAR', 'DINHEIRO', 'CARTÃO'). Retorne número decimal puro (Ex: 6.00 para R$ 6,00).\n" +
-                "3. 'data': Data de emissão do cupom convertida estritamente para o formato YYYY-MM-DD (Ex: se no cupom estiver '10/07/2019', retorne '2019-07-10'). Se não houver data legível, retorne string vazia ''.\n" +
-                "4. 'itens': Lista com cada produto/serviço discriminado no corpo do cupom contendo obrigatoriamente:\n" +
-                "   - 'produto': Nome/descrição limpa do produto (Ex: 'ANEL', 'PAPEL A4 500FL').\n" +
-                "   - 'qtd': Quantidade numérica comprada (Ex: 1, 2). Se não explícito, use 1.\n" +
-                "   - 'valor': Valor numérico do item em Reais (Ex: 6.00 para 1 UN x 6,00).\n" +
-                "5. 'categoria': Classifique em exatamente uma das opções: 'Materiais/Insumos', 'Ferramentas', 'Combustível/Viagem', 'Luz/Água/Aluguel', 'Alimentação', 'Comissões/Mão de Obra', 'Manutenção' ou 'Outros'.\n" +
-                "6. 'telefone': Telefone ou WhatsApp do estabelecimento impresso no cabeçalho ou rodapé do cupom (Ex: '(11) 3333-4444'). Se não houver telefone visível, retorne string vazia ''.\n\n" +
-                "Retorne exclusivamente JSON válido seguindo o schema.",
-            },
-          ],
-        },
+          },
+          {
+            text:
+              "Você é um leitor especialista de cupons fiscais brasileiros (NFC-e, SAT, Cupom Não-Fiscal, NF-e e recibos comerciais).\n" +
+              "Analise a imagem enviada com máxima atenção ao texto impresso (mesmo em fontes pequenas ou cupom térmico) e extraia EXATAMENTE estes campos:\n\n" +
+              "1. 'estabelecimento': Nome da empresa/loja impresso no cabeçalho do cupom (Ex: 'LARA ACESSORIOS EIRELI ME', 'POSTO IPIRANGA', 'KALUNGA'). NÃO invente texto genérico; leia exatamente o nome do emissor.\n" +
+              "2. 'valor_total': Valor total final pago pelo consumidor no cupom (Ex: procure 'VALOR TOTAL R$', 'TOTAL R$', 'VALOR A PAGAR', 'DINHEIRO', 'CARTÃO'). Retorne número decimal puro (Ex: 6.00 para R$ 6,00).\n" +
+              "3. 'data': Data de emissão do cupom convertida estritamente para o formato YYYY-MM-DD (Ex: se no cupom estiver '10/07/2019', retorne '2019-07-10'). Se não houver data legível, retorne string vazia ''.\n" +
+              "4. 'itens': Lista com cada produto/serviço discriminado no corpo do cupom contendo obrigatoriamente:\n" +
+              "   - 'produto': Nome/descrição limpa do produto (Ex: 'ANEL', 'PAPEL A4 500FL').\n" +
+              "   - 'qtd': Quantidade numérica comprada (Ex: 1, 2). Se não explícito, use 1.\n" +
+              "   - 'valor': Valor numérico do item em Reais (Ex: 6.00 para 1 UN x 6,00).\n" +
+              "5. 'categoria': Classifique em exatamente uma das opções: 'Materiais/Insumos', 'Ferramentas', 'Combustível/Viagem', 'Luz/Água/Aluguel', 'Alimentação', 'Comissões/Mão de Obra', 'Manutenção' ou 'Outros'.\n" +
+              "6. 'telefone': Telefone ou WhatsApp do estabelecimento impresso no cabeçalho ou rodapé do cupom (Ex: '(11) 3333-4444'). Se não houver telefone visível, retorne string vazia ''.\n\n" +
+              "Retorne exclusivamente JSON válido seguindo o schema.",
+          },
+        ],
         config: {
           responseMimeType: "application/json",
           responseSchema: {
@@ -1358,9 +1455,13 @@ function registerApiRoutes(app: express.Express) {
         },
       });
 
-      const rawText = (response.text || "").trim();
+      const rawText = (response?.text || "").trim();
       if (!rawText) {
-        return res.status(502).json({ error: "A IA não retornou dados legíveis para este comprovante." });
+        return res.status(502).json({
+          error: "A IA retornou resposta vazia para este comprovante. Detalhe técnico: 502 - response.text vazio.",
+          statusCode: 502,
+          technicalMessage: "A IA não retornou conteúdo textual.",
+        });
       }
 
       const cleanText = rawText
@@ -1369,7 +1470,23 @@ function registerApiRoutes(app: express.Express) {
         .replace(/\s*```$/i, "")
         .trim();
 
-      const parsed = JSON.parse(cleanText);
+      const firstBrace = cleanText.indexOf("{");
+      const lastBrace = cleanText.lastIndexOf("}");
+      const jsonCandidate =
+        firstBrace >= 0 && lastBrace > firstBrace
+          ? cleanText.slice(firstBrace, lastBrace + 1)
+          : cleanText;
+
+      let parsed: any;
+      try {
+        parsed = JSON.parse(jsonCandidate);
+      } catch (jsonErr: any) {
+        return res.status(502).json({
+          error: `Erro ao interpretar JSON retornado pela IA. Detalhe técnico: 502 - ${jsonErr?.message || "JSON inválido"}`,
+          statusCode: 502,
+          technicalMessage: `${jsonErr?.message || "JSON inválido"} | Trecho: ${cleanText.slice(0, 140)}`,
+        });
+      }
 
       const parseNum = (val: unknown, fallback = 0): number => {
         if (typeof val === "number" && Number.isFinite(val)) return val;
@@ -1444,13 +1561,8 @@ function registerApiRoutes(app: express.Express) {
       return res.json(normalizedResponse);
     } catch (error: any) {
       console.error("Gemini expense analysis error:", error);
-      const status = isServiceUnavailable503Error(error) ? 503 : 500;
-      return res.status(status).json({
-        error: formatReceiptServerError(
-          error,
-          "Não foi possível analisar o comprovante no momento. Tente novamente ou preencha os campos abaixo manualmente."
-        ),
-      });
+      const { statusCode, payload } = formatReceiptServerErrorResponse(error);
+      return res.status(statusCode).json(payload);
     }
   });
 

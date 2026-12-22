@@ -209,13 +209,21 @@ export function Header({
     localStorage.setItem("NUCLEO_THEME", theme);
   }, [theme]);
 
-  const safeDailyGoal = Number((Number(dailyMetaGoal) || 0).toFixed(2));
-  const safeTodayProfit = Number((Number(todayNetProfitLive) || 0).toFixed(2));
-  const targetMissingValue = Number(Math.max(0, safeDailyGoal - safeTodayProfit).toFixed(2));
-  const progressPercent = safeDailyGoal > 0 ? (Math.max(0, safeTodayProfit) / safeDailyGoal) * 100 : 0;
-  const isGoalReached = safeDailyGoal > 0 && safeTodayProfit >= safeDailyGoal;
-  const exceededMetaAmount = isGoalReached ? Number((safeTodayProfit - safeDailyGoal).toFixed(2)) : 0;
-  const isNearGoal = safeDailyGoal > 0 && !isGoalReached && progressPercent >= 90;
+  const metaDiariaFixa = Number(Math.max(0, Number(dailyMetaGoal) || 0).toFixed(2));
+  const saldoOperacionalHoje = Number((Number(todayNetProfitLive) || 0).toFixed(2));
+  const faltaParaMeta = Number(Math.max(0, metaDiariaFixa - Math.max(0, saldoOperacionalHoje)).toFixed(2));
+  const progressPercent = metaDiariaFixa > 0
+    ? (Math.max(0, saldoOperacionalHoje) / metaDiariaFixa) * 100
+    : (saldoOperacionalHoje > 0 ? 100 : 0);
+  const isGoalReached = metaDiariaFixa > 0 && faltaParaMeta === 0;
+  const hasExceededMeta = saldoOperacionalHoje > metaDiariaFixa;
+  const isOperacionalNegative = saldoOperacionalHoje < 0;
+  const isAbatendoMetaFixa = !isOperacionalNegative && !hasExceededMeta;
+  const lucroLiquidoReal = hasExceededMeta
+    ? Number((saldoOperacionalHoje - metaDiariaFixa).toFixed(2))
+    : isOperacionalNegative
+      ? saldoOperacionalHoje
+      : 0;
 
   const isMasterUser =
     currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
@@ -477,36 +485,55 @@ export function Header({
               </div>
             </div>
 
-            {/* Card 3 (Ciano Neon / Vermelho quando negativo): Lucro Hoje */}
+            {/* Card 3 (Lucro Líquido Real após Meta Fixa / Vermelho prejuízo / Verde Neon excedente): Lucro Hoje */}
             <div className={`flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl transition-colors min-w-0 ${
-              todayNetProfitLive < 0
+              isOperacionalNegative
                 ? "border-rose-500/60 shadow-[0_0_18px_rgba(244,63,94,0.25)] hover:border-rose-400/80"
-                : "border-cyan-400/50 shadow-[0_0_18px_rgba(6,182,212,0.2)] hover:border-cyan-300/80"
+                : hasExceededMeta
+                  ? "border-emerald-400/70 shadow-[0_0_20px_rgba(16,185,129,0.28)] hover:border-emerald-300/85"
+                  : "border-cyan-400/50 shadow-[0_0_18px_rgba(6,182,212,0.2)] hover:border-cyan-300/80"
             }`}>
               <div className={`h-7 w-7 xl:h-8 xl:w-8 rounded-xl border flex items-center justify-center shrink-0 ${
-                todayNetProfitLive < 0
+                isOperacionalNegative
                   ? "bg-rose-500/20 border-rose-400/45 text-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.25)]"
-                  : "bg-cyan-500/20 border-cyan-400/45 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.25)]"
+                  : hasExceededMeta
+                    ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.3)]"
+                    : "bg-cyan-500/20 border-cyan-400/45 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.25)]"
               }`}>
                 <Wallet className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
                 <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider block whitespace-nowrap truncate ${
-                  todayNetProfitLive < 0 ? "text-rose-400" : "text-cyan-300/90"
+                  isOperacionalNegative
+                    ? "text-rose-400"
+                    : hasExceededMeta
+                      ? "text-emerald-300"
+                      : "text-cyan-300/90"
                 }`}>
                   Lucro Hoje
                 </span>
-                <span className={`text-xs xl:text-sm font-mono font-black tabular-nums whitespace-nowrap ${todayNetProfitLive >= 0 ? "text-white" : "text-rose-400"}`}>
+                <span className={`text-xs xl:text-sm font-mono font-black tabular-nums block whitespace-nowrap ${
+                  isOperacionalNegative
+                    ? "text-rose-400"
+                    : hasExceededMeta
+                      ? "text-emerald-300 drop-shadow-[0_0_8px_rgba(16,185,129,0.65)]"
+                      : "text-white"
+                }`}>
                   {hideMetaValues
                     ? "R$ ••••••"
-                    : todayNetProfitLive < 0
-                      ? `- R$ ${Math.abs(todayNetProfitLive).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                      : `R$ ${todayNetProfitLive.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                    : isOperacionalNegative
+                      ? `- R$ ${Math.abs(lucroLiquidoReal).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : `R$ ${lucroLiquidoReal.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
+                {isAbatendoMetaFixa && !hideMetaValues && metaDiariaFixa > 0 && (
+                  <span className="text-[8.5px] xl:text-[9.5px] font-mono font-semibold text-amber-300/85 block whitespace-nowrap truncate mt-0.5">
+                    Abatendo meta fixa
+                  </span>
+                )}
               </div>
             </div>
 
-            {/* Card 4 (Roxo Neon / Verde & Dourado ao Superar): Meta do Dia */}
+            {/* Card 4 (Roxo Neon / Verde & Dourado ao Superar): Meta do Dia (Valor que falta p/ bater a meta) */}
             <div className={`flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl transition-colors min-w-0 ${
               isGoalReached
                 ? "border-emerald-400/70 shadow-[0_0_20px_rgba(52,211,153,0.28)] hover:border-amber-300/80"
@@ -534,14 +561,11 @@ export function Header({
                     {Math.max(0, Math.round(progressPercent))}%
                   </span>
                 </div>
-                <span className="text-xs xl:text-sm font-mono font-black text-white tabular-nums block whitespace-nowrap">
-                  {hideMetaValues ? "R$ ••••••" : `R$ ${safeDailyGoal.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                <span className={`text-xs xl:text-sm font-mono font-black tabular-nums block whitespace-nowrap ${
+                  isGoalReached ? "text-emerald-300" : "text-white"
+                }`}>
+                  {hideMetaValues ? "R$ ••••••" : `R$ ${faltaParaMeta.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
-                {isGoalReached && !hideMetaValues && (
-                  <span className="text-[9px] xl:text-[10px] font-mono font-extrabold text-emerald-300 drop-shadow-[0_0_6px_rgba(52,211,153,0.55)] block whitespace-nowrap mt-0.5 tabular-nums">
-                    🔥 +R$ {exceededMetaAmount.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} além da meta!
-                  </span>
-                )}
                 <div className="w-full bg-slate-800/90 rounded-full h-1 mt-0.5 overflow-hidden">
                   <div
                     className={`h-full rounded-full transition-all duration-500 ${
@@ -552,6 +576,17 @@ export function Header({
                     style={{ width: `${Math.min(100, Math.max(0, progressPercent))}%` }}
                   />
                 </div>
+                {!hideMetaValues && (
+                  <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-bold block whitespace-nowrap truncate mt-0.5 tabular-nums ${
+                    faltaParaMeta > 0
+                      ? "text-amber-300/90"
+                      : "text-emerald-300 drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
+                  }`}>
+                    {faltaParaMeta > 0
+                      ? `Falta p/ meta de R$ ${metaDiariaFixa.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : `Meta de R$ ${metaDiariaFixa.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} batida!`}
+                  </span>
+                )}
               </div>
             </div>
           </div>

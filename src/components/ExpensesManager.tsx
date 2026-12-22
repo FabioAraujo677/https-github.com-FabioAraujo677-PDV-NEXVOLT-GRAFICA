@@ -28,7 +28,7 @@ import {
   Edit,
   Phone
 } from "lucide-react";
-import { Expense, ExpenseItemDetail, ExpenseSegment, Sale, getSaleOperationCost, CashRegisterState, User, inferExpenseSegment, inferSaleSegment } from "../types";
+import { Expense, ExpenseItemDetail, ExpenseSegment, Sale, getSaleOperationCost, CashRegisterState, User, inferExpenseSegment, inferSaleSegment, getTodayBrasiliaYMD, parseLocalDateStr } from "../types";
 import { dbSaveExpense, isSuperDbConfigured, resolveCompanyId } from "../superdb";
 import { loadExpenseSegmentMap, setExpenseSegmentInCache } from "../utils/segmentStorage";
 import { MonthlyBill } from "./MonthlyExpensesMeta";
@@ -108,30 +108,7 @@ const CATEGORIES = [
   "Outros"
 ];
 
-const getLocalDateFromISO = (isoStr: string): string => {
-  if (!isoStr) return "";
-  const clean = isoStr.replace(/['"]/g, "").trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-    return clean;
-  }
-  if (clean.includes("T00:00:00") || clean.includes(" 00:00:00") || clean.includes("T03:00:00")) {
-    return clean.substring(0, 10);
-  }
-  const isUtcMidnight = (clean.endsWith("Z") || clean.includes("+00")) && (clean.includes("T00:00:00") || clean.includes(" 00:00:00"));
-  if (isUtcMidnight) {
-    return clean.substring(0, 10);
-  }
-  try {
-    const d = new Date(clean);
-    if (isNaN(d.getTime())) return clean.substring(0, 10);
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
-  } catch (e) {
-    return clean.substring(0, 10);
-  }
-};
+const getLocalDateFromISO = (isoStr: string): string => parseLocalDateStr(isoStr);
 
 const parseExpenseDescription = (desc: string) => {
   if (!desc) return { cleanDesc: "", method: "dinheiro" };
@@ -198,13 +175,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   const [category, setCategory] = useState("Materiais/Insumos");
   const [segmento, setSegmento] = useState<ExpenseSegment>("Geral");
   const [paymentMethod, setPaymentMethod] = useState<"dinheiro" | "pix" | "cartão">("dinheiro");
-  const [date, setDate] = useState(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    const day = String(localDate.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  });
+  const [date, setDate] = useState(() => getTodayBrasiliaYMD());
 
   const getExpenseSeg = (exp: Expense): ExpenseSegment => {
     const cached = expenseSegMap[exp.id];
@@ -830,19 +801,11 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   });
 
   const [reportStart, setReportStart] = useState(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    return `${year}-${month}-01`;
+    const todayYMD = getTodayBrasiliaYMD();
+    return `${todayYMD.slice(0, 7)}-01`;
   });
 
-  const [reportEnd, setReportEnd] = useState(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    const day = String(localDate.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  });
+  const [reportEnd, setReportEnd] = useState(() => getTodayBrasiliaYMD());
 
   // Expenses filter options for main list
   const [listPeriod, setListPeriod] = useState<"all" | "today" | "week" | "month">("today");
@@ -986,12 +949,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
   // Filtered standalone expenses for the selected listPeriod
   const filteredExpensesByPeriod = useMemo(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const monthStr = String(localDate.getMonth() + 1).padStart(2, '0');
-    const dayStr = String(localDate.getDate()).padStart(2, '0');
-    const todayYMD = `${year}-${monthStr}-${dayStr}`;
-    const thisMonthYM = `${year}-${monthStr}`;
+    const todayYMD = getTodayBrasiliaYMD();
+    const thisMonthYM = todayYMD.slice(0, 7);
 
     const isSameWeek = (dateStr: string) => {
       try {
@@ -1002,8 +961,9 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         const d = parseInt(parts[2], 10);
         const expenseDate = new Date(y, m, d, 12, 0, 0);
 
-        const today = new Date();
-        const startOfWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0);
+        const [ty, tm, td] = todayYMD.split('-').map((n) => parseInt(n, 10));
+        const today = new Date(ty, tm - 1, td, 0, 0, 0);
+        const startOfWeek = new Date(today);
         startOfWeek.setDate(today.getDate() - today.getDay());
 
         const endOfWeek = new Date(startOfWeek);
@@ -1038,12 +998,8 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
   // Filtered sales for the selected listPeriod
   const filteredSalesByPeriod = useMemo(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const monthStr = String(localDate.getMonth() + 1).padStart(2, '0');
-    const dayStr = String(localDate.getDate()).padStart(2, '0');
-    const todayYMD = `${year}-${monthStr}-${dayStr}`;
-    const thisMonthYM = `${year}-${monthStr}`;
+    const todayYMD = getTodayBrasiliaYMD();
+    const thisMonthYM = todayYMD.slice(0, 7);
 
     const isSameWeek = (dateStr: string) => {
       try {
@@ -1054,8 +1010,9 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
         const d = parseInt(parts[2], 10);
         const saleDate = new Date(y, m, d, 12, 0, 0);
 
-        const today = new Date();
-        const startOfWeek = new Date(today.getFullYear(), today.getMonth(), today.getDate(), 0, 0, 0);
+        const [ty, tm, td] = todayYMD.split('-').map((n) => parseInt(n, 10));
+        const today = new Date(ty, tm - 1, td, 0, 0, 0);
+        const startOfWeek = new Date(today);
         startOfWeek.setDate(today.getDate() - today.getDay());
 
         const endOfWeek = new Date(startOfWeek);
@@ -1070,6 +1027,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
 
     const safeSales = Array.isArray(sales) ? sales : [];
     return safeSales.filter((sale) => {
+      if (sale.isBudget) return false;
       const orderDate = getSaleOrderDate(sale);
       if (!orderDate) return false;
       const saleDate = getLocalDateFromISO(orderDate);

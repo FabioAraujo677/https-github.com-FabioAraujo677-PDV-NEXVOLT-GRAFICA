@@ -54,7 +54,8 @@ const LazyLoader = () => (
     </p>
   </div>
 );
-import { Sale, CompanyProfile, Expense, User, CatalogProduct, BusinessSegment, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, inferSaleSegment, normalizeBusinessSegment, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus } from "./types";
+import { Sale, CompanyProfile, Expense, User, CatalogProduct, BusinessSegment, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, inferSaleSegment, normalizeBusinessSegment, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus, getTodayBrasiliaYMD, parseLocalDateStr } from "./types";
+import { dedupeById } from "./utils/dedupe";
 import { setProductSegmentInCache, setExpenseSegmentInCache } from "./utils/segmentStorage";
 import { loadProductMetaMap, saveProductMetaMap } from "./utils/productCategories";
 import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSuperDB } from "./utils/deletionAudit";
@@ -276,23 +277,7 @@ export const cleanDefaultCompanyProfile: CompanyProfile = {
   enable_celular: false,
 };
 
-export const getLocalDateFromISO = (isoStr: string): string => {
-  if (!isoStr) return "";
-  const clean = isoStr.replace(/['"]/g, "").trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-    return clean;
-  }
-  try {
-    const d = new Date(clean);
-    if (isNaN(d.getTime())) return clean.substring(0, 10);
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  } catch (e) {
-    return clean.substring(0, 10);
-  }
-};
+export const getLocalDateFromISO = (isoStr: string): string => parseLocalDateStr(isoStr);
 
 export const getLocalDateFormatFromISO = (isoStr: string): string => {
   const ymd = getLocalDateFromISO(isoStr);
@@ -4948,11 +4933,7 @@ export default function App() {
   }, [salesDateFilter]);
 
   const filteredSales = React.useMemo(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    const day = String(localDate.getDate()).padStart(2, '0');
-    const todayStr = `${year}-${month}-${day}`;
+    const todayStr = getTodayBrasiliaYMD();
     
     const oneWeekAgo = new Date();
     oneWeekAgo.setHours(0, 0, 0, 0);
@@ -4995,18 +4976,16 @@ export default function App() {
   }, [sales, filterPeriod, salesStatusFilter, customDate, customStartDate, customEndDate]);
 
   const filteredExpenses = React.useMemo(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    const day = String(localDate.getDate()).padStart(2, '0');
-    const todayStr = `${year}-${month}-${day}`;
+    const todayStr = getTodayBrasiliaYMD();
     
     const oneWeekAgo = new Date();
     oneWeekAgo.setHours(0, 0, 0, 0);
     oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
 
-    const safeExpenses = Array.isArray(expenses) ? expenses : [];
+    const safeExpenses = dedupeById(Array.isArray(expenses) ? expenses : []);
     return safeExpenses.filter((exp) => {
+      const tipo = exp.tipo_gasto || "operacional_comprovante";
+      if (tipo !== "operacional_comprovante") return false;
       if (!exp.date) return false;
       const expLocalDate = getLocalDateFromISO(exp.date);
       if (filterPeriod === "today") {
@@ -5028,9 +5007,7 @@ export default function App() {
   const currentBoxBalance = React.useMemo(() => {
     let totalInflow = 0;
     
-    // Help verify inline date
-    const localDate = new Date();
-    const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
+    const todayStr = getTodayBrasiliaYMD();
     const targetDateStr = filterPeriod === "custom" && customDate ? customDate : todayStr;
     const oneWeekAgo = new Date();
     oneWeekAgo.setHours(0, 0, 0, 0);
@@ -5083,17 +5060,13 @@ export default function App() {
     return totalInflow - totalSpent;
   }, [sales, filteredExpenses, filterPeriod, customDate, customStartDate, customEndDate]);
 
-  const todayNetProfitLive = React.useMemo(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    const day = String(localDate.getDate()).padStart(2, '0');
-    const todayStr = `${year}-${month}-${day}`;
+  const todayConsolidatedMetrics = React.useMemo(() => {
+    const todayStr = getTodayBrasiliaYMD();
 
     // Detailed audit list for debugging inside browser terminal
     const auditSaleEntries: any[] = [];
     const safeSales = Array.isArray(sales) ? sales : [];
-    const safeExpenses = Array.isArray(expenses) ? expenses : [];
+    const safeExpenses = dedupeById(Array.isArray(expenses) ? expenses : []);
 
     // Real Cash Basis: Valor efetivamente recebido hoje - 100% do Custo Total das vendas de hoje - Despesas Avulsas de hoje
     let todaySalesRealProfit = 0;
@@ -5121,70 +5094,56 @@ export default function App() {
       }
     });
 
-    // Standalone expenses of today, excluding withdrawals/sangrias (description contains "retirada" or "sangria")
+    // Standalone operational/receipt expenses of today, excluding sale cost rows and cash withdrawals/sangrias
     const auditExpensesEntries: any[] = [];
-    const todayExpenses = safeExpenses
+    const todayStandaloneExpenses = safeExpenses
       .filter((e) => {
-        const isToday = e.date && getLocalDateFromISO(e.date) === todayStr;
-        const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
-        
+        const tipo = e.tipo_gasto || "operacional_comprovante";
+        if (tipo !== "operacional_comprovante") return false;
+        const isToday = !!e.date && getLocalDateFromISO(e.date) === todayStr;
+        const isWithdrawal = !!(e.description && /retirada|sangria/i.test(e.description));
+
         if (isToday) {
           auditExpensesEntries.push({
             id: e.id,
             descricao: e.description,
             valor: Number(e.value) || 0,
             data: getLocalDateFromISO(e.date),
-            isWithdrawal: !!isWithdrawal
+            isWithdrawal
           });
         }
         return isToday && !isWithdrawal;
       })
       .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
 
-    const netProfitToday = Number((todaySalesRealProfit - todayExpenses).toFixed(2));
+    const revenue = Number(todayRevenueReceived.toFixed(2));
+    const expense = Number((todayStandaloneExpenses + todaySalesFullCosts).toFixed(2));
+    const netProfitToday = Number((revenue - expense).toFixed(2));
 
-    console.group(`📊 [AUDITORIA] LUCRO LÍQUIDO REAL DE HOJE (CAIXA REAL) - DATA: ${todayStr}`);
-    console.log("Receita Recebida Hoje:", Number(todayRevenueReceived.toFixed(2)));
-    console.log("Custos Operacionais Integrais de Hoje:", Number(todaySalesFullCosts.toFixed(2)));
-    console.log("Lucro Real das Vendas de Hoje (todaySalesRealProfit):", Number(todaySalesRealProfit.toFixed(2)));
+    console.group(`📊 [AUDITORIA] RESUMO FINANCEIRO & LUCRO LÍQUIDO REAL DE HOJE - DATA (BRASÍLIA): ${todayStr}`);
+    console.log("Receitas Recebidas Hoje:", revenue);
+    console.log("Custos de Vendas de Hoje:", Number(todaySalesFullCosts.toFixed(2)));
+    console.log("Despesas Standalone / Comprovantes de Hoje:", Number(todayStandaloneExpenses.toFixed(2)));
+    console.log("Despesas Consolidadas Hoje (Standalone + Custos de Vendas):", expense);
     console.log("Vendas consideradas hoje:", auditSaleEntries);
-    console.log("Despesas Avulsas de Hoje (todayExpenses):", Number(todayExpenses.toFixed(2)));
-    console.log("Detalhamento das despesas de hoje:", auditExpensesEntries);
-    console.log(`Cálculo exato: Lucro das Vendas (${todaySalesRealProfit.toFixed(2)}) - Despesas Avulsas (${todayExpenses.toFixed(2)}) = Lucro Líquido Real de Hoje: R$ ${netProfitToday.toFixed(2)}`);
+    console.log("Detalhamento das despesas standalone de hoje:", auditExpensesEntries);
+    console.log(`Cálculo exato: Receitas (${revenue.toFixed(2)}) - Despesas Consolidadas (${expense.toFixed(2)}) = Lucro Hoje: R$ ${netProfitToday.toFixed(2)}`);
     console.groupEnd();
 
-    return netProfitToday;
-  }, [sales, expenses]);
-
-  const todayFinancialSummary = React.useMemo(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    const day = String(localDate.getDate()).padStart(2, '0');
-    const todayStr = `${year}-${month}-${day}`;
-
-    const safeSales = Array.isArray(sales) ? sales : [];
-    const safeExpenses = Array.isArray(expenses) ? expenses : [];
-
-    let revenue = 0;
-    safeSales.forEach(sale => {
-      if (sale.isBudget) return;
-      revenue += getSaleRevenueOnDate(sale, todayStr);
-    });
-
-    const expense = safeExpenses
-      .filter((e) => {
-        const isToday = e.date && getLocalDateFromISO(e.date) === todayStr;
-        const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
-        return isToday && !isWithdrawal;
-      })
-      .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
-
     return {
-      revenue: Number(revenue.toFixed(2)),
-      expense: Number(expense.toFixed(2))
+      revenue,
+      expense,
+      netProfitToday,
+      salesRealProfit: Number(todaySalesRealProfit.toFixed(2)),
     };
   }, [sales, expenses]);
+
+  const todayNetProfitLive = todayConsolidatedMetrics.netProfitToday;
+
+  const todayFinancialSummary = React.useMemo(() => ({
+    revenue: todayConsolidatedMetrics.revenue,
+    expense: todayConsolidatedMetrics.expense,
+  }), [todayConsolidatedMetrics.revenue, todayConsolidatedMetrics.expense]);
 
   const totalNetProfitLive = React.useMemo(() => {
     let totalRevenuePaid = 0;

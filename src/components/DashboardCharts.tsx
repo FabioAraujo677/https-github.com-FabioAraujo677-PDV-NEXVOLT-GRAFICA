@@ -13,7 +13,7 @@ import {
   CheckCircle2
 } from "lucide-react";
 import React, { useState } from "react";
-import { Sale, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleCostDate, getSaleTotalCost, getSaleOperationCost, calculateSaleRealProfitOnDate } from "../types";
+import { Sale, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleCostDate, getSaleTotalCost, getSaleOperationCost, calculateSaleRealProfitOnDate, getTodayBrasiliaYMD, parseLocalDateStr } from "../types";
 import { dedupeById } from "../utils/dedupe";
 import {
   LineChart,
@@ -165,36 +165,10 @@ export function DashboardCharts({
 
   const monthlyData = getMonthlyRevenueData();
 
-  // Local timezone safe date utility helper
-  const getLocalDateFromISO = (isoStr: string): string => {
-    if (!isoStr) return "";
-    const clean = isoStr.replace(/['"]/g, "").trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-      return clean;
-    }
-    if (clean.includes("T00:00:00") || clean.includes(" 00:00:00") || clean.includes("T03:00:00")) {
-      return clean.substring(0, 10);
-    }
-    const isUtcMidnight = (clean.endsWith("Z") || clean.includes("+00")) && (clean.includes("T00:00:00") || clean.includes(" 00:00:00"));
-    if (isUtcMidnight) {
-      return clean.substring(0, 10);
-    }
-    try {
-      const d = new Date(clean);
-      if (isNaN(d.getTime())) return clean.substring(0, 10);
-      const year = d.getFullYear();
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${year}-${month}-${day}`;
-    } catch (e) {
-      return clean.substring(0, 10);
-    }
-  };
+  const getLocalDateFromISO = (isoStr: string): string => parseLocalDateStr(isoStr);
 
-  // Core metrics calculation
-  // Local dates matching user system timezone
-  const localDateObj = new Date();
-  const dbTodayStr = `${localDateObj.getFullYear()}-${String(localDateObj.getMonth() + 1).padStart(2, '0')}-${String(localDateObj.getDate()).padStart(2, '0')}`;
+  // Core metrics calculation aligned to Brasília (America/Sao_Paulo)
+  const dbTodayStr = getTodayBrasiliaYMD();
   const dbOneWeekAgo = new Date();
   dbOneWeekAgo.setHours(0, 0, 0, 0);
   dbOneWeekAgo.setDate(dbOneWeekAgo.getDate() - 7);
@@ -251,6 +225,8 @@ export function DashboardCharts({
   }, 0);
   const totalStandaloneExpenses = safeExpenses
     .filter((e) => {
+      const tipo = e.tipo_gasto || "operacional_comprovante";
+      if (tipo !== "operacional_comprovante") return false;
       const inPeriod = isDateInSelectedPeriod(e.date);
       const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
       return inPeriod && !isWithdrawal;
@@ -265,9 +241,8 @@ export function DashboardCharts({
   // Margin percentage
   const profitMarginPercent = totalSales > 0 ? (totalNetProfit / totalSales) * 100 : 0;
 
-  // Local-date based Today's Date formatted string matching sales database
-  const localDate = new Date();
-  const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
+  // Today's Date in Brasília matching sales & expenses database
+  const todayStr = dbTodayStr;
   
   // Real Cash Basis today's profit: payments received today minus 100% of direct costs of sales closed today
   let todayRevenueReceived = 0;
@@ -286,7 +261,11 @@ export function DashboardCharts({
 
   // Calculate today's general/standalone expenses excluding withdrawals/sangrias
   const todayExpensesValue = safeExpenses
-    .filter(e => e.date && getLocalDateFromISO(e.date) === todayStr && !(e.description && /retirada|sangria/i.test(e.description)))
+    .filter(e => {
+      const tipo = e.tipo_gasto || "operacional_comprovante";
+      if (tipo !== "operacional_comprovante") return false;
+      return e.date && getLocalDateFromISO(e.date) === todayStr && !(e.description && /retirada|sangria/i.test(e.description));
+    })
     .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
 
   const todayNetProfit = Number((todaySalesNetProfit - todayExpensesValue).toFixed(2));

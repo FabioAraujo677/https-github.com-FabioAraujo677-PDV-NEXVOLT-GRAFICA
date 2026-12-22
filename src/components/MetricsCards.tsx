@@ -1,7 +1,7 @@
 import { DollarSign, ShieldAlert, BadgePercent, TrendingUp, HandCoins, Truck, LayoutDashboard, Trophy, Sparkles, PartyPopper, Wallet } from "lucide-react";
 import React, { useEffect, useRef } from "react";
 import confetti from "canvas-confetti";
-import { Sale, Expense, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleOperationCost, isQuickSaleClient } from "../types";
+import { Sale, Expense, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleOperationCost, isQuickSaleClient, getTodayBrasiliaYMD, parseLocalDateStr } from "../types";
 
 interface MetricsCardsProps {
   sales: Sale[];
@@ -33,35 +33,10 @@ export function MetricsCards({
   cashRegister
 }: MetricsCardsProps) {
   
-  // Local timezone safe date utility helper
-  const getLocalDateFromISO = (isoStr: string): string => {
-    if (!isoStr) return "";
-    const clean = isoStr.replace(/['"]/g, "").trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-      return clean;
-    }
-    if (clean.includes("T00:00:00") || clean.includes(" 00:00:00") || clean.includes("T03:00:00")) {
-      return clean.substring(0, 10);
-    }
-    const isUtcMidnight = (clean.endsWith("Z") || clean.includes("+00")) && (clean.includes("T00:00:00") || clean.includes(" 00:00:00"));
-    if (isUtcMidnight) {
-      return clean.substring(0, 10);
-    }
-    try {
-      const d = new Date(clean);
-      if (isNaN(d.getTime())) return clean.substring(0, 10);
-      const year = d.getFullYear();
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${year}-${month}-${day}`;
-    } catch (e) {
-      return clean.substring(0, 10);
-    }
-  };
+  const getLocalDateFromISO = (isoStr: string): string => parseLocalDateStr(isoStr);
 
-  // Target local dates matching user system timezone
-  const localDate = new Date();
-  const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
+  // Target dates normalized to Brasília (America/Sao_Paulo)
+  const todayStr = getTodayBrasiliaYMD();
   const targetDateStr = filterPeriod === "custom" && customDate ? customDate : todayStr;
 
   const oneWeekAgo = new Date();
@@ -133,6 +108,8 @@ export function MetricsCards({
 
   // 4. Custos Operacionais do período (Despesas + 100% Custos dos Produtos/Vendas + Motoboy na data da venda)
   const expensesInPeriod = safeExpensesList.filter((e) => {
+    const tipo = e.tipo_gasto || "operacional_comprovante";
+    if (tipo !== "operacional_comprovante") return false;
     const isInPeriod = isDateInPeriod(e.date);
     const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
     return isInPeriod && !isWithdrawal;

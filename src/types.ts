@@ -588,18 +588,62 @@ export const getSaleTotalCost = (sale: Sale): number => {
   return Number((baseCost + motoboyCost).toFixed(2));
 };
 
+export const getTodayBrasiliaYMD = (): string => {
+  try {
+    const formatted = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+    if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) {
+      return formatted;
+    }
+  } catch {
+    // fallback below
+  }
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+};
+
 export const parseLocalDateStr = (isoStr: string): string => {
   if (!isoStr) return "";
   const clean = String(isoStr).replace(/['"]/g, "").trim();
   if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
     return clean;
   }
+  if (
+    clean.includes("T00:00:00") ||
+    clean.includes(" 00:00:00") ||
+    clean.includes("T03:00:00")
+  ) {
+    return clean.substring(0, 10);
+  }
+  const isUtcMidnight =
+    (clean.endsWith("Z") || clean.includes("+00")) &&
+    (clean.includes("T00:00:00") || clean.includes(" 00:00:00"));
+  if (isUtcMidnight) {
+    return clean.substring(0, 10);
+  }
+  const brMatch = clean.match(/^(\d{2})\/(\d{2})\/(\d{4})/);
+  if (brMatch) {
+    return `${brMatch[3]}-${brMatch[2]}-${brMatch[1]}`;
+  }
   try {
     const d = new Date(clean);
     if (isNaN(d.getTime())) return clean.substring(0, 10);
+    const formatted = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(d);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(formatted)) {
+      return formatted;
+    }
     const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, "0");
+    const day = String(d.getDate()).padStart(2, "0");
     return `${year}-${month}-${day}`;
   } catch {
     return clean.substring(0, 10);

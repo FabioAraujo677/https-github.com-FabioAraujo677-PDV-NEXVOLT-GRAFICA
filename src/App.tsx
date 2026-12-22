@@ -1868,44 +1868,63 @@ export default function App() {
   // Realtime channel for company_profile table (instant logo and name sync for header)
   useEffect(() => {
     if (!currentUser?.id) return;
-    const superdb = getSuperdb();
-    if (!superdb) return;
     const targetCompanyId = resolveCompanyId(currentUser);
     const companyOwnerId = targetCompanyId || currentUser.owner_id || currentUser.id;
     if (!companyOwnerId && !targetCompanyId) return;
 
-    // 1. Initial query via /api/superdb/company-profile (SUPERDB_SERVICE_ROLE_KEY)
+    // 1. Initial query via direct SuperDB with fallback to /api/superdb/company-profile (SUPERDB_SERVICE_ROLE_KEY)
     (async () => {
       try {
         const profileData = await dbGetCompanyProfile(targetCompanyId || companyOwnerId);
         if (profileData) {
-            setCompany((prev) => {
-              const merged: CompanyProfile = {
-                ...prev,
-                ...profileData,
-                tradingName: profileData.tradingName || prev.tradingName,
-                logo: profileData.logo !== undefined ? profileData.logo : prev.logo,
-                subscriptionStatus:
-                  profileData.subscriptionStatus ?? profileData.subscription_status ?? prev.subscriptionStatus,
-                trialEndsAt:
-                  profileData.trialEndsAt ?? profileData.trial_ends_at ?? prev.trialEndsAt,
-                paidUntil:
-                  profileData.paidUntil ?? profileData.paid_until ?? prev.paidUntil,
-                lastPaymentId:
-                  profileData.lastPaymentId ?? profileData.last_payment_id ?? prev.lastPaymentId,
-                isLifetime:
-                  profileData.isLifetime ?? profileData.is_lifetime ?? prev.isLifetime,
-                is_lifetime:
-                  profileData.is_lifetime ?? profileData.isLifetime ?? prev.is_lifetime,
-              };
-              try {
-                if (JSON.stringify(prev) === JSON.stringify(merged)) {
-                  return prev;
-                }
-                localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
-              } catch {}
-              return merged;
-            });
+          const isPartial = Boolean((profileData as any)._isPartialFallback);
+          setCompany((prev) => {
+            const pickStr = (remote?: string | null, local?: string | null) =>
+              isPartial ? (remote || local || "") : (remote ?? local ?? "");
+            const merged: CompanyProfile = {
+              ...prev,
+              ...(isPartial ? {} : profileData),
+              company_id: profileData.company_id || prev.company_id,
+              tradingName: profileData.tradingName || prev.tradingName,
+              phone: pickStr(profileData.phone, prev.phone),
+              cep: pickStr(profileData.cep, prev.cep),
+              address: pickStr(profileData.address, prev.address),
+              number: pickStr(profileData.number, prev.number),
+              neighborhood: pickStr(profileData.neighborhood, prev.neighborhood),
+              city: pickStr(profileData.city, prev.city),
+              state: pickStr(profileData.state, prev.state),
+              cnpjCpf: pickStr(profileData.cnpjCpf, prev.cnpjCpf),
+              pixKey: pickStr(profileData.pixKey, prev.pixKey),
+              logo:
+                profileData.logo !== undefined && profileData.logo !== null
+                  ? profileData.logo
+                  : isPartial
+                    ? prev.logo
+                    : null,
+              subscriptionStatus:
+                profileData.subscriptionStatus ?? profileData.subscription_status ?? prev.subscriptionStatus,
+              trialEndsAt:
+                profileData.trialEndsAt ?? profileData.trial_ends_at ?? prev.trialEndsAt,
+              paidUntil:
+                profileData.paidUntil ?? profileData.paid_until ?? prev.paidUntil,
+              lastPaymentId:
+                profileData.lastPaymentId ?? profileData.last_payment_id ?? prev.lastPaymentId,
+              isLifetime:
+                profileData.isLifetime ?? profileData.is_lifetime ?? prev.isLifetime,
+              is_lifetime:
+                profileData.is_lifetime ?? profileData.isLifetime ?? prev.is_lifetime,
+            };
+            try {
+              if (JSON.stringify(prev) === JSON.stringify(merged)) {
+                return prev;
+              }
+              localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
+              if (merged.tradingName) {
+                localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", merged.tradingName);
+              }
+            } catch {}
+            return merged;
+          });
         }
       } catch (e) {
         console.warn("Aviso ao buscar perfil da empresa:", e);
@@ -1917,12 +1936,33 @@ export default function App() {
       const detail = evt?.detail;
       if (!detail || typeof detail !== "object") return;
       const name = detail.tradingName || detail.trading_name || detail.nome;
-      const logo = detail.logo_url || detail.logo;
-      if (name || logo !== undefined) {
+      const logo = detail.logo_url !== undefined ? detail.logo_url : detail.logo;
+      const hasGrafica = detail.enableGrafica !== undefined || detail.enable_grafica !== undefined;
+      const hasPapelaria = detail.enablePapelaria !== undefined || detail.enable_papelaria !== undefined;
+      const hasCelular = detail.enableCelular !== undefined || detail.enable_celular !== undefined;
+      if (name || logo !== undefined || hasGrafica || hasPapelaria || hasCelular) {
         setCompany((prev) => ({
           ...prev,
           ...(name ? { tradingName: name } : {}),
           ...(logo !== undefined ? { logo } : {}),
+          ...(hasGrafica
+            ? {
+                enableGrafica: Boolean(detail.enableGrafica ?? detail.enable_grafica),
+                enable_grafica: Boolean(detail.enableGrafica ?? detail.enable_grafica),
+              }
+            : {}),
+          ...(hasPapelaria
+            ? {
+                enablePapelaria: Boolean(detail.enablePapelaria ?? detail.enable_papelaria),
+                enable_papelaria: Boolean(detail.enablePapelaria ?? detail.enable_papelaria),
+              }
+            : {}),
+          ...(hasCelular
+            ? {
+                enableCelular: Boolean(detail.enableCelular ?? detail.enable_celular),
+                enable_celular: Boolean(detail.enableCelular ?? detail.enable_celular),
+              }
+            : {}),
         }));
       }
     };
@@ -3348,12 +3388,32 @@ export default function App() {
         if (staticRes) {
           const [remoteCompany, remoteGoals, staticBillsRes, staticProductsRes] = staticRes;
 
-          // 2.1 Company Profile (NEVER wipe loaded subscription or profile on transient empty remote)
+          // 2.1 Company Profile (NEVER wipe loaded subscription or profile on transient empty/partial remote)
           if (remoteCompany && (remoteCompany.tradingName || remoteCompany.cnpjCpf || remoteCompany.phone || remoteCompany.logo || remoteCompany.subscriptionStatus || remoteCompany.paidUntil || remoteCompany.isLifetime)) {
+            const isPartial = Boolean((remoteCompany as any)._isPartialFallback);
             setCompany((prev) => {
+              const pickStr = (remote?: string | null, local?: string | null) =>
+                isPartial ? (remote || local || "") : (remote ?? local ?? "");
               const mergedCompany: CompanyProfile = {
                 ...prev,
-                ...remoteCompany,
+                ...(isPartial ? {} : remoteCompany),
+                company_id: remoteCompany.company_id || prev.company_id,
+                tradingName: remoteCompany.tradingName || prev.tradingName,
+                phone: pickStr(remoteCompany.phone, prev.phone),
+                cep: pickStr(remoteCompany.cep, prev.cep),
+                address: pickStr(remoteCompany.address, prev.address),
+                number: pickStr(remoteCompany.number, prev.number),
+                neighborhood: pickStr(remoteCompany.neighborhood, prev.neighborhood),
+                city: pickStr(remoteCompany.city, prev.city),
+                state: pickStr(remoteCompany.state, prev.state),
+                cnpjCpf: pickStr(remoteCompany.cnpjCpf, prev.cnpjCpf),
+                pixKey: pickStr(remoteCompany.pixKey, prev.pixKey),
+                logo:
+                  remoteCompany.logo !== undefined && remoteCompany.logo !== null
+                    ? remoteCompany.logo
+                    : isPartial
+                      ? prev.logo
+                      : null,
                 subscriptionStatus:
                   remoteCompany.subscriptionStatus ?? remoteCompany.subscription_status ?? prev.subscriptionStatus,
                 trialEndsAt:
@@ -3370,6 +3430,9 @@ export default function App() {
               if (JSON.stringify(prev) === JSON.stringify(mergedCompany)) return prev;
               try {
                 localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(mergedCompany));
+                if (mergedCompany.tradingName) {
+                  localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", mergedCompany.tradingName);
+                }
               } catch (e) {}
               return mergedCompany;
             });
@@ -8618,14 +8681,13 @@ export default function App() {
                           };
                           try {
                             localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
+                            if (merged.tradingName) {
+                              localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", merged.tradingName);
+                            }
+                            window.dispatchEvent(new CustomEvent("company_remote_sync", { detail: merged }));
                           } catch (e) {}
                           return merged;
                         });
-                        try {
-                          if (updatedCompany.tradingName) {
-                            localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", updatedCompany.tradingName);
-                          }
-                        } catch (e) {}
 
                         if (!skipRemoteSave) {
                           addToast("Informações da empresa salvas com sucesso! 🏢", "success");

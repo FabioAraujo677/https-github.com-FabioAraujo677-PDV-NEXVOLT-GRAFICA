@@ -611,6 +611,51 @@ const normalizeCompanyProfileRow = (data, companyId) => {
     data.logo ||
     null;
 
+  const resolvedEnablePapelaria =
+    data.enable_papelaria !== undefined && data.enable_papelaria !== null
+      ? Boolean(data.enable_papelaria)
+      : data.enablePapelaria !== undefined && data.enablePapelaria !== null
+        ? Boolean(data.enablePapelaria)
+        : Boolean(sys.enablePapelaria ?? false);
+
+  const resolvedEnableCelular =
+    data.enable_celular !== undefined && data.enable_celular !== null
+      ? Boolean(data.enable_celular)
+      : data.enableCelular !== undefined && data.enableCelular !== null
+        ? Boolean(data.enableCelular)
+        : Boolean(sys.enableCelular ?? false);
+
+  let resolvedEnableGrafica =
+    data.enable_grafica !== undefined && data.enable_grafica !== null
+      ? Boolean(data.enable_grafica)
+      : data.enableGrafica !== undefined && data.enableGrafica !== null
+        ? Boolean(data.enableGrafica)
+        : sys.enableGrafica !== undefined && sys.enableGrafica !== null
+          ? Boolean(sys.enableGrafica)
+          : true;
+
+  if (!resolvedEnableGrafica && !resolvedEnablePapelaria && !resolvedEnableCelular) {
+    resolvedEnableGrafica = true;
+  }
+
+  const rawSubStatus = data.subscription_status ?? data.subscriptionStatus ?? null;
+  const isLifetimeFlag = Boolean(
+    (data.is_lifetime ?? data.isLifetime) ||
+      String(rawSubStatus || "").toLowerCase() === "lifetime" ||
+      String(rawSubStatus || "").toLowerCase() === "vitalicio"
+  );
+
+  const isPartialConfigOnly =
+    data.cnpj_cpf === undefined &&
+    data.cnpj === undefined &&
+    data.phone === undefined &&
+    data.telefone === undefined &&
+    data.cep === undefined &&
+    data.address === undefined &&
+    data.logradouro === undefined &&
+    data.pix_key === undefined &&
+    data.business_hours === undefined;
+
   return {
     id: data.id || companyId,
     company_id: data.company_id || companyId,
@@ -637,13 +682,75 @@ const normalizeCompanyProfileRow = (data, companyId) => {
     dailyAutoBackupMode: sys.dailyAutoBackupMode || undefined,
     dailyAutoBackupTime: sys.dailyAutoBackupTime || undefined,
     dailyAutoBackupUseClosingTime: sys.dailyAutoBackupUseClosingTime,
-    cashClosingReminderEnabled: data.cash_closing_reminder_enabled ?? data.cashClosingReminderEnabled ?? sys.cashClosingReminderEnabled,
-    cashClosingReminderTime: data.cash_closing_reminder_time || data.cashClosingReminderTime || sys.cashClosingReminderTime || undefined,
-    cashClosingReminderMessage: data.cash_closing_reminder_message || data.cashClosingReminderMessage || sys.cashClosingReminderMessage || undefined,
+    cashClosingReminderEnabled:
+      data.cash_closing_reminder_enabled ??
+      data.cashClosingReminderEnabled ??
+      sys.cashClosingReminderEnabled,
+    cashClosingReminderTime:
+      data.cash_closing_reminder_time ||
+      data.cashClosingReminderTime ||
+      sys.cashClosingReminderTime ||
+      undefined,
+    cashClosingReminderMessage:
+      data.cash_closing_reminder_message ||
+      data.cashClosingReminderMessage ||
+      sys.cashClosingReminderMessage ||
+      undefined,
+    overduePickupAlertEnabled:
+      data.overdue_pickup_alert_enabled ??
+      data.overduePickupAlertEnabled ??
+      sys.overduePickupAlertEnabled,
+    overduePickupAlertMessage:
+      data.overdue_pickup_alert_message ||
+      data.overduePickupAlertMessage ||
+      sys.overduePickupAlertMessage ||
+      undefined,
+    todayDeliveryAlertEnabled:
+      data.today_delivery_alert_enabled ??
+      data.todayDeliveryAlertEnabled ??
+      sys.todayDeliveryAlertEnabled,
+    todayDeliveryAlertMessage:
+      data.today_delivery_alert_message ||
+      data.todayDeliveryAlertMessage ||
+      sys.todayDeliveryAlertMessage ||
+      undefined,
+    overdueBillsAlertEnabled:
+      data.overdue_bills_alert_enabled ??
+      data.overdueBillsAlertEnabled ??
+      sys.overdueBillsAlertEnabled,
+    overdueBillsAlertMessage:
+      data.overdue_bills_alert_message ||
+      data.overdueBillsAlertMessage ||
+      sys.overdueBillsAlertMessage ||
+      undefined,
+    printerFormat: sys.printerFormat || undefined,
     enableMotoboyDelivery: sys.enableMotoboyDelivery,
     defaultMotoboyFee: sys.defaultMotoboyFee,
     enableAutoPrintOnSave: sys.enableAutoPrintOnSave,
-    businessHours: cleanBusinessHours
+    enableGrafica: resolvedEnableGrafica,
+    enable_grafica: resolvedEnableGrafica,
+    enablePapelaria: resolvedEnablePapelaria,
+    enable_papelaria: resolvedEnablePapelaria,
+    enableCelular: resolvedEnableCelular,
+    enable_celular: resolvedEnableCelular,
+    customPdvColors: Array.isArray(sys.customPdvColors) ? sys.customPdvColors : undefined,
+    celularQuickShortcuts: Array.isArray(sys.celularQuickShortcuts) ? sys.celularQuickShortcuts : undefined,
+    businessHours: cleanBusinessHours,
+    subscriptionStatus: rawSubStatus,
+    subscription_status: rawSubStatus,
+    trialEndsAt: data.trial_ends_at ?? data.trialEndsAt ?? null,
+    trial_ends_at: data.trial_ends_at ?? data.trialEndsAt ?? null,
+    paidUntil: data.paid_until ?? data.paidUntil ?? null,
+    paid_until: data.paid_until ?? data.paidUntil ?? null,
+    lastPaymentId: data.last_payment_id ?? data.lastPaymentId ?? null,
+    last_payment_id: data.last_payment_id ?? data.lastPaymentId ?? null,
+    autoRenew: Boolean(data.auto_renew ?? data.autoRenew ?? sys.autoRenew ?? false),
+    auto_renew: Boolean(data.auto_renew ?? data.autoRenew ?? sys.autoRenew ?? false),
+    mpPreapprovalId: data.mp_preapproval_id ?? data.mpPreapprovalId ?? sys.mpPreapprovalId ?? null,
+    mp_preapproval_id: data.mp_preapproval_id ?? data.mpPreapprovalId ?? sys.mpPreapprovalId ?? null,
+    isLifetime: isLifetimeFlag,
+    is_lifetime: isLifetimeFlag,
+    ...(isPartialConfigOnly ? { _isPartialFallback: true } : {})
   };
 };
 
@@ -677,17 +784,30 @@ export const handleCompanyProfileRoute = async (req, res) => {
           query: `company_id=eq.${encodeURIComponent(companyId)}&select=*&limit=1`
         });
       }
-      if ((cpRes.error && isMissingColErrObj(cpRes.error, "company_id")) || (!cpRes.error && (!Array.isArray(cpRes.data) || cpRes.data.length === 0))) {
-        if (userIn) {
-          cpRes = await superdbRestRequest({
-            table: "company_profile",
-            method: "GET",
-            query: `user_id=in.${encodeURIComponent(userIn)}&select=*&limit=1`
-          });
-        }
-      }
       if (!cpRes.error && Array.isArray(cpRes.data) && cpRes.data[0] && doesRowBelongToScope(cpRes.data[0], allowedSet)) {
         data = cpRes.data[0];
+      }
+
+      if (!data && userIn) {
+        cpRes = await superdbRestRequest({
+          table: "company_profile",
+          method: "GET",
+          query: `user_id=in.${encodeURIComponent(userIn)}&select=*&limit=1`
+        });
+        if (!cpRes.error && Array.isArray(cpRes.data) && cpRes.data[0] && doesRowBelongToScope(cpRes.data[0], allowedSet)) {
+          data = cpRes.data[0];
+        }
+      }
+
+      if (!data && isValidTenantIdentifier(companyId)) {
+        cpRes = await superdbRestRequest({
+          table: "company_profile",
+          method: "GET",
+          query: `id=eq.${encodeURIComponent(companyId)}&select=*&limit=1`
+        });
+        if (!cpRes.error && Array.isArray(cpRes.data) && cpRes.data[0] && (doesRowBelongToScope(cpRes.data[0], allowedSet) || (!cpRes.data[0].company_id && !cpRes.data[0].user_id))) {
+          data = cpRes.data[0];
+        }
       }
 
       if (!data) {
@@ -740,15 +860,28 @@ export const handleCompanyProfileRoute = async (req, res) => {
         method: "GET",
         query: `company_id=eq.${encodeURIComponent(companyId)}&select=*&limit=1`
       });
-      if ((exRes.error || !Array.isArray(exRes.data) || exRes.data.length === 0) && userIn) {
+      if (!exRes.error && Array.isArray(exRes.data) && exRes.data[0] && doesRowBelongToScope(exRes.data[0], allowedSet)) {
+        existingRow = exRes.data[0];
+      }
+      if (!existingRow && userIn) {
         exRes = await superdbRestRequest({
           table: "company_profile",
           method: "GET",
           query: `user_id=in.${encodeURIComponent(userIn)}&select=*&limit=1`
         });
+        if (!exRes.error && Array.isArray(exRes.data) && exRes.data[0] && doesRowBelongToScope(exRes.data[0], allowedSet)) {
+          existingRow = exRes.data[0];
+        }
       }
-      if (!exRes.error && Array.isArray(exRes.data) && exRes.data[0] && doesRowBelongToScope(exRes.data[0], allowedSet)) {
-        existingRow = exRes.data[0];
+      if (!existingRow && isValidTenantIdentifier(companyId)) {
+        exRes = await superdbRestRequest({
+          table: "company_profile",
+          method: "GET",
+          query: `id=eq.${encodeURIComponent(companyId)}&select=*&limit=1`
+        });
+        if (!exRes.error && Array.isArray(exRes.data) && exRes.data[0] && doesRowBelongToScope(exRes.data[0], allowedSet)) {
+          existingRow = exRes.data[0];
+        }
       }
 
       let payload;
@@ -764,48 +897,168 @@ export const handleCompanyProfileRoute = async (req, res) => {
           updated_at: nowISO
         };
       } else {
-        const bh = profile.businessHours && typeof profile.businessHours === "object"
-          ? {
-              monday: profile.businessHours.monday,
-              tuesday: profile.businessHours.tuesday,
-              wednesday: profile.businessHours.wednesday,
-              thursday: profile.businessHours.thursday,
-              friday: profile.businessHours.friday,
-              saturday: profile.businessHours.saturday,
-              sunday: profile.businessHours.sunday
-            }
-          : {};
+        let existingBH = existingRow?.business_hours;
+        if (typeof existingBH === "string") {
+          try { existingBH = JSON.parse(existingBH); } catch { existingBH = {}; }
+        }
+        const existingSys = (existingBH && typeof existingBH === "object" ? existingBH._systemSettings : null) || {};
+        const dayKeys = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+        const incomingBH = profile.businessHours && typeof profile.businessHours === "object" ? profile.businessHours : null;
+        const mergedDays = {};
+        for (const k of dayKeys) {
+          if (incomingBH && incomingBH[k] !== undefined) {
+            mergedDays[k] = incomingBH[k];
+          } else if (existingBH && typeof existingBH === "object" && existingBH[k] !== undefined) {
+            mergedDays[k] = existingBH[k];
+          }
+        }
+
+        const resolvedGrafica =
+          (profile.enableGrafica ?? profile.enable_grafica) !== undefined
+            ? Boolean(profile.enableGrafica ?? profile.enable_grafica)
+            : existingRow?.enable_grafica !== undefined && existingRow?.enable_grafica !== null
+              ? Boolean(existingRow.enable_grafica)
+              : existingSys.enableGrafica !== undefined
+                ? Boolean(existingSys.enableGrafica)
+                : true;
+        const resolvedPapelaria =
+          (profile.enablePapelaria ?? profile.enable_papelaria) !== undefined
+            ? Boolean(profile.enablePapelaria ?? profile.enable_papelaria)
+            : existingRow?.enable_papelaria !== undefined && existingRow?.enable_papelaria !== null
+              ? Boolean(existingRow.enable_papelaria)
+              : Boolean(existingSys.enablePapelaria ?? false);
+        const resolvedCelular =
+          (profile.enableCelular ?? profile.enable_celular) !== undefined
+            ? Boolean(profile.enableCelular ?? profile.enable_celular)
+            : existingRow?.enable_celular !== undefined && existingRow?.enable_celular !== null
+              ? Boolean(existingRow.enable_celular)
+              : Boolean(existingSys.enableCelular ?? false);
+
         const packedBusinessHours = {
-          ...bh,
+          ...mergedDays,
           _systemSettings: {
-            dailyAutoBackupEnabled: Boolean(profile.dailyAutoBackupEnabled),
-            dailyAutoBackupMode: profile.dailyAutoBackupMode || "auto_save_and_download",
-            dailyAutoBackupTime: profile.dailyAutoBackupTime || "18:00",
-            dailyAutoBackupUseClosingTime: profile.dailyAutoBackupUseClosingTime ?? true,
-            autoBackupDownloadEnabled: profile.autoBackupDownloadEnabled ?? true,
-            autoCloseRegisterEnabled: Boolean(profile.autoCloseRegisterEnabled),
-            cashClosingReminderEnabled: Boolean(profile.cashClosingReminderEnabled),
-            cashClosingReminderTime: profile.cashClosingReminderTime || "",
-            cashClosingReminderMessage: profile.cashClosingReminderMessage || "",
-            goalsReminderEnabled: Boolean(profile.goalsReminderEnabled),
-            goalsReminderTime: profile.goalsReminderTime || "09:00",
-            openingTime: profile.openingTime || "08:00",
-            closingTime: profile.closingTime || "18:00",
-            enableMotoboyDelivery: Boolean(profile.enableMotoboyDelivery),
-            defaultMotoboyFee: Number(profile.defaultMotoboyFee) || 0,
-            enableAutoPrintOnSave: Boolean(profile.enableAutoPrintOnSave)
+            ...existingSys,
+            dailyAutoBackupEnabled:
+              profile.dailyAutoBackupEnabled !== undefined
+                ? Boolean(profile.dailyAutoBackupEnabled)
+                : Boolean(existingSys.dailyAutoBackupEnabled),
+            dailyAutoBackupMode:
+              profile.dailyAutoBackupMode || existingSys.dailyAutoBackupMode || "auto_save_and_download",
+            dailyAutoBackupTime:
+              profile.dailyAutoBackupTime || existingSys.dailyAutoBackupTime || "18:00",
+            dailyAutoBackupUseClosingTime:
+              profile.dailyAutoBackupUseClosingTime ?? existingSys.dailyAutoBackupUseClosingTime ?? true,
+            autoBackupDownloadEnabled:
+              profile.autoBackupDownloadEnabled ?? existingSys.autoBackupDownloadEnabled ?? true,
+            autoCloseRegisterEnabled:
+              profile.autoCloseRegisterEnabled !== undefined
+                ? Boolean(profile.autoCloseRegisterEnabled)
+                : Boolean(existingSys.autoCloseRegisterEnabled),
+            cashClosingReminderEnabled:
+              profile.cashClosingReminderEnabled !== undefined
+                ? Boolean(profile.cashClosingReminderEnabled)
+                : Boolean(existingSys.cashClosingReminderEnabled),
+            cashClosingReminderTime:
+              profile.cashClosingReminderTime !== undefined
+                ? (profile.cashClosingReminderTime || "")
+                : (existingSys.cashClosingReminderTime || ""),
+            cashClosingReminderMessage:
+              profile.cashClosingReminderMessage !== undefined
+                ? (profile.cashClosingReminderMessage || "")
+                : (existingSys.cashClosingReminderMessage || ""),
+            overduePickupAlertEnabled:
+              profile.overduePickupAlertEnabled ?? existingSys.overduePickupAlertEnabled ?? true,
+            overduePickupAlertMessage:
+              profile.overduePickupAlertMessage !== undefined
+                ? (profile.overduePickupAlertMessage || "")
+                : (existingSys.overduePickupAlertMessage || ""),
+            todayDeliveryAlertEnabled:
+              profile.todayDeliveryAlertEnabled ?? existingSys.todayDeliveryAlertEnabled ?? true,
+            todayDeliveryAlertMessage:
+              profile.todayDeliveryAlertMessage !== undefined
+                ? (profile.todayDeliveryAlertMessage || "")
+                : (existingSys.todayDeliveryAlertMessage || ""),
+            overdueBillsAlertEnabled:
+              profile.overdueBillsAlertEnabled ?? existingSys.overdueBillsAlertEnabled ?? true,
+            overdueBillsAlertMessage:
+              profile.overdueBillsAlertMessage !== undefined
+                ? (profile.overdueBillsAlertMessage || "")
+                : (existingSys.overdueBillsAlertMessage || ""),
+            goalsReminderEnabled:
+              profile.goalsReminderEnabled !== undefined
+                ? Boolean(profile.goalsReminderEnabled)
+                : Boolean(existingSys.goalsReminderEnabled),
+            goalsReminderTime:
+              profile.goalsReminderTime || existingSys.goalsReminderTime || "09:00",
+            openingTime: profile.openingTime || existingSys.openingTime || "08:00",
+            closingTime: profile.closingTime || existingSys.closingTime || "18:00",
+            printerFormat: profile.printerFormat || existingSys.printerFormat || "a4",
+            enableGrafica: !resolvedGrafica && !resolvedPapelaria && !resolvedCelular ? true : resolvedGrafica,
+            enablePapelaria: resolvedPapelaria,
+            enableCelular: resolvedCelular,
+            customPdvColors: Array.isArray(profile.customPdvColors)
+              ? profile.customPdvColors
+              : Array.isArray(existingSys.customPdvColors)
+                ? existingSys.customPdvColors
+                : [],
+            ...(Array.isArray(profile.celularQuickShortcuts)
+              ? { celularQuickShortcuts: profile.celularQuickShortcuts }
+              : Array.isArray(existingSys.celularQuickShortcuts)
+                ? { celularQuickShortcuts: existingSys.celularQuickShortcuts }
+                : {}),
+            enableMotoboyDelivery:
+              profile.enableMotoboyDelivery !== undefined
+                ? Boolean(profile.enableMotoboyDelivery)
+                : Boolean(existingSys.enableMotoboyDelivery),
+            defaultMotoboyFee:
+              profile.defaultMotoboyFee !== undefined
+                ? (Number(profile.defaultMotoboyFee) || 0)
+                : (Number(existingSys.defaultMotoboyFee) || 0),
+            enableAutoPrintOnSave:
+              profile.enableAutoPrintOnSave !== undefined
+                ? Boolean(profile.enableAutoPrintOnSave)
+                : Boolean(existingSys.enableAutoPrintOnSave)
           }
         };
 
-        const tradingName = String(profile.tradingName || profile.nome_fantasia || profile.name || "").trim();
-        const cnpjVal = String(profile.cnpjCpf || profile.cnpj || "").trim();
-        const phoneVal = String(profile.phone || profile.telefone || "").trim();
-        const addressVal = String(profile.address || profile.logradouro || "").trim();
-        const numberVal = String(profile.number || profile.numero || "").trim();
-        const neighborhoodVal = String(profile.neighborhood || profile.bairro || "").trim();
-        const cityVal = String(profile.city || profile.cidade || "").trim();
-        const stateVal = String(profile.state || profile.uf || "").trim();
-        const logoVal = profile.logo !== undefined ? profile.logo : (existingRow?.logo_url || existingRow?.logo || null);
+        const tradingName = String(
+          profile.tradingName ??
+            profile.nome_fantasia ??
+            profile.name ??
+            existingRow?.trading_name ??
+            existingRow?.nome_fantasia ??
+            ""
+        ).trim();
+        const cnpjVal = String(
+          profile.cnpjCpf ?? profile.cnpj ?? existingRow?.cnpj_cpf ?? existingRow?.cnpj ?? ""
+        ).trim();
+        const phoneVal = String(
+          profile.phone ?? profile.telefone ?? existingRow?.phone ?? existingRow?.telefone ?? ""
+        ).trim();
+        const cepVal = String(profile.cep ?? existingRow?.cep ?? "").trim();
+        const addressVal = String(
+          profile.address ?? profile.logradouro ?? existingRow?.address ?? existingRow?.logradouro ?? ""
+        ).trim();
+        const numberVal = String(
+          profile.number ?? profile.numero ?? existingRow?.number ?? existingRow?.numero ?? ""
+        ).trim();
+        const neighborhoodVal = String(
+          profile.neighborhood ?? profile.bairro ?? existingRow?.neighborhood ?? existingRow?.bairro ?? ""
+        ).trim();
+        const cityVal = String(
+          profile.city ?? profile.cidade ?? existingRow?.city ?? existingRow?.cidade ?? ""
+        ).trim();
+        const stateVal = String(
+          profile.state ?? profile.uf ?? existingRow?.state ?? existingRow?.uf ?? ""
+        ).trim();
+        const pixVal =
+          profile.pixKey !== undefined || profile.pix_key !== undefined
+            ? (String(profile.pixKey ?? profile.pix_key ?? "").trim() || null)
+            : (existingRow?.pix_key ?? null);
+        const logoVal =
+          profile.logo !== undefined
+            ? profile.logo
+            : (existingRow?.logo_url || existingRow?.logo || null);
 
         payload = {
           ...(existingRow ? {} : { id: UUID_RE.test(companyId) ? companyId : crypto.randomUUID() }),
@@ -813,15 +1066,15 @@ export const handleCompanyProfileRoute = async (req, res) => {
           company_id: companyId,
           tenant_id: companyId,
           owner_id: canonicalOwnerId,
-          name: tradingName || "Empresa",
-          nome: tradingName || "Empresa",
+          name: tradingName || existingRow?.name || "Empresa",
+          nome: tradingName || existingRow?.nome || "Empresa",
           nome_fantasia: tradingName,
           trading_name: tradingName,
           cnpj_cpf: cnpjVal,
           cnpj: cnpjVal,
           phone: phoneVal,
           telefone: phoneVal,
-          cep: String(profile.cep || "").trim(),
+          cep: cepVal,
           address: addressVal,
           logradouro: addressVal,
           number: numberVal,
@@ -832,10 +1085,22 @@ export const handleCompanyProfileRoute = async (req, res) => {
           cidade: cityVal,
           state: stateVal,
           uf: stateVal,
-          pix_key: profile.pixKey || profile.pix_key || null,
+          pix_key: pixVal,
           logo: logoVal,
           logo_url: logoVal,
           business_hours: packedBusinessHours,
+          cash_closing_reminder_enabled: packedBusinessHours._systemSettings.cashClosingReminderEnabled,
+          cash_closing_reminder_time: packedBusinessHours._systemSettings.cashClosingReminderTime || null,
+          cash_closing_reminder_message: packedBusinessHours._systemSettings.cashClosingReminderMessage || null,
+          overdue_pickup_alert_enabled: packedBusinessHours._systemSettings.overduePickupAlertEnabled,
+          overdue_pickup_alert_message: packedBusinessHours._systemSettings.overduePickupAlertMessage || null,
+          today_delivery_alert_enabled: packedBusinessHours._systemSettings.todayDeliveryAlertEnabled,
+          today_delivery_alert_message: packedBusinessHours._systemSettings.todayDeliveryAlertMessage || null,
+          overdue_bills_alert_enabled: packedBusinessHours._systemSettings.overdueBillsAlertEnabled,
+          overdue_bills_alert_message: packedBusinessHours._systemSettings.overdueBillsAlertMessage || null,
+          enable_grafica: packedBusinessHours._systemSettings.enableGrafica,
+          enable_papelaria: packedBusinessHours._systemSettings.enablePapelaria,
+          enable_celular: packedBusinessHours._systemSettings.enableCelular,
           updated_at: nowISO
         };
       }

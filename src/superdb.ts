@@ -2769,6 +2769,104 @@ export async function dbDeleteCatalogProduct(productId: string, userId?: string)
   }
 }
 
+const isPartialEmpresaConfigRow = (data: any): boolean => {
+  if (!data || typeof data !== "object") return true;
+  return (
+    data.cnpj_cpf === undefined &&
+    data.cnpj === undefined &&
+    data.phone === undefined &&
+    data.telefone === undefined &&
+    data.cep === undefined &&
+    data.address === undefined &&
+    data.logradouro === undefined &&
+    data.pix_key === undefined &&
+    data.business_hours === undefined
+  );
+};
+
+async function fetchCompanyProfileFromServer(
+  ownerUserId: string,
+  companyId: string
+): Promise<CompanyProfile | null> {
+  if (typeof window === "undefined") return null;
+  const qs = `userId=${encodeURIComponent(ownerUserId || companyId)}&companyId=${encodeURIComponent(companyId || ownerUserId)}`;
+  const endpoints = [`/api/superdb/company-profile?${qs}`, `/api/company-profile?${qs}`];
+
+  for (const url of endpoints) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 6000) : null;
+    try {
+      const res = await fetch(url, {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      if (!res.ok) continue;
+      const parsed = await parseJsonResponseSafe(res);
+      if (parsed.isHtml || !parsed.data) continue;
+      const remoteData = parsed.data.data ?? (parsed.data.tradingName ? parsed.data : null);
+      if (remoteData && typeof remoteData === "object") {
+        return {
+          ...remoteData,
+          company_id: remoteData.company_id || companyId,
+          companyId: remoteData.companyId || remoteData.company_id || companyId,
+        } as CompanyProfile;
+      }
+      if (parsed.data.success === true && parsed.data.data === null) {
+        return null;
+      }
+    } catch {
+      // Try next endpoint
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  return null;
+}
+
+async function saveCompanyProfileToServer(
+  ownerUserId: string,
+  companyId: string,
+  payload: { profile?: CompanyProfile; logoUrl?: string }
+): Promise<{ success: boolean; data?: CompanyProfile | null; error?: string }> {
+  if (typeof window === "undefined") {
+    return { success: false, error: "Ambiente sem acesso ao endpoint do servidor." };
+  }
+  const endpoints = ["/api/superdb/company-profile", "/api/company-profile"];
+  let lastErr = "Falha ao salvar dados da empresa no servidor.";
+
+  for (const url of endpoints) {
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 10000) : null;
+    try {
+      const body = payload.profile
+        ? { userId: ownerUserId || companyId, companyId: companyId || ownerUserId, profile: payload.profile }
+        : { userId: ownerUserId || companyId, companyId: companyId || ownerUserId, logoUrl: payload.logoUrl };
+      const res = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify(body),
+        ...(controller ? { signal: controller.signal } : {}),
+      });
+      const parsed = await parseJsonResponseSafe(res);
+      if (parsed.isHtml) {
+        lastErr = parsed.friendlyError || lastErr;
+        continue;
+      }
+      if (res.ok && parsed.data?.success !== false) {
+        return { success: true, data: parsed.data?.data ?? null };
+      }
+      lastErr = parsed.data?.error || parsed.friendlyError || lastErr;
+    } catch (err: any) {
+      lastErr = err?.message || lastErr;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
+  }
+  return { success: false, error: lastErr };
+}
+
 const normalizeDirectCompanyProfileRow = (data: any, companyId: string): CompanyProfile | null => {
   if (!data || typeof data !== "object") return null;
   let rawBH = data.business_hours || data.businessHours || data.horario_funcionamento;
@@ -2855,6 +2953,7 @@ const normalizeDirectCompanyProfileRow = (data: any, companyId: string): Company
     todayDeliveryAlertMessage: data.today_delivery_alert_message || data.todayDeliveryAlertMessage || sys.todayDeliveryAlertMessage || undefined,
     overdueBillsAlertEnabled: data.overdue_bills_alert_enabled ?? data.overdueBillsAlertEnabled ?? sys.overdueBillsAlertEnabled,
     overdueBillsAlertMessage: data.overdue_bills_alert_message || data.overdueBillsAlertMessage || sys.overdueBillsAlertMessage || undefined,
+    printerFormat: sys.printerFormat || undefined,
     enableMotoboyDelivery: sys.enableMotoboyDelivery,
     defaultMotoboyFee: sys.defaultMotoboyFee,
     enableAutoPrintOnSave: sys.enableAutoPrintOnSave,
@@ -2893,63 +2992,82 @@ const normalizeDirectCompanyProfileRow = (data: any, companyId: string): Company
         (String(data.subscription_status ?? data.subscriptionStatus ?? "").toLowerCase() === "lifetime") ??
         (String(data.subscription_status ?? data.subscriptionStatus ?? "").toLowerCase() === "vitalicio")
     ),
+    ...(isPartialEmpresaConfigRow(data) ? { _isPartialFallback: true } : {}),
   } as CompanyProfile;
 };
 
 export async function dbGetCompanyProfile(userId?: string): Promise<CompanyProfile | null> {
-  const client = getSuperdb();
-  if (!client) return null;
   const companyId = resolveCompanyId(userId);
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
   if (!companyId) return null;
   const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
+  const client = getSuperdb();
 
-  try {
-    let row: any = null;
-    let { data, error } = await client
-      .from("company_profile")
-      .select("*")
-      .eq("company_id", companyId)
-      .order("updated_at", { ascending: false })
-      .limit(1);
+  let row: any = null;
+  let partialCfgRow: any = null;
 
-    if (error && isMissingColumnError(error, "updated_at")) {
-      const retry = await client.from("company_profile").select("*").eq("company_id", companyId).limit(1);
-      data = retry.data;
-      error = retry.error;
-    }
+  if (client) {
+    try {
+      let { data, error } = await client
+        .from("company_profile")
+        .select("*")
+        .eq("company_id", companyId)
+        .order("updated_at", { ascending: false })
+        .limit(1);
 
-    if ((error && isMissingColumnError(error, "company_id")) || (!error && (!Array.isArray(data) || data.length === 0))) {
-      const retryUser = await client.from("company_profile").select("*").eq("user_id", ownerUserId).limit(1);
-      data = retryUser.data;
-    }
-
-    if (!Array.isArray(data) || data.length === 0) {
-      const retryId = await client.from("company_profile").select("*").eq("id", companyId).limit(1);
-      if (!retryId.error && Array.isArray(retryId.data) && retryId.data.length > 0) {
-        data = retryId.data;
+      if (error && isMissingColumnError(error, "updated_at")) {
+        const retry = await client.from("company_profile").select("*").eq("company_id", companyId).limit(1);
+        data = retry.data;
+        error = retry.error;
       }
-    }
 
-    if (Array.isArray(data) && data[0] && doesClientRowBelongToTenant(data[0], allowedIds, { allowMatchingRowId: true })) {
-      row = data[0];
-    }
-
-    if (!row) {
-      let cfg = await client.from("empresa_config").select("*").eq("company_id", companyId).limit(1);
-      if ((cfg.error || !Array.isArray(cfg.data) || cfg.data.length === 0) && ownerUserId) {
-        cfg = await client.from("empresa_config").select("*").eq("user_id", ownerUserId).limit(1);
+      if (!error && Array.isArray(data) && data[0] && doesClientRowBelongToTenant(data[0], allowedIds, { allowMatchingRowId: true })) {
+        row = data[0];
       }
-      if (!cfg.error && Array.isArray(cfg.data) && cfg.data[0] && doesClientRowBelongToTenant(cfg.data[0], allowedIds, { allowMatchingRowId: true })) {
-        row = cfg.data[0];
-      }
-    }
 
-    return normalizeDirectCompanyProfileRow(row, companyId);
-  } catch (err) {
-    console.warn("[dbGetCompanyProfile] Direct SuperDB read failed:", err);
-    return null;
+      if (!row && ownerUserId) {
+        const retryUser = await client.from("company_profile").select("*").eq("user_id", ownerUserId).limit(1);
+        if (!retryUser.error && Array.isArray(retryUser.data) && retryUser.data[0] && doesClientRowBelongToTenant(retryUser.data[0], allowedIds, { allowMatchingRowId: true })) {
+          row = retryUser.data[0];
+        }
+      }
+
+      if (!row) {
+        const retryId = await client.from("company_profile").select("*").eq("id", companyId).limit(1);
+        if (!retryId.error && Array.isArray(retryId.data) && retryId.data[0] && doesClientRowBelongToTenant(retryId.data[0], allowedIds, { allowMatchingRowId: true })) {
+          row = retryId.data[0];
+        }
+      }
+
+      if (!row) {
+        let cfg = await client.from("empresa_config").select("*").eq("company_id", companyId).limit(1);
+        if ((cfg.error || !Array.isArray(cfg.data) || cfg.data.length === 0) && ownerUserId) {
+          cfg = await client.from("empresa_config").select("*").eq("user_id", ownerUserId).limit(1);
+        }
+        if (!cfg.error && Array.isArray(cfg.data) && cfg.data[0] && doesClientRowBelongToTenant(cfg.data[0], allowedIds, { allowMatchingRowId: true })) {
+          partialCfgRow = cfg.data[0];
+        }
+      }
+    } catch (err) {
+      console.warn("[dbGetCompanyProfile] Direct SuperDB read failed:", err);
+    }
   }
+
+  if (row) {
+    return normalizeDirectCompanyProfileRow(row, companyId);
+  }
+
+  // Fallback via authenticated server proxy (/api/superdb/company-profile with service role key)
+  const serverProfile = await fetchCompanyProfileFromServer(ownerUserId, companyId);
+  if (serverProfile) {
+    return serverProfile;
+  }
+
+  if (partialCfgRow) {
+    return normalizeDirectCompanyProfileRow(partialCfgRow, companyId);
+  }
+
+  return null;
 }
 
 export interface CompanySubscriptionSnapshot {
@@ -3227,8 +3345,6 @@ async function updateCompanyProfileWithFallback(
 }
 
 export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?: string | CompanyProfile): Promise<boolean> {
-  const client = getSuperdb();
-  if (!client) return false;
   let profile: CompanyProfile;
   let userId: string | undefined;
   if (typeof arg1 === "string") {
@@ -3243,47 +3359,69 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
   if (!companyId) return false;
   const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
+  const client = getSuperdb();
 
   try {
     const nowISO = new Date().toISOString();
     let existingRow: any = null;
-    const exByComp = await client
-      .from("company_profile")
-      .select("*")
-      .eq("company_id", companyId)
-      .limit(1);
-    if (Array.isArray(exByComp.data) && exByComp.data[0] && doesClientRowBelongToTenant(exByComp.data[0], allowedIds, { allowMatchingRowId: true })) {
-      existingRow = exByComp.data[0];
-    } else if (ownerUserId) {
-      const exByUser = await client
+    let savedSuccessfully = false;
+    let lastError: any = null;
+
+    if (client) {
+      const exByComp = await client
         .from("company_profile")
         .select("*")
-        .eq("user_id", ownerUserId)
+        .eq("company_id", companyId)
         .limit(1);
-      if (Array.isArray(exByUser.data) && exByUser.data[0] && doesClientRowBelongToTenant(exByUser.data[0], allowedIds, { allowMatchingRowId: true })) {
-        existingRow = exByUser.data[0];
+      if (Array.isArray(exByComp.data) && exByComp.data[0] && doesClientRowBelongToTenant(exByComp.data[0], allowedIds, { allowMatchingRowId: true })) {
+        existingRow = exByComp.data[0];
+      } else if (ownerUserId) {
+        const exByUser = await client
+          .from("company_profile")
+          .select("*")
+          .eq("user_id", ownerUserId)
+          .limit(1);
+        if (Array.isArray(exByUser.data) && exByUser.data[0] && doesClientRowBelongToTenant(exByUser.data[0], allowedIds, { allowMatchingRowId: true })) {
+          existingRow = exByUser.data[0];
+        }
       }
-    }
-    if (!existingRow) {
-      const exById = await client
-        .from("company_profile")
-        .select("*")
-        .eq("id", companyId)
-        .limit(1);
-      if (Array.isArray(exById.data) && exById.data[0] && doesClientRowBelongToTenant(exById.data[0], allowedIds, { allowMatchingRowId: true })) {
-        existingRow = exById.data[0];
+      if (!existingRow) {
+        const exById = await client
+          .from("company_profile")
+          .select("*")
+          .eq("id", companyId)
+          .limit(1);
+        if (Array.isArray(exById.data) && exById.data[0] && doesClientRowBelongToTenant(exById.data[0], allowedIds, { allowMatchingRowId: true })) {
+          existingRow = exById.data[0];
+        }
       }
     }
 
+    let existingBH: any = existingRow?.business_hours;
+    if (typeof existingBH === "string") {
+      try { existingBH = JSON.parse(existingBH); } catch { existingBH = {}; }
+    }
+    const existingSys = (existingBH && typeof existingBH === "object" ? existingBH._systemSettings : null) || {};
     const packedBusinessHours = packBusinessHoursWithSettings(profile);
-    const tradingName = String(profile.tradingName || (profile as any).nome_fantasia || (profile as any).name || "").trim();
-    const cnpjVal = String(profile.cnpjCpf || (profile as any).cnpj || "").trim();
-    const phoneVal = String(profile.phone || (profile as any).telefone || "").trim();
-    const addressVal = String(profile.address || (profile as any).logradouro || "").trim();
-    const numberVal = String(profile.number || (profile as any).numero || "").trim();
-    const neighborhoodVal = String(profile.neighborhood || (profile as any).bairro || "").trim();
-    const cityVal = String(profile.city || (profile as any).cidade || "").trim();
-    const stateVal = String(profile.state || (profile as any).uf || "").trim();
+    if (packedBusinessHours && typeof packedBusinessHours === "object") {
+      packedBusinessHours._systemSettings = {
+        ...existingSys,
+        ...packedBusinessHours._systemSettings,
+      };
+    }
+
+    const tradingName = String(profile.tradingName || (profile as any).nome_fantasia || (profile as any).name || existingRow?.trading_name || "").trim();
+    const cnpjVal = String(profile.cnpjCpf ?? (profile as any).cnpj ?? existingRow?.cnpj_cpf ?? existingRow?.cnpj ?? "").trim();
+    const phoneVal = String(profile.phone ?? (profile as any).telefone ?? existingRow?.phone ?? existingRow?.telefone ?? "").trim();
+    const cepVal = String(profile.cep ?? existingRow?.cep ?? "").trim();
+    const addressVal = String(profile.address ?? (profile as any).logradouro ?? existingRow?.address ?? existingRow?.logradouro ?? "").trim();
+    const numberVal = String(profile.number ?? (profile as any).numero ?? existingRow?.number ?? existingRow?.numero ?? "").trim();
+    const neighborhoodVal = String(profile.neighborhood ?? (profile as any).bairro ?? existingRow?.neighborhood ?? existingRow?.bairro ?? "").trim();
+    const cityVal = String(profile.city ?? (profile as any).cidade ?? existingRow?.city ?? existingRow?.cidade ?? "").trim();
+    const stateVal = String(profile.state ?? (profile as any).uf ?? existingRow?.state ?? existingRow?.uf ?? "").trim();
+    const pixVal = profile.pixKey !== undefined || (profile as any).pix_key !== undefined
+      ? (String(profile.pixKey ?? (profile as any).pix_key ?? "").trim() || null)
+      : (existingRow?.pix_key ?? null);
     const logoVal = profile.logo !== undefined ? profile.logo : (existingRow?.logo_url || existingRow?.logo || null);
 
     // APENAS campos cadastrais e módulos do formulário — NUNCA sobrescreve subscription_status, paid_until, trial_ends_at ou is_lifetime
@@ -3296,7 +3434,7 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
       cnpj: cnpjVal,
       phone: phoneVal,
       telefone: phoneVal,
-      cep: String(profile.cep || "").trim(),
+      cep: cepVal,
       address: addressVal,
       logradouro: addressVal,
       number: numberVal,
@@ -3307,13 +3445,19 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
       cidade: cityVal,
       state: stateVal,
       uf: stateVal,
-      pix_key: profile.pixKey || (profile as any).pix_key || null,
+      pix_key: pixVal,
       logo: logoVal,
       logo_url: logoVal,
       business_hours: packedBusinessHours,
       cash_closing_reminder_enabled: Boolean(profile.cashClosingReminderEnabled),
       cash_closing_reminder_time: profile.cashClosingReminderTime ? String(profile.cashClosingReminderTime).trim() : null,
       cash_closing_reminder_message: profile.cashClosingReminderMessage ? String(profile.cashClosingReminderMessage).trim() : null,
+      overdue_pickup_alert_enabled: profile.overduePickupAlertEnabled ?? true,
+      overdue_pickup_alert_message: profile.overduePickupAlertMessage ? String(profile.overduePickupAlertMessage).trim() : null,
+      today_delivery_alert_enabled: profile.todayDeliveryAlertEnabled ?? true,
+      today_delivery_alert_message: profile.todayDeliveryAlertMessage ? String(profile.todayDeliveryAlertMessage).trim() : null,
+      overdue_bills_alert_enabled: profile.overdueBillsAlertEnabled ?? true,
+      overdue_bills_alert_message: profile.overdueBillsAlertMessage ? String(profile.overdueBillsAlertMessage).trim() : null,
       enable_grafica:
         (profile.enableGrafica ?? profile.enable_grafica) !== undefined
           ? Boolean(profile.enableGrafica ?? profile.enable_grafica)
@@ -3323,108 +3467,141 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
       updated_at: nowISO,
     };
 
-    let savedSuccessfully = false;
-    let lastError: any = null;
+    if (client) {
+      if (existingRow?.id) {
+        const res = await updateCompanyProfileWithFallback(
+          client,
+          "id",
+          existingRow.id,
+          formFieldsPayload
+        );
+        savedSuccessfully = res.updated;
+        lastError = res.error;
+      }
 
-    if (existingRow?.id) {
-      const res = await updateCompanyProfileWithFallback(
-        client,
-        "id",
-        existingRow.id,
-        formFieldsPayload
-      );
-      savedSuccessfully = res.updated;
-      lastError = res.error;
-    }
+      if (!savedSuccessfully) {
+        const resByComp = await updateCompanyProfileWithFallback(
+          client,
+          "company_id",
+          companyId,
+          formFieldsPayload
+        );
+        savedSuccessfully = resByComp.updated;
+        if (resByComp.error) lastError = resByComp.error;
+      }
 
-    if (!savedSuccessfully) {
-      const resByComp = await updateCompanyProfileWithFallback(
-        client,
-        "company_id",
-        companyId,
-        formFieldsPayload
-      );
-      savedSuccessfully = resByComp.updated;
-      if (resByComp.error) lastError = resByComp.error;
-    }
+      if (!savedSuccessfully && ownerUserId) {
+        const resByUser = await updateCompanyProfileWithFallback(
+          client,
+          "user_id",
+          ownerUserId,
+          formFieldsPayload
+        );
+        savedSuccessfully = resByUser.updated;
+        if (resByUser.error) lastError = resByUser.error;
+      }
 
-    if (!savedSuccessfully && ownerUserId) {
-      const resByUser = await updateCompanyProfileWithFallback(
-        client,
-        "user_id",
-        ownerUserId,
-        formFieldsPayload
-      );
-      savedSuccessfully = resByUser.updated;
-      if (resByUser.error) lastError = resByUser.error;
-    }
+      if (!savedSuccessfully) {
+        const resById = await updateCompanyProfileWithFallback(
+          client,
+          "id",
+          companyId,
+          formFieldsPayload
+        );
+        savedSuccessfully = resById.updated;
+        if (resById.error) lastError = resById.error;
+      }
 
-    if (!savedSuccessfully) {
-      const resById = await updateCompanyProfileWithFallback(
-        client,
-        "id",
-        companyId,
-        formFieldsPayload
-      );
-      savedSuccessfully = resById.updated;
-      if (resById.error) lastError = resById.error;
-    }
+      // Só cria registro novo se realmente não existir nenhuma linha para a empresa
+      if (!savedSuccessfully && !existingRow) {
+        const preservedSubStatus =
+          profile.subscriptionStatus ?? (profile as any).subscription_status;
+        const preservedTrialEnds =
+          profile.trialEndsAt ?? (profile as any).trial_ends_at;
+        const preservedPaidUntil =
+          profile.paidUntil ?? (profile as any).paid_until;
+        const preservedLastPaymentId =
+          profile.lastPaymentId ?? (profile as any).last_payment_id;
+        const preservedIsLifetime =
+          profile.isLifetime ?? (profile as any).is_lifetime;
 
-    // Só cria registro novo se realmente não existir nenhuma linha para a empresa
-    if (!savedSuccessfully && !existingRow) {
-      const preservedSubStatus =
-        profile.subscriptionStatus ?? (profile as any).subscription_status;
-      const preservedTrialEnds =
-        profile.trialEndsAt ?? (profile as any).trial_ends_at;
-      const preservedPaidUntil =
-        profile.paidUntil ?? (profile as any).paid_until;
-      const preservedLastPaymentId =
-        profile.lastPaymentId ?? (profile as any).last_payment_id;
-      const preservedIsLifetime =
-        profile.isLifetime ?? (profile as any).is_lifetime;
+        const insertPayload: Record<string, any> = {
+          id: companyId,
+          user_id: ownerUserId,
+          company_id: companyId,
+          tenant_id: companyId,
+          owner_id: ownerUserId,
+          ...formFieldsPayload,
+          subscription_status: preservedSubStatus || (preservedIsLifetime ? "active" : "trial"),
+          trial_ends_at:
+            preservedTrialEnds ||
+            new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString(),
+          paid_until: preservedPaidUntil ?? null,
+          last_payment_id: preservedLastPaymentId ?? null,
+          ...(preservedIsLifetime !== undefined ? { is_lifetime: Boolean(preservedIsLifetime) } : {}),
+        };
 
-      const insertPayload: Record<string, any> = {
-        id: companyId,
-        user_id: ownerUserId,
-        company_id: companyId,
-        tenant_id: companyId,
-        owner_id: ownerUserId,
-        ...formFieldsPayload,
-        subscription_status: preservedSubStatus || (preservedIsLifetime ? "active" : "trial"),
-        trial_ends_at:
-          preservedTrialEnds ||
-          new Date(Date.now() + 15 * 24 * 60 * 60 * 1000).toISOString(),
-        paid_until: preservedPaidUntil ?? null,
-        last_payment_id: preservedLastPaymentId ?? null,
-        ...(preservedIsLifetime !== undefined ? { is_lifetime: Boolean(preservedIsLifetime) } : {}),
-      };
-
-      const { error } = await upsertWithSchemaFallback(client, "company_profile", insertPayload);
-      if (error) {
-        lastError = error;
-      } else {
-        savedSuccessfully = true;
+        const { error } = await upsertWithSchemaFallback(client, "company_profile", insertPayload);
+        if (error) {
+          lastError = error;
+        } else {
+          savedSuccessfully = true;
+        }
       }
     }
 
-    if (!savedSuccessfully && lastError) {
-      console.error("[dbSaveCompanyProfile] SuperDB error:", lastError);
-      return false;
+    // Fallback obrigatório ao proxy do servidor quando o client direto falha ou retorna 0 linhas atualizadas (ex: RLS)
+    if (!savedSuccessfully) {
+      const serverRes = await saveCompanyProfileToServer(ownerUserId, companyId, {
+        profile: {
+          ...profile,
+          tradingName,
+          cnpjCpf: cnpjVal,
+          phone: phoneVal,
+          cep: cepVal,
+          address: addressVal,
+          number: numberVal,
+          neighborhood: neighborhoodVal,
+          city: cityVal,
+          state: stateVal,
+          pixKey: pixVal || "",
+          logo: logoVal,
+        },
+      });
+      if (serverRes.success) {
+        savedSuccessfully = true;
+      } else {
+        console.error("[dbSaveCompanyProfile] SuperDB error (direct + server):", lastError || serverRes.error);
+        return false;
+      }
     }
 
-    await safeTableUpsert(client, "empresa_config", {
-      id: companyId,
-      user_id: ownerUserId,
-      company_id: companyId,
-      nome: tradingName,
-      trading_name: tradingName,
-      logo: logoVal,
-      updated_at: nowISO
-    }).catch(() => {});
+    if (client) {
+      await safeTableUpsert(client, "empresa_config", {
+        id: companyId,
+        user_id: ownerUserId,
+        company_id: companyId,
+        nome: tradingName,
+        trading_name: tradingName,
+        logo: logoVal,
+        updated_at: nowISO
+      }).catch(() => {});
+    }
 
     // Garante que o broadcast nunca propague campos de assinatura vazios/undefined
     const safeBroadcastProfile: CompanyProfile = {
       ...profile,
+      tradingName,
+      cnpjCpf: cnpjVal,
+      phone: phoneVal,
+      cep: cepVal,
+      address: addressVal,
+      number: numberVal,
+      neighborhood: neighborhoodVal,
+      city: cityVal,
+      state: stateVal,
+      pixKey: pixVal || "",
+      logo: logoVal,
       subscriptionStatus:
         existingRow?.subscription_status ??
         profile.subscriptionStatus ??
@@ -3464,8 +3641,6 @@ export async function dbSaveCompanyProfile(arg1: CompanyProfile | string, arg2?:
 }
 
 export async function dbSaveCompanyLogoUrl(arg1: string, arg2?: string): Promise<boolean> {
-  const client = getSuperdb();
-  if (!client) return false;
   let logoUrl = "";
   let userId: string | undefined;
   const isUrlOrData = (v?: string) => !!v && (v.startsWith("http") || v.startsWith("data:") || v.startsWith("/") || v.includes("."));
@@ -3483,37 +3658,44 @@ export async function dbSaveCompanyLogoUrl(arg1: string, arg2?: string): Promise
   const companyId = resolveCompanyId(userId);
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
   if (!companyId || !logoUrl) return false;
+  const client = getSuperdb();
 
   try {
     const nowISO = new Date().toISOString();
-    let existingRow: any = null;
-    const ex = await client.from("company_profile").select("id").eq("company_id", companyId).limit(1);
-    if (Array.isArray(ex.data) && ex.data[0]) existingRow = ex.data[0];
-    if (!existingRow && ownerUserId) {
-      const exUser = await client.from("company_profile").select("id").eq("user_id", ownerUserId).limit(1);
-      if (Array.isArray(exUser.data) && exUser.data[0]) existingRow = exUser.data[0];
+    if (client) {
+      let existingRow: any = null;
+      const ex = await client.from("company_profile").select("id").eq("company_id", companyId).limit(1);
+      if (Array.isArray(ex.data) && ex.data[0]) existingRow = ex.data[0];
+      if (!existingRow && ownerUserId) {
+        const exUser = await client.from("company_profile").select("id").eq("user_id", ownerUserId).limit(1);
+        if (Array.isArray(exUser.data) && exUser.data[0]) existingRow = exUser.data[0];
+      }
+
+      if (existingRow?.id) {
+        const res = await updateCompanyProfileWithFallback(client, "id", existingRow.id, {
+          logo: logoUrl,
+          logo_url: logoUrl,
+          updated_at: nowISO,
+        });
+        if (res.updated) return true;
+      } else {
+        const { error } = await upsertWithSchemaFallback(client, "company_profile", {
+          id: companyId,
+          user_id: ownerUserId,
+          company_id: companyId,
+          logo: logoUrl,
+          logo_url: logoUrl,
+          updated_at: nowISO
+        });
+        if (!error) return true;
+      }
     }
 
-    if (existingRow?.id) {
-      const res = await updateCompanyProfileWithFallback(client, "id", existingRow.id, {
-        logo: logoUrl,
-        logo_url: logoUrl,
-        updated_at: nowISO,
-      });
-      return res.updated || !res.error;
-    }
-
-    const { error } = await upsertWithSchemaFallback(client, "company_profile", {
-      id: companyId,
-      user_id: ownerUserId,
-      company_id: companyId,
-      logo: logoUrl,
-      logo_url: logoUrl,
-      updated_at: nowISO
-    });
-    return !error;
+    const serverRes = await saveCompanyProfileToServer(ownerUserId, companyId, { logoUrl });
+    return serverRes.success;
   } catch {
-    return false;
+    const serverRes = await saveCompanyProfileToServer(ownerUserId, companyId, { logoUrl });
+    return serverRes.success;
   }
 }
 

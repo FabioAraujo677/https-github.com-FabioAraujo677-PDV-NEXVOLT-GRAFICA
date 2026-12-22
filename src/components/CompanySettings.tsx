@@ -199,6 +199,17 @@ export function CompanySettings({
     () => resolveCompanyModules(company).celular
   );
   const [savingModuleKey, setSavingModuleKey] = useState<BusinessModuleId | null>(null);
+  const userToggledModulesRef = useRef<boolean>(false);
+  const latestModulesRef = useRef({
+    grafica: enableGrafica,
+    papelaria: enablePapelaria,
+    celular: enableCelular,
+  });
+  latestModulesRef.current = {
+    grafica: enableGrafica,
+    papelaria: enablePapelaria,
+    celular: enableCelular,
+  };
   const bgFileInputRef = useRef<HTMLInputElement | null>(null);
   const [customUserBg, setCustomUserBg] = useState<string | null>(() =>
     getUserCustomBackground(currentUser?.id)
@@ -1361,6 +1372,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
+    let isCancelled = false;
     const fetchProfileFromSuperDB = async () => {
       if (!currentUser?.id) return;
       const targetCompanyId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id;
@@ -1369,21 +1381,32 @@ CREATE TABLE IF NOT EXISTS meus_dados (
       setLoadingProfile(true);
       try {
         const data = await dbGetCompanyProfile(targetCompanyId);
+        if (isCancelled) return;
         if (data) {
-          const resolvedTradingName = data.tradingName || "";
-          const resolvedPhone = data.phone || "";
-          const resolvedAddress = data.address || "";
-          const resolvedNumber = data.number || "";
-          const resolvedNeighborhood = data.neighborhood || "";
-          const resolvedCity = data.city || "";
-          const resolvedState = data.state || "";
-          const resolvedCnpj = data.cnpjCpf || "";
-          const resolvedLogo = data.logo || null;
-          const resolvedPix = data.pixKey || "";
+          const isPartial = Boolean((data as any)._isPartialFallback);
+          const pick = (remoteVal?: string | null, fallbackVal?: string | null) => {
+            const r = typeof remoteVal === "string" ? remoteVal : "";
+            const f = typeof fallbackVal === "string" ? fallbackVal : "";
+            return isPartial ? (r || f) : r;
+          };
+
+          const resolvedTradingName = data.tradingName || company.tradingName || "";
+          const resolvedPhone = pick(data.phone, company.phone);
+          const resolvedCep = pick(data.cep, company.cep);
+          const resolvedAddress = pick(data.address, company.address);
+          const resolvedNumber = pick(data.number, company.number);
+          const resolvedNeighborhood = pick(data.neighborhood, company.neighborhood);
+          const resolvedCity = pick(data.city, company.city);
+          const resolvedState = pick(data.state, company.state);
+          const resolvedCnpj = pick(data.cnpjCpf, company.cnpjCpf);
+          const resolvedLogo = data.logo !== undefined && data.logo !== null
+            ? data.logo
+            : (isPartial ? (company.logo || null) : null);
+          const resolvedPix = pick(data.pixKey, company.pixKey);
 
           setTradingName(resolvedTradingName);
           setPhone(resolvedPhone);
-          setCep(data.cep || "");
+          setCep(resolvedCep);
           setAddress(resolvedAddress);
           setNumber(resolvedNumber);
           setNeighborhood(resolvedNeighborhood);
@@ -1414,17 +1437,29 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             setPrinterFormat(data.printerFormat);
             savePrinterFormatLocal(data.printerFormat);
           }
-          const resolvedMods = resolveCompanyModules(data);
-          setEnableGrafica(resolvedMods.grafica);
-          setEnablePapelaria(resolvedMods.papelaria);
-          setEnableCelular(resolvedMods.celular);
+          const resolvedMods = resolveCompanyModules(isPartial ? company : data);
+          if (!userToggledModulesRef.current) {
+            setEnableGrafica(resolvedMods.grafica);
+            setEnablePapelaria(resolvedMods.papelaria);
+            setEnableCelular(resolvedMods.celular);
+            latestModulesRef.current = {
+              grafica: resolvedMods.grafica,
+              papelaria: resolvedMods.papelaria,
+              celular: resolvedMods.celular,
+            };
+          }
+          lastLoadedUserRef.current = currentUser.id;
+
+          const effectiveMods = userToggledModulesRef.current
+            ? latestModulesRef.current
+            : resolvedMods;
 
           onSaveCompany({
             ...company,
             ...data,
-            tradingName: resolvedTradingName || company.tradingName,
+            tradingName: resolvedTradingName,
             phone: resolvedPhone,
-            cep: data.cep || "",
+            cep: resolvedCep,
             address: resolvedAddress,
             number: resolvedNumber,
             neighborhood: resolvedNeighborhood,
@@ -1433,42 +1468,57 @@ CREATE TABLE IF NOT EXISTS meus_dados (
             cnpjCpf: resolvedCnpj,
             logo: resolvedLogo,
             pixKey: resolvedPix,
-            enableGrafica: resolvedMods.grafica,
-            enable_grafica: resolvedMods.grafica,
-            enablePapelaria: resolvedMods.papelaria,
-            enable_papelaria: resolvedMods.papelaria,
-            enableCelular: resolvedMods.celular,
-            enable_celular: resolvedMods.celular,
-            businessHours: data.businessHours || defaultBusinessHours
+            enableGrafica: effectiveMods.grafica,
+            enable_grafica: effectiveMods.grafica,
+            enablePapelaria: effectiveMods.papelaria,
+            enable_papelaria: effectiveMods.papelaria,
+            enableCelular: effectiveMods.celular,
+            enable_celular: effectiveMods.celular,
+            businessHours: data.businessHours || company.businessHours || defaultBusinessHours
           }, true);
         }
       } catch (err: any) {
         console.error("Erro ao carregar perfil do SuperDB:", err);
       } finally {
-        setLoadingProfile(false);
+        if (!isCancelled) {
+          setLoadingProfile(false);
+        }
       }
     };
     fetchProfileFromSuperDB();
-  }, [currentUser?.id, currentUser?.owner_id]);
+    return () => {
+      isCancelled = true;
+    };
+  }, [currentUser?.id, currentUser?.owner_id, currentUser?.company_id]);
 
   useEffect(() => {
     if (loadingProfile) return;
     if (!currentUser) return;
-    
+
+    const hasMeaningfulCompany = (p?: CompanyProfile | null) =>
+      Boolean(
+        p &&
+          (p.tradingName?.trim() ||
+            p.cnpjCpf?.trim() ||
+            p.phone?.trim() ||
+            p.address?.trim() ||
+            p.logo)
+      );
+
     if (lastLoadedUserRef.current !== currentUser.id) {
-      lastLoadedUserRef.current = currentUser.id;
-      let initialProfile = (company && company.tradingName) ? company : null;
+      let initialProfile = hasMeaningfulCompany(company) ? company : null;
       if (!initialProfile) {
         try {
           const s = localStorage.getItem("NUCLEO_COMPANY_PROFILE");
           if (s) {
             const p = JSON.parse(s);
-            if (p && p.tradingName) initialProfile = p;
+            if (hasMeaningfulCompany(p)) initialProfile = p;
           }
         } catch (e) {}
       }
 
-      if (initialProfile && initialProfile.tradingName) {
+      if (initialProfile) {
+        lastLoadedUserRef.current = currentUser.id;
         setTradingName(initialProfile.tradingName || "");
         setPhone(initialProfile.phone || "");
         setCep(initialProfile.cep || "");
@@ -1501,9 +1551,11 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         setPrinterFormat(resolvedFormat);
         savePrinterFormatLocal(resolvedFormat);
         const initialMods = resolveCompanyModules(initialProfile);
-        setEnableGrafica(initialMods.grafica);
-        setEnablePapelaria(initialMods.papelaria);
-        setEnableCelular(initialMods.celular);
+        if (!userToggledModulesRef.current) {
+          setEnableGrafica(initialMods.grafica);
+          setEnablePapelaria(initialMods.papelaria);
+          setEnableCelular(initialMods.celular);
+        }
         if (initialProfile.businessHours) {
           setBusinessHours(initialProfile.businessHours);
         } else {
@@ -1728,6 +1780,10 @@ CREATE TABLE IF NOT EXISTS meus_dados (
   };
 
   const handleSave = async () => {
+    if (loadingProfile) {
+      emitGlobalToast("Aguarde o carregamento dos dados da empresa antes de salvar.", "warning");
+      return;
+    }
     if (!tradingName.trim()) {
       emitGlobalToast("Por favor, preencha o Nome Fantasia da empresa.", "error");
       return;
@@ -1812,6 +1868,10 @@ CREATE TABLE IF NOT EXISTS meus_dados (
   };
 
   const handleSaveCashClosingReminder = async (overrides?: Partial<CompanyProfile>, feedbackText?: string) => {
+    if (loadingProfile) {
+      emitGlobalToast("Aguarde o carregamento dos dados da empresa antes de salvar.", "warning");
+      return;
+    }
     setSavingCashReminderConfig(true);
     setCashReminderFeedback(null);
     try {
@@ -1902,6 +1962,10 @@ CREATE TABLE IF NOT EXISTS meus_dados (
         ? "todayDelivery"
         : "cashClosing";
 
+    if (loadingProfile) {
+      emitGlobalToast("Aguarde o carregamento dos dados da empresa antes de salvar.", "warning");
+      return;
+    }
     setSavingAutoNotifKey(busyKey);
     setAutoNotifFeedback(null);
     try {
@@ -2413,15 +2477,21 @@ CREATE TABLE IF NOT EXISTS meus_dados (
           <button
             type="button"
             onClick={handleSave}
-            disabled={savingProfile}
+            disabled={savingProfile || loadingProfile}
             className="w-full md:w-auto flex items-center justify-center gap-2 py-2 px-5 rounded-lg font-bold text-white bg-gradient-to-r from-brand-magenta to-brand-magenta/80 shadow-md shadow-brand-magenta/20 cursor-pointer hover:brightness-110 active:scale-95 transition-all text-xs shrink-0 disabled:opacity-50"
           >
-            {savingProfile ? (
+            {savingProfile || loadingProfile ? (
               <RefreshCw className="h-3.5 w-3.5 animate-spin" />
             ) : (
               <Check className="h-3.5 w-3.5" />
             )}
-            <span>{savingProfile ? "Gravando Dados..." : "Salvar Dados da Empresa"}</span>
+            <span>
+              {loadingProfile
+                ? "Carregando Dados..."
+                : savingProfile
+                  ? "Gravando Dados..."
+                  : "Salvar Dados da Empresa"}
+            </span>
           </button>
         </div>
       </div>
@@ -2457,9 +2527,8 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                 active: enableGrafica,
                 icon: Printer,
                 activeCardClass:
-                  "border-emerald-400/60 bg-gradient-to-br from-emerald-500/15 via-slate-900/90 to-teal-950/50 shadow-[0_0_20px_rgba(16,185,129,0.16)]",
-                activeBadgeClass: "bg-emerald-500/20 text-emerald-300 border-emerald-400/50",
-                activeSwitchBg: "bg-emerald-400/90",
+                  "border-emerald-400/75 bg-gradient-to-br from-emerald-500/18 via-slate-900/90 to-teal-950/55 shadow-[0_0_22px_rgba(16,185,129,0.2)]",
+                activeIconClass: "bg-emerald-500/20 text-emerald-300 border-emerald-400/55",
               },
               {
                 key: "papelaria" as BusinessModuleId,
@@ -2468,9 +2537,8 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                 active: enablePapelaria,
                 icon: Pencil,
                 activeCardClass:
-                  "border-cyan-400/60 bg-gradient-to-br from-cyan-500/15 via-slate-900/90 to-sky-950/50 shadow-[0_0_20px_rgba(34,211,238,0.16)]",
-                activeBadgeClass: "bg-cyan-500/20 text-cyan-300 border-cyan-400/50",
-                activeSwitchBg: "bg-cyan-400/90",
+                  "border-emerald-400/75 bg-gradient-to-br from-emerald-500/15 via-slate-900/90 to-cyan-950/50 shadow-[0_0_22px_rgba(16,185,129,0.18)]",
+                activeIconClass: "bg-cyan-500/20 text-cyan-300 border-cyan-400/55",
               },
               {
                 key: "celular" as BusinessModuleId,
@@ -2479,30 +2547,132 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                 active: enableCelular,
                 icon: Smartphone,
                 activeCardClass:
-                  "border-violet-400/60 bg-gradient-to-br from-violet-500/15 via-slate-900/90 to-fuchsia-950/50 shadow-[0_0_20px_rgba(139,92,246,0.18)]",
-                activeBadgeClass: "bg-violet-500/20 text-violet-300 border-violet-400/50",
-                activeSwitchBg: "bg-violet-400/90",
+                  "border-emerald-400/75 bg-gradient-to-br from-emerald-500/15 via-slate-900/90 to-violet-950/50 shadow-[0_0_22px_rgba(16,185,129,0.18)]",
+                activeIconClass: "bg-violet-500/20 text-violet-300 border-violet-400/55",
               },
             ]
           ).map((mod) => {
             const ModIcon = mod.icon;
             const isSavingThis = savingModuleKey === mod.key;
+            const handleToggle = async () => {
+              if (savingModuleKey !== null) return;
+
+              const prevState = {
+                grafica: enableGrafica,
+                papelaria: enablePapelaria,
+                celular: enableCelular,
+              };
+              const nextState = {
+                grafica: enableGrafica,
+                papelaria: enablePapelaria,
+                celular: enableCelular,
+                [mod.key]: !mod.active,
+              };
+
+              if (!nextState.grafica && !nextState.papelaria && !nextState.celular) {
+                emitGlobalToast(
+                  "Pelo menos 1 módulo do negócio deve permanecer ativo!",
+                  "warning"
+                );
+                return;
+              }
+
+              userToggledModulesRef.current = true;
+              latestModulesRef.current = nextState;
+              setEnableGrafica(nextState.grafica);
+              setEnablePapelaria(nextState.papelaria);
+              setEnableCelular(nextState.celular);
+              setSavingModuleKey(mod.key);
+
+              try {
+                const updatedProfile: CompanyProfile = {
+                  ...company,
+                  tradingName: tradingName.trim() || company.tradingName,
+                  phone: phone.trim() || company.phone || "",
+                  cep: cep.trim() || company.cep || "",
+                  address: address.trim() || company.address || "",
+                  number: number.trim() || company.number || "",
+                  neighborhood: neighborhood.trim() || company.neighborhood || "",
+                  city: city.trim() || company.city || "",
+                  state: state.trim() || company.state || "",
+                  cnpjCpf: cnpjCpf.trim() || company.cnpjCpf || "",
+                  logo: logo ?? company.logo ?? null,
+                  pixKey: pixKey.trim() || company.pixKey || "",
+                  goalsReminderEnabled,
+                  goalsReminderTime,
+                  openingTime,
+                  closingTime,
+                  autoCloseRegisterEnabled,
+                  autoBackupDownloadEnabled,
+                  dailyAutoBackupEnabled,
+                  dailyAutoBackupMode,
+                  dailyAutoBackupTime,
+                  dailyAutoBackupUseClosingTime,
+                  businessHours,
+                  cashClosingReminderEnabled,
+                  cashClosingReminderTime,
+                  cashClosingReminderMessage,
+                  overduePickupAlertEnabled,
+                  overduePickupAlertMessage,
+                  todayDeliveryAlertEnabled,
+                  todayDeliveryAlertMessage,
+                  printerFormat,
+                  enableGrafica: nextState.grafica,
+                  enable_grafica: nextState.grafica,
+                  enablePapelaria: nextState.papelaria,
+                  enable_papelaria: nextState.papelaria,
+                  enableCelular: nextState.celular,
+                  enable_celular: nextState.celular,
+                };
+                const ok = await onSaveCompany(updatedProfile);
+                if (ok === false) {
+                  throw new Error("Não foi possível salvar no SuperDB.");
+                }
+                emitGlobalToast(
+                  `${mod.title} ${nextState[mod.key] ? "ATIVADO" : "DESATIVADO"} e sincronizado!`,
+                  nextState[mod.key] ? "register" : "info"
+                );
+              } catch (err: any) {
+                latestModulesRef.current = prevState;
+                setEnableGrafica(prevState.grafica);
+                setEnablePapelaria(prevState.papelaria);
+                setEnableCelular(prevState.celular);
+                emitGlobalToast(
+                  "Erro ao salvar módulo do negócio: " +
+                    (err?.message || "tente novamente."),
+                  "error"
+                );
+              } finally {
+                setSavingModuleKey(null);
+              }
+            };
+
             return (
               <div
                 key={mod.key}
-                className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-3 transition-all ${
+                role="button"
+                tabIndex={0}
+                aria-pressed={mod.active}
+                onClick={handleToggle}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleToggle();
+                  }
+                }}
+                className={`rounded-2xl border p-3.5 flex flex-col justify-between gap-3 transition-all cursor-pointer select-none ${
                   mod.active
                     ? mod.activeCardClass
-                    : "border-slate-800 bg-slate-900/55 hover:border-slate-700"
-                }`}
+                    : "border-slate-700/80 bg-slate-900/55 hover:border-slate-600"
+                } ${savingModuleKey !== null && !isSavingThis ? "opacity-75" : ""}`}
               >
                 <div className="space-y-2">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2 min-w-0">
                       <div
-                        className={`p-2 rounded-xl border shrink-0 ${
+                        className={`p-2 rounded-xl border shrink-0 transition-colors ${
                           mod.active
-                            ? mod.activeBadgeClass
+                            ? mod.activeIconClass
                             : "bg-slate-900 border-slate-800 text-slate-500"
                         }`}
                       >
@@ -2513,10 +2683,10 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                       </h4>
                     </div>
                     <span
-                      className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border shrink-0 ${
+                      className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider border shrink-0 transition-colors ${
                         mod.active
-                          ? mod.activeBadgeClass
-                          : "bg-slate-800/80 text-slate-400 border-slate-700"
+                          ? "bg-emerald-500/20 text-emerald-300 border-emerald-400/60"
+                          : "bg-slate-800/90 text-slate-400 border-slate-600/80"
                       }`}
                     >
                       {mod.active ? "Ativo" : "Inativo"}
@@ -2531,101 +2701,13 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                   type="button"
                   disabled={savingModuleKey !== null}
                   aria-pressed={mod.active}
-                  onClick={async () => {
-                    const nextState = {
-                      grafica: enableGrafica,
-                      papelaria: enablePapelaria,
-                      celular: enableCelular,
-                      [mod.key]: !mod.active,
-                    };
-
-                    if (
-                      !nextState.grafica &&
-                      !nextState.papelaria &&
-                      !nextState.celular
-                    ) {
-                      emitGlobalToast(
-                        "Pelo menos 1 módulo do negócio deve permanecer ativo!",
-                        "warning"
-                      );
-                      return;
-                    }
-
-                    const prevState = {
-                      grafica: enableGrafica,
-                      papelaria: enablePapelaria,
-                      celular: enableCelular,
-                    };
-
-                    setEnableGrafica(nextState.grafica);
-                    setEnablePapelaria(nextState.papelaria);
-                    setEnableCelular(nextState.celular);
-                    setSavingModuleKey(mod.key);
-
-                    try {
-                      const updatedProfile: CompanyProfile = {
-                        ...company,
-                        tradingName: tradingName.trim() || company.tradingName,
-                        phone: phone.trim(),
-                        cep: cep.trim(),
-                        address: address.trim(),
-                        number: number.trim(),
-                        neighborhood: neighborhood.trim(),
-                        city: city.trim(),
-                        state: state.trim(),
-                        cnpjCpf: cnpjCpf.trim(),
-                        logo,
-                        pixKey: pixKey.trim(),
-                        goalsReminderEnabled,
-                        goalsReminderTime,
-                        openingTime,
-                        closingTime,
-                        autoCloseRegisterEnabled,
-                        autoBackupDownloadEnabled,
-                        dailyAutoBackupEnabled,
-                        dailyAutoBackupMode,
-                        dailyAutoBackupTime,
-                        dailyAutoBackupUseClosingTime,
-                        businessHours,
-                        cashClosingReminderEnabled,
-                        cashClosingReminderTime,
-                        cashClosingReminderMessage,
-                        overduePickupAlertEnabled,
-                        overduePickupAlertMessage,
-                        todayDeliveryAlertEnabled,
-                        todayDeliveryAlertMessage,
-                        printerFormat,
-                        enableGrafica: nextState.grafica,
-                        enable_grafica: nextState.grafica,
-                        enablePapelaria: nextState.papelaria,
-                        enable_papelaria: nextState.papelaria,
-                        enableCelular: nextState.celular,
-                        enable_celular: nextState.celular,
-                      };
-                      const ok = await onSaveCompany(updatedProfile);
-                      if (ok === false) {
-                        throw new Error("Não foi possível salvar no SuperDB.");
-                      }
-                      emitGlobalToast(
-                        `${mod.title} ${nextState[mod.key] ? "ATIVADO" : "DESATIVADO"} e sincronizado!`,
-                        nextState[mod.key] ? "register" : "info"
-                      );
-                    } catch (err: any) {
-                      setEnableGrafica(prevState.grafica);
-                      setEnablePapelaria(prevState.papelaria);
-                      setEnableCelular(prevState.celular);
-                      emitGlobalToast(
-                        "Erro ao salvar módulo do negócio: " +
-                          (err?.message || "tente novamente."),
-                        "error"
-                      );
-                    } finally {
-                      setSavingModuleKey(null);
-                    }
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    handleToggle();
                   }}
                   className={`w-full inline-flex items-center justify-between px-3 py-2 rounded-xl font-black text-[11px] uppercase tracking-wider border transition-all cursor-pointer active:scale-[0.98] disabled:opacity-60 ${
                     mod.active
-                      ? "bg-slate-950/90 hover:bg-slate-900 text-white border-white/20"
+                      ? "bg-slate-950/90 hover:bg-slate-900 text-emerald-200 border-emerald-400/40"
                       : "bg-slate-900 hover:bg-slate-800 text-slate-300 border-slate-700"
                   }`}
                 >
@@ -2638,7 +2720,7 @@ CREATE TABLE IF NOT EXISTS meus_dados (
                   </span>
                   <span
                     className={`w-9 h-5 rounded-full relative transition-colors flex items-center px-0.5 ${
-                      mod.active ? mod.activeSwitchBg : "bg-slate-700"
+                      mod.active ? "bg-emerald-500" : "bg-slate-700"
                     }`}
                   >
                     <span

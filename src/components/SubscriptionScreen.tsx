@@ -23,13 +23,12 @@ import { CompanyProfile, User } from "../types";
 import {
   CompanySubscriptionSnapshot,
   dbActivateCompanySubscription,
-  dbGetCompanySubscription,
+  getSuperdb,
   resolveCompanyId,
 } from "../superdb";
 import {
   MONTHLY_PLAN_PRICE_LABEL,
   SubscriptionAccessInfo,
-  evaluateCompanySubscriptionAccess,
   formatSubscriptionDateBr,
 } from "../utils/subscriptionAccess";
 import { playGoalCelebrationMelody } from "../utils/pwaNotifications";
@@ -78,20 +77,32 @@ function isSafeHttpsUrl(url?: string | null): url is string {
   }
 }
 
-function getSuperdbBearerToken(): string | null {
+async function getSuperdbBearerToken(): Promise<string | null> {
   try {
     const raw = localStorage.getItem("superdb.auth.session");
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    const token =
-      parsed?.access_token ||
-      parsed?.data_plane_token ||
-      parsed?.session?.access_token ||
-      null;
-    return typeof token === "string" && token.length > 10 ? token : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const token =
+        parsed?.access_token ||
+        parsed?.data_plane_token ||
+        parsed?.session?.access_token ||
+        null;
+      if (typeof token === "string" && token.length > 10) return token;
+    }
   } catch {
-    return null;
+    // ignore
   }
+  try {
+    const client = getSuperdb();
+    if (client?.auth) {
+      const { data } = await client.auth.getSession();
+      const token = data?.session?.access_token;
+      if (typeof token === "string" && token.length > 10) return token;
+    }
+  } catch {
+    // ignore
+  }
+  return null;
 }
 
 export function SubscriptionScreen({
@@ -303,6 +314,7 @@ export function SubscriptionScreen({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             companyId,
+            userId: currentUser?.id || "",
             companyName: company.tradingName || currentUser?.name || "Gráfica",
             userName: currentUser?.name || company.tradingName || "Cliente",
             email: currentUser?.email || "",
@@ -364,6 +376,7 @@ export function SubscriptionScreen({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             companyId,
+            userId: currentUser?.id || "",
             companyName: company.tradingName || currentUser?.name || "Gráfica",
             email: currentUser?.email || "",
           }),
@@ -427,7 +440,7 @@ export function SubscriptionScreen({
       if (pollInFlightRef.current || unlockedRef.current) return;
       pollInFlightRef.current = true;
       try {
-        const bearer = getSuperdbBearerToken();
+        const bearer = await getSuperdbBearerToken();
         const qs = new URLSearchParams({
           companyId,
           ...(currentUser?.id ? { userId: currentUser.id } : {}),
@@ -440,7 +453,7 @@ export function SubscriptionScreen({
           }
         );
         const data = await res.json().catch(() => ({}));
-        if (res.ok && data?.approved === true) {
+        if (res.ok && data?.approved === true && data?.status === "approved") {
           const paidUntil =
             data.paidUntil ||
             new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -491,19 +504,23 @@ export function SubscriptionScreen({
   };
 
   // Botão manual: "Já paguei / Verificar Liberação"
+  // REGRA DE SEGURANÇA: Nunca libera por estado local ou datas antigas; exige status === 'approved' novo direto da API do Mercado Pago.
   const handleVerifyPayment = async () => {
     if (!currentUser || checking || unlockedSuccess) return;
     setChecking(true);
     setCheckFeedback(null);
 
+    const notFoundMessage =
+      "Nenhum pagamento aprovado encontrado ainda. Conclua o Pix ou Cartão acima e aguarde alguns segundos antes de verificar novamente.";
+
     try {
-      const bearer = getSuperdbBearerToken();
+      const bearer = await getSuperdbBearerToken();
       const authHeaders: Record<string, string> = {
         "Content-Type": "application/json",
         ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}),
       };
 
-      // 1. Se há um PIX gerado nesta tela, consulta direto no Mercado Pago
+      // 1. Se há um PIX gerado nesta tela, consulta direto na API do Mercado Pago via servidor
       if (pixData?.paymentId && companyId) {
         const qs = new URLSearchParams({
           companyId,
@@ -517,7 +534,7 @@ export function SubscriptionScreen({
           }
         );
         const mpData = await mpRes.json().catch(() => ({}));
-        if (mpRes.ok && mpData?.approved === true) {
+        if (mpRes.ok && mpData?.approved === true && mpData?.status === "approved") {
           const paidUntil =
             mpData.paidUntil ||
             new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
@@ -535,7 +552,7 @@ export function SubscriptionScreen({
         }
       }
 
-      // 2. Consulta último pagamento aprovado no Mercado Pago (Cartão de Crédito / Checkout Pro)
+      // 2. Consulta último pagamento aprovado e ainda não utilizado no Mercado Pago (Cartão ou PIX)
       if (companyId) {
         const latestRes = await fetch("/api/mercadopago/check-latest", {
           method: "POST",
@@ -543,10 +560,16 @@ export function SubscriptionScreen({
           body: JSON.stringify({
             companyId,
             userId: currentUser.id,
+            email: currentUser.email || "",
           }),
         });
         const latestData = await latestRes.json().catch(() => ({}));
-        if (latestRes.ok && latestData?.approved === true && latestData?.paidUntil) {
+        if (
+          latestRes.ok &&
+          latestData?.approved === true &&
+          latestData?.status === "approved" &&
+          latestData?.paidUntil
+        ) {
           await completeUnlock(
             {
               subscriptionStatus: "active",
@@ -561,32 +584,16 @@ export function SubscriptionScreen({
         }
       }
 
-      // 3. Consulta direta na tabela company_profile do SuperDB
-      const snapshot = await dbGetCompanySubscription(currentUser);
-      if (snapshot.error) {
-        setCheckFeedback({ type: "error", text: snapshot.error });
-        return;
-      }
-
-      const nextAccess = evaluateCompanySubscriptionAccess({
-        subscriptionStatus: snapshot.subscriptionStatus,
-        trialEndsAt: snapshot.trialEndsAt,
-        paidUntil: snapshot.paidUntil,
-        lastPaymentId: snapshot.lastPaymentId,
+      // 3. Sem pagamento approved confirmado no Mercado Pago -> mantém conta estritamente BLOQUEADA
+      setCheckFeedback({
+        type: "pending",
+        text: notFoundMessage,
       });
-
-      const isNowActive =
-        nextAccess.state === "active" ||
-        (mode === "lock" && nextAccess.isAllowed && nextAccess.state === "trial");
-
-      if (isNowActive) {
-        await completeUnlock(snapshot, { needsClientDbPersist: false });
-      } else {
-        setCheckFeedback({
-          type: "pending",
-          text: "Pagamento ainda aguardando aprovação. Se você acabou de pagar o PIX, a liberação acontece automaticamente em alguns segundos.",
-        });
-      }
+    } catch {
+      setCheckFeedback({
+        type: "pending",
+        text: notFoundMessage,
+      });
     } finally {
       setChecking(false);
     }
@@ -614,7 +621,9 @@ export function SubscriptionScreen({
     : "Ative sua Assinatura Mensal";
 
   const subtitleText = isLockMode
-    ? accessInfo.expiredReason === "subscription"
+    ? accessInfo.expiredReason === "blocked"
+      ? "Seu acesso foi bloqueado ou aguarda regularização. Conclua o pagamento da assinatura mensal abaixo para liberar imediatamente por 30 dias."
+      : accessInfo.expiredReason === "subscription"
       ? `Sua mensalidade venceu${expiredDateLabel ? ` em ${expiredDateLabel}` : ""}. Renove agora para continuar usando o PDV com todos os seus dados preservados.`
       : `Seus 15 dias grátis encerraram${expiredDateLabel ? ` em ${expiredDateLabel}` : ""}. Assine o plano mensal para liberar o acesso imediato e manter todo o histórico da sua gráfica.`
     : `Você está no período de teste grátis${

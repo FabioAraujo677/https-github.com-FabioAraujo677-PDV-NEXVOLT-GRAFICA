@@ -163,6 +163,23 @@ export function calcRemainingDaysRounded(
     };
   }
 
+  if (account.isBlocked || account.statusKind === "blocked") {
+    const blockedTargetIso = account.expiresAt || account.paidUntil || account.trialEndsAt;
+    const blockedTargetMs = parseDateMs(blockedTargetIso);
+    const dateLabel =
+      blockedTargetMs !== null
+        ? new Date(Math.min(blockedTargetMs, Date.now() - DAY_MS)).toLocaleDateString("pt-BR")
+        : new Date(Date.now() - DAY_MS).toLocaleDateString("pt-BR");
+    return {
+      label: "0 dias",
+      subLabel: `Bloqueado (${dateLabel})`,
+      days: 0,
+      progress: 0,
+      isLifetime: false,
+      isExpired: true,
+    };
+  }
+
   const targetIso =
     account.statusKind === "active"
       ? account.paidUntil || account.expiresAt || account.trialEndsAt
@@ -249,7 +266,7 @@ async function updateWithColumnFallback(
   rawPayload: Record<string, any>
 ): Promise<{ updated: boolean; error?: string; tableMissing?: boolean }> {
   const payload = { ...rawPayload };
-  for (let attempt = 0; attempt < 12; attempt++) {
+  for (let attempt = 0; attempt < 20; attempt++) {
     if (Object.keys(payload).length === 0) return { updated: false };
     const { data, error } = await client
       .from(table)
@@ -766,7 +783,8 @@ export async function masterUpdateCompanyAccount(
     return { success: false, error: "Nome e e-mail são obrigatórios." };
   }
 
-  const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
+  const nowIso = new Date(nowMs).toISOString();
   const isLifetime = input.statusKind === "lifetime";
   const isBlocked = input.statusKind === "blocked";
   const isActive = input.statusKind === "active";
@@ -774,6 +792,18 @@ export async function masterUpdateCompanyAccount(
   let targetIso: string | null = null;
   if (isLifetime) {
     targetIso = LIFETIME_DATE_ISO;
+  } else if (isBlocked) {
+    const yesterdayIso = new Date(nowMs - DAY_MS).toISOString();
+    if (input.expiresDateYmd) {
+      const parsed = new Date(`${input.expiresDateYmd}T23:59:59.000Z`);
+      if (!Number.isNaN(parsed.getTime()) && parsed.getTime() < nowMs) {
+        targetIso = parsed.toISOString();
+      } else {
+        targetIso = yesterdayIso;
+      }
+    } else {
+      targetIso = yesterdayIso;
+    }
   } else if (input.expiresDateYmd) {
     const parsed = new Date(`${input.expiresDateYmd}T23:59:59.000Z`);
     if (!Number.isNaN(parsed.getTime())) {
@@ -793,19 +823,25 @@ export async function masterUpdateCompanyAccount(
     trading_name: cleanCompanyName,
     nome_fantasia: cleanCompanyName,
     subscription_status: cpSubStatus,
+    is_lifetime: isLifetime,
     updated_at: nowIso,
   };
 
   if (isLifetime) {
     cpPayload.paid_until = LIFETIME_DATE_ISO;
-  } else if (isActive && targetIso) {
-    cpPayload.paid_until = targetIso;
-  } else if (input.statusKind === "trial" && targetIso) {
-    cpPayload.trial_ends_at = targetIso;
-    // Se mudou de active para trial, limpa paid_until futuro se houver
-    cpPayload.paid_until = null;
+    cpPayload.expires_at = LIFETIME_DATE_ISO;
   } else if (isBlocked && targetIso) {
     cpPayload.trial_ends_at = targetIso;
+    cpPayload.paid_until = targetIso;
+    cpPayload.expires_at = targetIso;
+  } else if (isActive && targetIso) {
+    cpPayload.paid_until = targetIso;
+    cpPayload.expires_at = targetIso;
+  } else if (input.statusKind === "trial" && targetIso) {
+    cpPayload.trial_ends_at = targetIso;
+    cpPayload.expires_at = targetIso;
+    // Se mudou de active para trial, limpa paid_until futuro se houver
+    cpPayload.paid_until = null;
   }
 
   const userStatusStr = isBlocked ? "bloqueado" : isActive || isLifetime ? "ativo" : "trial";
@@ -819,11 +855,14 @@ export async function masterUpdateCompanyAccount(
     status_assinatura: userStatusStr,
     plano: userPlanStr,
     plan: userPlanStr,
+    is_lifetime: isLifetime,
     updated_at: nowIso,
   };
   if (targetIso) {
     userPayload.trial_end = isLifetime ? null : targetIso;
+    userPayload.trial_ends_at = isLifetime ? null : targetIso;
     userPayload.data_expiracao = isLifetime ? null : targetIso;
+    userPayload.expires_at = isLifetime ? null : targetIso;
   }
 
   const errors: string[] = [];
@@ -902,6 +941,7 @@ export async function masterUpdateCompanyAccount(
       profile: {
         tradingName: cleanCompanyName,
         subscriptionStatus: cpSubStatus,
+        isLifetime,
         ...(cpPayload.trial_ends_at !== undefined ? { trialEndsAt: cpPayload.trial_ends_at } : {}),
         ...(cpPayload.paid_until !== undefined ? { paidUntil: cpPayload.paid_until } : {}),
       },
@@ -1017,16 +1057,14 @@ export async function masterSetCompanyStatus(
   const now = Date.now();
   let expiresDateYmd = "";
   if (target === "active") {
-    const currentPaid = parseDateMs(account.paidUntil);
-    const nextMs = currentPaid && currentPaid > now ? currentPaid : now + 30 * DAY_MS;
+    const nextMs = now + 30 * DAY_MS;
     expiresDateYmd = new Date(nextMs).toISOString().slice(0, 10);
   } else if (target === "trial") {
     const currentTrial = parseDateMs(account.trialEndsAt);
     const nextMs = currentTrial && currentTrial > now ? currentTrial : now + 15 * DAY_MS;
     expiresDateYmd = new Date(nextMs).toISOString().slice(0, 10);
   } else if (target === "blocked") {
-    const existing = account.expiresAt || account.paidUntil || account.trialEndsAt;
-    if (existing) expiresDateYmd = new Date(existing).toISOString().slice(0, 10);
+    expiresDateYmd = new Date(now - DAY_MS).toISOString().slice(0, 10);
   }
 
   return masterUpdateCompanyAccount(account, {

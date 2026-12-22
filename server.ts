@@ -914,11 +914,14 @@ function registerApiRoutes(app: express.Express) {
   const SAFE_COMPANY_ID_RE = /^[a-zA-Z0-9_-]{2,128}$/;
   const SAFE_PAYMENT_ID_RE = /^\d{4,20}$/;
   const SAFE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+  const SERVER_NOT_FOUND_MSG =
+    "Nenhum pagamento aprovado encontrado ainda. Conclua o Pix ou Cartão acima e aguarde alguns segundos antes de verificar novamente.";
+  const consumedPaymentsCache = new Map<string, { companyId: string; usedAt: number }>();
 
   const getMercadoPagoToken = (): string => {
     return cleanEnvValue(
-      process.env.VITE_MERCADOPAGO_ACCESS_TOKEN ||
       process.env.MERCADOPAGO_ACCESS_TOKEN ||
+      process.env.VITE_MERCADOPAGO_ACCESS_TOKEN ||
       ""
     );
   };
@@ -930,6 +933,120 @@ function registerApiRoutes(app: express.Express) {
       return token.length > 10 ? token : null;
     }
     return null;
+  };
+
+  const fetchCompanySubscriptionStateOnServer = async (
+    db: any,
+    companyId: string,
+    userId?: string | null
+  ): Promise<{
+    subscriptionStatus: string;
+    paidUntil: string | null;
+    lastPaymentId: string | null;
+    updatedAt: string | null;
+  } | null> => {
+    if (!db) return null;
+    try {
+      let row: any = null;
+      if (companyId && SAFE_COMPANY_ID_RE.test(companyId)) {
+        const r1 = await db
+          .from("company_profile")
+          .select("id, company_id, user_id, subscription_status, paid_until, last_payment_id, updated_at")
+          .eq("company_id", companyId)
+          .limit(1);
+        if (!r1.error && Array.isArray(r1.data) && r1.data[0]) {
+          row = r1.data[0];
+        }
+      }
+      if (!row && userId && SAFE_COMPANY_ID_RE.test(userId)) {
+        const r2 = await db
+          .from("company_profile")
+          .select("id, company_id, user_id, subscription_status, paid_until, last_payment_id, updated_at")
+          .eq("user_id", userId)
+          .limit(1);
+        if (!r2.error && Array.isArray(r2.data) && r2.data[0]) {
+          row = r2.data[0];
+        }
+      }
+      if (!row) return null;
+      return {
+        subscriptionStatus: String(row.subscription_status || "").trim().toLowerCase(),
+        paidUntil: row.paid_until ? String(row.paid_until) : null,
+        lastPaymentId: row.last_payment_id ? String(row.last_payment_id).trim() : null,
+        updatedAt: row.updated_at ? String(row.updated_at) : null,
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const isPaymentAlreadyConsumedOnServer = async (
+    db: any,
+    paymentId: string,
+    targetCompanyId: string,
+    companyState: {
+      subscriptionStatus: string;
+      paidUntil: string | null;
+      lastPaymentId: string | null;
+      updatedAt: string | null;
+    } | null,
+    paymentApprovedAtMs: number
+  ): Promise<boolean> => {
+    const pid = String(paymentId || "").trim();
+    if (!pid) return true;
+
+    const cached = consumedPaymentsCache.get(pid);
+    if (cached && cached.companyId !== targetCompanyId) {
+      return true;
+    }
+
+    const isCurrentlyBlocked =
+      companyState?.subscriptionStatus === "blocked" ||
+      companyState?.subscriptionStatus === "bloqueado";
+    const currentPaidUntilMs = companyState?.paidUntil
+      ? new Date(companyState.paidUntil).getTime()
+      : 0;
+    const isCurrentlyExpired = !Number.isFinite(currentPaidUntilMs) || currentPaidUntilMs <= Date.now();
+
+    if (companyState?.lastPaymentId && companyState.lastPaymentId === pid) {
+      if (isCurrentlyBlocked || isCurrentlyExpired) {
+        return true;
+      }
+    }
+
+    if (isCurrentlyBlocked && companyState?.updatedAt) {
+      const blockedAtMs = new Date(companyState.updatedAt).getTime();
+      if (
+        Number.isFinite(blockedAtMs) &&
+        Number.isFinite(paymentApprovedAtMs) &&
+        paymentApprovedAtMs < blockedAtMs - 10_000
+      ) {
+        return true;
+      }
+    }
+
+    if (db) {
+      try {
+        const { data: usedRows, error } = await db
+          .from("company_profile")
+          .select("company_id, last_payment_id")
+          .eq("last_payment_id", pid)
+          .limit(2);
+        if (!error && Array.isArray(usedRows) && usedRows.length > 0) {
+          const belongsToOtherCompany = usedRows.some(
+            (r: any) => String(r?.company_id || "").trim() !== targetCompanyId
+          );
+          if (belongsToOtherCompany) {
+            return true;
+          }
+          if (isCurrentlyBlocked || isCurrentlyExpired) {
+            return true;
+          }
+        }
+      } catch {}
+    }
+
+    return false;
   };
 
   const activateCompanyProfileOnServer = async (
@@ -971,19 +1088,26 @@ function registerApiRoutes(app: express.Express) {
       }
 
       if (activated && userId && SAFE_COMPANY_ID_RE.test(userId)) {
+        const userUpdatePayload = {
+          status: "ativo",
+          status_assinatura: "ativo",
+          status_sistema: "ativo",
+          plano: "mensal",
+          plan: "mensal",
+          trial_end: paidUntilIso,
+          data_expiracao: paidUntilIso,
+          updated_at: nowIso,
+        };
         try {
-          await db
-            .from("users")
-            .update({
-              status: "ativo",
-              status_assinatura: "ativo",
-              status_sistema: "ativo",
-              trial_end: paidUntilIso,
-              data_expiracao: paidUntilIso,
-              updated_at: nowIso,
-            })
-            .eq("id", userId);
+          await db.from("users").update(userUpdatePayload).eq("id", userId);
         } catch {}
+        try {
+          await db.from("profiles").update(userUpdatePayload).eq("id", userId);
+        } catch {}
+      }
+
+      if (activated) {
+        consumedPaymentsCache.set(String(paymentId), { companyId, usedAt: Date.now() });
       }
 
       return activated;
@@ -999,11 +1123,12 @@ function registerApiRoutes(app: express.Express) {
       if (!mpToken) {
         return res.status(503).json({
           error:
-            "Chave VITE_MERCADOPAGO_ACCESS_TOKEN não configurada no servidor. Adicione a variável de ambiente e reinicie.",
+            "Chave MERCADOPAGO_ACCESS_TOKEN não configurada no servidor. Adicione a variável de ambiente e reinicie.",
         });
       }
 
       const rawCompanyId = String(req.body?.companyId || "").trim();
+      const rawUserId = String(req.body?.userId || "").trim();
       if (!SAFE_COMPANY_ID_RE.test(rawCompanyId)) {
         return res.status(400).json({ error: "Identificador da empresa inválido." });
       }
@@ -1031,6 +1156,11 @@ function registerApiRoutes(app: express.Express) {
         description: "Assinatura Mensal Sistema PDV Gráfica (30 dias)",
         payment_method_id: "pix",
         external_reference: rawCompanyId,
+        metadata: {
+          company_id: rawCompanyId,
+          ...(rawUserId && SAFE_COMPANY_ID_RE.test(rawUserId) ? { user_id: rawUserId } : {}),
+          email: safeEmail,
+        },
         date_of_expiration: expiresAtIso,
         payer: {
           email: safeEmail,
@@ -1100,25 +1230,39 @@ function registerApiRoutes(app: express.Express) {
     }
   });
 
-  // 2. Consultar status de um pagamento PIX específico e ativar assinatura quando approved
+  // 2. Consultar status de um pagamento PIX específico e ativar assinatura SOMENTE quando approved e não utilizado
   app.get("/api/mercadopago/payment/:paymentId", async (req, res) => {
     try {
       const mpToken = getMercadoPagoToken();
       if (!mpToken) {
         return res.status(503).json({
-          error: "Chave VITE_MERCADOPAGO_ACCESS_TOKEN não configurada no servidor.",
+          approved: false,
+          error: "Chave MERCADOPAGO_ACCESS_TOKEN não configurada no servidor.",
+          message: SERVER_NOT_FOUND_MSG,
+        });
+      }
+
+      const bearerToken = extractBearerFromReq(req);
+      if (!bearerToken && !getValidServiceRoleKey()) {
+        return res.status(401).json({
+          approved: false,
+          error: "Sessão não autenticada para verificar pagamento.",
+          message: SERVER_NOT_FOUND_MSG,
         });
       }
 
       const paymentId = String(req.params.paymentId || "").trim();
       if (!SAFE_PAYMENT_ID_RE.test(paymentId)) {
-        return res.status(400).json({ error: "ID de pagamento inválido." });
+        return res.status(400).json({ approved: false, error: "ID de pagamento inválido." });
       }
 
       const queryCompanyId = String(req.query.companyId || "").trim();
       const queryUserId = String(req.query.userId || "").trim();
       if (queryCompanyId && !SAFE_COMPANY_ID_RE.test(queryCompanyId)) {
-        return res.status(400).json({ error: "Identificador da empresa inválido." });
+        return res.status(400).json({ approved: false, error: "Identificador da empresa inválido." });
+      }
+      if (!queryCompanyId) {
+        return res.status(400).json({ approved: false, error: "Identificador da empresa obrigatório." });
       }
 
       const mpRes = await fetch(`https://api.mercadopago.com/v1/payments/${paymentId}`, {
@@ -1132,7 +1276,9 @@ function registerApiRoutes(app: express.Express) {
       const mpData: any = await mpRes.json().catch(() => ({}));
       if (!mpRes.ok || !mpData?.id) {
         return res.status(mpRes.status >= 400 && mpRes.status < 600 ? mpRes.status : 502).json({
+          approved: false,
           error: mpData?.message || "Não foi possível consultar o status do pagamento no Mercado Pago.",
+          message: SERVER_NOT_FOUND_MSG,
         });
       }
 
@@ -1140,42 +1286,66 @@ function registerApiRoutes(app: express.Express) {
       const amount = Number(mpData.transaction_amount || 0);
       const extRef = String(mpData.external_reference || "").trim();
 
-      if (queryCompanyId && extRef && extRef !== queryCompanyId) {
+      if (extRef && extRef !== queryCompanyId && (!queryUserId || extRef !== queryUserId)) {
         return res.status(403).json({
+          approved: false,
           error: "Este pagamento pertence a outra empresa.",
+          message: SERVER_NOT_FOUND_MSG,
         });
       }
 
       const isApproved = status === "approved" && amount >= MP_PLAN_AMOUNT - 0.01;
       const approvedAtMs = new Date(
-        mpData.date_approved || mpData.date_created || Date.now()
+        mpData.date_approved || mpData.date_created || 0
       ).getTime();
       const windowMs = MP_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
       const isPaymentExpired =
-        Number.isFinite(approvedAtMs) && approvedAtMs + windowMs <= Date.now();
+        !Number.isFinite(approvedAtMs) || approvedAtMs <= 0 || approvedAtMs + windowMs <= Date.now();
 
       if (!isApproved || isPaymentExpired) {
         return res.json({
           paymentId: String(mpData.id),
-          status: isPaymentExpired ? "expired" : status,
+          status: isPaymentExpired && isApproved ? "expired" : status,
           statusDetail: mpData.status_detail || null,
           approved: false,
+          message: SERVER_NOT_FOUND_MSG,
         });
       }
 
-      const targetCompanyId = extRef || queryCompanyId;
-      const paidUntilIso = new Date(Date.now() + windowMs).toISOString();
+      const targetCompanyId = queryCompanyId || extRef;
+      const db = getDbClientWithToken(bearerToken);
+      const companyState = await fetchCompanySubscriptionStateOnServer(
+        db,
+        targetCompanyId,
+        queryUserId || null
+      );
 
-      const bearerToken = extractBearerFromReq(req);
-      const dbUpdatedOnServer = targetCompanyId
-        ? await activateCompanyProfileOnServer(
-            targetCompanyId,
-            paidUntilIso,
-            String(mpData.id),
-            bearerToken,
-            queryUserId || null
-          )
-        : false;
+      const alreadyConsumed = await isPaymentAlreadyConsumedOnServer(
+        db,
+        String(mpData.id),
+        targetCompanyId,
+        companyState,
+        approvedAtMs
+      );
+
+      if (alreadyConsumed) {
+        return res.json({
+          paymentId: String(mpData.id),
+          status: "already_used",
+          statusDetail: "payment_already_consumed",
+          approved: false,
+          message: SERVER_NOT_FOUND_MSG,
+        });
+      }
+
+      const paidUntilIso = new Date(approvedAtMs + windowMs).toISOString();
+      const dbUpdatedOnServer = await activateCompanyProfileOnServer(
+        targetCompanyId,
+        paidUntilIso,
+        String(mpData.id),
+        bearerToken,
+        queryUserId || null
+      );
 
       return res.json({
         paymentId: String(mpData.id),
@@ -1190,7 +1360,9 @@ function registerApiRoutes(app: express.Express) {
       });
     } catch (err: any) {
       return res.status(500).json({
+        approved: false,
         error: err?.message || "Erro ao verificar status do pagamento.",
+        message: SERVER_NOT_FOUND_MSG,
       });
     }
   });
@@ -1202,11 +1374,12 @@ function registerApiRoutes(app: express.Express) {
       if (!mpToken) {
         return res.status(503).json({
           error:
-            "Chave VITE_MERCADOPAGO_ACCESS_TOKEN não configurada no servidor. Adicione a variável de ambiente e reinicie.",
+            "Chave MERCADOPAGO_ACCESS_TOKEN não configurada no servidor. Adicione a variável de ambiente e reinicie.",
         });
       }
 
       const rawCompanyId = String(req.body?.companyId || "").trim();
+      const rawUserId = String(req.body?.userId || "").trim();
       if (!SAFE_COMPANY_ID_RE.test(rawCompanyId)) {
         return res.status(400).json({ error: "Identificador da empresa inválido." });
       }
@@ -1234,6 +1407,11 @@ function registerApiRoutes(app: express.Express) {
           email: safeEmail,
         },
         external_reference: rawCompanyId,
+        metadata: {
+          company_id: rawCompanyId,
+          ...(rawUserId && SAFE_COMPANY_ID_RE.test(rawUserId) ? { user_id: rawUserId } : {}),
+          email: safeEmail,
+        },
         payment_methods: {
           excluded_payment_types: [{ id: "ticket" }],
           installments: 1,
@@ -1275,70 +1453,153 @@ function registerApiRoutes(app: express.Express) {
     }
   });
 
-  // 4. Buscar último pagamento aprovado da empresa no Mercado Pago (útil para cartão/retorno)
+  // 4. Buscar pagamento aprovado recente e ainda não utilizado da empresa no Mercado Pago
   app.post("/api/mercadopago/check-latest", async (req, res) => {
     try {
       const mpToken = getMercadoPagoToken();
       if (!mpToken) {
-        return res.json({ approved: false, configured: false });
+        return res.status(503).json({
+          approved: false,
+          configured: false,
+          message: SERVER_NOT_FOUND_MSG,
+        });
+      }
+
+      const bearerToken = extractBearerFromReq(req);
+      if (!bearerToken && !getValidServiceRoleKey()) {
+        return res.status(401).json({
+          approved: false,
+          configured: true,
+          message: SERVER_NOT_FOUND_MSG,
+        });
       }
 
       const rawCompanyId = String(req.body?.companyId || "").trim();
       const rawUserId = String(req.body?.userId || "").trim();
+      const rawEmail = String(req.body?.email || "").trim().toLowerCase();
       if (!SAFE_COMPANY_ID_RE.test(rawCompanyId)) {
-        return res.status(400).json({ error: "Identificador da empresa inválido." });
+        return res.status(400).json({ approved: false, error: "Identificador da empresa inválido." });
       }
 
-      const searchUrl = new URL("https://api.mercadopago.com/v1/payments/search");
-      searchUrl.searchParams.set("external_reference", rawCompanyId);
-      searchUrl.searchParams.set("status", "approved");
-      searchUrl.searchParams.set("sort", "date_approved");
-      searchUrl.searchParams.set("criteria", "desc");
-      searchUrl.searchParams.set("limit", "1");
+      const db = getDbClientWithToken(bearerToken);
+      const companyState = await fetchCompanySubscriptionStateOnServer(
+        db,
+        rawCompanyId,
+        SAFE_COMPANY_ID_RE.test(rawUserId) ? rawUserId : null
+      );
 
-      const mpRes = await fetch(searchUrl.toString(), {
-        method: "GET",
-        headers: {
-          Authorization: `Bearer ${mpToken}`,
-          "Content-Type": "application/json",
-        },
+      const windowMs = MP_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
+      const candidates: any[] = [];
+      const seenPaymentIds = new Set<string>();
+
+      const pushSearchResults = async (params: Record<string, string>, filterByRefOrEmpty: boolean) => {
+        const searchUrl = new URL("https://api.mercadopago.com/v1/payments/search");
+        searchUrl.searchParams.set("status", "approved");
+        searchUrl.searchParams.set("sort", "date_approved");
+        searchUrl.searchParams.set("criteria", "desc");
+        searchUrl.searchParams.set("limit", "10");
+        for (const [k, v] of Object.entries(params)) {
+          searchUrl.searchParams.set(k, v);
+        }
+
+        const mpRes = await fetch(searchUrl.toString(), {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${mpToken}`,
+            "Content-Type": "application/json",
+          },
+        });
+        if (!mpRes.ok) return;
+        const mpData: any = await mpRes.json().catch(() => ({}));
+        const results = Array.isArray(mpData?.results) ? mpData.results : [];
+        for (const item of results) {
+          const pid = String(item?.id || "").trim();
+          if (!pid || seenPaymentIds.has(pid)) continue;
+          const itemExtRef = String(item?.external_reference || "").trim();
+          if (filterByRefOrEmpty && itemExtRef && itemExtRef !== rawCompanyId && itemExtRef !== rawUserId) {
+            continue;
+          }
+          seenPaymentIds.add(pid);
+          candidates.push(item);
+        }
+      };
+
+      await pushSearchResults({ external_reference: rawCompanyId }, false);
+      if (SAFE_COMPANY_ID_RE.test(rawUserId) && rawUserId !== rawCompanyId) {
+        await pushSearchResults({ external_reference: rawUserId }, false);
+      }
+      if (candidates.length === 0 && SAFE_EMAIL_RE.test(rawEmail)) {
+        await pushSearchResults({ "payer.email": rawEmail }, true);
+      }
+
+      candidates.sort((a, b) => {
+        const ta = new Date(a?.date_approved || a?.date_created || 0).getTime() || 0;
+        const tb = new Date(b?.date_approved || b?.date_created || 0).getTime() || 0;
+        return tb - ta;
       });
 
-      const mpData: any = await mpRes.json().catch(() => ({}));
-      const latest = Array.isArray(mpData?.results) ? mpData.results[0] : null;
-      if (!mpRes.ok || !latest?.id) {
-        return res.json({ approved: false, configured: true });
+      let approvedCandidate: { payment: any; approvedAtMs: number; paidUntilMs: number } | null = null;
+      for (const candidate of candidates) {
+        const status = String(candidate?.status || "").toLowerCase();
+        const amount = Number(candidate?.transaction_amount || 0);
+        const approvedAtMs = new Date(candidate?.date_approved || candidate?.date_created || 0).getTime();
+        const paidUntilMs = approvedAtMs + windowMs;
+        if (
+          status !== "approved" ||
+          amount < MP_PLAN_AMOUNT - 0.01 ||
+          !Number.isFinite(approvedAtMs) ||
+          approvedAtMs <= 0 ||
+          paidUntilMs <= Date.now()
+        ) {
+          continue;
+        }
+        const alreadyConsumed = await isPaymentAlreadyConsumedOnServer(
+          db,
+          String(candidate.id),
+          rawCompanyId,
+          companyState,
+          approvedAtMs
+        );
+        if (!alreadyConsumed) {
+          approvedCandidate = { payment: candidate, approvedAtMs, paidUntilMs };
+          break;
+        }
       }
 
-      const amount = Number(latest.transaction_amount || 0);
-      const approvedAtMs = new Date(latest.date_approved || latest.date_created || 0).getTime();
-      const paidUntilMs = approvedAtMs + MP_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
-
-      if (amount < MP_PLAN_AMOUNT - 0.01 || !Number.isFinite(paidUntilMs) || paidUntilMs <= Date.now()) {
-        return res.json({ approved: false, configured: true });
+      if (!approvedCandidate) {
+        return res.json({
+          approved: false,
+          configured: true,
+          message: SERVER_NOT_FOUND_MSG,
+        });
       }
 
-      const paidUntilIso = new Date(paidUntilMs).toISOString();
-      const bearerToken = extractBearerFromReq(req);
+      const paidUntilIso = new Date(approvedCandidate.paidUntilMs).toISOString();
+      const paymentIdStr = String(approvedCandidate.payment.id);
       const dbUpdatedOnServer = await activateCompanyProfileOnServer(
         rawCompanyId,
         paidUntilIso,
-        String(latest.id),
+        paymentIdStr,
         bearerToken,
-        rawUserId || null
+        SAFE_COMPANY_ID_RE.test(rawUserId) ? rawUserId : null
       );
 
       return res.json({
         approved: true,
+        status: "approved",
         configured: true,
-        paymentId: String(latest.id),
+        paymentId: paymentIdStr,
         subscriptionStatus: "active",
         paidUntil: paidUntilIso,
-        lastPaymentId: String(latest.id),
+        lastPaymentId: paymentIdStr,
         dbUpdatedOnServer,
       });
     } catch {
-      return res.json({ approved: false, configured: true });
+      return res.json({
+        approved: false,
+        configured: true,
+        message: SERVER_NOT_FOUND_MSG,
+      });
     }
   });
 

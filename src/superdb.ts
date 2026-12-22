@@ -1191,6 +1191,7 @@ export async function dbCreateCompanyAccountAsMaster(
       status: "trial",
       status_assinatura: "trial",
       status_sistema: "ativo",
+      trial_end: trialEndIso,
       data_expiracao: trialEndIso,
       created_at: new Date().toISOString(),
       is_admin: true,
@@ -3110,16 +3111,25 @@ export async function dbActivateCompanySubscription(
     }
 
     if (ownerUserId) {
+      const userActivatePayload = {
+        status: "ativo",
+        status_assinatura: "ativo",
+        status_sistema: "ativo",
+        plano: "mensal",
+        plan: "mensal",
+        trial_end: params.paidUntil,
+        data_expiracao: params.paidUntil,
+        updated_at: nowIso,
+      };
       await client
         .from("users")
-        .update({
-          status: "ativo",
-          status_assinatura: "ativo",
-          status_sistema: "ativo",
-          trial_end: params.paidUntil,
-          data_expiracao: params.paidUntil,
-          updated_at: nowIso,
-        })
+        .update(userActivatePayload)
+        .eq("id", ownerUserId)
+        .then(() => {})
+        .catch(() => {});
+      await client
+        .from("profiles")
+        .update(userActivatePayload)
         .eq("id", ownerUserId)
         .then(() => {})
         .catch(() => {});

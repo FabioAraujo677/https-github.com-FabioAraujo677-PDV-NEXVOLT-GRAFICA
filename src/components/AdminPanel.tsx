@@ -439,6 +439,11 @@ export function AdminPanel({
     if (normalizedStatus === "lifetime") {
       setEditExpiresYmd("");
       setEditRemainingDays("9999");
+    } else if (normalizedStatus === "blocked") {
+      const yesterdayYmd = new Date(Date.now() - DAY_MS).toISOString().slice(0, 10);
+      const ymd = existingIso && ymdToDaysFromNow(isoToYmd(existingIso)) === 0 ? isoToYmd(existingIso) : yesterdayYmd;
+      setEditExpiresYmd(ymd);
+      setEditRemainingDays("0");
     } else if (existingIso) {
       const ymd = isoToYmd(existingIso);
       setEditExpiresYmd(ymd);
@@ -2088,7 +2093,15 @@ export function AdminPanel({
                           if (next === "lifetime") {
                             setEditExpiresYmd("");
                             setEditRemainingDays("9999");
-                          } else if (!editExpiresYmd) {
+                          } else if (next === "blocked") {
+                            setEditRemainingDays("0");
+                            setEditExpiresYmd(new Date(Date.now() - DAY_MS).toISOString().slice(0, 10));
+                          } else if (
+                            !editExpiresYmd ||
+                            Number(editRemainingDays) <= 0 ||
+                            editStatus === "blocked" ||
+                            editStatus === "lifetime"
+                          ) {
                             const d = next === "active" ? 30 : 15;
                             setEditRemainingDays(String(d));
                             setEditExpiresYmd(daysFromNowToYmd(d));

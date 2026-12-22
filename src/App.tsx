@@ -1406,6 +1406,7 @@ export default function App() {
       return false;
     }
 
+    const compSubAccess = evaluateCompanySubscriptionAccess(company, { isMasterUser });
     const compSubStatus = String(
       company?.subscriptionStatus ?? company?.subscription_status ?? ""
     )
@@ -1416,18 +1417,12 @@ export default function App() {
       company?.is_lifetime === true ||
       compSubStatus === "lifetime" ||
       compSubStatus === "vitalicio";
-    if (
-      compIsLifetime ||
-      compSubStatus === "active" ||
-      compSubStatus === "ativo"
-    ) {
-      return false;
-    }
-
     const status = (currentUser.status_assinatura || (currentUser as any).status || "")
       .toString()
       .trim()
       .toLowerCase();
+    const sysStatus = ((currentUser as any).status_sistema || "").toString().trim().toLowerCase();
+    const userStatus = (currentUser.status || "").toString().trim().toLowerCase();
 
     const plan = ((currentUser as any).plano || (currentUser as any).plan || "")
       .toString()
@@ -1439,16 +1434,27 @@ export default function App() {
       Boolean((currentUser as any)?.isLifetime) ||
       status === "lifetime" ||
       status === "vitalicio";
-    if (userIsLifetime) {
+    if (compIsLifetime || userIsLifetime) {
       return false;
     }
 
     if (
       status === "blocked" ||
       status === "bloqueado" ||
-      status === "vencido" ||
-      status === "expired"
+      sysStatus === "blocked" ||
+      sysStatus === "bloqueado" ||
+      userStatus === "blocked" ||
+      userStatus === "bloqueado" ||
+      compSubAccess.isLocked
     ) {
+      return true;
+    }
+
+    if (compSubAccess.state === "active" || compSubAccess.state === "trial") {
+      return false;
+    }
+
+    if (status === "vencido" || status === "expired") {
       return true;
     }
 
@@ -7683,26 +7689,23 @@ export default function App() {
     }
   };
 
-  // Se is_lifetime === true ou subscription_status === 'active' ou trial válido, NUNCA exibe modal de bloqueio;
-  // nunca reavalia com dados parciais durante o salvamento do perfil.
+  // Se is_lifetime === true ou assinatura/trial comprovadamente dentro da validade, libera acesso;
+  // caso contrário (bloqueado ou expirado), trava estritamente o sistema.
   const hasExplicitCompanyUnlock =
     isLifetimePlan ||
-    companySubStatusRaw === "active" ||
-    companySubStatusRaw === "ativo" ||
     companySubscriptionAccess.state === "active" ||
     companySubscriptionAccess.state === "trial";
 
   const isLegacyBlocked =
     !isLifetimePlan &&
-    companySubStatusRaw !== "active" &&
-    companySubStatusRaw !== "ativo" &&
-    companySubscriptionAccess.state !== "active" &&
     (directStatusStr === "bloqueado" ||
       directStatusStr === "blocked" ||
       directSysStatusStr === "bloqueado" ||
       directSysStatusStr === "blocked" ||
       directUserStatusStr === "bloqueado" ||
-      directUserStatusStr === "blocked");
+      directUserStatusStr === "blocked" ||
+      companySubStatusRaw === "bloqueado" ||
+      companySubStatusRaw === "blocked");
 
   const isLegacyExpired =
     !hasExplicitCompanyUnlock &&
@@ -7716,9 +7719,7 @@ export default function App() {
     !isInitialLoading &&
     !isSavingCompanyProfile &&
     !isLifetimePlan &&
-    companySubStatusRaw !== "active" &&
-    companySubStatusRaw !== "ativo" &&
-    (isLegacyBlocked || companySubscriptionAccess.isLocked || isLegacyExpired);
+    (isLegacyBlocked || companySubscriptionAccess.isLocked || (!hasExplicitCompanyUnlock && isLegacyExpired));
 
   if (isLocked) {
     return (

@@ -131,8 +131,23 @@ export function evaluateCompanySubscriptionAccess(
     };
   }
 
-  // Regra 1: subscription_status === 'active' / 'ativo' -> 100% liberado (nunca bloqueia por dados parciais)
+  // Regra 1: subscription_status === 'active' / 'ativo' -> verifica se paid_until não venceu
   if (statusRaw === "active" || statusRaw === "ativo") {
+    if (paidUntilMs !== null && paidUntilMs <= now) {
+      return {
+        state: "subscription_expired",
+        isAllowed: false,
+        isLocked: true,
+        showTrialBadge: false,
+        daysRemaining: 0,
+        statusRaw,
+        trialEndsAt,
+        paidUntil,
+        lastPaymentId,
+        expiredReason: "subscription",
+      };
+    }
+
     return {
       state: "active",
       isAllowed: true,

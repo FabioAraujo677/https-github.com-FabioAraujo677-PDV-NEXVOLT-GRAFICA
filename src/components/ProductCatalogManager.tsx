@@ -1214,8 +1214,8 @@ export function ProductCatalogManager({
           )}
 
           {/* Directory Listings container */}
-          <div className="bg-brand-card border border-slate-800 rounded-2xl overflow-hidden shadow-lg shadow-black/20">
-            <div className="overflow-x-auto">
+          <div className="bg-brand-card border border-slate-800 rounded-2xl overflow-hidden shadow-lg shadow-black/20 w-full">
+            <div className="w-full overflow-x-auto">
               {showDeletedLog ? (
                 displayDeletedProducts.length === 0 ? (
                   <div className="p-10 text-center select-none">
@@ -1509,7 +1509,7 @@ export function ProductCatalogManager({
       {/* Modal: Confirmação de Exclusão de Categoria (Move Produtos para Geral) */}
       {deleteConfirmCategory && (
         <div className="fixed inset-0 z-[155] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#09142b] border border-rose-500/50 rounded-2xl p-5 w-full max-w-sm shadow-[0_0_32px_rgba(244,63,94,0.22)] space-y-4">
+          <div className="bg-[#09142b] border border-rose-500/50 rounded-2xl p-5 w-[95vw] max-w-sm max-h-[90dvh] overflow-y-auto mx-auto shadow-[0_0_32px_rgba(244,63,94,0.22)] space-y-4">
             <div className="flex items-start gap-3">
               <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-400 shrink-0">
                 <Trash2 className="h-5 w-5" />

@@ -2175,7 +2175,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             </div>
             
             {/* Extended list period pills including week */}
-            <div className="flex items-center gap-1 bg-slate-950/80 p-0.5 rounded-lg border border-slate-850 text-[10.5px] w-full md:w-auto overflow-x-auto">
+            <div className="flex flex-wrap items-center gap-1 bg-slate-950/80 p-0.5 rounded-lg border border-slate-850 text-[10.5px] w-full md:w-auto max-w-full">
               <button
                 type="button"
                 onClick={() => setListPeriod("today")}
@@ -2217,7 +2217,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
               <p className="text-[10px] text-slate-650">Escolha outro filtro nos cards acima ou mude o período.</p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="w-full overflow-x-auto">
               <table className="w-full text-left text-xs text-slate-300">
                 <thead>
                   <tr className="border-b border-slate-850/60 text-[10px] uppercase font-bold tracking-wider text-slate-500 bg-slate-950/20">
@@ -2630,7 +2630,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                       </span>
                     </div>
 
-                    <div className="overflow-x-auto max-h-56 overflow-y-auto border border-slate-850/60 rounded-xl">
+                    <div className="w-full overflow-x-auto max-h-56 overflow-y-auto border border-slate-850/60 rounded-xl">
                       <table className="w-full text-left text-xs text-slate-300">
                         <thead>
                           <tr className="border-b border-slate-850 text-[10px] uppercase font-bold tracking-wider text-slate-400 bg-slate-900 font-mono">
@@ -3287,7 +3287,7 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
                         Despesa lançada manualmente sem discriminação detalhada de itens.
                       </p>
                     ) : (
-                      <div className="overflow-x-auto">
+                      <div className="w-full overflow-x-auto">
                         <table className="w-full text-left text-xs text-slate-300">
                           <thead>
                             <tr className="border-b border-slate-850 text-[10px] uppercase font-bold text-slate-500">

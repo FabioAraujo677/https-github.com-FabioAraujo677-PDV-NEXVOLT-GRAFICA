@@ -2340,7 +2340,7 @@ export function CelularAssistenciaView({
           </div>
 
           {/* Tabela Editável: Qtd | Descrição | Custo Peça | Valor Unitário | Total */}
-          <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/70">
+          <div className="w-full overflow-x-auto rounded-xl border border-slate-800 bg-slate-950/70">
             <table className="w-full text-left border-collapse min-w-[600px]">
               <thead>
                 <tr className="bg-slate-900/90 border-b border-slate-800 text-[10px] font-black uppercase tracking-wider text-slate-400">
@@ -2651,7 +2651,7 @@ export function CelularAssistenciaView({
       {/* Modal pós-salvamento com impressão isolada exclusiva de OS de Celular */}
       {completedSaleModal && (
         <div className="fixed inset-0 z-[180] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="w-full max-w-md bg-[#0b1329] border border-violet-400/50 rounded-2xl p-5 space-y-4 shadow-[0_0_40px_rgba(139,92,246,0.35)]">
+          <div className="w-[95vw] max-w-md max-h-[90dvh] overflow-y-auto mx-auto bg-[#0b1329] border border-violet-400/50 rounded-2xl p-5 space-y-4 shadow-[0_0_40px_rgba(139,92,246,0.35)]">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <div className="p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/50 text-emerald-300">
@@ -2783,7 +2783,7 @@ export function CelularAssistenciaView({
         <div className="fixed inset-0 z-[190] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4">
           <form
             onSubmit={handleSaveShortcutModal}
-            className="w-full max-w-md bg-[#0b1329] border border-violet-500/50 rounded-2xl p-5 space-y-4 shadow-[0_0_40px_rgba(139,92,246,0.35)]"
+            className="w-[95vw] max-w-md max-h-[90dvh] overflow-y-auto mx-auto bg-[#0b1329] border border-violet-500/50 rounded-2xl p-5 space-y-4 shadow-[0_0_40px_rgba(139,92,246,0.35)]"
           >
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">

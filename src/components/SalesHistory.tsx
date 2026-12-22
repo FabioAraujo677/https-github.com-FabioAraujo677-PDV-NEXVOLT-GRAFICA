@@ -1638,7 +1638,7 @@ export function SalesHistory({
             <p className="text-slate-500 text-xs mt-1">Lançe uma nova venda ou altere os termos de busca.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-800">
+          <div className="w-full overflow-x-auto rounded-xl border border-slate-800">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-950 text-slate-400 font-mono border-b border-slate-850 uppercase text-[10px] tracking-wider">
@@ -1936,7 +1936,7 @@ export function SalesHistory({
             <p className="text-slate-500 text-xs mt-1">Lançe um novo orçamento para visualizar aqui.</p>
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border border-slate-800">
+          <div className="w-full overflow-x-auto rounded-xl border border-slate-800">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-950 text-slate-400 font-mono border-b border-slate-850 uppercase text-[10px] tracking-wider">

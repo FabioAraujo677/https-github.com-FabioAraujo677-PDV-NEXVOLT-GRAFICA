@@ -5688,7 +5688,7 @@ export function SaleForm({
         )}
         {pendingPdfSale && (
           <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4 animate-fadeIn">
-            <div className="bg-slate-900 border border-cyan-500/40 p-6 rounded-2xl shadow-[0_0_30px_rgba(6,182,212,0.25)] max-w-md w-full space-y-5 text-center font-sans">
+            <div className="bg-slate-900 border border-cyan-500/40 p-6 rounded-2xl shadow-[0_0_30px_rgba(6,182,212,0.25)] w-[95vw] max-w-md max-h-[90dvh] overflow-y-auto mx-auto space-y-5 text-center font-sans">
               <div className="w-12 h-12 bg-cyan-500/10 border border-cyan-500/30 rounded-2xl flex items-center justify-center mx-auto text-cyan-400">
                 <FileText className="h-6 w-6" />
               </div>

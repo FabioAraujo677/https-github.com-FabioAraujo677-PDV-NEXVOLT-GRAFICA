@@ -735,7 +735,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
         </div>
 
         {/* Bills Table Container */}
-        <div className="overflow-x-auto">
+        <div className="w-full overflow-x-auto">
           {filteredBills.length === 0 ? (
             <div className="p-12 text-center text-slate-500 space-y-3">
               <div className="text-4xl">🧾</div>

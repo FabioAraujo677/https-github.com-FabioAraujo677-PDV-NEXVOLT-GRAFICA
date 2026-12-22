@@ -398,16 +398,16 @@ export function Header({
   const effectiveTodayExpense = todayExpense ?? 0;
 
   return (
-    <header className="border-b border-cyan-500/20 bg-[#090D16]/90 py-2 px-2 md:py-2.5 md:px-4 relative md:sticky top-0 z-50 backdrop-blur-xl shadow-[0_10px_34px_rgba(0,0,0,0.55)] font-sans select-none max-w-full overflow-x-hidden">
-      <div className="max-w-[1700px] 2xl:max-w-[1920px] mx-auto flex flex-col gap-2 md:gap-2.5 w-full overflow-x-hidden">
+    <header className="border-b border-cyan-500/20 bg-[#090D16]/90 py-2 px-2 sm:px-3 md:py-2.5 md:px-4 relative md:sticky top-0 z-50 backdrop-blur-xl shadow-[0_10px_34px_rgba(0,0,0,0.55)] font-sans select-none w-full max-w-full overflow-x-hidden">
+      <div className="max-w-[1700px] 2xl:max-w-[1920px] mx-auto flex flex-col gap-2 md:gap-2.5 w-full min-w-0">
         
         {/* ========================================================================= */}
-        {/* LINHA 1: BARRA SUPERIOR (100% PREENCHIDA COM RESUMO FINANCEIRO DO DIA)   */}
+        {/* LINHA 1: BARRA SUPERIOR (100% RESPONSIVA COM RESUMO FINANCEIRO DO DIA)    */}
         {/* ========================================================================= */}
-        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-2.5 w-full">
+        <div className="flex flex-col 2xl:flex-row justify-between items-stretch 2xl:items-center gap-2.5 w-full min-w-0">
           {/* Esquerda: Logo, Nome, Selos, Subtítulo, Relógio Digital e Data */}
-          <div className="flex flex-wrap items-center gap-2.5 md:gap-3.5 min-w-0">
-            <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5 md:gap-3.5 min-w-0 max-w-full">
+            <div className="flex items-center gap-2 md:gap-2.5 min-w-0 max-w-full">
               <div className="relative flex items-center justify-center shrink-0 group">
                 <div className="absolute -inset-1.5 bg-gradient-to-r from-brand-magenta via-brand-cyan to-purple-600 rounded-2xl opacity-30 blur-lg group-hover:opacity-60 transition duration-1000 animate-pulse"></div>
                 {companyLogo ? (
@@ -429,9 +429,9 @@ export function Header({
                   </div>
                 )}
               </div>
-              <div className="flex flex-col justify-center min-w-0">
-                <h1 className="text-sm md:text-xl font-black tracking-tight text-white flex flex-wrap items-center gap-1.5 leading-none drop-shadow-sm">
-                  <span className="truncate max-w-[200px] sm:max-w-[320px] md:max-w-[420px]">
+              <div className="flex flex-col justify-center min-w-0 max-w-full">
+                <h1 className="text-sm sm:text-base md:text-xl font-black tracking-tight text-white flex flex-wrap items-center gap-1.5 leading-tight drop-shadow-sm min-w-0">
+                  <span className="truncate max-w-[180px] sm:max-w-[300px] md:max-w-[420px]">
                     {(companyName || "SISTEMA DE VENDAS").toUpperCase()}
                   </span>
                   <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-brand-magenta/25 text-brand-magenta border border-brand-magenta/40 font-black shadow-sm shrink-0">
@@ -450,43 +450,45 @@ export function Header({
             <div className="hidden 2xl:block h-7 w-px bg-slate-800 mx-1" />
 
             {/* Relógio Digital Futurista com Data */}
-            <FuturisticHeaderClock />
+            <div className="max-w-full min-w-0">
+              <FuturisticHeaderClock />
+            </div>
           </div>
 
           {/* Direita: 4 Mini-Cards Financeiros Dinâmicos (DATA DE HOJE) */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 w-full xl:w-auto shrink-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 w-full 2xl:w-auto 2xl:min-w-[660px] min-w-0">
             {/* Card 1 (Verde Esmeralda Neon): Receitas Hoje */}
-            <div className="flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-emerald-400/50 rounded-2xl shadow-[0_0_18px_rgba(16,185,129,0.2)] hover:border-emerald-400/80 transition-colors min-w-0">
+            <div className="flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-emerald-400/50 rounded-2xl shadow-[0_0_18px_rgba(16,185,129,0.2)] hover:border-emerald-400/80 transition-colors min-w-0 w-full">
               <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-emerald-500/20 border border-emerald-400/45 flex items-center justify-center text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.25)] shrink-0">
                 <TrendingUp className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
-                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-emerald-300/90 block whitespace-nowrap truncate">
+                <span className="text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300/90 block whitespace-nowrap truncate">
                   Receitas Hoje
                 </span>
-                <span className="text-xs xl:text-sm font-mono font-black text-white tabular-nums whitespace-nowrap">
+                <span className="text-sm md:text-base xl:text-[15px] font-mono font-black text-white tabular-nums block truncate">
                   {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayRevenue.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
 
             {/* Card 2 (Magenta/Rosa Neon): Despesas Hoje */}
-            <div className="flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-pink-500/50 rounded-2xl shadow-[0_0_18px_rgba(236,72,153,0.2)] hover:border-pink-400/80 transition-colors min-w-0">
+            <div className="flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-pink-500/50 rounded-2xl shadow-[0_0_18px_rgba(236,72,153,0.2)] hover:border-pink-400/80 transition-colors min-w-0 w-full">
               <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-pink-500/20 border border-pink-400/45 flex items-center justify-center text-pink-300 shadow-[0_0_10px_rgba(236,72,153,0.25)] shrink-0">
                 <TrendingDown className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
-                <span className="text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider text-pink-300/90 block whitespace-nowrap truncate">
+                <span className="text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider text-pink-300/90 block whitespace-nowrap truncate">
                   Despesas Hoje
                 </span>
-                <span className="text-xs xl:text-sm font-mono font-black text-white tabular-nums whitespace-nowrap">
+                <span className="text-sm md:text-base xl:text-[15px] font-mono font-black text-white tabular-nums block truncate">
                   {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayExpense.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
               </div>
             </div>
 
             {/* Card 3 (Lucro Líquido Real após Meta Fixa / Vermelho prejuízo / Verde Neon excedente): Lucro Hoje */}
-            <div className={`flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl transition-colors min-w-0 ${
+            <div className={`flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl transition-colors min-w-0 w-full ${
               isOperacionalNegative
                 ? "border-rose-500/60 shadow-[0_0_18px_rgba(244,63,94,0.25)] hover:border-rose-400/80"
                 : hasExceededMeta
@@ -503,7 +505,7 @@ export function Header({
                 <Wallet className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
-                <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider block whitespace-nowrap truncate ${
+                <span className={`text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider block whitespace-nowrap truncate ${
                   isOperacionalNegative
                     ? "text-rose-400"
                     : hasExceededMeta
@@ -512,7 +514,7 @@ export function Header({
                 }`}>
                   Lucro Hoje
                 </span>
-                <span className={`text-xs xl:text-sm font-mono font-black tabular-nums block whitespace-nowrap ${
+                <span className={`text-sm md:text-base xl:text-[15px] font-mono font-black tabular-nums block truncate ${
                   isOperacionalNegative
                     ? "text-rose-400"
                     : hasExceededMeta
@@ -534,7 +536,7 @@ export function Header({
             </div>
 
             {/* Card 4 (Roxo Neon / Verde & Dourado ao Superar): Meta do Dia (Valor que falta p/ bater a meta) */}
-            <div className={`flex items-center gap-2 px-2.5 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl transition-colors min-w-0 ${
+            <div className={`flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl transition-colors min-w-0 w-full ${
               isGoalReached
                 ? "border-emerald-400/70 shadow-[0_0_20px_rgba(52,211,153,0.28)] hover:border-amber-300/80"
                 : "border-violet-500/50 shadow-[0_0_18px_rgba(139,92,246,0.2)] hover:border-violet-400/80"
@@ -547,13 +549,13 @@ export function Header({
                 <Trophy className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-1">
-                  <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-bold uppercase tracking-wider whitespace-nowrap truncate ${
+                <div className="flex items-center justify-between gap-1 min-w-0">
+                  <span className={`text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider whitespace-nowrap truncate ${
                     isGoalReached ? "text-emerald-300" : "text-violet-300/90"
                   }`}>
                     Meta do Dia
                   </span>
-                  <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-black tabular-nums ${
+                  <span className={`text-[9px] xl:text-[10px] font-mono font-black tabular-nums shrink-0 ${
                     isGoalReached
                       ? "text-amber-300 drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
                       : "text-violet-300"
@@ -561,7 +563,7 @@ export function Header({
                     {Math.max(0, Math.round(progressPercent))}%
                   </span>
                 </div>
-                <span className={`text-xs xl:text-sm font-mono font-black tabular-nums block whitespace-nowrap ${
+                <span className={`text-sm md:text-base xl:text-[15px] font-mono font-black tabular-nums block truncate ${
                   isGoalReached ? "text-emerald-300" : "text-white"
                 }`}>
                   {hideMetaValues ? "R$ ••••••" : `R$ ${faltaParaMeta.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
@@ -577,7 +579,7 @@ export function Header({
                   />
                 </div>
                 {!hideMetaValues && (
-                  <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-bold block whitespace-nowrap truncate mt-0.5 tabular-nums ${
+                  <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-bold block truncate mt-0.5 tabular-nums ${
                     faltaParaMeta > 0
                       ? "text-amber-300/90"
                       : "text-emerald-300 drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
@@ -599,8 +601,8 @@ export function Header({
         {/* LINHA 2: MENU DE NAVEGAÇÃO PRINCIPAL (2 FILEIRAS ORGANIZADAS)             */}
         {/* ========================================================================= */}
         <div className="flex flex-col gap-2 w-full">
-          {/* FILEIRA DE CIMA (2A): Tela de Descanso até Suporte — 100% da largura sem buraco à direita */}
-          <div className="w-full flex flex-wrap lg:flex-nowrap items-center justify-between gap-1.5 md:gap-2 bg-[#111827]/85 backdrop-blur-md p-1.5 rounded-2xl border border-cyan-500/20 shadow-[0_4px_20px_rgba(0,0,0,0.35)]">
+          {/* FILEIRA DE CIMA (2A): Tela de Descanso até Suporte — quebra limpa em qualquer largura */}
+          <div className="w-full flex flex-wrap items-center justify-start gap-1.5 md:gap-2 bg-[#111827]/85 backdrop-blur-md p-1.5 rounded-2xl border border-cyan-500/20 shadow-[0_4px_20px_rgba(0,0,0,0.35)] min-w-0">
             {onOpenStandby && (
               <button
                 type="button"
@@ -801,9 +803,9 @@ export function Header({
           </div>
 
           {/* FILEIRA DE BAIXO (2B): À esquerda Relatórios, Empresa, Atendentes, Usuários; À direita Cartão do Usuário */}
-          <div className="w-full flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-2">
-            {/* À esquerda: Relatórios, Empresa, Atendentes, Usuários preenchendo o espaço até encostar no perfil */}
-            <div className="flex-1 flex flex-wrap lg:flex-nowrap items-center bg-[#111827]/85 backdrop-blur-md p-1.5 rounded-2xl border border-violet-500/20 gap-1.5 md:gap-2 shadow-[0_4px_16px_rgba(0,0,0,0.3)]">
+          <div className="w-full flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-2 min-w-0">
+            {/* À esquerda: Relatórios, Empresa, Atendentes, Usuários com quebra de linha fluida */}
+            <div className="flex-1 min-w-0 flex flex-wrap items-center bg-[#111827]/85 backdrop-blur-md p-1.5 rounded-2xl border border-violet-500/20 gap-1.5 md:gap-2 shadow-[0_4px_16px_rgba(0,0,0,0.3)]">
               <button
                 onClick={() => handleTabClick("relatorios", "Acesso aos Relatórios Financeiros.")}
                 className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
@@ -867,7 +869,7 @@ export function Header({
 
             {/* Alinhado à direita: Cartão compacto do usuário logado */}
             {currentUser && (
-              <div className="flex flex-wrap items-center bg-[#111827]/85 backdrop-blur-md p-1.5 px-3 rounded-2xl border border-cyan-500/25 gap-2 shrink-0 w-full lg:w-auto justify-between lg:justify-end shadow-[0_4px_16px_rgba(0,0,0,0.3)]">
+              <div className="flex flex-wrap items-center bg-[#111827]/85 backdrop-blur-md p-1.5 px-3 rounded-2xl border border-cyan-500/25 gap-2 w-full xl:w-auto max-w-full min-w-0 justify-between xl:justify-end shadow-[0_4px_16px_rgba(0,0,0,0.3)]">
                 <div className="flex items-center gap-2">
                   <div className="h-7 w-7 rounded-lg bg-brand-cyan/10 border border-brand-cyan/25 flex items-center justify-center text-brand-cyan font-semibold shrink-0">
                     <UserIcon className="h-3.5 w-3.5" />
@@ -1061,9 +1063,9 @@ export function Header({
         <div className="border-t border-slate-800/60 w-full"></div>
 
         {/* ========================================================================= */}
-        {/* LINHA 3: BARRA INFERIOR DE AÇÕES RÁPIDAS (100% DA LARGURA SEM BURACOS)    */}
+        {/* LINHA 3: BARRA INFERIOR DE AÇÕES RÁPIDAS (QUEBRA ORGANIZADA EM QUALQUER TELA) */}
         {/* ========================================================================= */}
-        <div className="flex flex-wrap xl:flex-nowrap items-center gap-1.5 xl:gap-2 w-full">
+        <div className="flex flex-wrap items-center gap-2 w-full min-w-0">
           {/* Botão 1: MATERIAIS DE HOJE */}
           <button
             type="button"

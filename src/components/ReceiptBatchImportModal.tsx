@@ -451,7 +451,7 @@ export function ReceiptBatchImportModal({
               Todos os itens foram removidos da lista.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="w-full overflow-x-auto">
               <table className="w-full text-left border-collapse min-w-[740px]">
                 <thead>
                   <tr className="text-[10px] uppercase font-mono font-bold text-slate-400 border-b border-slate-800">

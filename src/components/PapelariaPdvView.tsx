@@ -2777,7 +2777,7 @@ export function PapelariaPdvView({
       {/* Modal: Confirmação de Exclusão Definitiva no SuperDB */}
       {deleteConfirmProduct && (
         <div className="fixed inset-0 z-[150] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#09142b] border border-rose-500/50 rounded-2xl p-5 w-full max-w-sm shadow-[0_0_32px_rgba(244,63,94,0.22)] space-y-4">
+          <div className="bg-[#09142b] border border-rose-500/50 rounded-2xl p-5 w-[95vw] max-w-sm max-h-[90dvh] overflow-y-auto mx-auto shadow-[0_0_32px_rgba(244,63,94,0.22)] space-y-4">
             <div className="flex items-start gap-3">
               <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-400 shrink-0">
                 <Trash2 className="h-5 w-5" />
@@ -2822,7 +2822,7 @@ export function PapelariaPdvView({
       {/* Modal: Confirmação de Exclusão de Categoria (Move Produtos para Geral) */}
       {deleteConfirmCategory && (
         <div className="fixed inset-0 z-[155] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#09142b] border border-rose-500/50 rounded-2xl p-5 w-full max-w-sm shadow-[0_0_32px_rgba(244,63,94,0.22)] space-y-4">
+          <div className="bg-[#09142b] border border-rose-500/50 rounded-2xl p-5 w-[95vw] max-w-sm max-h-[90dvh] overflow-y-auto mx-auto shadow-[0_0_32px_rgba(244,63,94,0.22)] space-y-4">
             <div className="flex items-start gap-3">
               <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-500/35 text-rose-400 shrink-0">
                 <Trash2 className="h-5 w-5" />
@@ -2886,7 +2886,7 @@ export function PapelariaPdvView({
       {/* Modal: Venda Registrada + Impressão de Cupom (80mm / 58mm / A4) */}
       {completedSaleModal && (
         <div className="fixed inset-0 z-[140] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-[#09142b] border-2 border-emerald-400/60 rounded-2xl p-5 w-full max-w-md shadow-[0_0_40px_rgba(16,185,129,0.25)] space-y-4">
+          <div className="bg-[#09142b] border-2 border-emerald-400/60 rounded-2xl p-5 w-[95vw] max-w-md max-h-[90dvh] overflow-y-auto mx-auto shadow-[0_0_40px_rgba(16,185,129,0.25)] space-y-4">
             <div className="flex items-center justify-between border-b border-slate-800 pb-3">
               <div className="flex items-center gap-2.5">
                 <CheckCircle2 className="h-6 w-6 text-emerald-400" />

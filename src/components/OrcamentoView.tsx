@@ -4338,7 +4338,7 @@ export function OrcamentoView({
       {/* Modal Cadastrar Novo Material */}
       {isNewMaterialOpen && (
         <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4 animate-scaleUp">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-[95vw] max-w-sm max-h-[90dvh] overflow-y-auto mx-auto shadow-2xl space-y-4 animate-scaleUp">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-black text-white flex items-center gap-2">
                 <Plus className="h-4 w-4 text-amber-400" />
@@ -4403,7 +4403,7 @@ export function OrcamentoView({
       {/* Modal Editar Material Existente */}
       {editingMaterial && (
         <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-full max-w-sm shadow-2xl space-y-4 animate-scaleUp">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-[95vw] max-w-sm max-h-[90dvh] overflow-y-auto mx-auto shadow-2xl space-y-4 animate-scaleUp">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-black text-white flex items-center gap-2">
                 <Pencil className="h-4 w-4 text-amber-400" />
@@ -4480,7 +4480,7 @@ export function OrcamentoView({
       {/* Modal Guardar Orçamento */}
       {isSaveModalOpen && (
         <div className="fixed inset-0 z-[120] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-full max-w-md shadow-2xl space-y-4 animate-scaleUp">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-[95vw] max-w-md max-h-[90dvh] overflow-y-auto mx-auto shadow-2xl space-y-4 animate-scaleUp">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-black text-white flex items-center gap-2">
                 <BookmarkPlus className="h-4 w-4 text-amber-400" />
@@ -4776,7 +4776,7 @@ export function OrcamentoView({
       {/* Modal Configurar Cabeçalho do PDF */}
       {isPdfConfigOpen && (
         <div className="fixed inset-0 z-[130] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-full max-w-md shadow-2xl space-y-4 animate-scaleUp">
+          <div className="bg-slate-900 border border-amber-500/40 rounded-2xl p-5 w-[95vw] max-w-md max-h-[90dvh] overflow-y-auto mx-auto shadow-2xl space-y-4 animate-scaleUp">
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-black text-white flex items-center gap-2">
                 <Settings className="h-4 w-4 text-amber-400" />

@@ -1180,8 +1180,8 @@ export function AdminPanel({
           )}
 
           {/* TABELA HIERÁRQUICA (APENAS DONOS DE GRÁFICA NO NÍVEL PRINCIPAL) */}
-          <div className="rounded-3xl bg-slate-900/60 border border-slate-800 overflow-hidden shadow-2xl">
-            <div className="overflow-x-auto">
+          <div className="rounded-3xl bg-slate-900/60 border border-slate-800 overflow-hidden shadow-2xl w-full">
+            <div className="w-full overflow-x-auto">
               <table className="w-full text-left border-collapse min-w-[920px]">
                 <thead>
                   <tr className="bg-slate-950/90 border-b border-slate-800 text-[10px] font-black uppercase tracking-[0.14em] text-slate-400">
@@ -2037,7 +2037,7 @@ export function AdminPanel({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-lg rounded-3xl bg-slate-900 border border-cyan-500/30 p-5 sm:p-6 shadow-2xl space-y-5"
+              className="w-[95vw] max-w-lg max-h-[90dvh] overflow-y-auto mx-auto rounded-3xl bg-slate-900 border border-cyan-500/30 p-5 sm:p-6 shadow-2xl space-y-5"
             >
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2.5">
@@ -2208,7 +2208,7 @@ export function AdminPanel({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-md rounded-3xl bg-slate-900 border border-cyan-500/30 p-5 sm:p-6 shadow-2xl space-y-5"
+              className="w-[95vw] max-w-md max-h-[90dvh] overflow-y-auto mx-auto rounded-3xl bg-slate-900 border border-cyan-500/30 p-5 sm:p-6 shadow-2xl space-y-5"
             >
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2">
@@ -2296,7 +2296,7 @@ export function AdminPanel({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-md rounded-3xl bg-slate-900 border border-rose-500/50 p-5 sm:p-6 shadow-[0_0_50px_rgba(244,63,94,0.2)] space-y-5"
+              className="w-[95vw] max-w-md max-h-[90dvh] overflow-y-auto mx-auto rounded-3xl bg-slate-900 border border-rose-500/50 p-5 sm:p-6 shadow-[0_0_50px_rgba(244,63,94,0.2)] space-y-5"
             >
               <div className="flex items-start gap-3">
                 <div className="w-11 h-11 rounded-2xl bg-rose-500/15 border border-rose-500/40 flex items-center justify-center text-rose-400 shrink-0">
@@ -2364,7 +2364,7 @@ export function AdminPanel({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-md rounded-3xl bg-slate-900 border border-cyan-500/30 p-5 sm:p-6 shadow-2xl space-y-5"
+              className="w-[95vw] max-w-md max-h-[90dvh] overflow-y-auto mx-auto rounded-3xl bg-slate-900 border border-cyan-500/30 p-5 sm:p-6 shadow-2xl space-y-5"
             >
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <h3 className="text-base font-black text-white uppercase tracking-tight">
@@ -2476,7 +2476,7 @@ export function AdminPanel({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-sm rounded-3xl bg-slate-900 border border-rose-500/40 p-5 shadow-2xl space-y-4"
+              className="w-[95vw] max-w-sm max-h-[90dvh] overflow-y-auto mx-auto rounded-3xl bg-slate-900 border border-rose-500/40 p-5 shadow-2xl space-y-4"
             >
               <h3 className="text-base font-black text-white uppercase tracking-tight">
                 Excluir Sub-usuário
@@ -2523,7 +2523,7 @@ export function AdminPanel({
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-md rounded-3xl bg-slate-900 border border-emerald-500/30 p-5 sm:p-6 shadow-2xl space-y-5"
+              className="w-[95vw] max-w-md max-h-[90dvh] overflow-y-auto mx-auto rounded-3xl bg-slate-900 border border-emerald-500/30 p-5 sm:p-6 shadow-2xl space-y-5"
             >
               <div className="flex items-center justify-between border-b border-slate-800 pb-3">
                 <div className="flex items-center gap-2">

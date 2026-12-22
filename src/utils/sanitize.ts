@@ -113,6 +113,8 @@ const SKIP_TEXT_SANITIZE_KEYS = new Set([
   "due_date",
   "paid_until",
   "trial_ends_at",
+  "last_payment_id",
+  "mp_preapproval_id",
   "password",
   "senha",
   "senha_hash",

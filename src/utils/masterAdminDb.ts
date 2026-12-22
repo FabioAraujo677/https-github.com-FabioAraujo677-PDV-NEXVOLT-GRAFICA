@@ -52,6 +52,8 @@ export interface MasterCompanyAccount {
   isLifetime: boolean;
   isBlocked: boolean;
   isMaster: boolean;
+  autoRenew: boolean;
+  mpPreapprovalId: string | null;
   createdAt?: string | null;
   sourceTables: string[];
   subUsers: MasterSubUser[];
@@ -642,6 +644,25 @@ export async function fetchMasterHierarchy(): Promise<{
         expiresAt = trialEndsAt;
       }
 
+      let cpBH = cpRow?.business_hours || cpRow?.businessHours || null;
+      if (typeof cpBH === "string") {
+        try { cpBH = JSON.parse(cpBH); } catch { cpBH = null; }
+      }
+      const cpSys = (cpBH && typeof cpBH === "object" ? cpBH._systemSettings : null) || {};
+      const autoRenew = Boolean(
+        !isBlocked &&
+          (cpRow?.auto_renew ??
+            cpRow?.autoRenew ??
+            cpSys.autoRenew ??
+            ownerRow?.auto_renew ??
+            false)
+      );
+      const mpPreapprovalId: string | null =
+        (cpRow?.mp_preapproval_id && String(cpRow.mp_preapproval_id).trim()) ||
+        (cpSys.mpPreapprovalId && String(cpSys.mpPreapprovalId).trim()) ||
+        (ownerRow?.mp_preapproval_id && String(ownerRow.mp_preapproval_id).trim()) ||
+        null;
+
       const tables = new Set<string>(ownerTables);
       if (cpRow) tables.add("company_profile");
 
@@ -663,6 +684,8 @@ export async function fetchMasterHierarchy(): Promise<{
         isLifetime,
         isBlocked,
         isMaster,
+        autoRenew,
+        mpPreapprovalId,
         createdAt: ownerRow?.created_at || cpRow?.created_at || null,
         sourceTables: Array.from(tables),
         subUsers: [],
@@ -834,6 +857,7 @@ export async function masterUpdateCompanyAccount(
     cpPayload.trial_ends_at = targetIso;
     cpPayload.paid_until = targetIso;
     cpPayload.expires_at = targetIso;
+    cpPayload.auto_renew = false;
   } else if (isActive && targetIso) {
     cpPayload.paid_until = targetIso;
     cpPayload.expires_at = targetIso;
@@ -842,6 +866,7 @@ export async function masterUpdateCompanyAccount(
     cpPayload.expires_at = targetIso;
     // Se mudou de active para trial, limpa paid_until futuro se houver
     cpPayload.paid_until = null;
+    cpPayload.auto_renew = false;
   }
 
   const userStatusStr = isBlocked ? "bloqueado" : isActive || isLifetime ? "ativo" : "trial";
@@ -856,6 +881,7 @@ export async function masterUpdateCompanyAccount(
     plano: userPlanStr,
     plan: userPlanStr,
     is_lifetime: isLifetime,
+    ...(isBlocked ? { auto_renew: false } : {}),
     updated_at: nowIso,
   };
   if (targetIso) {

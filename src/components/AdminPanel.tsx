@@ -1277,7 +1277,28 @@ export function AdminPanel({
 
                             {/* Col 2: Status */}
                             <td className="py-3.5 px-3 align-middle whitespace-nowrap">
-                              {renderStatusBadge(acc)}
+                              <div className="flex flex-col items-start gap-1">
+                                {renderStatusBadge(acc)}
+                                {(acc.autoRenew || acc.mpPreapprovalId) && !acc.isMaster && !acc.isLifetime && (
+                                  <span
+                                    title={
+                                      acc.mpPreapprovalId
+                                        ? `Assinatura Mercado Pago: ${acc.mpPreapprovalId}`
+                                        : "Cobrança recorrente mensal ativa"
+                                    }
+                                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-bold border ${
+                                      acc.autoRenew && !acc.isBlocked
+                                        ? "bg-cyan-500/10 text-cyan-300 border-cyan-500/30"
+                                        : "bg-slate-800/80 text-slate-400 border-slate-700"
+                                    }`}
+                                  >
+                                    <RefreshCw className="h-2.5 w-2.5" />
+                                    {acc.autoRenew && !acc.isBlocked
+                                      ? "Renovação Automática Ativa"
+                                      : "Recorrência Pausada"}
+                                  </span>
+                                )}
+                              </div>
                             </td>
 
                             {/* Col 3: Dias Restantes (inteiro Math.round) */}

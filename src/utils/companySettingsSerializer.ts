@@ -168,6 +168,17 @@ export function extractSettingsFromBusinessHours(rawBusinessHours: any): {
       });
   }
 
+  if (typeof (sys.autoRenew ?? rawBusinessHours.autoRenew) === "boolean") {
+    const val = sys.autoRenew ?? rawBusinessHours.autoRenew;
+    extractedSettings.autoRenew = val;
+    extractedSettings.auto_renew = val;
+  }
+  const rawPreapprovalId = sys.mpPreapprovalId ?? rawBusinessHours.mpPreapprovalId;
+  if (typeof rawPreapprovalId === "string" && rawPreapprovalId.trim()) {
+    extractedSettings.mpPreapprovalId = rawPreapprovalId.trim();
+    extractedSettings.mp_preapproval_id = rawPreapprovalId.trim();
+  }
+
   const hasDayKeys = WEEKDAY_KEYS.some((k) => rawBusinessHours[k] !== undefined);
   if (!hasDayKeys) {
     return { cleanBusinessHours: undefined, extractedSettings };
@@ -230,6 +241,12 @@ export function packBusinessHoursWithSettings(profile: CompanyProfile): Record<s
     enablePapelaria: resolvedPapelaria,
     enableCelular: resolvedCelular,
     customPdvColors: Array.isArray(profile.customPdvColors) ? profile.customPdvColors : [],
+    ...(typeof (profile.autoRenew ?? profile.auto_renew) === "boolean"
+      ? { autoRenew: Boolean(profile.autoRenew ?? profile.auto_renew) }
+      : {}),
+    ...((profile.mpPreapprovalId ?? profile.mp_preapproval_id)
+      ? { mpPreapprovalId: String(profile.mpPreapprovalId ?? profile.mp_preapproval_id) }
+      : {}),
     ...(Array.isArray(profile.celularQuickShortcuts)
       ? { celularQuickShortcuts: profile.celularQuickShortcuts }
       : {}),

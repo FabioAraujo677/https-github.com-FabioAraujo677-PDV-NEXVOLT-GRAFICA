@@ -906,13 +906,14 @@ function registerApiRoutes(app: express.Express) {
   });
 
   // =========================================================================
-  // MERCADO PAGO — ASSINATURA MENSAL R$ 24,99 (PIX INSTANTÂNEO + CARTÃO)
+  // MERCADO PAGO — ASSINATURA MENSAL R$ 24,99 (PIX, CARTÃO E RECORRÊNCIA)
   // Token lido exclusivamente no servidor (nunca exposto no bundle do navegador)
   // =========================================================================
   const MP_PLAN_AMOUNT = 24.99;
   const MP_SUBSCRIPTION_DAYS = 30;
   const SAFE_COMPANY_ID_RE = /^[a-zA-Z0-9_-]{2,128}$/;
   const SAFE_PAYMENT_ID_RE = /^\d{4,20}$/;
+  const SAFE_PREAPPROVAL_ID_RE = /^[a-zA-Z0-9_-]{8,128}$/;
   const SAFE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
   const SERVER_NOT_FOUND_MSG =
     "Nenhum pagamento aprovado encontrado ainda. Conclua o Pix ou Cartão acima e aguarde alguns segundos antes de verificar novamente.";
@@ -926,6 +927,10 @@ function registerApiRoutes(app: express.Express) {
     );
   };
 
+  const getMercadoPagoWebhookSecret = (): string => {
+    return cleanEnvValue(process.env.MERCADOPAGO_WEBHOOK_SECRET || "");
+  };
+
   const extractBearerFromReq = (req: express.Request): string | null => {
     const authHeader = String(req.headers.authorization || "").trim();
     if (authHeader.toLowerCase().startsWith("bearer ")) {
@@ -935,23 +940,107 @@ function registerApiRoutes(app: express.Express) {
     return null;
   };
 
-  const fetchCompanySubscriptionStateOnServer = async (
+  const extractMissingColumnNameOnServer = (error: any, payload: Record<string, any>): string | null => {
+    const msg = `${error?.message || ""} ${error?.details || ""}`;
+    const match =
+      msg.match(/Could not find the '([^']+)' column/i) ||
+      msg.match(/column "([^"]+)" of relation/i) ||
+      msg.match(/column ([^\s]+) of relation/i);
+    if (match?.[1]) {
+      const found = match[1].replace(/^["']|["']$/g, "");
+      if (found in payload) return found;
+    }
+    const lower = msg.toLowerCase();
+    for (const key of Object.keys(payload)) {
+      if (lower.includes(`'${key.toLowerCase()}'`) || lower.includes(`"${key.toLowerCase()}"`)) {
+        return key;
+      }
+    }
+    return null;
+  };
+
+  const updateServerTableWithColumnFallback = async (
     db: any,
-    companyId: string,
-    userId?: string | null
-  ): Promise<{
+    table: string,
+    matchCol: string,
+    matchVal: string,
+    rawPayload: Record<string, any>
+  ): Promise<{ updated: boolean; rows: any[] }> => {
+    if (!db || !matchVal) return { updated: false, rows: [] };
+    const payload: Record<string, any> = { ...rawPayload };
+    for (let attempt = 0; attempt < 16; attempt++) {
+      if (Object.keys(payload).length === 0) return { updated: false, rows: [] };
+      try {
+        const { data, error } = await db
+          .from(table)
+          .update(payload)
+          .eq(matchCol, matchVal)
+          .select("id");
+        if (!error) {
+          const rows = Array.isArray(data) ? data : [];
+          return { updated: rows.length > 0, rows };
+        }
+        const missingCol = extractMissingColumnNameOnServer(error, payload);
+        if (missingCol && missingCol in payload) {
+          delete payload[missingCol];
+          continue;
+        }
+        return { updated: false, rows: [] };
+      } catch {
+        return { updated: false, rows: [] };
+      }
+    }
+    return { updated: false, rows: [] };
+  };
+
+  type ServerCompanySubState = {
+    companyId: string | null;
+    userId: string | null;
     subscriptionStatus: string;
     paidUntil: string | null;
     lastPaymentId: string | null;
+    autoRenew: boolean;
+    mpPreapprovalId: string | null;
+    businessHours: any;
     updatedAt: string | null;
-  } | null> => {
+  };
+
+  const normalizeServerCompanyRow = (row: any): ServerCompanySubState => {
+    let rawBH = row?.business_hours || row?.businessHours || null;
+    if (typeof rawBH === "string") {
+      try { rawBH = JSON.parse(rawBH); } catch { rawBH = null; }
+    }
+    const sys = (rawBH && typeof rawBH === "object" ? rawBH._systemSettings : null) || {};
+    return {
+      companyId: row?.company_id ? String(row.company_id).trim() : row?.id ? String(row.id).trim() : null,
+      userId: row?.user_id ? String(row.user_id).trim() : null,
+      subscriptionStatus: String(row?.subscription_status || "").trim().toLowerCase(),
+      paidUntil: row?.paid_until ? String(row.paid_until) : null,
+      lastPaymentId: row?.last_payment_id ? String(row.last_payment_id).trim() : null,
+      autoRenew: Boolean(row?.auto_renew ?? row?.autoRenew ?? sys.autoRenew ?? false),
+      mpPreapprovalId: row?.mp_preapproval_id
+        ? String(row.mp_preapproval_id).trim()
+        : sys.mpPreapprovalId
+        ? String(sys.mpPreapprovalId).trim()
+        : null,
+      businessHours: rawBH,
+      updatedAt: row?.updated_at ? String(row.updated_at) : null,
+    };
+  };
+
+  const fetchCompanySubscriptionStateOnServer = async (
+    db: any,
+    companyId?: string | null,
+    userId?: string | null,
+    preapprovalId?: string | null
+  ): Promise<ServerCompanySubState | null> => {
     if (!db) return null;
     try {
       let row: any = null;
       if (companyId && SAFE_COMPANY_ID_RE.test(companyId)) {
         const r1 = await db
           .from("company_profile")
-          .select("id, company_id, user_id, subscription_status, paid_until, last_payment_id, updated_at")
+          .select("*")
           .eq("company_id", companyId)
           .limit(1);
         if (!r1.error && Array.isArray(r1.data) && r1.data[0]) {
@@ -961,20 +1050,36 @@ function registerApiRoutes(app: express.Express) {
       if (!row && userId && SAFE_COMPANY_ID_RE.test(userId)) {
         const r2 = await db
           .from("company_profile")
-          .select("id, company_id, user_id, subscription_status, paid_until, last_payment_id, updated_at")
+          .select("*")
           .eq("user_id", userId)
           .limit(1);
         if (!r2.error && Array.isArray(r2.data) && r2.data[0]) {
           row = r2.data[0];
         }
       }
+      if (!row && companyId && SAFE_COMPANY_ID_RE.test(companyId)) {
+        // Caso external_reference tenha vindo com user_id no lugar de companyId
+        const r3 = await db
+          .from("company_profile")
+          .select("*")
+          .eq("user_id", companyId)
+          .limit(1);
+        if (!r3.error && Array.isArray(r3.data) && r3.data[0]) {
+          row = r3.data[0];
+        }
+      }
+      if (!row && preapprovalId && SAFE_PREAPPROVAL_ID_RE.test(preapprovalId)) {
+        const r4 = await db
+          .from("company_profile")
+          .select("*")
+          .eq("mp_preapproval_id", preapprovalId)
+          .limit(1);
+        if (!r4.error && Array.isArray(r4.data) && r4.data[0]) {
+          row = r4.data[0];
+        }
+      }
       if (!row) return null;
-      return {
-        subscriptionStatus: String(row.subscription_status || "").trim().toLowerCase(),
-        paidUntil: row.paid_until ? String(row.paid_until) : null,
-        lastPaymentId: row.last_payment_id ? String(row.last_payment_id).trim() : null,
-        updatedAt: row.updated_at ? String(row.updated_at) : null,
-      };
+      return normalizeServerCompanyRow(row);
     } catch {
       return null;
     }
@@ -984,12 +1089,7 @@ function registerApiRoutes(app: express.Express) {
     db: any,
     paymentId: string,
     targetCompanyId: string,
-    companyState: {
-      subscriptionStatus: string;
-      paidUntil: string | null;
-      lastPaymentId: string | null;
-      updatedAt: string | null;
-    } | null,
+    companyState: ServerCompanySubState | null,
     paymentApprovedAtMs: number
   ): Promise<boolean> => {
     const pid = String(paymentId || "").trim();
@@ -1054,41 +1154,85 @@ function registerApiRoutes(app: express.Express) {
     paidUntilIso: string,
     paymentId: string,
     bearerToken?: string | null,
-    userId?: string | null
+    userId?: string | null,
+    recurringOptions?: {
+      autoRenew?: boolean;
+      mpPreapprovalId?: string | null;
+      existingBusinessHours?: any;
+    }
   ): Promise<boolean> => {
     try {
       const db = getDbClientWithToken(bearerToken);
-      if (!db || !companyId) return false;
+      if (!db || (!companyId && !userId)) return false;
       const nowIso = new Date().toISOString();
-      const updatePayload = {
+      const hasAutoRenew = typeof recurringOptions?.autoRenew === "boolean";
+      const cleanPreapprovalId = recurringOptions?.mpPreapprovalId
+        ? String(recurringOptions.mpPreapprovalId).trim()
+        : null;
+
+      let updatedBusinessHours: any = undefined;
+      if (hasAutoRenew || cleanPreapprovalId) {
+        let bh = recurringOptions?.existingBusinessHours;
+        if (!bh) {
+          try {
+            const cur = companyId
+              ? await db.from("company_profile").select("business_hours").eq("company_id", companyId).limit(1)
+              : await db.from("company_profile").select("business_hours").eq("user_id", userId).limit(1);
+            if (!cur.error && Array.isArray(cur.data) && cur.data[0]) {
+              bh = cur.data[0].business_hours;
+            }
+          } catch {}
+        }
+        if (typeof bh === "string") {
+          try { bh = JSON.parse(bh); } catch { bh = {}; }
+        }
+        const baseBh = bh && typeof bh === "object" ? { ...bh } : {};
+        const prevSys =
+          baseBh._systemSettings && typeof baseBh._systemSettings === "object"
+            ? { ...baseBh._systemSettings }
+            : {};
+        if (hasAutoRenew) prevSys.autoRenew = Boolean(recurringOptions?.autoRenew);
+        if (cleanPreapprovalId) prevSys.mpPreapprovalId = cleanPreapprovalId;
+        baseBh._systemSettings = prevSys;
+        updatedBusinessHours = baseBh;
+      }
+
+      const updatePayload: Record<string, any> = {
         subscription_status: "active",
         paid_until: paidUntilIso,
         last_payment_id: String(paymentId),
+        ...(hasAutoRenew ? { auto_renew: Boolean(recurringOptions?.autoRenew) } : {}),
+        ...(cleanPreapprovalId ? { mp_preapproval_id: cleanPreapprovalId } : {}),
+        ...(updatedBusinessHours ? { business_hours: updatedBusinessHours } : {}),
         updated_at: nowIso,
       };
 
       let activated = false;
-      const { data: updatedByComp, error: errComp } = await db
-        .from("company_profile")
-        .update(updatePayload)
-        .eq("company_id", companyId)
-        .select("id, company_id, subscription_status");
-
-      if (!errComp && Array.isArray(updatedByComp) && updatedByComp.length > 0) {
-        activated = true;
-      } else if (userId && SAFE_COMPANY_ID_RE.test(userId)) {
-        const { data: updatedByUser, error: errUser } = await db
-          .from("company_profile")
-          .update(updatePayload)
-          .eq("user_id", userId)
-          .select("id, user_id, subscription_status");
-        if (!errUser && Array.isArray(updatedByUser) && updatedByUser.length > 0) {
-          activated = true;
-        }
+      if (companyId && SAFE_COMPANY_ID_RE.test(companyId)) {
+        const resByComp = await updateServerTableWithColumnFallback(
+          db,
+          "company_profile",
+          "company_id",
+          companyId,
+          updatePayload
+        );
+        if (resByComp.updated) activated = true;
       }
 
-      if (activated && userId && SAFE_COMPANY_ID_RE.test(userId)) {
-        const userUpdatePayload = {
+      if (!activated && userId && SAFE_COMPANY_ID_RE.test(userId)) {
+        const resByUser = await updateServerTableWithColumnFallback(
+          db,
+          "company_profile",
+          "user_id",
+          userId,
+          updatePayload
+        );
+        if (resByUser.updated) activated = true;
+      }
+
+      const resolvedUserId = userId && SAFE_COMPANY_ID_RE.test(userId) ? userId : null;
+      if (activated && resolvedUserId) {
+        const userUpdatePayload: Record<string, any> = {
           status: "ativo",
           status_assinatura: "ativo",
           status_sistema: "ativo",
@@ -1096,24 +1240,167 @@ function registerApiRoutes(app: express.Express) {
           plan: "mensal",
           trial_end: paidUntilIso,
           data_expiracao: paidUntilIso,
+          ...(hasAutoRenew ? { auto_renew: Boolean(recurringOptions?.autoRenew) } : {}),
+          ...(cleanPreapprovalId ? { mp_preapproval_id: cleanPreapprovalId } : {}),
           updated_at: nowIso,
         };
-        try {
-          await db.from("users").update(userUpdatePayload).eq("id", userId);
-        } catch {}
-        try {
-          await db.from("profiles").update(userUpdatePayload).eq("id", userId);
-        } catch {}
+        await updateServerTableWithColumnFallback(db, "users", "id", resolvedUserId, userUpdatePayload);
+        await updateServerTableWithColumnFallback(db, "profiles", "id", resolvedUserId, userUpdatePayload);
       }
 
       if (activated) {
-        consumedPaymentsCache.set(String(paymentId), { companyId, usedAt: Date.now() });
+        consumedPaymentsCache.set(String(paymentId), {
+          companyId: companyId || resolvedUserId || "",
+          usedAt: Date.now(),
+        });
       }
 
       return activated;
     } catch {
       return false;
     }
+  };
+
+  const fetchLatestCycleTimestampForPreapproval = async (
+    mpToken: string,
+    mpPreapproval: any
+  ): Promise<{ approvedAtMs: number; cycleReferenceId: string }> => {
+    const preapprovalId = String(mpPreapproval?.id || "").trim();
+    const fallbackIso =
+      mpPreapproval?.summarized?.last_charged_date ||
+      mpPreapproval?.last_modified ||
+      mpPreapproval?.date_created ||
+      "";
+    let approvedAtMs = new Date(fallbackIso || 0).getTime();
+    let cycleReferenceId = `preapproval_${preapprovalId}`;
+
+    if (preapprovalId && SAFE_PREAPPROVAL_ID_RE.test(preapprovalId)) {
+      try {
+        const authPayUrl = new URL("https://api.mercadopago.com/authorized_payments/search");
+        authPayUrl.searchParams.set("preapproval_id", preapprovalId);
+        authPayUrl.searchParams.set("limit", "5");
+        const apRes = await fetch(authPayUrl.toString(), {
+          method: "GET",
+          headers: {
+            Authorization: `Bearer ${mpToken}`,
+            "Content-Type": "application/json",
+          },
+        });
+        if (apRes.ok) {
+          const apData: any = await apRes.json().catch(() => ({}));
+          const results = Array.isArray(apData?.results) ? apData.results : [];
+          const paidOnes = results
+            .filter((item: any) => {
+              const st = String(item?.status || item?.payment?.status || "").toLowerCase();
+              const amt = Number(item?.transaction_amount ?? item?.payment?.transaction_amount ?? MP_PLAN_AMOUNT);
+              return (st === "processed" || st === "approved") && amt >= MP_PLAN_AMOUNT - 0.01;
+            })
+            .sort((a: any, b: any) => {
+              const ta = new Date(a?.date_created || a?.last_modified || 0).getTime() || 0;
+              const tb = new Date(b?.date_created || b?.last_modified || 0).getTime() || 0;
+              return tb - ta;
+            });
+          if (paidOnes[0]) {
+            const latest = paidOnes[0];
+            const latestMs = new Date(
+              latest?.payment?.date_approved || latest?.date_created || latest?.last_modified || 0
+            ).getTime();
+            if (Number.isFinite(latestMs) && latestMs > 0) {
+              approvedAtMs = latestMs;
+              const pid = String(latest?.payment?.id || latest?.id || "").trim();
+              if (pid) cycleReferenceId = pid;
+            }
+          }
+        }
+      } catch {
+        // segue com fallback do próprio objeto preapproval
+      }
+    }
+
+    if (!Number.isFinite(approvedAtMs) || approvedAtMs <= 0) {
+      approvedAtMs = Date.now();
+    }
+    return { approvedAtMs, cycleReferenceId };
+  };
+
+  const evaluateAndActivatePreapprovalOnServer = async (params: {
+    mpToken: string;
+    mpPreapproval: any;
+    targetCompanyId: string;
+    targetUserId?: string | null;
+    bearerToken?: string | null;
+  }): Promise<{
+    approved: boolean;
+    status: string;
+    paidUntil?: string;
+    cycleReferenceId?: string;
+    mpPreapprovalId?: string;
+    dbUpdatedOnServer?: boolean;
+  }> => {
+    const { mpToken, mpPreapproval, targetCompanyId, targetUserId, bearerToken } = params;
+    const preapprovalId = String(mpPreapproval?.id || "").trim();
+    const status = String(mpPreapproval?.status || "").toLowerCase();
+    const recurringAmount = Number(
+      mpPreapproval?.auto_recurring?.transaction_amount ?? MP_PLAN_AMOUNT
+    );
+
+    if (status !== "authorized" || recurringAmount < MP_PLAN_AMOUNT - 0.01) {
+      return { approved: false, status };
+    }
+
+    const windowMs = MP_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
+    const { approvedAtMs, cycleReferenceId } = await fetchLatestCycleTimestampForPreapproval(
+      mpToken,
+      mpPreapproval
+    );
+    const paidUntilMs = approvedAtMs + windowMs;
+    if (!Number.isFinite(paidUntilMs) || paidUntilMs <= Date.now()) {
+      return { approved: false, status: "expired" };
+    }
+
+    const db = getDbClientWithToken(bearerToken);
+    const companyState = await fetchCompanySubscriptionStateOnServer(
+      db,
+      targetCompanyId,
+      targetUserId || null,
+      preapprovalId
+    );
+    const resolvedCompanyId = companyState?.companyId || targetCompanyId;
+    const resolvedUserId = targetUserId || companyState?.userId || null;
+
+    const alreadyConsumed = await isPaymentAlreadyConsumedOnServer(
+      db,
+      cycleReferenceId,
+      resolvedCompanyId,
+      companyState,
+      approvedAtMs
+    );
+    if (alreadyConsumed) {
+      return { approved: false, status: "already_used" };
+    }
+
+    const paidUntilIso = new Date(paidUntilMs).toISOString();
+    const dbUpdatedOnServer = await activateCompanyProfileOnServer(
+      resolvedCompanyId,
+      paidUntilIso,
+      cycleReferenceId,
+      bearerToken,
+      resolvedUserId,
+      {
+        autoRenew: true,
+        mpPreapprovalId: preapprovalId,
+        existingBusinessHours: companyState?.businessHours,
+      }
+    );
+
+    return {
+      approved: true,
+      status: "authorized",
+      paidUntil: paidUntilIso,
+      cycleReferenceId,
+      mpPreapprovalId: preapprovalId,
+      dbUpdatedOnServer,
+    };
   };
 
   // 1. Gerar PIX Instantâneo (R$ 24,99 fixo no servidor)
@@ -1148,6 +1435,10 @@ function registerApiRoutes(app: express.Express) {
       const rawCpf = String(req.body?.cpf || "").replace(/\D/g, "");
       const hasValidDoc = rawCpf.length === 11 || rawCpf.length === 14;
 
+      const host = req.get("x-forwarded-host") || req.get("host") || "localhost:3000";
+      const proto = req.get("x-forwarded-proto") || req.protocol || "https";
+      const safeOrigin = `${proto === "http" && host.startsWith("localhost") ? "http" : "https"}://${host}`;
+
       const expiresAtIso = new Date(Date.now() + 30 * 60 * 1000).toISOString();
       const idempotencyKey = `pix-${rawCompanyId.slice(0, 24)}-${crypto.randomUUID()}`;
 
@@ -1161,6 +1452,9 @@ function registerApiRoutes(app: express.Express) {
           ...(rawUserId && SAFE_COMPANY_ID_RE.test(rawUserId) ? { user_id: rawUserId } : {}),
           email: safeEmail,
         },
+        ...(safeOrigin.startsWith("https://") && !host.includes("localhost")
+          ? { notification_url: `${safeOrigin}/api/mercadopago/webhook` }
+          : {}),
         date_of_expiration: expiresAtIso,
         payer: {
           email: safeEmail,
@@ -1344,7 +1638,11 @@ function registerApiRoutes(app: express.Express) {
         paidUntilIso,
         String(mpData.id),
         bearerToken,
-        queryUserId || null
+        queryUserId || null,
+        {
+          autoRenew: false,
+          existingBusinessHours: companyState?.businessHours,
+        }
       );
 
       return res.json({
@@ -1356,6 +1654,7 @@ function registerApiRoutes(app: express.Express) {
         subscriptionStatus: "active",
         paidUntil: paidUntilIso,
         lastPaymentId: String(mpData.id),
+        autoRenew: false,
         dbUpdatedOnServer,
       });
     } catch (err: any) {
@@ -1367,7 +1666,7 @@ function registerApiRoutes(app: express.Express) {
     }
   });
 
-  // 3. Criar preferência Checkout Pro (Cartão de Crédito - R$ 24,99 fixo no servidor)
+  // 3. Criar preferência Checkout Pro avulso (Cartão de Crédito - R$ 24,99 fixo no servidor)
   app.post("/api/mercadopago/card-preference", async (req, res) => {
     try {
       const mpToken = getMercadoPagoToken();
@@ -1421,7 +1720,12 @@ function registerApiRoutes(app: express.Express) {
           pending: safeOrigin,
           failure: safeOrigin,
         },
-        ...(safeOrigin.startsWith("https://") ? { auto_return: "approved" } : {}),
+        ...(safeOrigin.startsWith("https://") && !host.includes("localhost")
+          ? {
+              auto_return: "approved",
+              notification_url: `${safeOrigin}/api/mercadopago/webhook`,
+            }
+          : {}),
       };
 
       const mpRes = await fetch("https://api.mercadopago.com/checkout/preferences", {
@@ -1453,7 +1757,179 @@ function registerApiRoutes(app: express.Express) {
     }
   });
 
-  // 4. Buscar pagamento aprovado recente e ainda não utilizado da empresa no Mercado Pago
+  // 3B. Criar Assinatura Recorrente Mensal (/preapproval) — Cartão de Crédito ou Pix Automático (R$ 24,99/mês)
+  app.post("/api/mercadopago/preapproval", async (req, res) => {
+    try {
+      const mpToken = getMercadoPagoToken();
+      if (!mpToken) {
+        return res.status(503).json({
+          error:
+            "Chave MERCADOPAGO_ACCESS_TOKEN não configurada no servidor. Adicione a variável de ambiente e reinicie.",
+        });
+      }
+
+      const rawCompanyId = String(req.body?.companyId || "").trim();
+      const rawUserId = String(req.body?.userId || "").trim();
+      if (!SAFE_COMPANY_ID_RE.test(rawCompanyId)) {
+        return res.status(400).json({ error: "Identificador da empresa inválido." });
+      }
+
+      const rawEmail = String(req.body?.email || "").trim().toLowerCase();
+      const safeEmail = SAFE_EMAIL_RE.test(rawEmail)
+        ? rawEmail
+        : `assinatura.${(rawUserId || rawCompanyId).slice(0, 12).toLowerCase()}@nucleopdv.com.br`;
+
+      const host = req.get("x-forwarded-host") || req.get("host") || "localhost:3000";
+      const proto = req.get("x-forwarded-proto") || req.protocol || "https";
+      const safeOrigin = `${proto === "http" && host.startsWith("localhost") ? "http" : "https"}://${host}`;
+      const externalRef = rawUserId && SAFE_COMPANY_ID_RE.test(rawUserId) ? rawUserId : rawCompanyId;
+
+      const preapprovalPayload = {
+        reason: "Assinatura Mensal Sistema PDV Gráfica (Renovação Automática)",
+        external_reference: externalRef,
+        payer_email: safeEmail,
+        auto_recurring: {
+          frequency: 1,
+          frequency_type: "months",
+          transaction_amount: MP_PLAN_AMOUNT,
+          currency_id: "BRL",
+        },
+        back_url: safeOrigin,
+        status: "pending",
+      };
+
+      const mpRes = await fetch("https://api.mercadopago.com/preapproval", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${mpToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(preapprovalPayload),
+      });
+
+      const mpData: any = await mpRes.json().catch(() => ({}));
+      const rawCheckoutUrl = String(mpData?.init_point || mpData?.sandbox_init_point || "").trim();
+      if (!mpRes.ok || !mpData?.id || !rawCheckoutUrl.startsWith("https://")) {
+        const mpMsg =
+          mpData?.cause?.[0]?.description ||
+          mpData?.message ||
+          `Erro HTTP ${mpRes.status} ao criar assinatura recorrente no Mercado Pago.`;
+        return res.status(mpRes.status >= 400 && mpRes.status < 600 ? mpRes.status : 502).json({
+          error: String(mpMsg),
+        });
+      }
+
+      return res.json({
+        preapprovalId: String(mpData.id),
+        checkoutUrl: rawCheckoutUrl,
+        status: String(mpData.status || "pending"),
+        amount: MP_PLAN_AMOUNT,
+        autoRenew: true,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        error: err?.message || "Falha interna ao criar assinatura recorrente no Mercado Pago.",
+      });
+    }
+  });
+
+  // 3C. Consultar assinatura recorrente específica (/preapproval/:preapprovalId) e ativar somente se authorized
+  app.get("/api/mercadopago/preapproval/:preapprovalId", async (req, res) => {
+    try {
+      const mpToken = getMercadoPagoToken();
+      if (!mpToken) {
+        return res.status(503).json({
+          approved: false,
+          error: "Chave MERCADOPAGO_ACCESS_TOKEN não configurada no servidor.",
+          message: SERVER_NOT_FOUND_MSG,
+        });
+      }
+
+      const bearerToken = extractBearerFromReq(req);
+      if (!bearerToken && !getValidServiceRoleKey()) {
+        return res.status(401).json({
+          approved: false,
+          error: "Sessão não autenticada para verificar assinatura.",
+          message: SERVER_NOT_FOUND_MSG,
+        });
+      }
+
+      const preapprovalId = String(req.params.preapprovalId || "").trim();
+      if (!SAFE_PREAPPROVAL_ID_RE.test(preapprovalId)) {
+        return res.status(400).json({ approved: false, error: "ID de assinatura recorrente inválido." });
+      }
+
+      const queryCompanyId = String(req.query.companyId || "").trim();
+      const queryUserId = String(req.query.userId || "").trim();
+      if (!queryCompanyId || !SAFE_COMPANY_ID_RE.test(queryCompanyId)) {
+        return res.status(400).json({ approved: false, error: "Identificador da empresa obrigatório." });
+      }
+
+      const mpRes = await fetch(`https://api.mercadopago.com/preapproval/${encodeURIComponent(preapprovalId)}`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${mpToken}`,
+          "Content-Type": "application/json",
+        },
+      });
+
+      const mpData: any = await mpRes.json().catch(() => ({}));
+      if (!mpRes.ok || !mpData?.id) {
+        return res.status(mpRes.status >= 400 && mpRes.status < 600 ? mpRes.status : 502).json({
+          approved: false,
+          error: mpData?.message || "Não foi possível consultar a assinatura recorrente no Mercado Pago.",
+          message: SERVER_NOT_FOUND_MSG,
+        });
+      }
+
+      const extRef = String(mpData.external_reference || "").trim();
+      if (extRef && extRef !== queryCompanyId && (!queryUserId || extRef !== queryUserId)) {
+        return res.status(403).json({
+          approved: false,
+          error: "Esta assinatura recorrente pertence a outra conta.",
+          message: SERVER_NOT_FOUND_MSG,
+        });
+      }
+
+      const evaluated = await evaluateAndActivatePreapprovalOnServer({
+        mpToken,
+        mpPreapproval: mpData,
+        targetCompanyId: queryCompanyId,
+        targetUserId: SAFE_COMPANY_ID_RE.test(queryUserId) ? queryUserId : null,
+        bearerToken,
+      });
+
+      if (!evaluated.approved) {
+        return res.json({
+          approved: false,
+          preapprovalId,
+          status: evaluated.status,
+          message: SERVER_NOT_FOUND_MSG,
+        });
+      }
+
+      return res.json({
+        approved: true,
+        status: "authorized",
+        preapprovalId,
+        mpPreapprovalId: preapprovalId,
+        autoRenew: true,
+        companyId: queryCompanyId,
+        subscriptionStatus: "active",
+        paidUntil: evaluated.paidUntil,
+        lastPaymentId: evaluated.cycleReferenceId || preapprovalId,
+        dbUpdatedOnServer: evaluated.dbUpdatedOnServer,
+      });
+    } catch (err: any) {
+      return res.status(500).json({
+        approved: false,
+        error: err?.message || "Erro ao consultar assinatura recorrente.",
+        message: SERVER_NOT_FOUND_MSG,
+      });
+    }
+  });
+
+  // 4. Buscar pagamento aprovado OU assinatura recorrente autorizada recente no Mercado Pago
   app.post("/api/mercadopago/check-latest", async (req, res) => {
     try {
       const mpToken = getMercadoPagoToken();
@@ -1477,6 +1953,7 @@ function registerApiRoutes(app: express.Express) {
       const rawCompanyId = String(req.body?.companyId || "").trim();
       const rawUserId = String(req.body?.userId || "").trim();
       const rawEmail = String(req.body?.email || "").trim().toLowerCase();
+      const rawPreapprovalId = String(req.body?.preapprovalId || "").trim();
       if (!SAFE_COMPANY_ID_RE.test(rawCompanyId)) {
         return res.status(400).json({ approved: false, error: "Identificador da empresa inválido." });
       }
@@ -1485,9 +1962,60 @@ function registerApiRoutes(app: express.Express) {
       const companyState = await fetchCompanySubscriptionStateOnServer(
         db,
         rawCompanyId,
-        SAFE_COMPANY_ID_RE.test(rawUserId) ? rawUserId : null
+        SAFE_COMPANY_ID_RE.test(rawUserId) ? rawUserId : null,
+        SAFE_PREAPPROVAL_ID_RE.test(rawPreapprovalId) ? rawPreapprovalId : null
       );
 
+      // A) Verifica primeiro se existe assinatura recorrente específica informada
+      const candidatePreapprovalId =
+        (SAFE_PREAPPROVAL_ID_RE.test(rawPreapprovalId) ? rawPreapprovalId : "") ||
+        (companyState?.mpPreapprovalId && SAFE_PREAPPROVAL_ID_RE.test(companyState.mpPreapprovalId)
+          ? companyState.mpPreapprovalId
+          : "");
+
+      if (candidatePreapprovalId) {
+        try {
+          const mpPreRes = await fetch(
+            `https://api.mercadopago.com/preapproval/${encodeURIComponent(candidatePreapprovalId)}`,
+            {
+              method: "GET",
+              headers: {
+                Authorization: `Bearer ${mpToken}`,
+                "Content-Type": "application/json",
+              },
+            }
+          );
+          if (mpPreRes.ok) {
+            const mpPreData: any = await mpPreRes.json().catch(() => ({}));
+            const extRef = String(mpPreData?.external_reference || "").trim();
+            if (!extRef || extRef === rawCompanyId || (rawUserId && extRef === rawUserId)) {
+              const evaluated = await evaluateAndActivatePreapprovalOnServer({
+                mpToken,
+                mpPreapproval: mpPreData,
+                targetCompanyId: rawCompanyId,
+                targetUserId: SAFE_COMPANY_ID_RE.test(rawUserId) ? rawUserId : null,
+                bearerToken,
+              });
+              if (evaluated.approved) {
+                return res.json({
+                  approved: true,
+                  status: "authorized",
+                  configured: true,
+                  preapprovalId: candidatePreapprovalId,
+                  mpPreapprovalId: candidatePreapprovalId,
+                  autoRenew: true,
+                  subscriptionStatus: "active",
+                  paidUntil: evaluated.paidUntil,
+                  lastPaymentId: evaluated.cycleReferenceId || candidatePreapprovalId,
+                  dbUpdatedOnServer: evaluated.dbUpdatedOnServer,
+                });
+              }
+            }
+          }
+        } catch {}
+      }
+
+      // B) Busca pagamentos avulsos ou recorrentes aprovados na API de pagamentos
       const windowMs = MP_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
       const candidates: any[] = [];
       const seenPaymentIds = new Set<string>();
@@ -1566,39 +2094,423 @@ function registerApiRoutes(app: express.Express) {
         }
       }
 
-      if (!approvedCandidate) {
+      if (approvedCandidate) {
+        const paidUntilIso = new Date(approvedCandidate.paidUntilMs).toISOString();
+        const paymentIdStr = String(approvedCandidate.payment.id);
+        const linkedPreapprovalId =
+          String(
+            approvedCandidate.payment?.metadata?.preapproval_id ||
+            approvedCandidate.payment?.point_of_interaction?.transaction_data?.subscription_id ||
+            candidatePreapprovalId ||
+            ""
+          ).trim() || null;
+        const hasRecurring = Boolean(linkedPreapprovalId);
+
+        const dbUpdatedOnServer = await activateCompanyProfileOnServer(
+          rawCompanyId,
+          paidUntilIso,
+          paymentIdStr,
+          bearerToken,
+          SAFE_COMPANY_ID_RE.test(rawUserId) ? rawUserId : null,
+          {
+            autoRenew: hasRecurring,
+            mpPreapprovalId: linkedPreapprovalId,
+            existingBusinessHours: companyState?.businessHours,
+          }
+        );
+
         return res.json({
-          approved: false,
+          approved: true,
+          status: "approved",
           configured: true,
-          message: SERVER_NOT_FOUND_MSG,
+          paymentId: paymentIdStr,
+          subscriptionStatus: "active",
+          paidUntil: paidUntilIso,
+          lastPaymentId: paymentIdStr,
+          autoRenew: hasRecurring,
+          ...(linkedPreapprovalId ? { mpPreapprovalId: linkedPreapprovalId } : {}),
+          dbUpdatedOnServer,
         });
       }
 
-      const paidUntilIso = new Date(approvedCandidate.paidUntilMs).toISOString();
-      const paymentIdStr = String(approvedCandidate.payment.id);
-      const dbUpdatedOnServer = await activateCompanyProfileOnServer(
-        rawCompanyId,
-        paidUntilIso,
-        paymentIdStr,
-        bearerToken,
-        SAFE_COMPANY_ID_RE.test(rawUserId) ? rawUserId : null
-      );
+      // C) Busca assinaturas recorrentes autorizadas por external_reference (user_id / company_id) ou payer_email
+      const preapprovalQueries: Array<{ params: Record<string, string>; filterRef: boolean }> = [];
+      if (SAFE_COMPANY_ID_RE.test(rawUserId)) {
+        preapprovalQueries.push({ params: { external_reference: rawUserId }, filterRef: false });
+      }
+      if (rawCompanyId && rawCompanyId !== rawUserId) {
+        preapprovalQueries.push({ params: { external_reference: rawCompanyId }, filterRef: false });
+      }
+      if (SAFE_EMAIL_RE.test(rawEmail)) {
+        preapprovalQueries.push({ params: { payer_email: rawEmail }, filterRef: true });
+      }
+
+      const preCandidates: any[] = [];
+      const seenPreIds = new Set<string>();
+      for (const q of preapprovalQueries) {
+        try {
+          const preSearchUrl = new URL("https://api.mercadopago.com/preapproval/search");
+          preSearchUrl.searchParams.set("status", "authorized");
+          preSearchUrl.searchParams.set("sort", "last_modified:desc");
+          preSearchUrl.searchParams.set("limit", "5");
+          for (const [k, v] of Object.entries(q.params)) {
+            preSearchUrl.searchParams.set(k, v);
+          }
+          const preRes = await fetch(preSearchUrl.toString(), {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${mpToken}`,
+              "Content-Type": "application/json",
+            },
+          });
+          if (!preRes.ok) continue;
+          const preData: any = await preRes.json().catch(() => ({}));
+          const rows = Array.isArray(preData?.results) ? preData.results : [];
+          for (const item of rows) {
+            const id = String(item?.id || "").trim();
+            if (!id || seenPreIds.has(id)) continue;
+            const extRef = String(item?.external_reference || "").trim();
+            if (q.filterRef && extRef && extRef !== rawCompanyId && extRef !== rawUserId) {
+              continue;
+            }
+            seenPreIds.add(id);
+            preCandidates.push(item);
+          }
+        } catch {}
+      }
+
+      preCandidates.sort((a, b) => {
+        const ta = new Date(a?.last_modified || a?.date_created || 0).getTime() || 0;
+        const tb = new Date(b?.last_modified || b?.date_created || 0).getTime() || 0;
+        return tb - ta;
+      });
+
+      for (const preItem of preCandidates) {
+        const evaluated = await evaluateAndActivatePreapprovalOnServer({
+          mpToken,
+          mpPreapproval: preItem,
+          targetCompanyId: rawCompanyId,
+          targetUserId: SAFE_COMPANY_ID_RE.test(rawUserId) ? rawUserId : null,
+          bearerToken,
+        });
+        if (evaluated.approved) {
+          return res.json({
+            approved: true,
+            status: "authorized",
+            configured: true,
+            preapprovalId: evaluated.mpPreapprovalId,
+            mpPreapprovalId: evaluated.mpPreapprovalId,
+            autoRenew: true,
+            subscriptionStatus: "active",
+            paidUntil: evaluated.paidUntil,
+            lastPaymentId: evaluated.cycleReferenceId || evaluated.mpPreapprovalId,
+            dbUpdatedOnServer: evaluated.dbUpdatedOnServer,
+          });
+        }
+      }
 
       return res.json({
-        approved: true,
-        status: "approved",
+        approved: false,
         configured: true,
-        paymentId: paymentIdStr,
-        subscriptionStatus: "active",
-        paidUntil: paidUntilIso,
-        lastPaymentId: paymentIdStr,
-        dbUpdatedOnServer,
+        message: SERVER_NOT_FOUND_MSG,
       });
     } catch {
       return res.json({
         approved: false,
         configured: true,
         message: SERVER_NOT_FOUND_MSG,
+      });
+    }
+  });
+
+  // 5. Webhook Oficial do Mercado Pago (Renovação Automática + Pagamentos Avulsos)
+  // Nunca confia apenas no corpo recebido: sempre reconsulta a API oficial do Mercado Pago.
+  app.post("/api/mercadopago/webhook", async (req, res) => {
+    try {
+      const mpToken = getMercadoPagoToken();
+      if (!mpToken) {
+        return res.status(200).json({ received: true, skipped: "token_missing" });
+      }
+
+      const rawTopic = String(
+        req.body?.type ||
+        req.body?.topic ||
+        req.query?.type ||
+        req.query?.topic ||
+        ""
+      )
+        .trim()
+        .toLowerCase();
+
+      const rawResourceId = String(
+        req.body?.data?.id ||
+        req.body?.id ||
+        req.query?.["data.id"] ||
+        req.query?.id ||
+        ""
+      ).trim();
+
+      // Verificação opcional da assinatura HMAC-SHA256 quando MERCADOPAGO_WEBHOOK_SECRET estiver configurada
+      const webhookSecret = getMercadoPagoWebhookSecret();
+      if (webhookSecret && rawResourceId) {
+        const xSignature = String(req.headers["x-signature"] || "").trim();
+        const xRequestId = String(req.headers["x-request-id"] || "").trim();
+        const sigParts: Record<string, string> = {};
+        for (const chunk of xSignature.split(",")) {
+          const [k, v] = chunk.split("=").map((s) => s.trim());
+          if (k && v) sigParts[k] = v;
+        }
+        if (!sigParts.ts || !sigParts.v1) {
+          return res.status(401).json({ error: "Assinatura de webhook ausente." });
+        }
+        const manifest = `id:${rawResourceId};request-id:${xRequestId};ts:${sigParts.ts};`;
+        const expectedSig = crypto
+          .createHmac("sha256", webhookSecret)
+          .update(manifest)
+          .digest("hex");
+        const sigBuf = Buffer.from(sigParts.v1, "utf8");
+        const expBuf = Buffer.from(expectedSig, "utf8");
+        if (sigBuf.length !== expBuf.length || !crypto.timingSafeEqual(sigBuf, expBuf)) {
+          return res.status(401).json({ error: "Assinatura de webhook inválida." });
+        }
+      }
+
+      if (!rawResourceId) {
+        return res.status(200).json({ received: true, skipped: "no_resource_id" });
+      }
+
+      const db = getSuperDBAdminClient();
+      const windowMs = MP_SUBSCRIPTION_DAYS * 24 * 60 * 60 * 1000;
+
+      // Caso 1: Evento de Assinatura Recorrente (subscription_preapproval / preapproval)
+      if (rawTopic.includes("preapproval") && !rawTopic.includes("authorized_payment")) {
+        if (!SAFE_PREAPPROVAL_ID_RE.test(rawResourceId)) {
+          return res.status(200).json({ received: true, skipped: "invalid_preapproval_id" });
+        }
+
+        const mpRes = await fetch(
+          `https://api.mercadopago.com/preapproval/${encodeURIComponent(rawResourceId)}`,
+          {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${mpToken}`,
+              "Content-Type": "application/json",
+            },
+          }
+        );
+        if (!mpRes.ok) {
+          return res.status(200).json({ received: true, processed: false });
+        }
+        const mpData: any = await mpRes.json().catch(() => ({}));
+        const extRef = String(mpData?.external_reference || "").trim();
+        const preStatus = String(mpData?.status || "").toLowerCase();
+
+        const companyState = await fetchCompanySubscriptionStateOnServer(
+          db,
+          SAFE_COMPANY_ID_RE.test(extRef) ? extRef : null,
+          SAFE_COMPANY_ID_RE.test(extRef) ? extRef : null,
+          rawResourceId
+        );
+        const targetCompanyId = companyState?.companyId || extRef;
+        const targetUserId = companyState?.userId || (SAFE_COMPANY_ID_RE.test(extRef) ? extRef : null);
+
+        if (preStatus === "authorized" && targetCompanyId && SAFE_COMPANY_ID_RE.test(targetCompanyId)) {
+          const evaluated = await evaluateAndActivatePreapprovalOnServer({
+            mpToken,
+            mpPreapproval: mpData,
+            targetCompanyId,
+            targetUserId,
+            bearerToken: null,
+          });
+          return res.status(200).json({
+            received: true,
+            processed: evaluated.approved,
+            type: "preapproval",
+            status: evaluated.status,
+          });
+        }
+
+        if ((preStatus === "cancelled" || preStatus === "paused") && db && targetCompanyId) {
+          await updateServerTableWithColumnFallback(db, "company_profile", "company_id", targetCompanyId, {
+            auto_renew: false,
+            updated_at: new Date().toISOString(),
+          });
+          if (targetUserId) {
+            await updateServerTableWithColumnFallback(db, "users", "id", targetUserId, {
+              auto_renew: false,
+              updated_at: new Date().toISOString(),
+            });
+          }
+          return res.status(200).json({
+            received: true,
+            processed: true,
+            type: "preapproval_stopped",
+            status: preStatus,
+          });
+        }
+
+        return res.status(200).json({ received: true, processed: false, status: preStatus });
+      }
+
+      // Caso 2: Pagamento Autorizado da Recorrência (subscription_authorized_payment / authorized_payment)
+      if (rawTopic.includes("authorized_payment")) {
+        if (!SAFE_PREAPPROVAL_ID_RE.test(rawResourceId) && !SAFE_PAYMENT_ID_RE.test(rawResourceId)) {
+          return res.status(200).json({ received: true, skipped: "invalid_authorized_payment_id" });
+        }
+
+        const apRes = await fetch(
+          `https://api.mercadopago.com/authorized_payments/${encodeURIComponent(rawResourceId)}`,
+          {
+            method: "GET",
+            headers: {
+              Authorization: `Bearer ${mpToken}`,
+              "Content-Type": "application/json",
+            },
+          }
+        );
+        if (!apRes.ok) {
+          return res.status(200).json({ received: true, processed: false });
+        }
+        const apData: any = await apRes.json().catch(() => ({}));
+        const preapprovalId = String(apData?.preapproval_id || "").trim();
+        const paymentId = String(apData?.payment?.id || apData?.id || rawResourceId).trim();
+        const apStatus = String(apData?.payment?.status || apData?.status || "").toLowerCase();
+        const apAmount = Number(apData?.payment?.transaction_amount ?? apData?.transaction_amount ?? MP_PLAN_AMOUNT);
+        const extRef = String(apData?.external_reference || "").trim();
+
+        if ((apStatus === "approved" || apStatus === "processed") && apAmount >= MP_PLAN_AMOUNT - 0.01) {
+          const approvedAtMs =
+            new Date(apData?.payment?.date_approved || apData?.date_created || apData?.last_modified || Date.now()).getTime() ||
+            Date.now();
+          const companyState = await fetchCompanySubscriptionStateOnServer(
+            db,
+            SAFE_COMPANY_ID_RE.test(extRef) ? extRef : null,
+            SAFE_COMPANY_ID_RE.test(extRef) ? extRef : null,
+            SAFE_PREAPPROVAL_ID_RE.test(preapprovalId) ? preapprovalId : null
+          );
+          const targetCompanyId = companyState?.companyId || extRef;
+          const targetUserId = companyState?.userId || (SAFE_COMPANY_ID_RE.test(extRef) ? extRef : null);
+          if (targetCompanyId && SAFE_COMPANY_ID_RE.test(targetCompanyId)) {
+            const alreadyConsumed = await isPaymentAlreadyConsumedOnServer(
+              db,
+              paymentId,
+              targetCompanyId,
+              companyState,
+              approvedAtMs
+            );
+            if (!alreadyConsumed) {
+              const paidUntilIso = new Date(approvedAtMs + windowMs).toISOString();
+              const activated = await activateCompanyProfileOnServer(
+                targetCompanyId,
+                paidUntilIso,
+                paymentId,
+                null,
+                targetUserId,
+                {
+                  autoRenew: true,
+                  mpPreapprovalId: preapprovalId || companyState?.mpPreapprovalId || null,
+                  existingBusinessHours: companyState?.businessHours,
+                }
+              );
+              return res.status(200).json({ received: true, processed: activated, type: "authorized_payment" });
+            }
+          }
+        }
+        return res.status(200).json({ received: true, processed: false, status: apStatus });
+      }
+
+      // Caso 3: Pagamento padrão (Avulso ou cobrança gerada por assinatura via /v1/payments/:id)
+      if (!SAFE_PAYMENT_ID_RE.test(rawResourceId)) {
+        return res.status(200).json({ received: true, skipped: "invalid_payment_id" });
+      }
+
+      const mpPayRes = await fetch(`https://api.mercadopago.com/v1/payments/${encodeURIComponent(rawResourceId)}`, {
+        method: "GET",
+        headers: {
+          Authorization: `Bearer ${mpToken}`,
+          "Content-Type": "application/json",
+        },
+      });
+      if (!mpPayRes.ok) {
+        return res.status(200).json({ received: true, processed: false });
+      }
+      const mpPayData: any = await mpPayRes.json().catch(() => ({}));
+      const payStatus = String(mpPayData?.status || "").toLowerCase();
+      const payAmount = Number(mpPayData?.transaction_amount || 0);
+      const extRef = String(mpPayData?.external_reference || "").trim();
+      const metaCompId = String(mpPayData?.metadata?.company_id || "").trim();
+      const metaUserId = String(mpPayData?.metadata?.user_id || "").trim();
+      const linkedPreapprovalId = String(
+        mpPayData?.metadata?.preapproval_id ||
+        mpPayData?.point_of_interaction?.transaction_data?.subscription_id ||
+        ""
+      ).trim();
+
+      if (payStatus !== "approved" || payAmount < MP_PLAN_AMOUNT - 0.01) {
+        return res.status(200).json({ received: true, processed: false, status: payStatus });
+      }
+
+      const approvedAtMs = new Date(mpPayData?.date_approved || mpPayData?.date_created || 0).getTime();
+      if (!Number.isFinite(approvedAtMs) || approvedAtMs <= 0 || approvedAtMs + windowMs <= Date.now()) {
+        return res.status(200).json({ received: true, processed: false, status: "expired" });
+      }
+
+      const companyState = await fetchCompanySubscriptionStateOnServer(
+        db,
+        SAFE_COMPANY_ID_RE.test(metaCompId) ? metaCompId : extRef,
+        SAFE_COMPANY_ID_RE.test(metaUserId) ? metaUserId : extRef,
+        SAFE_PREAPPROVAL_ID_RE.test(linkedPreapprovalId) ? linkedPreapprovalId : null
+      );
+      const targetCompanyId =
+        companyState?.companyId ||
+        (SAFE_COMPANY_ID_RE.test(metaCompId) ? metaCompId : extRef);
+      const targetUserId =
+        companyState?.userId ||
+        (SAFE_COMPANY_ID_RE.test(metaUserId) ? metaUserId : SAFE_COMPANY_ID_RE.test(extRef) ? extRef : null);
+
+      if (!targetCompanyId || !SAFE_COMPANY_ID_RE.test(targetCompanyId)) {
+        return res.status(200).json({ received: true, processed: false, reason: "company_not_resolved" });
+      }
+
+      const alreadyConsumed = await isPaymentAlreadyConsumedOnServer(
+        db,
+        String(mpPayData.id),
+        targetCompanyId,
+        companyState,
+        approvedAtMs
+      );
+      if (alreadyConsumed) {
+        return res.status(200).json({ received: true, processed: false, status: "already_used" });
+      }
+
+      const paidUntilIso = new Date(approvedAtMs + windowMs).toISOString();
+      const effectivePreapprovalId = linkedPreapprovalId || companyState?.mpPreapprovalId || null;
+      const effectiveAutoRenew = Boolean(effectivePreapprovalId || companyState?.autoRenew);
+
+      const activated = await activateCompanyProfileOnServer(
+        targetCompanyId,
+        paidUntilIso,
+        String(mpPayData.id),
+        null,
+        targetUserId,
+        {
+          autoRenew: effectiveAutoRenew,
+          mpPreapprovalId: effectivePreapprovalId,
+          existingBusinessHours: companyState?.businessHours,
+        }
+      );
+
+      return res.status(200).json({
+        received: true,
+        processed: activated,
+        type: "payment",
+        paymentId: String(mpPayData.id),
+      });
+    } catch (err: any) {
+      return res.status(200).json({
+        received: true,
+        processed: false,
+        error: err?.message || "webhook_error",
       });
     }
   });

@@ -7657,6 +7657,12 @@ export default function App() {
         trialEndsAt: snapshot.trialEndsAt ?? prev.trialEndsAt,
         paidUntil: resolvedPaidUntil,
         lastPaymentId: snapshot.lastPaymentId ?? prev.lastPaymentId,
+        ...(typeof snapshot.autoRenew === "boolean"
+          ? { autoRenew: snapshot.autoRenew, auto_renew: snapshot.autoRenew }
+          : {}),
+        ...(snapshot.mpPreapprovalId
+          ? { mpPreapprovalId: snapshot.mpPreapprovalId, mp_preapproval_id: snapshot.mpPreapprovalId }
+          : {}),
       };
       try {
         localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(nextCompany));
@@ -7672,6 +7678,8 @@ export default function App() {
         status: "ativo",
         status_assinatura: "ativo",
         ...(resolvedPaidUntil ? { data_expiracao: resolvedPaidUntil } : {}),
+        ...(typeof snapshot.autoRenew === "boolean" ? { auto_renew: snapshot.autoRenew } : {}),
+        ...(snapshot.mpPreapprovalId ? { mp_preapproval_id: snapshot.mpPreapprovalId } : {}),
       };
       (updatedUser as any).status_sistema = "ativo";
       if (resolvedPaidUntil) {

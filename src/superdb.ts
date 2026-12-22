@@ -2877,6 +2877,10 @@ const normalizeDirectCompanyProfileRow = (data: any, companyId: string): Company
     paid_until: data.paid_until ?? data.paidUntil ?? null,
     lastPaymentId: data.last_payment_id ?? data.lastPaymentId ?? null,
     last_payment_id: data.last_payment_id ?? data.lastPaymentId ?? null,
+    autoRenew: Boolean(data.auto_renew ?? data.autoRenew ?? sys.autoRenew ?? false),
+    auto_renew: Boolean(data.auto_renew ?? data.autoRenew ?? sys.autoRenew ?? false),
+    mpPreapprovalId: data.mp_preapproval_id ?? data.mpPreapprovalId ?? sys.mpPreapprovalId ?? null,
+    mp_preapproval_id: data.mp_preapproval_id ?? data.mpPreapprovalId ?? sys.mpPreapprovalId ?? null,
     isLifetime: Boolean(
       data.is_lifetime ??
         data.isLifetime ??
@@ -2953,6 +2957,8 @@ export interface CompanySubscriptionSnapshot {
   trialEndsAt: string | null;
   paidUntil: string | null;
   lastPaymentId: string | null;
+  autoRenew?: boolean;
+  mpPreapprovalId?: string | null;
   found: boolean;
   error?: string;
 }
@@ -3042,11 +3048,19 @@ export async function dbGetCompanySubscription(
       };
     }
 
+    let rowBH = row.business_hours || row.businessHours || null;
+    if (typeof rowBH === "string") {
+      try { rowBH = JSON.parse(rowBH); } catch { rowBH = null; }
+    }
+    const rowSys = (rowBH && typeof rowBH === "object" ? rowBH._systemSettings : null) || {};
+
     return {
       subscriptionStatus: row.subscription_status ?? row.subscriptionStatus ?? null,
       trialEndsAt: row.trial_ends_at ?? row.trialEndsAt ?? null,
       paidUntil: row.paid_until ?? row.paidUntil ?? null,
       lastPaymentId: row.last_payment_id ?? row.lastPaymentId ?? null,
+      autoRenew: Boolean(row.auto_renew ?? row.autoRenew ?? rowSys.autoRenew ?? false),
+      mpPreapprovalId: row.mp_preapproval_id ?? row.mpPreapprovalId ?? rowSys.mpPreapprovalId ?? null,
       found: true,
     };
   } catch (err: any) {
@@ -3067,7 +3081,12 @@ export async function dbGetCompanySubscription(
  */
 export async function dbActivateCompanySubscription(
   userOrId: User | string | null | undefined,
-  params: { paidUntil: string; lastPaymentId: string }
+  params: {
+    paidUntil: string;
+    lastPaymentId: string;
+    autoRenew?: boolean;
+    mpPreapprovalId?: string | null;
+  }
 ): Promise<{ success: boolean; error?: string }> {
   const client = getSuperdb();
   if (!client) return { success: false, error: "SuperDB não conectado." };
@@ -3077,41 +3096,59 @@ export async function dbActivateCompanySubscription(
   if (!companyId) return { success: false, error: "Empresa não identificada." };
 
   const nowIso = new Date().toISOString();
-  const payload = {
+  const hasAutoRenew = typeof params.autoRenew === "boolean";
+  const cleanPreapprovalId = params.mpPreapprovalId ? String(params.mpPreapprovalId).trim() : null;
+
+  const payload: Record<string, any> = {
     subscription_status: "active",
     paid_until: params.paidUntil,
     last_payment_id: String(params.lastPaymentId),
+    ...(hasAutoRenew ? { auto_renew: params.autoRenew } : {}),
+    ...(cleanPreapprovalId ? { mp_preapproval_id: cleanPreapprovalId } : {}),
     updated_at: nowIso,
   };
 
   try {
-    let { data, error } = await client
-      .from("company_profile")
-      .update(payload)
-      .eq("company_id", companyId)
-      .select("id, company_id");
-
-    if (error || !Array.isArray(data) || data.length === 0) {
-      if (ownerUserId) {
-        const retry = await client
+    // Preserva _systemSettings existentes e grava fallback de autoRenew/mpPreapprovalId em business_hours
+    if (hasAutoRenew || cleanPreapprovalId) {
+      try {
+        const cur = await client
           .from("company_profile")
-          .update(payload)
-          .eq("user_id", ownerUserId)
-          .select("id, user_id");
-        data = retry.data;
-        error = retry.error;
-      }
+          .select("id, business_hours")
+          .eq("company_id", companyId)
+          .limit(1);
+        const curRow = Array.isArray(cur.data) ? cur.data[0] : null;
+        if (curRow) {
+          let bh = curRow.business_hours;
+          if (typeof bh === "string") {
+            try { bh = JSON.parse(bh); } catch { bh = {}; }
+          }
+          const baseBh = bh && typeof bh === "object" ? { ...bh } : {};
+          const prevSys = baseBh._systemSettings && typeof baseBh._systemSettings === "object"
+            ? { ...baseBh._systemSettings }
+            : {};
+          if (hasAutoRenew) prevSys.autoRenew = params.autoRenew;
+          if (cleanPreapprovalId) prevSys.mpPreapprovalId = cleanPreapprovalId;
+          baseBh._systemSettings = prevSys;
+          payload.business_hours = baseBh;
+        }
+      } catch {}
     }
 
-    if (error) {
+    let res = await updateCompanyProfileWithFallback(client, "company_id", companyId, payload);
+    if (!res.updated && ownerUserId) {
+      res = await updateCompanyProfileWithFallback(client, "user_id", ownerUserId, payload);
+    }
+
+    if (res.error) {
       return {
         success: false,
-        error: sanitizeApiErrorMessage(error.message || error.details, error.status, "Erro ao ativar assinatura no SuperDB."),
+        error: sanitizeApiErrorMessage(res.error.message || res.error.details, res.error.status, "Erro ao ativar assinatura no SuperDB."),
       };
     }
 
     if (ownerUserId) {
-      const userActivatePayload = {
+      const userActivatePayload: Record<string, any> = {
         status: "ativo",
         status_assinatura: "ativo",
         status_sistema: "ativo",
@@ -3119,20 +3156,12 @@ export async function dbActivateCompanySubscription(
         plan: "mensal",
         trial_end: params.paidUntil,
         data_expiracao: params.paidUntil,
+        ...(hasAutoRenew ? { auto_renew: params.autoRenew } : {}),
+        ...(cleanPreapprovalId ? { mp_preapproval_id: cleanPreapprovalId } : {}),
         updated_at: nowIso,
       };
-      await client
-        .from("users")
-        .update(userActivatePayload)
-        .eq("id", ownerUserId)
-        .then(() => {})
-        .catch(() => {});
-      await client
-        .from("profiles")
-        .update(userActivatePayload)
-        .eq("id", ownerUserId)
-        .then(() => {})
-        .catch(() => {});
+      await updateTableRowWithColumnFallback(client, "users", "id", ownerUserId, userActivatePayload).catch(() => {});
+      await updateTableRowWithColumnFallback(client, "profiles", "id", ownerUserId, userActivatePayload).catch(() => {});
     }
 
     broadcastRealtime(companyId, "company_profile_updated", {
@@ -3140,11 +3169,34 @@ export async function dbActivateCompanySubscription(
         subscriptionStatus: "active",
         paidUntil: params.paidUntil,
         lastPaymentId: String(params.lastPaymentId),
+        ...(hasAutoRenew ? { autoRenew: params.autoRenew, auto_renew: params.autoRenew } : {}),
+        ...(cleanPreapprovalId ? { mpPreapprovalId: cleanPreapprovalId, mp_preapproval_id: cleanPreapprovalId } : {}),
       },
     });
     return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erro ao ativar assinatura no SuperDB." };
+  }
+}
+
+async function updateTableRowWithColumnFallback(
+  client: any,
+  table: string,
+  filterCol: string,
+  filterVal: string,
+  initialPayload: Record<string, any>
+): Promise<void> {
+  const payload = { ...initialPayload };
+  for (let i = 0; i < 12; i++) {
+    if (Object.keys(payload).length === 0) return;
+    const { error } = await client.from(table).update(payload).eq(filterCol, filterVal);
+    if (!error) return;
+    const missingCol = extractMissingColumnFromPayload(error, payload);
+    if (missingCol && missingCol in payload) {
+      delete payload[missingCol];
+      continue;
+    }
+    return;
   }
 }
 

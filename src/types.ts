@@ -75,6 +75,10 @@ export interface CompanyProfile {
   paid_until?: string | null;
   lastPaymentId?: string | null;
   last_payment_id?: string | null;
+  autoRenew?: boolean;
+  auto_renew?: boolean;
+  mpPreapprovalId?: string | null;
+  mp_preapproval_id?: string | null;
   isLifetime?: boolean;
   is_lifetime?: boolean;
   printerFormat?: PrinterFormat;
@@ -336,6 +340,8 @@ export interface User {
   status_assinatura?: string;
   status?: string;
   status_sistema?: string;
+  auto_renew?: boolean;
+  mp_preapproval_id?: string | null;
   is_admin?: boolean;
   permissions?: string[];
 }

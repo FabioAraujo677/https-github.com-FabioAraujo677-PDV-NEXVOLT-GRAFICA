@@ -393,13 +393,13 @@ body.perf-lite.light [class*="backdrop-blur"]:not(.bg-transparent) {
   background-color: rgba(255, 255, 255, 0.97) !important;
 }
 
-/* Remove glows gigantes de fundo com blur extremo que derrubam FPS no Android/iPad */
-.perf-lite [class*="blur-3xl"],
-.perf-lite [class*="blur-2xl"],
-.perf-lite [class*="blur-xl"],
-.perf-lite [class*="blur-[1"],
-.perf-lite [class*="blur-[8"],
-.perf-lite [class*="blur-[9"] {
+/* Remove apenas glows decorativos gigantes de fundo (NUNCA esconde elementos com backdrop-blur como o Header/modais!) */
+.perf-lite [class*="blur-3xl"]:not([class*="backdrop-blur"]),
+.perf-lite [class*="blur-2xl"]:not([class*="backdrop-blur"]),
+.perf-lite [class*="blur-xl"]:not([class*="backdrop-blur"]),
+.perf-lite [class*="blur-[1"]:not([class*="backdrop-blur"]),
+.perf-lite [class*="blur-[8"]:not([class*="backdrop-blur"]),
+.perf-lite [class*="blur-[9"]:not([class*="backdrop-blur"]) {
   display: none !important;
 }
 
@@ -421,7 +421,10 @@ body.perf-lite.light [class*="backdrop-blur"]:not(.bg-transparent) {
 /* Pausa animações decorativas contínuas (preserva .animate-spin e alerta de fechamento de caixa) */
 .perf-lite .animate-ping,
 .perf-lite .animate-bounce,
-.perf-lite .animate-pulse {
+.perf-lite .animate-pulse,
+.perf-lite [class*="animate-ping"],
+.perf-lite [class*="animate-bounce"],
+.perf-lite [class*="animate-pulse"] {
   animation: none !important;
 }
 

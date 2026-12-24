@@ -84,7 +84,7 @@ interface DashboardChartsProps {
   customEndDate?: string;
 }
 
-export function DashboardCharts({
+export const DashboardCharts = React.memo(function DashboardCharts({
   sales,
   expenses = [],
   company,
@@ -589,4 +589,4 @@ export function DashboardCharts({
       </div>
     </div>
   );
-}
+});

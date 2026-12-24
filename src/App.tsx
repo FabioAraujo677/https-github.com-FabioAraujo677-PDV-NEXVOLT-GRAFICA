@@ -5437,6 +5437,10 @@ export default function App() {
     return Number(Math.max(0, todayEffectiveGoal - todayNetProfitLive).toFixed(2));
   }, [todayEffectiveGoal, todayNetProfitLive]);
 
+  const pendingSalesCount = React.useMemo(() => {
+    return sales.filter(isPendingRetiradaOrBaixa).length;
+  }, [sales]);
+
   const headerPeriodSummary = React.useMemo(() => {
     const todayStr = getTodayBrasiliaYMD();
     const mods = resolveCompanyModules(company);
@@ -8311,7 +8315,7 @@ export default function App() {
           onOpenCashRegister={() => {
             setShowCashRegisterModal(true);
           }}
-          pendingSalesCount={sales.filter(isPendingRetiradaOrBaixa).length}
+          pendingSalesCount={pendingSalesCount}
           todaysDeliveriesCount={todaysDeliveries.length}
           orcamentosCount={savedOrcamentosCount}
           artQueueCount={artQueuePendingCount}
@@ -8552,7 +8556,7 @@ export default function App() {
         onLocateClientClick={() => {
           setShowClientSearchModal(true);
         }}
-        pendingSalesCount={sales.filter(isPendingRetiradaOrBaixa).length}
+        pendingSalesCount={pendingSalesCount}
         onRetiradasClick={() => setShowPendingModal(true)}
         onMetasSemanaClick={() => setShowWeeklyGoalModal(true)}
         isCashRegisterOpen={isRegisterOpenForToday}
@@ -8910,13 +8914,13 @@ export default function App() {
 
         {/* METRICS VIEW PORT TABS */}
         <div className="space-y-6 overflow-visible">
-          <AnimatePresence mode="wait">
+          <AnimatePresence mode={isPerfLiteDevice() ? "sync" : "wait"}>
             <motion.div
               key={activeTab}
-              initial={{ opacity: 0, x: 20 }}
+              initial={isPerfLiteDevice() ? false : { opacity: 0, x: 20 }}
               animate={{ opacity: 1, x: 0 }}
-              exit={{ opacity: 0, x: -20 }}
-              transition={{ duration: 0.18, ease: "easeInOut" }}
+              exit={isPerfLiteDevice() ? undefined : { opacity: 0, x: -20 }}
+              transition={isPerfLiteDevice() ? { duration: 0 } : { duration: 0.18, ease: "easeInOut" }}
               className="space-y-6"
             >
               {activeTab === "company" ? (

@@ -166,6 +166,49 @@ function formatDatePortuguese(date: Date): string {
   return `${capWeekday}, ${day} de ${capMonth} de ${year}`;
 }
 
+const StandbyDigitalClock = React.memo(function StandbyDigitalClock() {
+  const [time, setTime] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setTime(new Date());
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const hours = time.getHours().toString().padStart(2, "0");
+  const minutes = time.getMinutes().toString().padStart(2, "0");
+  const seconds = time.getSeconds().toString().padStart(2, "0");
+  const formattedDate = formatDatePortuguese(time);
+
+  return (
+    <>
+      <div className="flex items-baseline justify-center gap-1.5 sm:gap-2.5 font-mono font-black tabular-nums leading-none tracking-tight">
+        <span className="text-3xl sm:text-4xl lg:text-[42px] text-white drop-shadow-[0_0_14px_rgba(255,255,255,0.45)]">
+          {hours}
+        </span>
+        <span className="text-2xl sm:text-3xl lg:text-4xl text-cyan-300/90">
+          :
+        </span>
+        <span className="text-3xl sm:text-4xl lg:text-[42px] text-white drop-shadow-[0_0_14px_rgba(255,255,255,0.45)]">
+          {minutes}
+        </span>
+        <span className="text-2xl sm:text-3xl lg:text-4xl text-cyan-300/90">
+          :
+        </span>
+        <span className="text-3xl sm:text-4xl lg:text-[42px] text-cyan-300 drop-shadow-[0_0_16px_rgba(34,211,238,0.85)]">
+          {seconds}
+        </span>
+      </div>
+
+      <div className="mt-2 pt-1.5 border-t border-cyan-400/20 w-full flex items-center justify-center gap-1.5 text-[11px] sm:text-xs font-semibold text-slate-200">
+        <Calendar className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+        <span className="truncate">{formattedDate}</span>
+      </div>
+    </>
+  );
+});
+
 export function StandbyScreen({
   companyProfile,
   currentUser,
@@ -192,7 +235,6 @@ export function StandbyScreen({
   enablePapelaria,
   enableCelular,
 }: StandbyScreenProps) {
-  const [time, setTime] = useState(() => new Date());
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== "undefined" && !!document.fullscreenElement
   );
@@ -434,13 +476,6 @@ export function StandbyScreen({
   );
 
   useEffect(() => {
-    const timer = window.setInterval(() => {
-      setTime(new Date());
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
     const handleFullscreenChange = () => {
       setIsFullscreen(!!document.fullscreenElement);
     };
@@ -477,11 +512,6 @@ export function StandbyScreen({
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [handleExitStandby, isCashRegisterOpen, onOpenCashRegister]);
-
-  const hours = time.getHours().toString().padStart(2, "0");
-  const minutes = time.getMinutes().toString().padStart(2, "0");
-  const seconds = time.getSeconds().toString().padStart(2, "0");
-  const formattedDate = formatDatePortuguese(time);
 
   const companyName = (companyProfile?.tradingName || "Sua Gráfica").trim();
   const nameParts = companyName.split(/\s+/);
@@ -752,28 +782,7 @@ export function StandbyScreen({
                     className="hidden sm:block pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 w-1.5 h-8 rounded-full bg-cyan-400/70 shadow-[0_0_10px_rgba(34,211,238,0.9)]"
                   />
 
-                  <div className="flex items-baseline justify-center gap-1.5 sm:gap-2.5 font-mono font-black tabular-nums leading-none tracking-tight">
-                    <span className="text-3xl sm:text-4xl lg:text-[42px] text-white drop-shadow-[0_0_14px_rgba(255,255,255,0.45)]">
-                      {hours}
-                    </span>
-                    <span className="text-2xl sm:text-3xl lg:text-4xl text-cyan-300/90">
-                      :
-                    </span>
-                    <span className="text-3xl sm:text-4xl lg:text-[42px] text-white drop-shadow-[0_0_14px_rgba(255,255,255,0.45)]">
-                      {minutes}
-                    </span>
-                    <span className="text-2xl sm:text-3xl lg:text-4xl text-cyan-300/90">
-                      :
-                    </span>
-                    <span className="text-3xl sm:text-4xl lg:text-[42px] text-cyan-300 drop-shadow-[0_0_16px_rgba(34,211,238,0.85)]">
-                      {seconds}
-                    </span>
-                  </div>
-
-                  <div className="mt-2 pt-1.5 border-t border-cyan-400/20 w-full flex items-center justify-center gap-1.5 text-[11px] sm:text-xs font-semibold text-slate-200">
-                    <Calendar className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
-                    <span className="truncate">{formattedDate}</span>
-                  </div>
+                  <StandbyDigitalClock />
                 </div>
               </div>
             </div>

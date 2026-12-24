@@ -37,7 +37,7 @@ interface MetricsCardsProps {
   cashRegister?: any;
 }
 
-export function MetricsCards({ 
+export const MetricsCards = React.memo(function MetricsCards({ 
   sales, 
   expenses = [],
   company,
@@ -528,4 +528,4 @@ export function MetricsCards({
       </div>
     </div>
   );
-}
+});

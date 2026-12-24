@@ -59,7 +59,7 @@ interface HeaderProps {
   onGoalCardClick?: () => void;
 }
 
-function FuturisticHeaderClock() {
+const FuturisticHeaderClock = React.memo(function FuturisticHeaderClock() {
   const [now, setNow] = React.useState(() => new Date());
 
   React.useEffect(() => {
@@ -121,20 +121,20 @@ function FuturisticHeaderClock() {
       </div>
 
       {/* Data na Sequência */}
-      <div className="flex items-center gap-1.5 md:gap-2 px-2 py-1 md:px-3 md:py-1.5 bg-slate-950/85 border border-slate-800/80 hover:border-brand-magenta/40 rounded-xl text-slate-200 text-[11px] md:text-xs shadow-inner transition-colors whitespace-nowrap">
+      <div className="flex items-center gap-1.5 md:gap-2 px-2 py-1 md:px-3 md:py-1.5 bg-slate-950/85 border border-slate-800/80 hover:border-brand-magenta/40 rounded-xl text-slate-200 text-[11px] md:text-xs shadow-inner transition-colors max-w-full min-w-0">
         <Calendar className="h-3.5 w-3.5 md:h-4 md:w-4 text-brand-magenta shrink-0" />
         <span className="px-1.5 py-0.5 rounded bg-brand-magenta/15 text-brand-magenta font-mono font-black text-[9px] uppercase border border-brand-magenta/30 shrink-0">
           {formattedWeekday}
         </span>
-        <span className="font-semibold text-slate-100 capitalize whitespace-nowrap">
+        <span className="font-semibold text-slate-100 capitalize truncate">
           {formattedDay} de {formattedMonth}
         </span>
       </div>
     </div>
   );
-}
+});
 
-export function Header({ 
+export const Header = React.memo(function Header({ 
   activeTab, 
   setActiveTab, 
   companyName, 
@@ -477,7 +477,7 @@ export function Header({
           </div>
 
           {/* Direita: 4 Mini-Cards Financeiros Dinâmicos e Clicáveis (Atalhos Rápidos) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 w-full 2xl:w-auto 2xl:min-w-[680px] min-w-0">
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 sm:gap-2 w-full 2xl:w-auto 2xl:min-w-[680px] min-w-0">
             {/* Card 1 (Verde Esmeralda Neon): Receitas do Período -> Painel (Vendas) */}
             <button
               type="button"
@@ -1303,4 +1303,4 @@ export function Header({
       </div>
     </header>
   );
-}
+});

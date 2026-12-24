@@ -991,6 +991,27 @@ CREATE TABLE IF NOT EXISTS lembretes (
 CREATE INDEX IF NOT EXISTS idx_lembretes_company_id ON lembretes(company_id);
 CREATE INDEX IF NOT EXISTS idx_lembretes_user_id ON lembretes(user_id);
 
+-- Sessões ativas por login/conta (Aparelhos Online Agora — isolado estritamente por user_id)
+CREATE TABLE IF NOT EXISTS sessoes_ativas (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  email TEXT,
+  user_name TEXT,
+  device_id TEXT NOT NULL,
+  device_name TEXT NOT NULL,
+  device_type TEXT DEFAULT 'desktop',
+  location TEXT DEFAULT 'Localização não identificada',
+  logged_in_at TIMESTAMPTZ DEFAULT NOW(),
+  last_seen_at TIMESTAMPTZ DEFAULT NOW(),
+  is_active BOOLEAN DEFAULT true,
+  revoked_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_sessoes_ativas_user_id ON sessoes_ativas(user_id);
+CREATE INDEX IF NOT EXISTS idx_sessoes_ativas_last_seen ON sessoes_ativas(last_seen_at DESC);
+
 -- ==============================================================================
 -- 9. ROW LEVEL SECURITY (RLS) ESTRITO POR USUÁRIO (auth.uid()::text = user_id)
 -- ==============================================================================
@@ -1006,7 +1027,7 @@ DECLARE
     'goals', 'produtos', 'quick_sales', 'vendas_rapidas_itens', 'meus_dados',
     'configuracoes_sistema', 'auditoria_exclusoes', 'configuracoes_suporte',
     'support_feedbacks', 'orcamentos', 'orcamento_materiais', 'support_messages',
-    'artes_fila', 'lembretes'
+    'artes_fila', 'lembretes', 'sessoes_ativas'
   ];
 BEGIN
   FOREACH tbl IN ARRAY tables LOOP

@@ -11,29 +11,38 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon-512.png', 'favicon.ico'],
+        includeAssets: ['icon-512.png'],
         workbox: {
           maximumFileSizeToCacheInBytes: 10000000,
-          // Minimal precache only — zero 17MB stall and zero stale JS/HTML trapped in cache
-          globPatterns: ['icon-512.png', 'favicon.ico'],
+          // Minimal precache only — zero stall and zero stale JS/HTML trapped in cache
+          globPatterns: ['icon-512.png'],
           navigateFallback: null,
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
           runtimeCaching: [
             {
-              // Never cache SuperDB API calls inside the Service Worker;
-              // lightweight localStorage mirror handles offline read fallback.
-              urlPattern: /^https:\/\/.*\.superdb\.com\.br\/.*/i,
+              // Never cache SuperDB / Supabase / backend API calls inside the Service Worker;
+              // preserves strict real-time RLS security and avoids stale/cached private responses.
+              urlPattern: ({ url }) =>
+                /\.superdb\.com\.br$/i.test(url.hostname) ||
+                /\.supabase\.co$/i.test(url.hostname) ||
+                url.pathname.startsWith('/api/'),
               handler: 'NetworkOnly',
             },
             {
-              // HTML page navigations: always try live network first so updates apply immediately
-              urlPattern: ({ request }) => request.mode === 'navigate',
+              // HTML page navigations (index.html): always fetch fresh version from Vercel first
+              urlPattern: ({ request, url }) =>
+                request.mode === 'navigate' ||
+                url.pathname === '/' ||
+                url.pathname === '/index.html',
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'pages-network-first',
+                cacheName: 'pages-network-first-v2',
                 networkTimeoutSeconds: 4,
+                fetchOptions: {
+                  cache: 'no-cache',
+                },
                 expiration: {
                   maxEntries: 10,
                   maxAgeSeconds: 60 * 60 * 24 * 7,
@@ -44,16 +53,21 @@ export default defineConfig(() => {
               },
             },
             {
-              // App JS, CSS and local assets: always check network first, fallback to cache only offline
-              urlPattern: ({ request }) =>
+              // App JS, CSS, manifest and local assets: always check network first, fallback to cache only offline
+              urlPattern: ({ request, url }) =>
                 request.destination === 'script' ||
                 request.destination === 'style' ||
                 request.destination === 'image' ||
-                request.destination === 'font',
+                request.destination === 'font' ||
+                url.pathname.endsWith('.json') ||
+                url.pathname.endsWith('.webmanifest'),
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'assets-network-first',
+                cacheName: 'assets-network-first-v2',
                 networkTimeoutSeconds: 4,
+                fetchOptions: {
+                  cache: 'no-cache',
+                },
                 expiration: {
                   maxEntries: 80,
                   maxAgeSeconds: 60 * 60 * 24 * 14,
@@ -67,26 +81,11 @@ export default defineConfig(() => {
               urlPattern: /^https:\/\/fonts\.(googleapis|gstatic)\.com\/.*/i,
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'google-fonts-network-first',
+                cacheName: 'google-fonts-network-first-v2',
                 networkTimeoutSeconds: 3,
                 expiration: {
                   maxEntries: 20,
                   maxAgeSeconds: 60 * 60 * 24 * 30,
-                },
-                cacheableResponse: {
-                  statuses: [0, 200],
-                },
-              },
-            },
-            {
-              urlPattern: /\/api\/.*/i,
-              handler: 'NetworkFirst',
-              options: {
-                cacheName: 'api-network-first',
-                networkTimeoutSeconds: 4,
-                expiration: {
-                  maxEntries: 40,
-                  maxAgeSeconds: 60 * 60 * 12,
                 },
                 cacheableResponse: {
                   statuses: [0, 200],

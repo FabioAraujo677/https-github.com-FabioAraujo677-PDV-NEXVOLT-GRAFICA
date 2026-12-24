@@ -3,6 +3,7 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
 import { initPerfLiteMode } from './utils/perfMode';
+import { initPwaAutoUpdate } from './utils/pwaAutoUpdate';
 
 // 1. Fallback robusto para localStorage/sessionStorage (vital para navegadores de celular em modo privado/guia anônima)
 if (typeof window !== 'undefined') {
@@ -61,6 +62,9 @@ if (typeof window !== 'undefined') {
 
   // Ativa automaticamente o modo leve de alto desempenho em tablets e celulares (<= 1024px ou touch)
   initPerfLiteMode();
+
+  // Verifica automaticamente atualizações do Service Worker ao abrir/voltar para o app
+  initPwaAutoUpdate();
 }
 
 // 2. Componente de ErrorBoundary para auto-recuperação de falhas em tela preta (erros de render)

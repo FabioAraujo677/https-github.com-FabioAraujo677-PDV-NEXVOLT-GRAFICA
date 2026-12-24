@@ -57,6 +57,7 @@ const LazyLoader = () => (
 import { Sale, CompanyProfile, Expense, User, CatalogProduct, BusinessSegment, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, inferSaleSegment, normalizeBusinessSegment, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus, getTodayBrasiliaYMD, parseLocalDateStr } from "./types";
 import { dedupeById } from "./utils/dedupe";
 import { isPerfLiteDevice } from "./utils/perfMode";
+import { markCurrentSessionLoggedOut } from "./utils/activeSessions";
 import {
   computeConsolidatedFinancials,
   computeGoalForYmd,
@@ -7829,6 +7830,14 @@ export default function App() {
 
   const executeActualLogout = async () => {
     setExitCashCheckMode(false);
+    const logoutUserId = currentUser?.id;
+    // Mark current device session inactive strictly under this user_id before clearing auth
+    if (logoutUserId) {
+      await Promise.race([
+        markCurrentSessionLoggedOut(logoutUserId),
+        new Promise((resolve) => setTimeout(resolve, 400)),
+      ]);
+    }
     // 1. Purge ALL tenant data from localStorage, sessionStorage, realtime scope, and IndexedDB on logout
     realtimeManager.resetCompanyId();
     clearAllTenantBrowserCache({ keepAuthSession: false });
@@ -8530,6 +8539,7 @@ export default function App() {
         companyLogo={company.logo}
         currentUser={currentUser}
         onLogout={handleLogout}
+        onForceLogout={executeActualLogout}
         onOpenStandby={() => setIsStandbyActive(true)}
         dailyMetaGoal={headerPeriodSummary.goal}
         todayNetProfitLive={headerPeriodSummary.netProfit}

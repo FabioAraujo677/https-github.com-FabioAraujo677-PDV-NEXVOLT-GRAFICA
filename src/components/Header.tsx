@@ -7,6 +7,7 @@ import { NexvoltLogo } from "./NexvoltLogo";
 import { RemindersCalendarModal } from "./RemindersCalendarModal";
 import { CalculatorModal } from "./CalculatorModal";
 import { emitGlobalToast } from "../utils/globalFeedback";
+import { ActiveSessionsPill } from "./ActiveSessionsPill";
 
 interface HeaderProps {
   activeTab: "sale" | "papelaria" | "celular" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento";
@@ -15,6 +16,7 @@ interface HeaderProps {
   companyLogo?: string | null;
   currentUser?: User | null;
   onLogout?: () => void;
+  onForceLogout?: () => void;
   dailyMetaGoal: number;
   todayNetProfitLive: number;
   todayRevenue?: number;
@@ -140,7 +142,8 @@ export const Header = React.memo(function Header({
   companyName, 
   companyLogo,
   currentUser, 
-  onLogout, 
+  onLogout,
+  onForceLogout,
   dailyMetaGoal, 
   todayNetProfitLive, 
   todayRevenue = 0,
@@ -973,6 +976,12 @@ export const Header = React.memo(function Header({
                     <p className="text-[8px] text-slate-500 font-mono mt-0.5 truncate">@{currentUser.username}</p>
                   </div>
                 </div>
+
+                {/* Monitor discreto de aparelhos online neste login (isolado por user_id) */}
+                <ActiveSessionsPill
+                  currentUser={currentUser}
+                  onForceLogout={onForceLogout}
+                />
 
                 {/* Status Nuvem / Offline */}
                 <div className="shrink-0">

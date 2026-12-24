@@ -419,7 +419,7 @@ export function CalculatorModal({ isOpen, onClose }: CalculatorModalProps) {
  * Permanent discreet floating Calculator trigger + global F2 / Alt+C shortcut.
  * Rendered via portal to document.body so it stays accessible over full-screen views (like Orçamentos).
  */
-export function FloatingCalculatorWidget() {
+export function FloatingCalculatorWidget({ hideTrigger = false }: { hideTrigger?: boolean }) {
   const [mounted, setMounted] = useState(false);
   const [isOpen, setIsOpen] = useState(false);
 
@@ -442,22 +442,23 @@ export function FloatingCalculatorWidget() {
 
   return (
     <>
-      {createPortal(
-        <button
-          type="button"
-          onClick={() => setIsOpen((prev) => !prev)}
-          title="Calculadora Flutuante (F2 ou Alt+C)"
-          aria-label="Abrir ou fechar Calculadora Flutuante"
-          className={`fixed bottom-4 right-4 z-[140] h-10 w-10 rounded-full flex items-center justify-center backdrop-blur-md border transition-all cursor-pointer print:hidden active:scale-90 ${
-            isOpen
-              ? "bg-gradient-to-br from-cyan-500 to-fuchsia-600 text-white border-cyan-200/80 shadow-[0_0_20px_rgba(6,182,212,0.65)]"
-              : "bg-[#07142b]/85 hover:bg-[#0b2144]/95 text-cyan-300 hover:text-white border-cyan-400/50 hover:border-cyan-300 shadow-[0_8px_24px_rgba(0,0,0,0.55),0_0_14px_rgba(6,182,212,0.28)]"
-          }`}
-        >
-          <Calculator className="h-4.5 w-4.5" />
-        </button>,
-        document.body
-      )}
+      {!hideTrigger &&
+        createPortal(
+          <button
+            type="button"
+            onClick={() => setIsOpen((prev) => !prev)}
+            title="Calculadora Flutuante (F2 ou Alt+C)"
+            aria-label="Abrir ou fechar Calculadora Flutuante"
+            className={`fixed bottom-4 right-4 z-[140] h-10 w-10 rounded-full flex items-center justify-center backdrop-blur-md border transition-all cursor-pointer print:hidden active:scale-90 ${
+              isOpen
+                ? "bg-gradient-to-br from-cyan-500 to-fuchsia-600 text-white border-cyan-200/80 shadow-[0_0_20px_rgba(6,182,212,0.65)]"
+                : "bg-[#07142b]/85 hover:bg-[#0b2144]/95 text-cyan-300 hover:text-white border-cyan-400/50 hover:border-cyan-300 shadow-[0_8px_24px_rgba(0,0,0,0.55),0_0_14px_rgba(6,182,212,0.28)]"
+            }`}
+          >
+            <Calculator className="h-4.5 w-4.5" />
+          </button>,
+          document.body
+        )}
       <CalculatorModal isOpen={isOpen} onClose={() => setIsOpen(false)} />
     </>
   );

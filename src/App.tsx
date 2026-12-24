@@ -113,7 +113,7 @@ import {
 } from "./utils/backgroundPreferences";
 import { AuthScreen } from "./components/AuthScreen";
 import { AdminMensalistas } from "./components/AdminMensalistas";
-import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil, Printer, Smartphone, LayoutDashboard, Boxes, Users, BarChart3, Headphones, Coffee, Calculator, ClipboardList, Zap, ShoppingCart, Gamepad2 } from "lucide-react";
+import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil, Printer, Smartphone, LayoutDashboard, Boxes, Users, BarChart3, Headphones, Coffee, Calculator, ClipboardList, Zap, ShoppingCart } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { WeeklyGoalModal } from "./components/WeeklyGoalModal";
 import { TrialCountdown } from "./components/TrialCountdown";
@@ -889,7 +889,6 @@ export default function App() {
   const fullscreenOriginRef = useRef<"standby" | "main">("main");
 
   const [isStandbyActive, setIsStandbyActive] = useState<boolean>(false);
-  const [startStandbyWithKiteGame, setStartStandbyWithKiteGame] = useState<boolean>(false);
 
   useEffect(() => {
     try {
@@ -909,7 +908,6 @@ export default function App() {
       // 2 minutes = 2 * 60 * 1000 = 120,000 ms
       inactivityTimer = setTimeout(() => {
         setIsFullscreenModuleOpen(false);
-        setStartStandbyWithKiteGame(false);
         setIsStandbyActive(true);
       }, 120000);
     };
@@ -7917,7 +7915,6 @@ export default function App() {
             setIsCheckingCashStatus(true);
           }
           setIsFullscreenModuleOpen(false);
-          setStartStandbyWithKiteGame(false);
           setIsStandbyActive(false);
           setCurrentUser(user);
           localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(user));
@@ -9431,7 +9428,6 @@ export default function App() {
         <StandbyScreen
           companyProfile={company}
           currentUser={currentUser}
-          initialShowKiteScene={startStandbyWithKiteGame}
           sessionMonitorSlot={
             currentUser ? (
               <ActiveSessionsPill
@@ -9442,17 +9438,14 @@ export default function App() {
           }
           onStartNewSale={() => {
             setIsFullscreenModuleOpen(false);
-            setStartStandbyWithKiteGame(false);
             setIsStandbyActive(false);
           }}
           onStartPapelariaSale={() => {
             setIsFullscreenModuleOpen(false);
-            setStartStandbyWithKiteGame(false);
             setIsStandbyActive(false);
           }}
           onStartCelularSale={() => {
             setIsFullscreenModuleOpen(false);
-            setStartStandbyWithKiteGame(false);
             setIsStandbyActive(false);
           }}
           onOpenOrcamentos={() => {
@@ -9570,7 +9563,6 @@ export default function App() {
             onLogout={handleLogout}
             onForceLogout={executeActualLogout}
             onOpenStandby={() => {
-              setStartStandbyWithKiteGame(false);
               setIsStandbyActive(true);
             }}
             dailyMetaGoal={headerPeriodSummary.goal}
@@ -9670,7 +9662,6 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => {
-                        setStartStandbyWithKiteGame(false);
                         setIsStandbyActive(true);
                       }}
                       className="min-h-[42px] px-3.5 py-2 rounded-xl bg-gradient-to-br from-cyan-950/90 to-slate-950 hover:border-cyan-400 border border-cyan-500/50 text-cyan-200 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 shadow-[0_0_14px_rgba(6,182,212,0.18)]"
@@ -11312,39 +11303,22 @@ export default function App() {
       />
 
       {/* Botão flutuante permanente da Calculadora arrastável (F2 ou Alt+C) */}
-      <FloatingCalculatorWidget />
+      <FloatingCalculatorWidget hideTrigger={isStandbyActive && !isFullscreenModuleOpen} />
 
-      {/* Botões flutuantes permanentes no canto inferior direito: Jogar + Calculadora Rápida de m² (F4) */}
+      {/* Botão flutuante permanente da Calculadora Rápida de m² (F4) */}
       {mounted &&
+        !(isStandbyActive && !isFullscreenModuleOpen) &&
         createPortal(
-          <div className="fixed bottom-4 right-16 z-[140] flex items-center gap-2 print:hidden">
-            {currentUser && !isStandbyActive && (
-              <button
-                type="button"
-                onClick={() => {
-                  setIsFullscreenModuleOpen(false);
-                  setStartStandbyWithKiteGame(true);
-                  setIsStandbyActive(true);
-                }}
-                title="Abrir Tela de Descanso já com o mini-jogo de pipa ativo"
-                aria-label="Jogar mini-jogo de pipa na Tela de Descanso"
-                className="h-10 px-3 rounded-full bg-[#07142b]/85 hover:bg-[#0b2144]/95 text-emerald-300 hover:text-white border border-emerald-400/45 hover:border-emerald-300 shadow-[0_8px_24px_rgba(0,0,0,0.55),0_0_14px_rgba(16,185,129,0.22)] flex items-center gap-1.5 text-xs font-black backdrop-blur-md transition-all cursor-pointer active:scale-95"
-              >
-                <Gamepad2 className="h-4 w-4 shrink-0" />
-                <span>Jogar</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setIsQuickAreaCalcOpen(true)}
-              title="Calculadora Rápida de m² (Atalho F4)"
-              aria-label="Abrir Calculadora Rápida de m²"
-              className="h-10 px-3 rounded-full bg-[#07142b]/85 hover:bg-[#0b2144]/95 text-cyan-300 hover:text-white border border-cyan-400/50 hover:border-cyan-300 shadow-[0_8px_24px_rgba(0,0,0,0.55),0_0_14px_rgba(6,182,212,0.28)] flex items-center gap-1.5 text-xs font-black backdrop-blur-md transition-all cursor-pointer active:scale-95"
-            >
-              <span className="text-base leading-none">📐</span>
-              <span className="hidden sm:inline">Calc m² (F4)</span>
-            </button>
-          </div>,
+          <button
+            type="button"
+            onClick={() => setIsQuickAreaCalcOpen(true)}
+            title="Calculadora Rápida de m² (Atalho F4)"
+            aria-label="Abrir Calculadora Rápida de m²"
+            className="fixed bottom-4 right-16 z-[140] h-10 px-3 rounded-full bg-[#07142b]/85 hover:bg-[#0b2144]/95 text-cyan-300 hover:text-white border border-cyan-400/50 hover:border-cyan-300 shadow-[0_8px_24px_rgba(0,0,0,0.55),0_0_14px_rgba(6,182,212,0.28)] flex items-center gap-1.5 text-xs font-black backdrop-blur-md transition-all cursor-pointer print:hidden active:scale-95"
+          >
+            <span className="text-base leading-none">📐</span>
+            <span className="hidden sm:inline">Calc m² (F4)</span>
+          </button>,
           document.body
         )}
 

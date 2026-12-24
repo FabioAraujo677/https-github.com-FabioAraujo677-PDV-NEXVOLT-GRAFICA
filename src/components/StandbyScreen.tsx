@@ -83,7 +83,6 @@ interface StandbyScreenProps {
   enablePapelaria?: boolean;
   enableCelular?: boolean;
   sessionMonitorSlot?: React.ReactNode;
-  initialShowKiteScene?: boolean;
 }
 
 interface WeatherData {
@@ -237,35 +236,15 @@ export function StandbyScreen({
   enablePapelaria,
   enableCelular,
   sessionMonitorSlot,
-  initialShowKiteScene = false,
 }: StandbyScreenProps) {
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== "undefined" && !!document.fullscreenElement
   );
   const [isExiting, setIsExiting] = useState(false);
   const [bgError, setBgError] = useState(false);
-  const [showKiteScene, setShowKiteScene] = useState<boolean>(initialShowKiteScene);
 
   const bgInputRef = useRef<HTMLInputElement | null>(null);
   const logoVisualRef = useRef<HTMLDivElement | null>(null);
-
-  // Exibe a animação/mini-jogo de pipas imediatamente se acionado pelo botão Jogar, ou após 2 min ininterruptos no Standby
-  useEffect(() => {
-    if (initialShowKiteScene) {
-      setShowKiteScene(true);
-      return () => {
-        setShowKiteScene(false);
-      };
-    }
-    setShowKiteScene(false);
-    const delayTimer = window.setTimeout(() => {
-      setShowKiteScene(true);
-    }, 120_000);
-    return () => {
-      window.clearTimeout(delayTimer);
-      setShowKiteScene(false);
-    };
-  }, [initialShowKiteScene]);
   const activeUserId = currentUser?.id || "";
   const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}`;
 
@@ -495,7 +474,7 @@ export function StandbyScreen({
     }
   };
 
-  // Keyboard shortcut: Enter or Space to start new sale or open register
+  // Keyboard shortcut: Enter to start new sale or open register (Spacebar reserved for Kite Mini-Game P2)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (
@@ -504,7 +483,7 @@ export function StandbyScreen({
       ) {
         return;
       }
-      if (e.key === "Enter" || e.key === " ") {
+      if (e.key === "Enter") {
         e.preventDefault();
         if (isCashRegisterOpen) {
           handleExitStandby();
@@ -723,7 +702,7 @@ export function StandbyScreen({
         {/* ROW 1: 3 TOP GLASSMORPHIC WIDGETS */}
         <section
           aria-label="Indicadores em tempo real"
-          className="grid grid-cols-1 md:grid-cols-12 items-stretch md:items-center gap-2.5 lg:gap-4 w-full shrink-0"
+          className="relative z-20 grid grid-cols-1 md:grid-cols-12 items-stretch md:items-center gap-2.5 lg:gap-4 w-full shrink-0"
         >
           {/* LEFT WIDGET: REAL-TIME WEATHER */}
           <motion.div
@@ -910,12 +889,12 @@ export function StandbyScreen({
 
         {/* ROW 2: FLOATING COMPANY LOGO OVER THE LUMINOUS PEDESTAL (NO DARK BOX) */}
         <section className="relative flex-1 min-h-[240px] flex flex-col items-center justify-center py-1">
-          {showKiteScene && <StandbyKiteScene logoRef={logoVisualRef} />}
+          <StandbyKiteScene logoRef={logoVisualRef} />
           <motion.div
             initial={{ opacity: 0, scale: 0.92, y: 8 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             transition={{ duration: 0.45, delay: 0.1 }}
-            className="relative z-10 flex flex-col items-center justify-center text-center"
+            className="pointer-events-none relative z-10 flex flex-col items-center justify-center text-center"
           >
             {/* Subtle luminous halo behind logo to guarantee pop without a dark box */}
             <div
@@ -967,7 +946,7 @@ export function StandbyScreen({
         </section>
 
         {/* ROW 3: SIDE-BY-SIDE PRIMARY CTAs ALIGNED TO THE 4 STATUS CARDS */}
-        <section className={`relative z-10 w-full mx-auto flex flex-col items-stretch gap-3 shrink-0 pb-1 ${
+        <section className={`relative z-20 w-full mx-auto flex flex-col items-stretch gap-3 shrink-0 pb-1 ${
           activeModulesCount >= 3 ? "max-w-[1060px]" : "max-w-[920px]"
         }`}>
           {/* Primary CTA Buttons Row */}

@@ -547,6 +547,7 @@ interface SaleFormProps {
   isGlobalRegisterOpen?: boolean;
   onRequestOpenRegister?: () => void;
   onDirtyChange?: (isDirty: boolean) => void;
+  onSaleFlowCompleted?: (action: "sale" | "quick_sale" | "budget" | "budget_executed") => void;
 }
 
 export function SaleForm({
@@ -569,7 +570,8 @@ export function SaleForm({
   cashRegister,
   isGlobalRegisterOpen = false,
   onRequestOpenRegister,
-  onDirtyChange
+  onDirtyChange,
+  onSaleFlowCompleted
 }: SaleFormProps) {
   // Helper to format today's date in local system timezone as YYYY-MM-DD
   const getLocalDateString = () => {
@@ -2561,6 +2563,7 @@ export function SaleForm({
       setPendingPdfSale(savedSale);
     } else {
       handleResetForm();
+      onSaleFlowCompleted?.(isQuickSale ? "quick_sale" : "sale");
     }
 
     if (onRefreshCatalog) {
@@ -2659,6 +2662,7 @@ export function SaleForm({
 
     // Reset form after saving
     handleResetForm();
+    onSaleFlowCompleted?.("budget");
   };
 
   // Execute budget and convert into a definitive Sale
@@ -2740,6 +2744,7 @@ export function SaleForm({
     if (onRefreshCatalog) {
       await onRefreshCatalog();
     }
+    onSaleFlowCompleted?.("budget_executed");
   };
 
   // WhatsApp share function direct from the form
@@ -5703,6 +5708,7 @@ export function SaleForm({
                     setPendingPdfSale(null);
                     await generatePDF(false, false);
                     handleResetForm();
+                    onSaleFlowCompleted?.("sale");
                   }}
                   className="py-3 px-4 rounded-xl font-extrabold text-slate-950 bg-gradient-to-r from-cyan-400 to-cyan-500 hover:from-cyan-300 hover:to-sky-300 shadow-[0_0_15px_rgba(6,182,212,0.4)] cursor-pointer text-xs transition-all"
                 >
@@ -5713,6 +5719,7 @@ export function SaleForm({
                   onClick={() => {
                     setPendingPdfSale(null);
                     handleResetForm();
+                    onSaleFlowCompleted?.("sale");
                   }}
                   className="py-3 px-4 rounded-xl font-bold text-slate-300 bg-slate-800 border border-slate-700 hover:bg-slate-750 hover:text-white cursor-pointer text-xs transition-all"
                 >

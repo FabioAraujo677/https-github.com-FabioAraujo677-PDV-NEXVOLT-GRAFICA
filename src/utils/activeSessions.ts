@@ -25,6 +25,7 @@ const DEVICE_ID_STORAGE_KEY = "NUCLEO_DEVICE_UNIQUE_ID";
 const LOGIN_TIME_SESSION_KEY = "NUCLEO_CURRENT_SESSION_LOGGED_IN_AT";
 const FRESH_LOGIN_TS_KEY = "NUCLEO_FRESH_LOGIN_TS";
 const LOCATION_CACHE_KEY = "NUCLEO_APPROX_LOCATION_CACHE";
+export const ACTIVE_SESSIONS_PING_KEY = "NUCLEO_ACTIVE_SESSIONS_PING";
 
 export const REMOTE_LOGOUT_NOTICE =
   "Sua sessão foi encerrada remotamente pelo administrador.";
@@ -76,17 +77,37 @@ export function markFreshLoginStarted(userId?: string | null): void {
   } catch {}
 }
 
-function consumeFreshLoginFlag(): boolean {
+function isWithinFreshLoginWindow(): boolean {
   if (typeof window === "undefined") return false;
   try {
     const raw = window.sessionStorage.getItem(FRESH_LOGIN_TS_KEY);
     if (!raw) return false;
-    window.sessionStorage.removeItem(FRESH_LOGIN_TS_KEY);
     const ts = Number(raw);
-    return Number.isFinite(ts) && Date.now() - ts < 30 * 1000;
+    if (!Number.isFinite(ts) || Date.now() - ts > 15 * 1000) {
+      window.sessionStorage.removeItem(FRESH_LOGIN_TS_KEY);
+      return false;
+    }
+    return true;
   } catch {
     return false;
   }
+}
+
+function clearFreshLoginFlag(): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.removeItem(FRESH_LOGIN_TS_KEY);
+  } catch {}
+}
+
+export function notifyActiveSessionsPing(userId?: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      ACTIVE_SESSIONS_PING_KEY,
+      JSON.stringify({ userId: userId || "", ts: Date.now() })
+    );
+  } catch {}
 }
 
 function getOrCreateLoggedInAt(userId: string): string {
@@ -280,24 +301,38 @@ export function buildLocalCurrentSession(
   };
 }
 
+async function resolveRlsSafeUserId(client: any, user: User): Promise<string> {
+  const fallbackId = String(user?.id || "").trim();
+  try {
+    if (client?.auth && typeof client.auth.getSession === "function") {
+      const { data } = await client.auth.getSession();
+      const authUid = String(data?.session?.user?.id || "").trim();
+      if (authUid) {
+        return authUid;
+      }
+    }
+  } catch {}
+  return fallbackId;
+}
+
 /**
  * Registers or refreshes the current browser/device heartbeat in `sessoes_ativas`
- * strictly under `String(user.id)`, using `onConflict: 'user_id,device_id'`.
+ * strictly under `String(user.id)` (aligned with `auth.uid()` under RLS),
+ * using `onConflict: 'user_id,device_id'`.
  * Logs any SuperDB error with `console.error` and falls back to `select` + `insert`/`update`.
  */
 export async function upsertCurrentSessionHeartbeat(
   user: User,
   options?: { isFreshLogin?: boolean; location?: string }
 ): Promise<{ ok: boolean; forcedLogout: boolean; record: ActiveSessionRecord }> {
-  const userId = String(user?.id || "").trim();
-  const isFresh =
-    Boolean(options?.isFreshLogin) || consumeFreshLoginFlag();
+  const fallbackUserId = String(user?.id || "").trim();
+  const isFresh = Boolean(options?.isFreshLogin) || isWithinFreshLoginWindow();
   const localRecord = buildLocalCurrentSession(
     user,
     options?.location || "Identificando região..."
   );
 
-  if (!userId || !isSuperDbConfigured()) {
+  if (!fallbackUserId || !isSuperDbConfigured()) {
     return { ok: false, forcedLogout: false, record: localRecord };
   }
 
@@ -307,22 +342,29 @@ export async function upsertCurrentSessionHeartbeat(
   }
 
   try {
-    // On periodic heartbeats or page reloads (not a fresh sign-in),
+    const userId = await resolveRlsSafeUserId(client, user);
+    if (!userId) {
+      return { ok: false, forcedLogout: false, record: localRecord };
+    }
+
+    // On periodic heartbeats (not during a fresh login window),
     // verify first that this device was NOT flagged for force_logout.
     if (!isFresh) {
-      const { data: existingCheck } = await client
+      const { data: existingRows } = await client
         .from(TABLE_NAME)
         .select("id, user_id, device_id, force_logout")
         .eq("user_id", userId)
         .eq("device_id", localRecord.device_id)
-        .maybeSingle();
+        .limit(1);
 
+      const existingCheck = Array.isArray(existingRows) ? existingRows[0] : null;
       if (existingCheck && existingCheck.force_logout === true) {
         return {
           ok: false,
           forcedLogout: true,
           record: {
             ...localRecord,
+            user_id: userId,
             id: existingCheck.id || localRecord.id,
             force_logout: true,
           },
@@ -350,6 +392,8 @@ export async function upsertCurrentSessionHeartbeat(
       .upsert(payload, { onConflict: "user_id,device_id" });
 
     if (!upsertError) {
+      if (isFresh) clearFreshLoginFlag();
+      notifyActiveSessionsPing(userId);
       return {
         ok: true,
         forcedLogout: false,
@@ -380,6 +424,7 @@ export async function upsertCurrentSessionHeartbeat(
           email: payload.email,
           device_name: payload.device_name,
           location: payload.location,
+          logged_in_at: payload.logged_in_at,
           last_seen_at: nowIso,
           force_logout: false,
         })
@@ -390,6 +435,8 @@ export async function upsertCurrentSessionHeartbeat(
         console.error("[ActiveSessions] Erro no fallback UPDATE sessoes_ativas:", updateErr);
         return { ok: false, forcedLogout: false, record: localRecord };
       }
+      if (isFresh) clearFreshLoginFlag();
+      notifyActiveSessionsPing(userId);
       return {
         ok: true,
         forcedLogout: false,
@@ -397,20 +444,33 @@ export async function upsertCurrentSessionHeartbeat(
       };
     }
 
-    const generatedId = generateUuidFallback();
-    const { error: insertErr } = await client
-      .from(TABLE_NAME)
-      .insert({ id: generatedId, ...payload });
+    // Try insert letting PostgreSQL generate `id` (supports TEXT/UUID/BIGSERIAL defaults)
+    const { error: insertErr } = await client.from(TABLE_NAME).insert(payload);
 
     if (insertErr) {
-      console.error("[ActiveSessions] Erro no fallback INSERT sessoes_ativas:", insertErr);
-      return { ok: false, forcedLogout: false, record: localRecord };
+      const generatedId = generateUuidFallback();
+      const { error: retryInsertErr } = await client
+        .from(TABLE_NAME)
+        .insert({ id: generatedId, ...payload });
+      if (retryInsertErr) {
+        console.error("[ActiveSessions] Erro no fallback INSERT sessoes_ativas:", retryInsertErr);
+        return { ok: false, forcedLogout: false, record: localRecord };
+      }
+      if (isFresh) clearFreshLoginFlag();
+      notifyActiveSessionsPing(userId);
+      return {
+        ok: true,
+        forcedLogout: false,
+        record: { ...localRecord, ...payload, id: generatedId },
+      };
     }
 
+    if (isFresh) clearFreshLoginFlag();
+    notifyActiveSessionsPing(userId);
     return {
       ok: true,
       forcedLogout: false,
-      record: { ...localRecord, ...payload, id: generatedId },
+      record: { ...localRecord, ...payload },
     };
   } catch (err) {
     console.error("[ActiveSessions] Exceção ao registrar sessão ativa:", err);
@@ -419,20 +479,19 @@ export async function upsertCurrentSessionHeartbeat(
 }
 
 /**
- * Fetches all active sessions strictly matching:
- * `SELECT * FROM sessoes_ativas WHERE user_id = String(user.id) AND force_logout = false`
+ * Fetches all active sessions strictly matching `user_id` and `force_logout = false`
  * filtered to devices seen within the last 5 minutes, while simultaneously checking
  * whether the current device received `force_logout = true`.
  */
 export async function fetchOnlineSessionsForUser(
   user: User
 ): Promise<FetchSessionsResult> {
-  const userId = String(user?.id || "").trim();
+  const fallbackUserId = String(user?.id || "").trim();
   const deviceId = getOrCreateDeviceId();
 
-  if (!userId || !isSuperDbConfigured()) {
+  if (!fallbackUserId || !isSuperDbConfigured()) {
     return {
-      sessions: userId ? [buildLocalCurrentSession(user)] : [],
+      sessions: fallbackUserId ? [buildLocalCurrentSession(user)] : [],
       currentRevoked: false,
     };
   }
@@ -446,30 +505,25 @@ export async function fetchOnlineSessionsForUser(
   }
 
   try {
-    const [activeRes, ownStatusRes] = await Promise.all([
-      client
-        .from(TABLE_NAME)
-        .select("*")
-        .eq("user_id", userId)
-        .eq("force_logout", false)
-        .order("last_seen_at", { ascending: false }),
-      client
-        .from(TABLE_NAME)
-        .select("device_id, force_logout")
-        .eq("user_id", userId)
-        .eq("device_id", deviceId)
-        .maybeSingle(),
-    ]);
+    const userId = await resolveRlsSafeUserId(client, user);
+    if (!userId) {
+      return {
+        sessions: [buildLocalCurrentSession(user)],
+        currentRevoked: false,
+      };
+    }
 
-    const currentRevoked = Boolean(
-      ownStatusRes?.data && ownStatusRes.data.force_logout === true
-    );
+    const activeRes = await client
+      .from(TABLE_NAME)
+      .select("*")
+      .eq("user_id", userId)
+      .order("last_seen_at", { ascending: false });
 
     if (activeRes.error) {
       console.error("[ActiveSessions] Erro ao buscar sessoes_ativas:", activeRes.error);
       return {
         sessions: [buildLocalCurrentSession(user)],
-        currentRevoked,
+        currentRevoked: false,
       };
     }
 
@@ -477,10 +531,16 @@ export async function fetchOnlineSessionsForUser(
       Array.isArray(activeRes.data) ? activeRes.data : []
     ).filter((row: any) => String(row?.user_id || "").trim() === userId);
 
+    const ownRow = rows.find((r) => r.device_id === deviceId);
+    const currentRevoked =
+      !isWithinFreshLoginWindow() &&
+      Boolean(ownRow && ownRow.force_logout === true);
+
     const nowMs = Date.now();
     const onlineMap = new Map<string, ActiveSessionRecord>();
     for (const row of rows) {
       if (!row.device_id) continue;
+      if (row.force_logout === true) continue;
       if (!isSessionOnline(row, nowMs)) continue;
       const existing = onlineMap.get(row.device_id);
       if (
@@ -489,13 +549,13 @@ export async function fetchOnlineSessionsForUser(
       ) {
         onlineMap.set(row.device_id, {
           ...row,
-          force_logout: Boolean(row.force_logout),
+          force_logout: false,
         });
       }
     }
 
     if (!currentRevoked && !onlineMap.has(deviceId)) {
-      onlineMap.set(deviceId, buildLocalCurrentSession(user));
+      onlineMap.set(deviceId, buildLocalCurrentSession({ ...user, id: userId }));
     }
 
     const onlineSessions = Array.from(onlineMap.values());
@@ -677,12 +737,15 @@ export async function markCurrentSessionLoggedOut(
   if (!client) return;
 
   try {
+    const resolvedUid =
+      (await resolveRlsSafeUserId(client, { id: safeUserId } as User)) || safeUserId;
     const deviceId = getOrCreateDeviceId();
     await client
       .from(TABLE_NAME)
       .update({ force_logout: true })
-      .eq("user_id", safeUserId)
+      .eq("user_id", resolvedUid)
       .eq("device_id", deviceId);
+    notifyActiveSessionsPing(resolvedUid);
     try {
       window.sessionStorage.removeItem(`${LOGIN_TIME_SESSION_KEY}_${safeUserId}`);
       window.sessionStorage.removeItem(FRESH_LOGIN_TS_KEY);

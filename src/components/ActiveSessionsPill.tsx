@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { User } from "../types";
 import {
+  ACTIVE_SESSIONS_PING_KEY,
   ActiveSessionRecord,
   HEARTBEAT_INTERVAL_MS,
   POLL_INTERVAL_MS,
@@ -15,6 +16,7 @@ import {
   subscribeToActiveSessionsRealtime,
   upsertCurrentSessionHeartbeat,
 } from "../utils/activeSessions";
+import { getSuperdb } from "../services/superdb";
 import { emitGlobalToast } from "../utils/globalFeedback";
 import { ActiveSessionsModal } from "./ActiveSessionsModal";
 
@@ -169,7 +171,15 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
 
     const handleVisibility = () => {
       if (document.visibilityState === "visible") {
-        void refreshSessionsList(false);
+        void upsertCurrentSessionHeartbeat(currentUser, {
+          location: locationRef.current,
+        }).then((res) => {
+          if (res.forcedLogout) {
+            handleForcedDisconnect();
+          } else {
+            void refreshSessionsList(false);
+          }
+        });
       }
     };
 
@@ -177,24 +187,78 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
       void refreshSessionsList(false);
     };
 
+    const handleOnline = () => {
+      void upsertCurrentSessionHeartbeat(currentUser, {
+        location: locationRef.current,
+      }).then((res) => {
+        if (res.forcedLogout) {
+          handleForcedDisconnect();
+        } else {
+          void refreshSessionsList(false);
+        }
+      });
+    };
+
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === ACTIVE_SESSIONS_PING_KEY) {
+        void refreshSessionsList(false);
+      }
+    };
+
+    const client = getSuperdb();
+    let authUnsubscribe: (() => void) | null = null;
+    if (client?.auth && typeof client.auth.onAuthStateChange === "function") {
+      const subRes = client.auth.onAuthStateChange((event: string) => {
+        if (event === "SIGNED_IN" || event === "TOKEN_REFRESHED") {
+          void upsertCurrentSessionHeartbeat(currentUser, {
+            location: locationRef.current,
+          }).then((res) => {
+            if (res.forcedLogout) {
+              handleForcedDisconnect();
+            } else {
+              void refreshSessionsList(false);
+            }
+          });
+        }
+      });
+      if (subRes?.data?.subscription?.unsubscribe) {
+        authUnsubscribe = () => subRes.data.subscription.unsubscribe();
+      }
+    }
+
     document.addEventListener("visibilitychange", handleVisibility);
     window.addEventListener("focus", handleFocus);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("storage", handleStorage);
 
     return () => {
       cancelled = true;
       unsubscribeRealtime();
+      if (authUnsubscribe) authUnsubscribe();
       window.clearInterval(heartbeatTimer);
       window.clearInterval(pollTimer);
       document.removeEventListener("visibilitychange", handleVisibility);
       window.removeEventListener("focus", handleFocus);
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("storage", handleStorage);
     };
   }, [currentUser, userId, refreshSessionsList, handleForcedDisconnect]);
+
+  // Fast 5s refresh while the ActiveSessionsModal is open so new devices appear right away
+  useEffect(() => {
+    if (!isModalOpen || !userId) return;
+    const modalTimer = window.setInterval(() => {
+      void refreshSessionsList(false);
+    }, 5000);
+    return () => window.clearInterval(modalTimer);
+  }, [isModalOpen, userId, refreshSessionsList]);
 
   const handleDisconnect = async (target: ActiveSessionRecord) => {
     if (!userId || !isAdminMonitor) return;
     setDisconnectingId(target.device_id);
     try {
-      const res = await disconnectRemoteDeviceSession(userId, target);
+      const targetUserId = sessions[0]?.user_id || userId;
+      const res = await disconnectRemoteDeviceSession(targetUserId, target);
       if (res.success) {
         setSessions((prev) =>
           prev.filter((s) => s.device_id !== target.device_id)
@@ -216,8 +280,9 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
     if (!userId || !isAdminMonitor) return;
     setDisconnectingAll(true);
     try {
+      const targetUserId = sessions[0]?.user_id || userId;
       const res = await disconnectAllOtherDeviceSessions(
-        userId,
+        targetUserId,
         deviceIdRef.current
       );
       if (res.success) {

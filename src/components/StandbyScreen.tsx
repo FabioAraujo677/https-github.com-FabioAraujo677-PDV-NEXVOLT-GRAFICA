@@ -82,6 +82,8 @@ interface StandbyScreenProps {
   enableGrafica?: boolean;
   enablePapelaria?: boolean;
   enableCelular?: boolean;
+  sessionMonitorSlot?: React.ReactNode;
+  initialShowKiteScene?: boolean;
 }
 
 interface WeatherData {
@@ -234,19 +236,27 @@ export function StandbyScreen({
   enableGrafica,
   enablePapelaria,
   enableCelular,
+  sessionMonitorSlot,
+  initialShowKiteScene = false,
 }: StandbyScreenProps) {
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== "undefined" && !!document.fullscreenElement
   );
   const [isExiting, setIsExiting] = useState(false);
   const [bgError, setBgError] = useState(false);
-  const [showKiteScene, setShowKiteScene] = useState(false);
+  const [showKiteScene, setShowKiteScene] = useState<boolean>(initialShowKiteScene);
 
   const bgInputRef = useRef<HTMLInputElement | null>(null);
   const logoVisualRef = useRef<HTMLDivElement | null>(null);
 
-  // Exibe a animação decorativa de pipas apenas após 2 minutos ininterruptos no Standby
+  // Exibe a animação/mini-jogo de pipas imediatamente se acionado pelo botão Jogar, ou após 2 min ininterruptos no Standby
   useEffect(() => {
+    if (initialShowKiteScene) {
+      setShowKiteScene(true);
+      return () => {
+        setShowKiteScene(false);
+      };
+    }
     setShowKiteScene(false);
     const delayTimer = window.setTimeout(() => {
       setShowKiteScene(true);
@@ -255,7 +265,7 @@ export function StandbyScreen({
       window.clearTimeout(delayTimer);
       setShowKiteScene(false);
     };
-  }, []);
+  }, [initialShowKiteScene]);
   const activeUserId = currentUser?.id || "";
   const tenantKey = `${currentUser?.id || ""}|${currentUser?.company_id || ""}|${currentUser?.owner_id || ""}`;
 
@@ -460,19 +470,13 @@ export function StandbyScreen({
       }
       if (isExiting) return;
       setIsExiting(true);
-      if (resolvedModules.defaultSaleTab === "papelaria" && onStartPapelariaSale) {
-        onStartPapelariaSale();
-      } else if (resolvedModules.defaultSaleTab === "celular" && onStartCelularSale) {
-        onStartCelularSale();
-      } else {
-        onStartNewSale();
-      }
+      onStartNewSale();
 
       setTimeout(() => {
         setIsExiting(false);
       }, 600);
     },
-    [isExiting, onStartNewSale, onStartPapelariaSale, onStartCelularSale, resolvedModules.defaultSaleTab]
+    [isExiting, onStartNewSale]
   );
 
   useEffect(() => {
@@ -628,8 +632,9 @@ export function StandbyScreen({
           </div>
         </div>
 
-        {/* Right Controls: Operator, Custom BG, Fullscreen, Logout */}
+        {/* Right Controls: Session Monitor, Operator, Custom BG, Fullscreen, Logout */}
         <div className="flex items-center gap-2 shrink-0">
+          {sessionMonitorSlot}
           {currentUser && (
             <div className="hidden sm:flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-[#071326]/80 border border-cyan-400/40 shadow-[0_0_16px_rgba(6,182,212,0.18)] backdrop-blur-md">
               <div className="relative p-1.5 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-400/30">

@@ -195,6 +195,8 @@ interface OrcamentoViewProps {
   initialEditOrcamento?: SavedOrcamento | null;
   onInitialEditConsumed?: () => void;
   onOrcamentosCountChange?: (count: number) => void;
+  onBudgetCompleted?: (message: string) => void;
+  sessionMonitorSlot?: React.ReactNode;
 }
 
 export function OrcamentoView({
@@ -210,6 +212,8 @@ export function OrcamentoView({
   initialEditOrcamento = null,
   onInitialEditConsumed,
   onOrcamentosCountChange,
+  onBudgetCompleted,
+  sessionMonitorSlot,
 }: OrcamentoViewProps) {
   const tenantRef = currentUser || userId;
   const companyScopeId =
@@ -230,15 +234,20 @@ export function OrcamentoView({
     setExpandedPanel(next);
   };
 
-  // ESC key listener: first exits single-panel focus mode, then closes full screen
+  // ESC key listener: first exits inner modals or single-panel focus mode, then closes full screen
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        if (expandedPanel !== null) {
-          handleSetExpandedPanel(null);
-        } else if (onClose) {
-          onClose();
-        }
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      const hasInnerDialog = Boolean(
+        document.querySelector('[role="dialog"], [data-modal-open="true"]')
+      );
+      if (hasInnerDialog) return;
+      if (expandedPanel !== null) {
+        e.preventDefault();
+        handleSetExpandedPanel(null);
+      } else if (onClose) {
+        e.preventDefault();
+        onClose();
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -1920,10 +1929,6 @@ export function OrcamentoView({
       images: saleImages,
       ...(deposit > 0 ? { downPayment: deposit, remainingAmount: remaining } : {}),
     });
-
-    if (onClose) {
-      onClose();
-    }
   };
 
   // Abrir modal de Guardar Orçamento
@@ -2045,12 +2050,14 @@ export function OrcamentoView({
       }
       setActiveBudgetClient({ id: newRecord.id, name: newRecord.clientName, phone: newRecord.clientPhone });
       setIsSaveModalOpen(false);
-      addToast(
-        savedOffline
-          ? `Orçamento de "${newRecord.clientName}" salvo offline — será sincronizado ao voltar a internet.`
-          : `Orçamento de "${newRecord.clientName}" guardado com sucesso! 📄`,
-        savedOffline ? "info" : "success"
-      );
+      const savedToastMsg = savedOffline
+        ? `Orçamento de "${newRecord.clientName}" salvo offline — será sincronizado ao voltar a internet.`
+        : `Orçamento de "${newRecord.clientName}" concluído e salvo com sucesso! 📄`;
+      if (onBudgetCompleted) {
+        onBudgetCompleted(savedToastMsg);
+      } else {
+        addToast(savedToastMsg, savedOffline ? "info" : "success");
+      }
     } catch (e: any) {
       addToast(`Erro inesperado ao guardar orçamento: ${e?.message || "Tente novamente"}`, "error");
     } finally {
@@ -2607,6 +2614,7 @@ export function OrcamentoView({
 
           {/* Direita: Ações Rápidas e Botão Fechar / Voltar ao Sistema */}
           <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+            {sessionMonitorSlot}
             {/* Botão Orçamentos Guardados */}
             <button
               type="button"

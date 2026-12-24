@@ -86,6 +86,7 @@ interface CelularAssistenciaViewProps {
   activeEditingSale?: Sale | null;
   clearActiveEditing?: () => void;
   onBackToSales: () => void;
+  onSaleFlowCompleted?: (isBudget?: boolean) => void;
   addToast: (
     message: string,
     type?: "success" | "info" | "warning" | "error" | "goal" | "sale"
@@ -169,6 +170,7 @@ export function CelularAssistenciaView({
   activeEditingSale = null,
   clearActiveEditing,
   onBackToSales,
+  onSaleFlowCompleted,
   addToast,
 }: CelularAssistenciaViewProps) {
   const [osMode, setOsMode] = useState<"venda_os" | "orcamento_os">("venda_os");
@@ -2672,7 +2674,11 @@ export function CelularAssistenciaView({
               </div>
               <button
                 type="button"
-                onClick={() => setCompletedSaleModal(null)}
+                onClick={() => {
+                  const wasBudget = Boolean(completedSaleModal?.isBudget);
+                  setCompletedSaleModal(null);
+                  onSaleFlowCompleted?.(wasBudget);
+                }}
                 className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
               >
                 <X className="h-4 w-4" />
@@ -2725,10 +2731,14 @@ export function CelularAssistenciaView({
 
             <button
               type="button"
-              onClick={() => setCompletedSaleModal(null)}
+              onClick={() => {
+                const wasBudget = Boolean(completedSaleModal?.isBudget);
+                setCompletedSaleModal(null);
+                onSaleFlowCompleted?.(wasBudget);
+              }}
               className="w-full py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 font-bold text-xs border border-slate-700 cursor-pointer transition"
             >
-              Nova Ordem de Serviço
+              {onSaleFlowCompleted ? "Concluir e Voltar ao Início" : "Nova Ordem de Serviço"}
             </button>
           </div>
         </div>

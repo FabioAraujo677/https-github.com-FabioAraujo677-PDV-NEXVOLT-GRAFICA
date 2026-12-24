@@ -90,6 +90,7 @@ interface PapelariaPdvViewProps {
   onRequestOpenRegister: () => void;
   onSaleSaved: (sale: Sale) => Promise<boolean>;
   onBackToSales: () => void;
+  onSaleFlowCompleted?: () => void;
   addToast: (
     message: string,
     type?: "success" | "info" | "warning" | "error" | "goal" | "sale"
@@ -310,6 +311,7 @@ export function PapelariaPdvView({
   onRequestOpenRegister,
   onSaleSaved,
   onBackToSales,
+  onSaleFlowCompleted,
   addToast,
 }: PapelariaPdvViewProps) {
   const companyScopeId =
@@ -1557,8 +1559,13 @@ export function PapelariaPdvView({
         } else if (deleteConfirmProduct) {
           setDeleteConfirmProduct(null);
         } else if (completedSaleModal) {
+          e.preventDefault();
           setCompletedSaleModal(null);
-          setTimeout(() => searchInputRef.current?.focus(), 60);
+          if (onSaleFlowCompleted) {
+            onSaleFlowCompleted();
+          } else {
+            setTimeout(() => searchInputRef.current?.focus(), 60);
+          }
         } else if (productModalOpen) {
           setProductModalOpen(false);
         } else if (isDropdownOpen) {
@@ -2903,7 +2910,11 @@ export function PapelariaPdvView({
                 type="button"
                 onClick={() => {
                   setCompletedSaleModal(null);
-                  setTimeout(() => searchInputRef.current?.focus(), 60);
+                  if (onSaleFlowCompleted) {
+                    onSaleFlowCompleted();
+                  } else {
+                    setTimeout(() => searchInputRef.current?.focus(), 60);
+                  }
                 }}
                 className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
               >
@@ -2989,11 +3000,15 @@ export function PapelariaPdvView({
               type="button"
               onClick={() => {
                 setCompletedSaleModal(null);
-                setTimeout(() => searchInputRef.current?.focus(), 60);
+                if (onSaleFlowCompleted) {
+                  onSaleFlowCompleted();
+                } else {
+                  setTimeout(() => searchInputRef.current?.focus(), 60);
+                }
               }}
               className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider cursor-pointer transition"
             >
-              Nova Venda (Continuar no PDV)
+              {onSaleFlowCompleted ? "Concluir e Voltar ao Início" : "Nova Venda (Continuar no PDV)"}
             </button>
           </div>
         </div>

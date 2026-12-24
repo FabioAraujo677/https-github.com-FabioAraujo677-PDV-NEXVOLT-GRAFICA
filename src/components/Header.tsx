@@ -1,6 +1,5 @@
-import { ClipboardList, LayoutDashboard, Building2, TrendingDown, TrendingUp, DollarSign, LogOut, User as UserIcon, Cloud, CloudOff, Users, UserCheck, BarChart3, Boxes, Calculator, Clock, Calendar, Fingerprint, Package, Lock, Bell, Trash2, Check, X, Search, ShieldAlert, Trophy, Wallet, RefreshCw, Sun, Moon, Headphones, Coffee, Maximize, Minimize, Palette, Ruler, Volume2, VolumeX, FileText } from "lucide-react";
+import { Calculator, Calendar, Clock, Cloud, CloudOff, Bell, Fingerprint, FileText, Lock, LogOut, Maximize, Minimize, Moon, Package, Palette, RefreshCw, Search, ShieldAlert, Sun, Trophy, User as UserIcon, Volume2, VolumeX, Wallet } from "lucide-react";
 import React from "react";
-import { motion, AnimatePresence } from "motion/react";
 import { User } from "../types";
 import { isSuperDbConfigured } from "../superdb";
 import { NexvoltLogo } from "./NexvoltLogo";
@@ -63,16 +62,15 @@ interface HeaderProps {
   onGoalCardClick?: () => void;
 }
 
-export const Header = React.memo(function Header({ 
-  activeTab, 
-  setActiveTab, 
-  companyName, 
+export const Header = React.memo(function Header({
+  setActiveTab,
+  companyName,
   companyLogo,
-  currentUser, 
+  currentUser,
   onLogout,
   onForceLogout,
-  dailyMetaGoal, 
-  todayNetProfitLive, 
+  dailyMetaGoal,
+  todayNetProfitLive,
   todayRevenue = 0,
   todayExpense = 0,
   revenueLabel,
@@ -81,10 +79,8 @@ export const Header = React.memo(function Header({
   goalLabel,
   hideMetaValues,
   todaysDeliveriesCount,
-  todaysMaterialsCount,
   onDeliveriesClick,
   adminUnlocked = false,
-  onRequestAdminUnlock,
   onLockAdmin,
   onLocateClientClick,
   pendingSalesCount = 0,
@@ -92,13 +88,10 @@ export const Header = React.memo(function Header({
   onMetasSemanaClick,
   isCashRegisterOpen = false,
   onCashRegisterClick,
-  dbSyncing = false,
-  onOpenStandby,
   onOpenCheckout,
   artQueueCount = 0,
   onArtQueueClick,
   subscriptionAccess,
-  pendingSupportCount = 0,
   soundEnabled = true,
   onToggleSound,
   isOnline = true,
@@ -110,8 +103,6 @@ export const Header = React.memo(function Header({
   onProfitCardClick,
   onGoalCardClick,
 }: HeaderProps) {
-  const isGeneralAdmin = currentUser?.email === "sistemadevendaadm@gmail.com" || currentUser?.email === "sistemavendaadm@gmail.com" || currentUser?.email === "vendas.impactodigital2@gmail.com";
-
   const [isFullscreen, setIsFullscreen] = React.useState(!!document.fullscreenElement);
 
   React.useEffect(() => {
@@ -184,20 +175,6 @@ export const Header = React.memo(function Header({
     currentUser.role === "seller" ||
     (currentUser.owner_id && currentUser.owner_id !== currentUser.id && currentUser.role !== "administrador" && !currentUser.is_admin)
   );
-
-  const hasAttendantPermission = (perm: string): boolean => {
-    if (!isAttendant || adminUnlocked) return true;
-    const perms = Array.isArray(currentUser?.permissions) ? currentUser.permissions : [];
-    if (perms.length === 0) {
-      return ["ver_vendas", "registrar_caixa", "cadastrar_produtos", "ver_clientes"].includes(perm);
-    }
-    return perms.includes(perm);
-  };
-
-  const canViewClientes = hasAttendantPermission("ver_clientes");
-  const canViewProdutos = hasAttendantPermission("cadastrar_produtos");
-  const canViewRelatorios = hasAttendantPermission("ver_relatorios");
-  const canOperateCaixa = hasAttendantPermission("registrar_caixa");
 
   // Reminders state & sync
   const [reminders, setReminders] = React.useState<any[]>(() => {
@@ -349,407 +326,108 @@ export const Header = React.memo(function Header({
   const effectiveTodayExpense = todayExpense ?? 0;
 
   return (
-    <header className="border-b border-cyan-500/20 bg-[#090D16]/90 py-2 px-2 sm:px-3 md:py-2.5 md:px-4 relative md:sticky top-0 z-50 backdrop-blur-xl shadow-[0_10px_34px_rgba(0,0,0,0.55)] font-sans select-none w-full max-w-full overflow-x-hidden">
-      <div className="max-w-[1700px] 2xl:max-w-[1920px] mx-auto flex flex-col gap-2 md:gap-2.5 w-full min-w-0">
-        
+    <header className="border-b border-cyan-500/20 bg-[#070a12]/95 py-2.5 px-2.5 sm:px-4 md:py-3 md:px-6 relative md:sticky top-0 z-50 shadow-[0_12px_36px_rgba(0,0,0,0.65)] font-sans select-none w-full max-w-full overflow-x-hidden">
+      <div className="max-w-[1600px] mx-auto flex flex-col gap-2.5 w-full min-w-0">
+
         {/* ========================================================================= */}
-        {/* LINHA 1: BARRA SUPERIOR (100% RESPONSIVA COM RESUMO FINANCEIRO DO DIA)    */}
+        {/* LINHA 1: LOGO/EMPRESA + RELÓGIO/DATA + BLOCO DO USUÁRIO                    */}
         {/* ========================================================================= */}
-        <div className="flex flex-col 2xl:flex-row justify-between items-stretch 2xl:items-center gap-2.5 w-full min-w-0">
-          {/* Esquerda: Logo, Nome, Selos, Subtítulo, Relógio Digital e Data */}
-          <div className="flex flex-wrap items-center gap-2.5 md:gap-3.5 min-w-0 max-w-full">
-            <div className="flex items-center gap-2 md:gap-2.5 min-w-0 max-w-full">
-              <div className="relative flex items-center justify-center shrink-0 group">
-                <div className="absolute -inset-1.5 bg-gradient-to-r from-brand-magenta via-brand-cyan to-purple-600 rounded-2xl opacity-30 blur-lg group-hover:opacity-60 transition duration-1000 animate-pulse"></div>
-                {companyLogo ? (
-                  <div
-                    className="relative flex h-10 w-10 md:h-12 md:w-12 items-center justify-center bg-transparent rounded-xl border border-white/10 p-0.5 overflow-hidden"
+        <div className="flex flex-col xl:flex-row justify-between items-stretch xl:items-center gap-2.5 w-full min-w-0">
+          {/* Esquerda: Logo, Nome, Selos e Subtítulo */}
+          <div className="flex items-center gap-2.5 min-w-0 max-w-full">
+            <div className="relative flex items-center justify-center shrink-0 group">
+              <div className="absolute -inset-1 bg-gradient-to-r from-brand-magenta via-brand-cyan to-purple-600 rounded-2xl opacity-30 blur-md group-hover:opacity-60 transition duration-500" />
+              {companyLogo ? (
+                <div
+                  className="relative flex h-10 w-10 md:h-11 md:w-11 items-center justify-center bg-transparent rounded-xl border border-white/10 p-0.5 overflow-hidden"
+                  style={{ background: "transparent" }}
+                >
+                  <img
+                    src={companyLogo}
+                    alt={companyName || "Logo"}
                     style={{ background: "transparent" }}
-                  >
-                    <img 
-                      src={companyLogo} 
-                      alt={companyName || "Logo"} 
-                      style={{ background: "transparent" }}
-                      className="max-h-full max-w-full object-contain bg-transparent group-hover:scale-105 transition-transform duration-300"
-                      referrerPolicy="no-referrer"
-                    />
-                  </div>
-                ) : (
-                  <div className="relative flex h-10 w-10 md:h-12 md:w-12 items-center justify-center rounded-xl bg-slate-950 border border-slate-800 shadow-lg">
-                    <NexvoltLogo iconSize={30} />
-                  </div>
-                )}
-              </div>
-              <div className="flex flex-col justify-center min-w-0 max-w-full">
-                <h1 className="text-sm sm:text-base md:text-xl font-black tracking-tight text-white flex flex-wrap items-center gap-1.5 leading-tight drop-shadow-sm min-w-0">
-                  <span className="truncate max-w-[180px] sm:max-w-[300px] md:max-w-[420px]">
-                    {(companyName || "SISTEMA DE VENDAS").toUpperCase()}
-                  </span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-brand-magenta/25 text-brand-magenta border border-brand-magenta/40 font-black shadow-sm shrink-0">
-                    NÚCLEO
-                  </span>
-                  <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold hidden sm:inline-flex shrink-0">
-                    PREMIUM
-                  </span>
-                </h1>
-                <p className="text-[10px] md:text-[11px] text-slate-400 mt-0.5 font-medium tracking-wide truncate">
-                  Emissão de Recibos, Controle de Gastos e Lucros
-                </p>
-              </div>
-            </div>
-
-            <div className="hidden 2xl:block h-7 w-px bg-slate-800 mx-1" />
-
-            {/* Relógio Digital Futurista com Data */}
-            <div className="max-w-full min-w-0">
-              <LiveClock />
-            </div>
-          </div>
-
-          {/* Direita: 4 Mini-Cards Financeiros Dinâmicos e Clicáveis (Atalhos Rápidos) */}
-          <HeaderStats
-            effectiveTodayRevenue={effectiveTodayRevenue}
-            effectiveTodayExpense={effectiveTodayExpense}
-            resolvedRevenueLabel={resolvedRevenueLabel}
-            resolvedExpenseLabel={resolvedExpenseLabel}
-            resolvedProfitLabel={resolvedProfitLabel}
-            resolvedGoalLabel={resolvedGoalLabel}
-            hideMetaValues={hideMetaValues}
-            isOperacionalNegative={isOperacionalNegative}
-            hasExceededMeta={hasExceededMeta}
-            isAbatendoMetaFixa={isAbatendoMetaFixa}
-            isGoalReached={isGoalReached}
-            metaDiariaFixa={metaDiariaFixa}
-            saldoOperacionalHoje={saldoOperacionalHoje}
-            faltaParaMeta={faltaParaMeta}
-            progressPercent={progressPercent}
-            lucroLiquidoReal={lucroLiquidoReal}
-            onRevenueClick={() => (onRevenueCardClick ? onRevenueCardClick() : setActiveTab("dashboard"))}
-            onExpenseClick={() => (onExpenseCardClick ? onExpenseCardClick() : setActiveTab("gastos"))}
-            onProfitClick={() => (onProfitCardClick ? onProfitCardClick() : setActiveTab("relatorios"))}
-            onGoalClick={() => (onGoalCardClick ? onGoalCardClick() : setActiveTab("gastosMeta"))}
-          />
-        </div>
-
-        {/* Separator Line */}
-        <div className="border-t border-slate-800/60 w-full"></div>
-
-        {/* ========================================================================= */}
-        {/* LINHA 2: MENU DE NAVEGAÇÃO PRINCIPAL (2 FILEIRAS ORGANIZADAS)             */}
-        {/* ========================================================================= */}
-        <div className="flex flex-col gap-2 w-full">
-          {/* FILEIRA DE CIMA (2A): Tela de Descanso até Suporte — quebra limpa em qualquer largura */}
-          <div className="w-full flex flex-wrap items-center justify-start gap-1.5 md:gap-2 bg-[#111827]/85 backdrop-blur-md p-1.5 rounded-2xl border border-cyan-500/20 shadow-[0_4px_20px_rgba(0,0,0,0.35)] min-w-0">
-            {onOpenStandby && (
-              <button
-                type="button"
-                onClick={onOpenStandby}
-                className="flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-extrabold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-400/40 hover:border-emerald-300/70 shadow-[0_0_12px_rgba(16,185,129,0.16)]"
-                title="Voltar para a Tela de Início / Standby"
-              >
-                <Coffee className="h-4 w-4 text-emerald-300 shrink-0" />
-                <span>Tela de Descanso</span>
-              </button>
-            )}
-
-            <button
-              onClick={() => {
-                if (!isCashRegisterOpen) {
-                  onCashRegisterClick?.();
-                  return;
-                }
-                handleTabClick("sale", "Acesso à Nova Venda liberado por padrão.");
-              }}
-              disabled={!isCashRegisterOpen}
-              title={!isCashRegisterOpen ? "O Caixa do Dia Está Fechado. Abertura obrigatória para registrar vendas." : "Nova Venda"}
-              className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 whitespace-nowrap ${
-                !isCashRegisterOpen
-                  ? "bg-slate-900/40 text-slate-500 border border-slate-800 opacity-60 cursor-not-allowed"
-                  : activeTab === "sale" || activeTab === "papelaria" || activeTab === "celular"
-                    ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40 cursor-pointer"
-                    : "text-slate-300 hover:text-white hover:bg-white/5 cursor-pointer"
-              }`}
-            >
-              <ClipboardList className={`h-4 w-4 shrink-0 ${activeTab === "sale" || activeTab === "papelaria" || activeTab === "celular" ? "text-white" : "text-pink-400"}`} />
-              <span>Nova Venda</span>
-              {!isCashRegisterOpen && (
-                <span className="text-[9px] bg-red-950/80 border border-red-800/60 text-red-400 px-1.5 py-0.5 rounded font-mono uppercase font-black shrink-0">
-                  Bloqueado
-                </span>
-              )}
-            </button>
-
-            <button
-              onClick={() => handleTabClick("orcamento", "Acesso ao módulo de Orçamento.")}
-              className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                activeTab === "orcamento"
-                  ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                  : "text-slate-300 hover:text-white hover:bg-white/5"
-              }`}
-            >
-              <Ruler className={`h-4 w-4 shrink-0 ${activeTab === "orcamento" ? "text-white" : "text-amber-400"}`} />
-              <span>Orçamento</span>
-              {savedOrcamentosCount > 0 && (
-                <span
-                  className={`px-1.5 py-0.5 text-[10px] font-mono font-black rounded-full leading-none tabular-nums shrink-0 ${
-                    activeTab === "orcamento"
-                      ? "bg-white/25 text-white border border-white/30"
-                      : "bg-cyan-500/20 text-cyan-300 border border-cyan-400/40"
-                  }`}
-                  title={`${savedOrcamentosCount} orçamento(s) guardado(s)`}
-                >
-                  {savedOrcamentosCount}
-                </span>
-              )}
-            </button>
-
-            {(!isAttendant || adminUnlocked) ? (
-              <>
-                <button
-                  onClick={() => handleTabClick("dashboard", "Acesso ao Painel liberado.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    activeTab === "dashboard"
-                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                      : "text-slate-300 hover:text-white hover:bg-white/5"
-                  }`}
-                >
-                  <LayoutDashboard className={`h-4 w-4 shrink-0 ${activeTab === "dashboard" ? "text-white" : "text-cyan-400"}`} />
-                  <span>Painel</span>
-                </button>
-
-                <button
-                  onClick={() => handleTabClick("gastos", "Acesso à área de Despesas.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    activeTab === "gastos"
-                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                      : "text-slate-300 hover:text-white hover:bg-white/5"
-                  }`}
-                >
-                  <TrendingDown className={`h-4 w-4 shrink-0 ${activeTab === "gastos" ? "text-white" : "text-rose-400"}`} />
-                  <span className="flex items-center gap-1">
-                    Despesas {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-rose-400 shrink-0" />}
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => handleTabClick("gastosMeta", "Acesso ao Planejamento de Metas de Gastos.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    activeTab === "gastosMeta"
-                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                      : "text-slate-300 hover:text-white hover:bg-white/5"
-                  }`}
-                >
-                  <Calculator className={`h-4 w-4 shrink-0 ${activeTab === "gastosMeta" ? "text-white" : "text-sky-400"}`} />
-                  <span className="flex items-center gap-1">
-                    Gastos & Meta {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-pink-400 shrink-0" />}
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => handleTabClick("produtos", "Acesso ao controle de estoque de Produtos.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    activeTab === "produtos"
-                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                      : "text-slate-300 hover:text-white hover:bg-white/5"
-                  }`}
-                >
-                  <Boxes className={`h-4 w-4 shrink-0 ${activeTab === "produtos" ? "text-white" : "text-emerald-400"}`} />
-                  <span className="flex items-center gap-1">
-                    Produtos {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-emerald-400 shrink-0" />}
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => handleTabClick("clientes", "Acesso ao Cadastro de Clientes.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    activeTab === "clientes"
-                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                      : "text-slate-300 hover:text-white hover:bg-white/5"
-                  }`}
-                >
-                  <Users className={`h-4 w-4 shrink-0 ${activeTab === "clientes" ? "text-white" : "text-cyan-400"}`} />
-                  <span className="flex items-center gap-1">
-                    Clientes {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-cyan-400 shrink-0" />}
-                  </span>
-                </button>
-
-                <button
-                  onClick={() => handleTabClick("suporte", "Acesso ao Suporte / Pagamento.")}
-                  className={`relative flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    activeTab === "suporte"
-                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                      : "text-slate-300 hover:text-white hover:bg-white/5"
-                  }`}
-                >
-                  <Headphones className={`h-4 w-4 shrink-0 ${activeTab === "suporte" ? "text-white" : "text-violet-400"}`} />
-                  <span>Suporte / Pagamento</span>
-                  {isMasterUser && pendingSupportCount > 0 && (
-                    <span
-                      className="flex h-5 min-w-5 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[9px] font-black text-white shadow-md shadow-rose-500/40 shrink-0"
-                      title={`${pendingSupportCount} chamado(s) de suporte aguardando resposta`}
-                    >
-                      {pendingSupportCount}
-                    </span>
-                  )}
-                </button>
-              </>
-            ) : (
-              /* Permissões do Atendente */
-              <>
-                {canViewProdutos && (
-                  <button
-                    type="button"
-                    onClick={() => handleTabClick("produtos", "Acesso ao Catálogo de Produtos")}
-                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                      activeTab === "produtos"
-                        ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                        : "text-slate-300 hover:text-white hover:bg-white/5"
-                    }`}
-                  >
-                    <Boxes className={`h-4 w-4 shrink-0 ${activeTab === "produtos" ? "text-white" : "text-emerald-400"}`} />
-                    <span>Produtos</span>
-                  </button>
-                )}
-                {canViewClientes && (
-                  <button
-                    type="button"
-                    onClick={() => handleTabClick("clientes", "Acesso a Clientes")}
-                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                      activeTab === "clientes"
-                        ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                        : "text-slate-300 hover:text-white hover:bg-white/5"
-                    }`}
-                  >
-                    <Users className={`h-4 w-4 shrink-0 ${activeTab === "clientes" ? "text-white" : "text-cyan-400"}`} />
-                    <span>Clientes</span>
-                  </button>
-                )}
-                <button
-                  onClick={() => handleTabClick("suporte", "Acesso ao Suporte / Pagamento.")}
-                  className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                    activeTab === "suporte"
-                      ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                      : "text-slate-300 hover:text-white hover:bg-white/5"
-                  }`}
-                >
-                  <Headphones className={`h-4 w-4 shrink-0 ${activeTab === "suporte" ? "text-white" : "text-violet-400"}`} />
-                  <span>Suporte / Pagamento</span>
-                </button>
-              </>
-            )}
-          </div>
-
-          {/* FILEIRA DE BAIXO (2B): À esquerda Relatórios, Empresa, Atendentes, Usuários; À direita Cartão do Usuário */}
-          <div className="w-full flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-2 min-w-0">
-            {/* À esquerda: Relatórios, Empresa, Atendentes, Usuários com quebra de linha fluida */}
-            <div className="flex-1 min-w-0 flex flex-wrap items-center bg-[#111827]/85 backdrop-blur-md p-1.5 rounded-2xl border border-violet-500/20 gap-1.5 md:gap-2 shadow-[0_4px_16px_rgba(0,0,0,0.3)]">
-              <button
-                onClick={() => handleTabClick("relatorios", "Acesso aos Relatórios Financeiros.")}
-                className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                  activeTab === "relatorios"
-                    ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                    : "text-slate-300 hover:text-white hover:bg-white/5"
-                }`}
-              >
-                <BarChart3 className={`h-4 w-4 shrink-0 ${activeTab === "relatorios" ? "text-white" : "text-violet-400"}`} />
-                <span className="flex items-center gap-1">
-                  Relatórios {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-violet-400 shrink-0" />}
-                </span>
-              </button>
-
-              {(!isAttendant || adminUnlocked) && (
-                <>
-                  <button
-                    onClick={() => handleTabClick("company", "Acesso às Configurações da Empresa.")}
-                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                      activeTab === "company"
-                        ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                        : "text-slate-300 hover:text-white hover:bg-white/5"
-                    }`}
-                  >
-                    <Building2 className={`h-4 w-4 shrink-0 ${activeTab === "company" ? "text-white" : "text-pink-400"}`} />
-                    <span className="flex items-center gap-1">
-                      Empresa {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-pink-400 shrink-0" />}
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => handleTabClick("atendentes", "Acesso aos Atendentes.")}
-                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                      activeTab === "atendentes"
-                        ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                        : "text-slate-300 hover:text-white hover:bg-white/5"
-                    }`}
-                  >
-                    <UserCheck className={`h-4 w-4 shrink-0 ${activeTab === "atendentes" ? "text-white" : "text-cyan-400"}`} />
-                    <span className="flex items-center gap-1">
-                      Atendentes {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-cyan-400 shrink-0 font-bold" />}
-                    </span>
-                  </button>
-
-                  <button
-                    onClick={() => handleTabClick("usuarios", "Acesso ao controle de Usuários.")}
-                    className={`flex-1 min-w-fit flex items-center justify-center gap-1.5 md:gap-2 px-2.5 xl:px-4 py-1.5 md:py-2 text-xs xl:text-sm font-bold rounded-xl transition-all duration-200 cursor-pointer whitespace-nowrap ${
-                      activeTab === "usuarios"
-                        ? "bg-gradient-to-r from-pink-500 via-fuchsia-600 to-violet-600 text-white shadow-[0_0_20px_rgba(236,72,153,0.45)] border border-pink-300/40"
-                        : "text-slate-300 hover:text-white hover:bg-white/5"
-                    }`}
-                  >
-                    <Users className={`h-4 w-4 shrink-0 ${activeTab === "usuarios" ? "text-white" : "text-teal-400"}`} />
-                    <span className="flex items-center gap-1">
-                      Usuários {isAttendant && !adminUnlocked && <Lock className="h-2.5 w-2.5 text-teal-400 shrink-0 font-bold" />}
-                    </span>
-                  </button>
-                </>
-              )}
-            </div>
-
-            {/* Alinhado à direita: Cartão compacto do usuário logado */}
-            {currentUser && (
-              <div className="flex flex-wrap items-center bg-[#111827]/85 backdrop-blur-md p-1.5 px-3 rounded-2xl border border-cyan-500/25 gap-2 w-full xl:w-auto max-w-full min-w-0 justify-between xl:justify-end shadow-[0_4px_16px_rgba(0,0,0,0.3)]">
-                <div className="flex items-center gap-2">
-                  <div className="h-7 w-7 rounded-lg bg-brand-cyan/10 border border-brand-cyan/25 flex items-center justify-center text-brand-cyan font-semibold shrink-0">
-                    <UserIcon className="h-3.5 w-3.5" />
-                  </div>
-                  <div className="text-left leading-none min-w-0">
-                    <div className="flex items-center gap-1.5 flex-wrap">
-                      <p className="text-[11px] font-bold text-slate-200 truncate max-w-[110px] sm:max-w-[140px] xl:max-w-[180px]">{currentUser.name}</p>
-                      {isMasterUser ? (
-                        <span className="inline-flex items-center px-1.5 py-0.25 rounded text-[8px] font-black uppercase bg-gradient-to-r from-amber-500/25 to-purple-500/25 text-amber-300 border border-amber-500/40 shrink-0">
-                          👑 MASTER ADMIN
-                        </span>
-                      ) : isAttendant ? (
-                        <span className="inline-flex items-center px-1.5 py-0.25 rounded text-[7.5px] font-black uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0">
-                          👤 ATENDENTE
-                        </span>
-                      ) : (
-                        <span className="inline-flex items-center px-1.5 py-0.25 rounded text-[7.5px] font-black uppercase bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
-                          👑 ADMINISTRADOR
-                        </span>
-                      )}
-
-                      {!isMasterUser && subscriptionAccess?.showTrialBadge && subscriptionAccess.daysRemaining !== null && (
-                        <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-500/35 shrink-0">
-                          <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-amber-300 whitespace-nowrap">
-                            <Clock className="h-2.5 w-2.5 text-amber-400 shrink-0" />
-                            Teste Grátis: {subscriptionAccess.daysRemaining}{" "}
-                            {subscriptionAccess.daysRemaining === 1 ? "dia restante" : "dias restantes"}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onOpenCheckout?.()}
-                            className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer transition-colors whitespace-nowrap"
-                            title="Assinar plano mensal de R$ 24,99"
-                          >
-                            Assinar R$ 24,99
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    <p className="text-[8px] text-slate-500 font-mono mt-0.5 truncate">@{currentUser.username}</p>
-                  </div>
+                    className="max-h-full max-w-full object-contain bg-transparent group-hover:scale-105 transition-transform duration-300"
+                    referrerPolicy="no-referrer"
+                  />
                 </div>
+              ) : (
+                <div className="relative flex h-10 w-10 md:h-11 md:w-11 items-center justify-center rounded-xl bg-slate-950 border border-slate-800 shadow-lg">
+                  <NexvoltLogo iconSize={28} />
+                </div>
+              )}
+            </div>
+            <div className="flex flex-col justify-center min-w-0 max-w-full">
+              <h1 className="text-sm sm:text-base md:text-lg font-black tracking-tight text-white flex flex-wrap items-center gap-1.5 leading-tight drop-shadow-sm min-w-0">
+                <span className="truncate max-w-[190px] sm:max-w-[280px] md:max-w-[340px]">
+                  {(companyName || "SISTEMA DE VENDAS").toUpperCase()}
+                </span>
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-brand-magenta/25 text-brand-magenta border border-brand-magenta/40 font-black shadow-sm shrink-0">
+                  NÚCLEO
+                </span>
+                <span className="text-[9px] font-mono px-1.5 py-0.5 rounded-full bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-bold hidden sm:inline-flex shrink-0">
+                  PREMIUM
+                </span>
+              </h1>
+              <p className="text-[10px] md:text-[11px] text-slate-400 mt-0.5 font-medium tracking-wide truncate">
+                Emissão de Recibos, Controle de Gastos e Lucros
+              </p>
+            </div>
+          </div>
 
+          {/* Centro: Relógio Digital + Data */}
+          <div className="flex items-center xl:justify-center max-w-full min-w-0">
+            <LiveClock />
+          </div>
+
+          {/* Direita: Bloco do Usuário (• X Online, NUVEM, som, tela cheia e sair) */}
+          {currentUser && (
+            <div className="flex flex-wrap items-center bg-[#0d1322] p-1.5 px-3 rounded-2xl border border-cyan-500/25 gap-2 w-full xl:w-auto max-w-full min-w-0 justify-between xl:justify-end shadow-[0_4px_18px_rgba(0,0,0,0.4)]">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="h-7 w-7 rounded-lg bg-brand-cyan/15 border border-brand-cyan/30 flex items-center justify-center text-brand-cyan font-semibold shrink-0">
+                  <UserIcon className="h-3.5 w-3.5" />
+                </div>
+                <div className="text-left leading-none min-w-0">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <p className="text-[11px] font-bold text-slate-100 truncate max-w-[120px] sm:max-w-[150px]">
+                      {currentUser.name}
+                    </p>
+                    {isMasterUser ? (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[8px] font-black uppercase bg-gradient-to-r from-amber-500/25 to-purple-500/25 text-amber-300 border border-amber-500/40 shrink-0">
+                        MASTER ADMIN
+                      </span>
+                    ) : isAttendant ? (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[7.5px] font-black uppercase bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 shrink-0">
+                        ATENDENTE
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[7.5px] font-black uppercase bg-amber-500/15 text-amber-300 border border-amber-500/30 shrink-0">
+                        ADMINISTRADOR
+                      </span>
+                    )}
+
+                    {!isMasterUser && subscriptionAccess?.showTrialBadge && subscriptionAccess.daysRemaining !== null && (
+                      <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg bg-amber-500/10 border border-amber-500/35 shrink-0">
+                        <span className="inline-flex items-center gap-1 text-[9.5px] font-bold text-amber-300 whitespace-nowrap">
+                          <Clock className="h-2.5 w-2.5 text-amber-400 shrink-0" />
+                          Teste Grátis: {subscriptionAccess.daysRemaining}{" "}
+                          {subscriptionAccess.daysRemaining === 1 ? "dia restante" : "dias restantes"}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => onOpenCheckout?.()}
+                          className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase bg-amber-400 hover:bg-amber-300 text-slate-950 cursor-pointer transition-colors whitespace-nowrap"
+                          title="Assinar plano mensal de R$ 24,99"
+                        >
+                          Assinar R$ 24,99
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <p className="text-[8px] text-slate-500 font-mono mt-0.5 truncate">@{currentUser.username}</p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
                 {/* Monitor discreto de aparelhos online neste login (isolado por user_id) */}
                 <ActiveSessionsPill
                   currentUser={currentUser}
@@ -760,7 +438,7 @@ export const Header = React.memo(function Header({
                 <div className="shrink-0">
                   {!isOnline ? (
                     <div
-                      className="flex items-center gap-1 text-[8px] text-amber-300 bg-amber-950/60 border border-amber-500/45 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help whitespace-nowrap"
+                      className="flex items-center gap-1 text-[9px] text-amber-300 bg-amber-950/60 border border-amber-500/45 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help whitespace-nowrap"
                       title={
                         offlinePendingCount > 0
                           ? `Sem internet. ${offlinePendingCount} registro(s) na fila offline aguardando conexão.`
@@ -770,32 +448,32 @@ export const Header = React.memo(function Header({
                       <span className="h-1.5 w-1.5 rounded-full bg-orange-400 animate-pulse shrink-0" />
                       <span>
                         {offlinePendingCount > 0
-                          ? `Offline (${offlinePendingCount} ${offlinePendingCount === 1 ? "pendente" : "pendentes"})`
+                          ? `Offline (${offlinePendingCount})`
                           : "Offline"}
                       </span>
                     </div>
                   ) : offlinePendingCount > 0 ? (
                     <div
-                      className="flex items-center gap-1 text-[8px] text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help whitespace-nowrap"
+                      className="flex items-center gap-1 text-[9px] text-cyan-300 bg-cyan-950/60 border border-cyan-500/40 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help whitespace-nowrap"
                       title={`Sincronizando ${offlinePendingCount} registro(s) salvo(s) offline com o SuperDB...`}
                     >
-                      <RefreshCw className="h-2 w-2 text-cyan-400 animate-spin shrink-0" />
+                      <RefreshCw className="h-2.5 w-2.5 text-cyan-400 animate-spin shrink-0" />
                       <span>Sincronizando ({offlinePendingCount})</span>
                     </div>
                   ) : isSuperDbConfigured() ? (
-                    <div 
-                      className="flex items-center gap-1 text-[8px] text-emerald-400 bg-emerald-950/40 border border-emerald-900/50 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help"
+                    <div
+                      className="flex items-center gap-1 text-[9px] text-emerald-300 bg-emerald-950/55 border border-emerald-500/40 px-2.5 py-0.5 rounded-full font-mono font-bold select-none cursor-help"
                       title="Conectado à nuvem SuperDB em tempo real."
                     >
-                      <Cloud className="h-2 w-2 text-emerald-400" />
+                      <Cloud className="h-2.5 w-2.5 text-emerald-400" />
                       <span>NUVEM</span>
                     </div>
                   ) : (
-                    <div 
-                      className="flex items-center gap-1 text-[8px] text-slate-400 bg-slate-900/60 border border-slate-800 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help"
+                    <div
+                      className="flex items-center gap-1 text-[9px] text-slate-400 bg-slate-900/60 border border-slate-800 px-2 py-0.5 rounded-full font-mono font-bold select-none cursor-help"
                       title="Armazenamento local temporário."
                     >
-                      <CloudOff className="h-2 w-2 text-slate-500" />
+                      <CloudOff className="h-2.5 w-2.5 text-slate-500" />
                       <span>OFFLINE</span>
                     </div>
                   )}
@@ -815,7 +493,7 @@ export const Header = React.memo(function Header({
                         <span>ADMIN ON</span>
                       </button>
                     ) : (
-                      <div 
+                      <div
                         className="flex items-center gap-1 text-[8px] text-slate-400 bg-slate-900 border border-slate-800 px-2 py-0.5 rounded-full font-mono font-bold select-none"
                         title="Modo restrito para atendentes."
                       >
@@ -841,7 +519,7 @@ export const Header = React.memo(function Header({
                   </button>
                 )}
 
-                {/* Quick Sound Effects Toggle Button (🔊 / 🔇) */}
+                {/* Quick Sound Effects Toggle Button */}
                 {onToggleSound && (
                   <button
                     type="button"
@@ -898,18 +576,41 @@ export const Header = React.memo(function Header({
                   </button>
                 )}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
-        {/* Separator Line */}
-        <div className="border-t border-slate-800/60 w-full"></div>
+        {/* ========================================================================= */}
+        {/* LINHA 2: 4 INDICADORES FINANCEIROS 3D COM DEGRADÊ E BORDA NEON            */}
+        {/* ========================================================================= */}
+        <HeaderStats
+          effectiveTodayRevenue={effectiveTodayRevenue}
+          effectiveTodayExpense={effectiveTodayExpense}
+          resolvedRevenueLabel={resolvedRevenueLabel}
+          resolvedExpenseLabel={resolvedExpenseLabel}
+          resolvedProfitLabel={resolvedProfitLabel}
+          resolvedGoalLabel={resolvedGoalLabel}
+          hideMetaValues={hideMetaValues}
+          isOperacionalNegative={isOperacionalNegative}
+          hasExceededMeta={hasExceededMeta}
+          isAbatendoMetaFixa={isAbatendoMetaFixa}
+          isGoalReached={isGoalReached}
+          metaDiariaFixa={metaDiariaFixa}
+          saldoOperacionalHoje={saldoOperacionalHoje}
+          faltaParaMeta={faltaParaMeta}
+          progressPercent={progressPercent}
+          lucroLiquidoReal={lucroLiquidoReal}
+          onRevenueClick={() => (onRevenueCardClick ? onRevenueCardClick() : setActiveTab("dashboard"))}
+          onExpenseClick={() => (onExpenseCardClick ? onExpenseCardClick() : setActiveTab("gastos"))}
+          onProfitClick={() => (onProfitCardClick ? onProfitCardClick() : setActiveTab("relatorios"))}
+          onGoalClick={() => (onGoalCardClick ? onGoalCardClick() : setActiveTab("gastosMeta"))}
+        />
 
         {/* ========================================================================= */}
-        {/* LINHA 3: BARRA INFERIOR DE AÇÕES RÁPIDAS (SEM CORTAR OU VAZAR TEXTO)       */}
+        {/* LINHA 3: FAIXA ÚNICA DE ATALHOS OPERACIONAIS                              */}
         {/* ========================================================================= */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:flex 2xl:flex-wrap items-stretch gap-2 w-full min-w-0">
-          {/* Botão 1: MATERIAIS DE HOJE */}
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-0.5 w-full min-w-0">
+          {/* 1: MATERIAIS DE HOJE */}
           <button
             type="button"
             onClick={() => {
@@ -919,23 +620,23 @@ export const Header = React.memo(function Header({
               }
               onDeliveriesClick();
             }}
-            className={`w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-extrabold text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md ${
+            className={`min-h-[38px] flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full font-extrabold text-[11px] sm:text-xs leading-tight transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer border whitespace-nowrap ${
               todaysDeliveriesCount > 0
-                ? "bg-[#111827]/90 border-cyan-400/60 text-cyan-200 shadow-[0_0_18px_rgba(6,182,212,0.22)]"
-                : "bg-[#111827]/80 hover:bg-[#162033] border-slate-700/70 hover:border-cyan-400/50 text-slate-200"
+                ? "bg-gradient-to-r from-cyan-950/90 to-slate-950 border-cyan-400/65 text-cyan-200 shadow-[0_0_14px_rgba(6,182,212,0.22)]"
+                : "bg-gradient-to-r from-slate-900/95 to-slate-950 hover:border-cyan-400/60 border-cyan-500/35 text-cyan-100"
             }`}
             title="Clique para ver os clientes e materiais com entrega agendada para hoje"
           >
-            <Package className={`h-4 w-4 shrink-0 ${todaysDeliveriesCount > 0 ? "text-cyan-300" : "text-cyan-400/80"}`} />
-            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Materiais de Hoje</span>
+            <Package className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+            <span className="tracking-wide uppercase font-extrabold">Materiais de Hoje</span>
             {todaysDeliveriesCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/25 border border-cyan-400/40 text-[10px] font-mono font-black text-cyan-200 shrink-0">
+              <span className="px-1.5 py-0.5 rounded-full bg-cyan-500/25 border border-cyan-400/45 text-[10px] font-mono font-black text-cyan-200 shrink-0">
                 {todaysDeliveriesCount}
               </span>
             )}
           </button>
 
-          {/* Botão 2: Buscar Cliente & Pedidos */}
+          {/* 2: BUSCAR CLIENTE & PEDIDO */}
           <button
             type="button"
             onClick={() => {
@@ -945,14 +646,14 @@ export const Header = React.memo(function Header({
               }
               onLocateClientClick?.();
             }}
-            className="w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-extrabold text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center text-white bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 active:scale-95 transition-all duration-200 cursor-pointer shadow-[0_0_20px_rgba(6,182,212,0.35)] border border-cyan-300/50"
+            className="min-h-[38px] flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full font-extrabold text-[11px] sm:text-xs leading-tight text-cyan-100 bg-gradient-to-r from-blue-950/90 to-slate-950 hover:from-cyan-950/90 hover:to-blue-950/90 border border-cyan-400/50 hover:border-cyan-300 shadow-[0_0_14px_rgba(6,182,212,0.18)] active:scale-95 transition-all duration-200 cursor-pointer whitespace-nowrap"
             title="Buscar Cliente & Histórico de Pedidos"
           >
-            <Search className="h-4 w-4 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Buscar Cliente & Pedido</span>
+            <Search className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+            <span className="tracking-wide uppercase font-extrabold">Buscar Cliente & Pedido</span>
           </button>
 
-          {/* Botão 3: Retiradas (Materiais para Entregar & Saldos a Receber) */}
+          {/* 3: RETIRADAS */}
           <button
             type="button"
             onClick={() => {
@@ -962,71 +663,40 @@ export const Header = React.memo(function Header({
               }
               onRetiradasClick?.();
             }}
-            className={`w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-extrabold text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md ${
+            className={`min-h-[38px] flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full font-extrabold text-[11px] sm:text-xs leading-tight transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer border whitespace-nowrap ${
               pendingSalesCount > 0
-                ? "bg-[#111827]/90 hover:bg-amber-950/60 border-amber-400/65 hover:border-amber-300 text-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.22)]"
-                : "bg-[#111827]/80 hover:bg-[#162033] border-amber-500/35 hover:border-amber-400/70 text-amber-200/90"
+                ? "bg-gradient-to-r from-rose-950/90 to-slate-950 border-rose-400/60 hover:border-rose-300 text-rose-200 shadow-[0_0_14px_rgba(244,63,94,0.2)]"
+                : "bg-gradient-to-r from-slate-900/95 to-slate-950 border-rose-500/35 hover:border-rose-400/65 text-rose-200/90"
             }`}
-            title="Abrir Retirada de Material & Recebimento de Saldos (Confirmar Entrega ou Dar Baixa)"
+            title="Abrir Retirada de Material & Recebimento de Saldos"
           >
-            <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Retiradas</span>
-            <span
-              className={`min-w-[22px] h-5 px-1.5 rounded-md font-mono tabular-nums font-black text-[11px] flex items-center justify-center shrink-0 ${
-                pendingSalesCount > 0
-                  ? "bg-amber-400 text-slate-950 shadow-sm"
-                  : "bg-amber-950/70 text-amber-300 border border-amber-500/40"
-              }`}
-            >
-              {pendingSalesCount}
-            </span>
+            <ShieldAlert className="h-3.5 w-3.5 text-rose-400 shrink-0" />
+            <span className="tracking-wide uppercase font-extrabold">Retiradas ({pendingSalesCount})</span>
           </button>
 
-          {/* Botão 4: Orçamentos Guardados (Abertura Direta) */}
+          {/* 4: ORÇAMENTOS */}
           <button
             type="button"
             onClick={() => onOrcamentosClick?.()}
-            className={`w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-extrabold text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md ${
-              savedOrcamentosCount > 0
-                ? "bg-[#111827]/90 hover:bg-cyan-950/60 border-cyan-400/65 hover:border-cyan-300 text-cyan-200 shadow-[0_0_18px_rgba(6,182,212,0.24)]"
-                : "bg-[#111827]/80 hover:bg-[#162033] border-cyan-500/35 hover:border-cyan-400/70 text-cyan-200/90"
-            }`}
-            title="Abrir lista completa de Orçamentos Guardados (Nova Venda e Orçamentos & Medidas)"
+            className="min-h-[38px] flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full font-extrabold text-[11px] sm:text-xs leading-tight transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer border whitespace-nowrap bg-gradient-to-r from-amber-950/85 to-slate-950 border-amber-500/45 hover:border-amber-400 text-amber-200 shadow-[0_0_14px_rgba(245,158,11,0.16)]"
+            title="Abrir lista completa de Orçamentos Guardados"
           >
-            <FileText className="h-4 w-4 text-cyan-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Orçamentos</span>
-            <span
-              className={`min-w-[22px] h-5 px-1.5 rounded-md font-mono tabular-nums font-black text-[11px] flex items-center justify-center shrink-0 ${
-                savedOrcamentosCount > 0
-                  ? "bg-cyan-400 text-slate-950 shadow-sm"
-                  : "bg-cyan-950/70 text-cyan-300 border border-cyan-500/40"
-              }`}
-            >
-              {savedOrcamentosCount}
-            </span>
+            <FileText className="h-3.5 w-3.5 text-amber-400 shrink-0" />
+            <span className="tracking-wide uppercase font-extrabold">Orçamentos ({savedOrcamentosCount})</span>
           </button>
 
-          {/* Botão 5: Fila de Arte */}
+          {/* 5: FILA DE ARTES */}
           <button
             type="button"
             onClick={onArtQueueClick}
-            className="w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 bg-[#111827]/85 hover:bg-pink-950/50 backdrop-blur-md rounded-2xl border border-pink-500/45 hover:border-pink-400 text-slate-100 transition-all cursor-pointer text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center font-extrabold shadow-[0_0_16px_rgba(236,72,153,0.16)] active:scale-95"
+            className="min-h-[38px] flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full font-extrabold text-[11px] sm:text-xs leading-tight transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer border whitespace-nowrap bg-gradient-to-r from-purple-950/85 to-slate-950 border-purple-500/45 hover:border-purple-400 text-purple-200 shadow-[0_0_14px_rgba(168,85,247,0.16)]"
             title="Abrir Fila de Artes & Lembretes"
           >
-            <Palette className="h-4 w-4 text-pink-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Fila de Artes</span>
-            <span
-              className={`min-w-[22px] h-5 px-1.5 rounded-md font-mono tabular-nums font-black text-[11px] flex items-center justify-center shrink-0 ${
-                artQueueCount > 0
-                  ? "bg-pink-500 text-white shadow-sm"
-                  : "bg-pink-950/70 text-pink-300 border border-pink-500/40"
-              }`}
-            >
-              {artQueueCount}
-            </span>
+            <Palette className="h-3.5 w-3.5 text-purple-300 shrink-0" />
+            <span className="tracking-wide uppercase font-extrabold">Fila de Artes ({artQueueCount})</span>
           </button>
 
-          {/* Botão 6: Metas da Semana */}
+          {/* 6: METAS DA SEMANA */}
           <button
             type="button"
             onClick={() => {
@@ -1036,40 +706,40 @@ export const Header = React.memo(function Header({
               }
               onMetasSemanaClick?.();
             }}
-            className="w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 bg-[#111827]/85 hover:bg-emerald-950/50 backdrop-blur-md border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition-all cursor-pointer text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center font-extrabold rounded-2xl shadow-[0_0_16px_rgba(16,185,129,0.15)] active:scale-95"
+            className="min-h-[38px] flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full font-extrabold text-[11px] sm:text-xs leading-tight transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer border whitespace-nowrap bg-gradient-to-r from-amber-950/80 to-slate-950 border-yellow-500/45 hover:border-yellow-400 text-yellow-200 shadow-[0_0_14px_rgba(234,179,8,0.15)]"
             title="Ver Metas da Semana"
           >
-            <Trophy className="h-4 w-4 text-emerald-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Metas da Semana</span>
+            <Trophy className="h-3.5 w-3.5 text-yellow-400 shrink-0" />
+            <span className="tracking-wide uppercase font-extrabold">Metas da Semana</span>
           </button>
 
-          {/* Botão 7: Caixa Aberto / Caixa Fechado */}
+          {/* 7: CAIXA ABERTO / FECHADO */}
           <button
             type="button"
             onClick={onCashRegisterClick}
-            className={`w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-extrabold text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center transition-all cursor-pointer border backdrop-blur-md active:scale-95 ${
+            className={`min-h-[38px] flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full font-extrabold text-[11px] sm:text-xs leading-tight transition-all cursor-pointer border whitespace-nowrap active:scale-95 ${
               isCashRegisterOpen
-                ? "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/60 text-emerald-200 shadow-[0_0_18px_rgba(16,185,129,0.22)]"
-                : "bg-rose-500/15 hover:bg-rose-500/25 border-rose-400/60 text-rose-200 shadow-[0_0_18px_rgba(244,63,94,0.2)]"
+                ? "bg-gradient-to-r from-emerald-950/90 to-slate-950 border-emerald-400/60 hover:border-emerald-300 text-emerald-200 shadow-[0_0_14px_rgba(16,185,129,0.2)]"
+                : "bg-gradient-to-r from-rose-950/90 to-slate-950 border-rose-400/60 hover:border-rose-300 text-rose-200 shadow-[0_0_14px_rgba(244,63,94,0.2)]"
             }`}
             title={isCashRegisterOpen ? "Caixa Aberto (clique para gerenciar/fechar)" : "Caixa Fechado (clique para abrir o caixa)"}
           >
-            <Wallet className="h-4 w-4 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">
+            <span className={`h-2.5 w-2.5 rounded-full shrink-0 ${isCashRegisterOpen ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)]" : "bg-rose-400 shadow-[0_0_8px_rgba(251,113,133,0.85)]"}`} />
+            <Wallet className="h-3.5 w-3.5 shrink-0" />
+            <span className="tracking-wide uppercase font-extrabold">
               {isCashRegisterOpen ? "Caixa Aberto" : "Caixa Fechado"}
             </span>
-            <span className={`h-2 w-2 rounded-full shrink-0 ${isCashRegisterOpen ? "bg-emerald-400" : "bg-rose-400"}`} />
           </button>
 
-          {/* Botão 8: Calculadora */}
+          {/* 8: CALCULADORA */}
           <button
             type="button"
             onClick={() => setIsCalculatorOpen(true)}
-            className="w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 bg-[#111827]/85 hover:bg-violet-950/50 backdrop-blur-md border border-violet-500/45 hover:border-cyan-400 rounded-2xl text-cyan-200 hover:text-white transition-all cursor-pointer text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center font-extrabold shadow-[0_0_16px_rgba(139,92,246,0.16)] active:scale-95"
+            className="min-h-[38px] flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full font-extrabold text-[11px] sm:text-xs leading-tight transition-all cursor-pointer border whitespace-nowrap bg-gradient-to-r from-slate-900/95 to-slate-950 border-slate-600/60 hover:border-cyan-400/70 text-slate-200 hover:text-white shadow-[0_4px_12px_rgba(0,0,0,0.4)] active:scale-95"
             title="Abrir Calculadora Rápida"
           >
-            <Calculator className="h-4 w-4 text-cyan-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Calculadora</span>
+            <Calculator className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+            <span className="tracking-wide uppercase font-extrabold">Calculadora</span>
           </button>
         </div>
 

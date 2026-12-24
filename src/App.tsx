@@ -15,8 +15,10 @@ import { ClientSearchModal } from "./components/ClientSearchModal";
 import { ArtQueueModal, playArtReminderChime } from "./components/ArtQueueModal";
 import { GoalCelebrationModal } from "./components/GoalCelebrationModal";
 import { MonthlyBill } from "./components/MonthlyExpensesMeta";
-import { FloatingCalculatorWidget } from "./components/CalculatorModal";
+import { CalculatorModal, FloatingCalculatorWidget } from "./components/CalculatorModal";
 import { QuickAreaCalculatorModal } from "./components/QuickAreaCalculatorModal";
+import { FullscreenModuleShell } from "./components/FullscreenModuleShell";
+import { ActiveSessionsPill } from "./components/ActiveSessionsPill";
 import { GlobalToastContainer } from "./components/GlobalToastContainer";
 import {
   emitGlobalToast,
@@ -111,7 +113,7 @@ import {
 } from "./utils/backgroundPreferences";
 import { AuthScreen } from "./components/AuthScreen";
 import { AdminMensalistas } from "./components/AdminMensalistas";
-import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil, Printer, Smartphone } from "lucide-react";
+import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil, Printer, Smartphone, LayoutDashboard, Boxes, Users, BarChart3, Headphones, Coffee, Calculator, ClipboardList, Zap, ShoppingCart, Gamepad2 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { WeeklyGoalModal } from "./components/WeeklyGoalModal";
 import { TrialCountdown } from "./components/TrialCountdown";
@@ -882,19 +884,12 @@ export default function App() {
       }
     };
   }, [currentUser?.id, currentUser?.company_id, currentUser?.owner_id]);
-  const [isStandbyActive, setIsStandbyActive] = useState<boolean>(() => {
-    try {
-      const savedSession = sessionStorage.getItem("NUCLEO_STANDBY_ACTIVE");
-      if (savedSession !== null) {
-        return savedSession === "true";
-      }
-      const savedLocal = localStorage.getItem("NUCLEO_STANDBY_ACTIVE");
-      if (savedLocal !== null) {
-        return savedLocal === "true";
-      }
-    } catch (e) {}
-    return false;
-  });
+  const [isFullscreenModuleOpen, setIsFullscreenModuleOpen] = useState<boolean>(false);
+  const [isFullscreenCalcOpen, setIsFullscreenCalcOpen] = useState<boolean>(false);
+  const fullscreenOriginRef = useRef<"standby" | "main">("main");
+
+  const [isStandbyActive, setIsStandbyActive] = useState<boolean>(false);
+  const [startStandbyWithKiteGame, setStartStandbyWithKiteGame] = useState<boolean>(false);
 
   useEffect(() => {
     try {
@@ -903,7 +898,7 @@ export default function App() {
     } catch (e) {}
   }, [isStandbyActive]);
 
-  // Auto-Standby after 10 minutes (600,000ms) of user inactivity
+  // Auto-Standby after 2 minutes (120,000ms) of user inactivity
   useEffect(() => {
     if (!currentUser || isStandbyActive) return;
 
@@ -911,10 +906,12 @@ export default function App() {
 
     const resetInactivityTimer = () => {
       if (inactivityTimer) clearTimeout(inactivityTimer);
-      // 10 minutes = 10 * 60 * 1000 = 600,000 ms
+      // 2 minutes = 2 * 60 * 1000 = 120,000 ms
       inactivityTimer = setTimeout(() => {
+        setIsFullscreenModuleOpen(false);
+        setStartStandbyWithKiteGame(false);
         setIsStandbyActive(true);
-      }, 600000);
+      }, 120000);
     };
 
     const userActivityEvents = [
@@ -7554,29 +7551,34 @@ export default function App() {
   // Select client from table history to load into form edits
   const handleEditSale = (sale: Sale) => {
     requestAdminUnlock(() => {
+      if (!isFullscreenModuleOpen) {
+        fullscreenOriginRef.current = isStandbyActive ? "standby" : "main";
+      }
       setIsStandbyActive(false);
       if (isCelularOsSale(sale) || inferSaleSegment(sale) === "Celular") {
         setActiveEditingCelularSale(sale);
         setActiveEditingSale(null);
         setActiveTab("celular");
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        setIsFullscreenModuleOpen(true);
         return;
       }
       setActiveEditingCelularSale(null);
       setActiveEditingSale(sale);
-      // Auto shift focus to launcher tab
       setActiveTab("sale");
-      // Scroll smoothly to top
-      window.scrollTo({ top: 0, behavior: "smooth" });
+      setIsFullscreenModuleOpen(true);
     }, "Editar uma venda registrada exige autorização do Administrador.");
   };
 
   // Pre-fill a client name and phone for a new sale
   const handleNewOrderWithClient = (clientName: string, clientPhone: string) => {
-    setActiveEditingSale(null); // Clear any active editing sale to start a fresh sale
+    if (!isFullscreenModuleOpen) {
+      fullscreenOriginRef.current = isStandbyActive ? "standby" : "main";
+    }
+    setActiveEditingSale(null);
     setPreselectedClient({ name: clientName, phone: clientPhone });
+    setIsStandbyActive(false);
     setActiveTab("sale");
-    window.scrollTo({ top: 0, behavior: "smooth" });
+    setIsFullscreenModuleOpen(true);
   };
 
   // Delete sale record (deletes directly in SuperDB before updating local state and counters)
@@ -7714,17 +7716,55 @@ export default function App() {
     } catch {}
   };
 
-  const handleSwitchTab = (tab: "sale" | "papelaria" | "celular" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento") => {
+  const openModuleInFullscreen = useCallback(
+    (
+      tab: typeof activeTab,
+      originOverride?: "standby" | "main"
+    ) => {
+      if (!isFullscreenModuleOpen) {
+        fullscreenOriginRef.current =
+          originOverride || (isStandbyActive ? "standby" : "main");
+      }
+      setIsStandbyActive(false);
+      setActiveTab(tab);
+      setIsFullscreenModuleOpen(true);
+    },
+    [isFullscreenModuleOpen, isStandbyActive]
+  );
+
+  const handleCloseFullscreen = useCallback(
+    (options?: { toastMessage?: string }) => {
+      setIsFullscreenModuleOpen(false);
+      setIsFullscreenCalcOpen(false);
+      setActiveEditingSale(null);
+      setActiveEditingCelularSale(null);
+      setPendingOrcamentoToEdit(null);
+      if (fullscreenOriginRef.current === "standby") {
+        setIsStandbyActive(true);
+      } else {
+        setIsStandbyActive(false);
+      }
+      if (options?.toastMessage) {
+        addToast(options.toastMessage, "success");
+      }
+    },
+    [addToast]
+  );
+
+  const handleSwitchTab = (
+    tab: "sale" | "papelaria" | "celular" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento",
+    originOverride?: "standby" | "main"
+  ) => {
     if (tab === "sale" && !isGraficaEnabled) {
-      setActiveTab(defaultSaleTab);
+      openModuleInFullscreen(defaultSaleTab, originOverride);
       return;
     }
     if (tab === "papelaria" && !isPapelariaEnabled) {
-      setActiveTab(defaultSaleTab);
+      openModuleInFullscreen(defaultSaleTab, originOverride);
       return;
     }
     if (tab === "celular" && !isCelularEnabled) {
-      setActiveTab(defaultSaleTab);
+      openModuleInFullscreen(defaultSaleTab, originOverride);
       return;
     }
     if (tab === "adminMaster") {
@@ -7732,7 +7772,7 @@ export default function App() {
         addToast("Acesso negado: área exclusiva do Administrador Master.", "error");
         return;
       }
-      setActiveTab("adminMaster");
+      openModuleInFullscreen("adminMaster", originOverride);
       return;
     }
     if (!isRegisterOpenForToday && !isMasterUser) {
@@ -7764,10 +7804,10 @@ export default function App() {
         produtos: "Acesso ao Catálogo de Produtos exige autorização do Administrador."
       };
       requestAdminUnlock(() => {
-        setActiveTab(tab);
+        openModuleInFullscreen(tab, originOverride);
       }, messages[tab] || "Esta ação exige autorização do Administrador.");
     } else {
-      setActiveTab(tab);
+      openModuleInFullscreen(tab, originOverride);
     }
   };
 
@@ -7876,6 +7916,9 @@ export default function App() {
           if (isSuperDbConfigured()) {
             setIsCheckingCashStatus(true);
           }
+          setIsFullscreenModuleOpen(false);
+          setStartStandbyWithKiteGame(false);
+          setIsStandbyActive(false);
           setCurrentUser(user);
           localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(user));
           setFilterPeriod("today");
@@ -7895,6 +7938,8 @@ export default function App() {
 
   const executeActualLogout = async (options?: { remoteForceLogout?: boolean }) => {
     setExitCashCheckMode(false);
+    setIsFullscreenModuleOpen(false);
+    setIsFullscreenCalcOpen(false);
     const logoutUserId = currentUser?.id;
     const isRemoteForceLogout = Boolean(options?.remoteForceLogout);
     // Mark current device session inactive strictly under this user_id before clearing auth
@@ -8310,151 +8355,961 @@ export default function App() {
     );
   };
 
-  if (isStandbyActive) {
-    return (
-      <>
-        <StandbyScreen
-          companyProfile={company}
-          currentUser={currentUser}
-          onStartNewSale={() => {
-            if (!isRegisterOpenForToday && !isMasterUser) {
-              setShowCashRegisterModal(true);
-              return;
-            }
-            setIsStandbyActive(false);
-            setActiveTab(isGraficaEnabled ? "sale" : defaultSaleTab);
-          }}
-          onStartPapelariaSale={() => {
-            if (!isRegisterOpenForToday && !isMasterUser) {
-              setShowCashRegisterModal(true);
-              return;
-            }
-            setIsStandbyActive(false);
-            setActiveTab("papelaria");
-          }}
-          onStartCelularSale={() => {
-            if (!isRegisterOpenForToday && !isMasterUser) {
-              setShowCashRegisterModal(true);
-              return;
-            }
-            setIsStandbyActive(false);
-            setActiveTab("celular");
-          }}
-          onOpenOrcamentos={() => {
-            setIsStandbyActive(false);
-            setActiveTab("orcamento");
-            setShowSavedOrcamentosModal(true);
-          }}
-          onOpenPendingSales={() => {
-            setIsStandbyActive(false);
-            setActiveTab(defaultSaleTab);
-            setShowPendingModal(true);
-          }}
-          onOpenDeliveries={() => {
-            setIsStandbyActive(false);
-            setActiveTab(defaultSaleTab);
-            playAlertSound("info");
-            setShowLogisticsAiModal(true);
-            fetchLogisticsAi();
-          }}
-          onOpenGoalsModal={() => {
-            setIsStandbyActive(false);
-            setShowWeeklyGoalModal(true);
-          }}
-          onNavigateDock={(target) => {
-            if (target === "inicio") return;
-            if (target === "sale") {
-              if (!isRegisterOpenForToday && !isMasterUser) {
-                setShowCashRegisterModal(true);
-                return;
-              }
-              setIsStandbyActive(false);
-              setActiveTab(defaultSaleTab);
-              return;
-            }
-            if (target === "orcamento") {
-              setIsStandbyActive(false);
-              setActiveTab("orcamento");
-              return;
-            }
-            if (target === "artQueue") {
-              setIsStandbyActive(false);
-              setShowArtQueueModal(true);
-              return;
-            }
-            if (target === "entregas") {
-              setIsStandbyActive(false);
-              playAlertSound("info");
-              setShowLogisticsAiModal(true);
-              fetchLogisticsAi();
-              return;
-            }
-            setIsStandbyActive(false);
-            handleSwitchTab(target as any);
-          }}
-          onLogout={handleLogout}
-          isCashRegisterOpen={isRegisterOpenForToday}
-          onOpenCashRegister={() => {
-            setShowCashRegisterModal(true);
-          }}
-          pendingSalesCount={pendingSalesCount}
-          todaysDeliveriesCount={todaysDeliveries.length}
-          orcamentosCount={savedOrcamentosCount}
-          artQueueCount={artQueuePendingCount}
-          dailyGoalValue={todayEffectiveGoal > 0 ? todayEffectiveGoal : (goalType === "daily" ? goalValue : 0)}
-          todaySalesTotal={todayFinancialSummary.revenue}
-          todayNetProfit={todayNetProfitLive}
-          hideMetaValues={hideMetaValues}
-          enableGrafica={isGraficaEnabled}
-          enablePapelaria={isPapelariaEnabled}
-          enableCelular={isCelularEnabled}
-        />
+  const fullscreenMeta = (() => {
+    switch (activeTab) {
+      case "sale":
+        return {
+          title: activeEditingSale ? "Editar Venda" : "Nova Venda • Gráfica",
+          subtitle: "Lançamento completo, produção, entrega e recibos",
+          icon: <Printer className="h-5 w-5" />,
+          accent: "from-emerald-500/20 to-cyan-500/20 border-emerald-400/45 text-emerald-300",
+        };
+      case "papelaria":
+        return {
+          title: "Nova Venda • Papelaria",
+          subtitle: "PDV rápido de balcão e cupom térmico",
+          icon: <Pencil className="h-5 w-5" />,
+          accent: "from-cyan-500/20 to-indigo-500/20 border-cyan-400/45 text-cyan-300",
+        };
+      case "celular":
+        return {
+          title: "Nova Venda • Assistência & Celular",
+          subtitle: "Ordem de serviço, peças e garantia",
+          icon: <Smartphone className="h-5 w-5" />,
+          accent: "from-violet-500/20 to-fuchsia-500/20 border-violet-400/45 text-violet-300",
+        };
+      case "dashboard":
+        return {
+          title: "Painel Geral & Indicadores",
+          subtitle: "Visão consolidada de faturamento, metas e histórico",
+          icon: <LayoutDashboard className="h-5 w-5" />,
+          accent: "from-cyan-500/20 to-blue-500/20 border-cyan-400/45 text-cyan-300",
+        };
+      case "gastos":
+        return {
+          title: "Despesas da Empresa",
+          subtitle: "Lançamento de saídas, compras e custos operacionais",
+          icon: <TrendingDown className="h-5 w-5" />,
+          accent: "from-rose-500/20 to-amber-500/20 border-rose-400/45 text-rose-300",
+        };
+      case "gastosMeta":
+        return {
+          title: "Gastos Fixos & Meta Diária",
+          subtitle: "Planejamento mensal de contas e alvo de lucro",
+          icon: <Trophy className="h-5 w-5" />,
+          accent: "from-amber-500/20 to-fuchsia-500/20 border-amber-400/45 text-amber-300",
+        };
+      case "produtos":
+        return {
+          title: "Catálogo de Produtos",
+          subtitle: "Cadastro, preços, custos e segmentos",
+          icon: <Boxes className="h-5 w-5" />,
+          accent: "from-cyan-500/20 to-violet-500/20 border-cyan-400/45 text-cyan-300",
+        };
+      case "clientes":
+        return {
+          title: "Clientes & CRM",
+          subtitle: "Histórico completo de pedidos e saldo pendente",
+          icon: <Users className="h-5 w-5" />,
+          accent: "from-emerald-500/20 to-teal-500/20 border-emerald-400/45 text-emerald-300",
+        };
+      case "relatorios":
+        return {
+          title: "Relatórios Financeiros (DRE)",
+          subtitle: "Demonstrativo detalhado e exportação em PDF",
+          icon: <BarChart3 className="h-5 w-5" />,
+          accent: "from-fuchsia-500/20 to-cyan-500/20 border-fuchsia-400/45 text-fuchsia-300",
+        };
+      case "company":
+        return {
+          title: "Dados da Empresa",
+          subtitle: "Perfil comercial, logotipo, horários e configurações",
+          icon: <Building2 className="h-5 w-5" />,
+          accent: "from-pink-500/20 to-purple-500/20 border-pink-400/45 text-pink-300",
+        };
+      case "atendentes":
+        return {
+          title: "Atendentes & Auditoria",
+          subtitle: "Desempenho por operador e registro de exclusões",
+          icon: <UserCheck className="h-5 w-5" />,
+          accent: "from-cyan-500/20 to-sky-500/20 border-cyan-400/45 text-cyan-300",
+        };
+      case "usuarios":
+        return {
+          title: "Usuários & Permissões",
+          subtitle: "Gestão de contas e níveis de acesso",
+          icon: <Fingerprint className="h-5 w-5" />,
+          accent: "from-indigo-500/20 to-cyan-500/20 border-indigo-400/45 text-indigo-300",
+        };
+      case "suporte":
+        return {
+          title: "Suporte & Pagamento",
+          subtitle: "Atendimento, assinatura e status da conta",
+          icon: <Headphones className="h-5 w-5" />,
+          accent: "from-amber-500/20 to-cyan-500/20 border-amber-400/45 text-amber-300",
+        };
+      case "adminMaster":
+        return {
+          title: "Painel Master Admin",
+          subtitle: "Gestão central de assinaturas, usuários e suporte",
+          icon: <ShieldCheck className="h-5 w-5" />,
+          accent: "from-amber-500/25 to-orange-500/20 border-amber-400/50 text-amber-300",
+        };
+      default:
+        return {
+          title: "Orçamentos",
+          subtitle: "Cálculo rápido e geração de propostas",
+          icon: <ClipboardList className="h-5 w-5" />,
+          accent: "from-amber-500/20 to-cyan-500/20 border-amber-400/45 text-amber-300",
+        };
+    }
+  })();
 
-        {/* Synchronized Cash Register Session Opener/Closer Dialog Modal on Standby */}
-        <CashRegisterModal
-          isOpen={showCashRegisterModal}
-          onClose={() => {
-            setShowCashRegisterModal(false);
-            setExitCashCheckMode(false);
-          }}
-          cashRegister={cashRegister}
+  const hasFullscreenBlockingModalOpen = Boolean(
+    showCashRegisterModal ||
+      showPendingModal ||
+      showClientSearchModal ||
+      showArtQueueModal ||
+      showSavedOrcamentosModal ||
+      showLogisticsAiModal ||
+      reschedulingSale ||
+      adminUnlockOpen ||
+      showWeeklyGoalModal ||
+      showDailyGoalPrompt ||
+      showExitBackupModal ||
+      showSubscriptionModal ||
+      isQuickAreaCalcOpen ||
+      isFullscreenCalcOpen ||
+      ringingReminders.length > 0 ||
+      showAutoClosePrompt ||
+      showDailyBackupPrompt ||
+      showCongratsOverlay
+  );
+
+  const renderFullscreenHeaderExtra = () => {
+    if (activeTab === "sale" || activeTab === "papelaria" || activeTab === "celular") {
+      return (
+        <>
+          {activeModulesCount >= 2 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {isGraficaEnabled && (
+                <button
+                  type="button"
+                  onClick={() => handleSwitchTab("sale")}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-all cursor-pointer active:scale-95 shrink-0 ${
+                    activeTab === "sale"
+                      ? "bg-gradient-to-r from-emerald-500 via-teal-500 to-green-600 text-white border-emerald-200/80"
+                      : "bg-slate-950/80 hover:bg-slate-900 border-emerald-500/40 text-emerald-200 hover:text-white"
+                  }`}
+                >
+                  <Printer className="h-3.5 w-3.5 shrink-0" />
+                  <span className="text-[11px] font-black whitespace-nowrap">
+                    {activeEditingSale ? "Editar Venda" : "Gráfica"}
+                  </span>
+                </button>
+              )}
+              {isPapelariaEnabled && (
+                <button
+                  type="button"
+                  onClick={() => handleSwitchTab("papelaria")}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-all cursor-pointer active:scale-95 shrink-0 ${
+                    activeTab === "papelaria"
+                      ? "bg-gradient-to-r from-cyan-500 via-sky-500 to-indigo-600 text-white border-cyan-200/80"
+                      : "bg-slate-950/80 hover:bg-slate-900 border-cyan-500/40 text-cyan-200 hover:text-white"
+                  }`}
+                >
+                  <Pencil className="h-3.5 w-3.5 shrink-0" />
+                  <span className="text-[11px] font-black whitespace-nowrap">Papelaria</span>
+                </button>
+              )}
+              {isCelularEnabled && (
+                <button
+                  type="button"
+                  onClick={() => handleSwitchTab("celular")}
+                  className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full border transition-all cursor-pointer active:scale-95 shrink-0 ${
+                    activeTab === "celular"
+                      ? "bg-gradient-to-r from-violet-500 via-purple-600 to-fuchsia-600 text-white border-violet-200/80"
+                      : "bg-slate-950/80 hover:bg-slate-900 border-violet-500/40 text-violet-200 hover:text-white"
+                  }`}
+                >
+                  <Smartphone className="h-3.5 w-3.5 shrink-0" />
+                  <span className="text-[11px] font-black whitespace-nowrap">Celular</span>
+                </button>
+              )}
+            </div>
+          )}
+
+          {activeTab === "sale" && activeEditingSale && (
+            <button
+              type="button"
+              onClick={() => setActiveEditingSale(null)}
+              className="px-2.5 py-1 rounded-lg border border-red-500/30 text-red-300 bg-red-950/30 hover:bg-red-950/50 transition-all cursor-pointer text-[11px] font-bold whitespace-nowrap"
+            >
+              Cancelar Edição ({activeEditingSale.clientName.split(" ")[0]})
+            </button>
+          )}
+        </>
+      );
+    }
+
+    if (dbSyncing) {
+      return (
+        <div className="px-2.5 py-1 bg-slate-950 text-emerald-400 rounded-lg border border-emerald-950 flex items-center gap-1 text-[11px] font-bold">
+          <RefreshCw className="h-3 w-3 animate-spin" />
+          <span className="hidden sm:inline">Sincronizando</span>
+        </div>
+      );
+    }
+
+    return null;
+  };
+
+  const renderPeriodToolbar = () => (
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-2.5 md:p-3 bg-[#0c0d18] rounded-xl border border-slate-800 shadow-md">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-[10px] uppercase font-black text-slate-400 tracking-wider font-mono">
+          Filtro de Período:
+        </span>
+        <div className="flex flex-wrap gap-1 bg-slate-950 p-[3px] rounded-lg border border-slate-850 max-w-full">
+          {(["all", "today", "yesterday", "week", "custom"] as const).map((period) => (
+            <button
+              key={period}
+              type="button"
+              onClick={() => applyGlobalPeriod(period)}
+              className={`px-2.5 py-1 text-[11px] font-extrabold rounded-md transition-all cursor-pointer whitespace-nowrap ${
+                filterPeriod === period
+                  ? "bg-brand-cyan/20 text-brand-cyan font-black"
+                  : "text-slate-400 hover:text-slate-200"
+              }`}
+            >
+              {period === "all"
+                ? "Tudo"
+                : period === "today"
+                  ? "Hoje"
+                  : period === "yesterday"
+                    ? "Ontem"
+                    : period === "week"
+                      ? "7 dias"
+                      : "Por Data"}
+            </button>
+          ))}
+        </div>
+      </div>
+
+      {filterPeriod === "custom" && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-400 w-full sm:w-auto min-w-0">
+          <input
+            type="date"
+            value={customStartDate}
+            onChange={(e) => handleGlobalDateRangeChange(e.target.value, customEndDate)}
+            className="bg-slate-950 border border-slate-850 rounded-lg px-2 py-1 text-xs text-brand-cyan font-mono font-bold focus:outline-none focus:border-brand-cyan transition-all flex-1 sm:flex-initial min-w-[125px] max-w-full"
+          />
+          <span className="text-slate-500 text-[10px]">Até</span>
+          <input
+            type="date"
+            value={customEndDate}
+            onChange={(e) => handleGlobalDateRangeChange(customStartDate, e.target.value)}
+            className="bg-slate-950 border border-slate-850 rounded-lg px-2 py-1 text-xs text-brand-cyan font-mono font-bold focus:outline-none focus:border-brand-cyan transition-all flex-1 sm:flex-initial min-w-[125px] max-w-full"
+          />
+        </div>
+      )}
+    </div>
+  );
+
+  const renderActiveModuleContent = () => {
+    if (activeTab === "adminMaster" && isMasterUser) {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <AdminPanel
+            isMasterUser={isMasterUser}
+            currentUserEmail={currentUser?.email || ""}
+            initialTab={masterAdminInitialTab}
+            onPendingSupportChange={setPendingSupportCount}
+          />
+        </React.Suspense>
+      );
+    }
+
+    if (!isRegisterOpenForToday && !isMasterUser) {
+      return (
+        <ClosedRegisterGate
+          onOpenRegisterClick={() => setShowCashRegisterModal(true)}
+          operatorName={currentUser?.name || currentUser?.username}
+        />
+      );
+    }
+
+    if (activeTab === "company") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <CompanySettings
+            company={company}
+            onSaveCompany={async (updatedCompany, skipRemoteSave = false) => {
+              setIsSavingCompanyProfile(true);
+              try {
+                if (!skipRemoteSave && currentUser) {
+                  const targetCompanyId = resolveCompanyId(currentUser);
+                  companyLoadedForUserId.current = targetCompanyId;
+                  const success = await dbSaveCompanyProfile(targetCompanyId, {
+                    ...company,
+                    ...updatedCompany,
+                    subscriptionStatus:
+                      updatedCompany.subscriptionStatus ?? company.subscriptionStatus,
+                    trialEndsAt:
+                      updatedCompany.trialEndsAt ?? company.trialEndsAt,
+                    paidUntil:
+                      updatedCompany.paidUntil ?? company.paidUntil,
+                    lastPaymentId:
+                      updatedCompany.lastPaymentId ?? company.lastPaymentId,
+                    isLifetime:
+                      updatedCompany.isLifetime ?? updatedCompany.is_lifetime ?? company.isLifetime,
+                    is_lifetime:
+                      updatedCompany.is_lifetime ?? updatedCompany.isLifetime ?? company.is_lifetime,
+                  });
+                  if (!success) {
+                    addToast("❌ Erro ao salvar dados da empresa no SuperDB.", "error");
+                    return false;
+                  }
+                }
+
+                setCompany((prev) => {
+                  const merged: CompanyProfile = {
+                    ...prev,
+                    ...updatedCompany,
+                    subscriptionStatus:
+                      updatedCompany.subscriptionStatus ?? prev.subscriptionStatus,
+                    trialEndsAt:
+                      updatedCompany.trialEndsAt ?? prev.trialEndsAt,
+                    paidUntil:
+                      updatedCompany.paidUntil ?? prev.paidUntil,
+                    lastPaymentId:
+                      updatedCompany.lastPaymentId ?? prev.lastPaymentId,
+                    isLifetime:
+                      updatedCompany.isLifetime ?? updatedCompany.is_lifetime ?? prev.isLifetime,
+                    is_lifetime:
+                      updatedCompany.is_lifetime ?? updatedCompany.isLifetime ?? prev.is_lifetime,
+                  };
+                  try {
+                    localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
+                    if (merged.tradingName) {
+                      localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", merged.tradingName);
+                    }
+                    window.dispatchEvent(new CustomEvent("company_remote_sync", { detail: merged }));
+                  } catch (e) {}
+                  return merged;
+                });
+
+                if (!skipRemoteSave) {
+                  addToast("Informações da empresa salvas com sucesso! 🏢", "success");
+                }
+                return true;
+              } finally {
+                setIsSavingCompanyProfile(false);
+              }
+            }}
+            soundEnabled={soundEnabled}
+            onToggleSound={handleToggleSound}
+            currentUser={currentUser}
+            onRefreshData={triggerRemoteSync}
+            onGoToStandby={() => {
+              setIsFullscreenModuleOpen(false);
+              setIsStandbyActive(true);
+            }}
+            cashRegister={cashRegister}
+            onOpenRegister={handleOpenRegister}
+            onCloseRegister={handleCloseRegister}
+            onNavigateToAtendentes={() => handleSwitchTab("atendentes")}
+            addToast={addToast}
+          />
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === "sale") {
+      return (
+        <div className="space-y-6">
+          <SaleForm
+            onSaleSaved={handleSaleSaved}
+            onBudgetSaved={handleBudgetSaved}
+            onOrcamentoCreated={() => {
+              setShowSavedOrcamentosModal(true);
+            }}
+            onBudgetExecuted={handleBudgetExecuted}
+            onSaleFlowCompleted={(action) => {
+              const msg =
+                action === "budget"
+                  ? "Orçamento salvo com sucesso!"
+                  : action === "budget_executed"
+                    ? "Orçamento convertido em venda com sucesso!"
+                    : "Venda finalizada e salva com sucesso!";
+              handleCloseFullscreen({ toastMessage: msg });
+            }}
+            onRefreshCatalog={async () => {
+              const companyOwnerId = resolveCompanyId(currentUser);
+              if (!companyOwnerId || !isSuperDbConfigured()) return;
+              try {
+                const fresh = await dbGetCatalogProducts(companyOwnerId);
+                if (fresh) {
+                  setCatalogProducts(fresh);
+                }
+              } catch (err) {
+                console.warn("Erro ao recarregar produtos:", err);
+              }
+            }}
+            activeEditingSale={activeEditingSale}
+            clearActiveEditing={() => setActiveEditingSale(null)}
+            company={company}
+            catalogProducts={catalogProducts}
+            onCatalogProductAdded={(newProduct) => {
+              setCatalogProducts((prev) => {
+                const exists = prev.some(
+                  (p) =>
+                    String(p.id) === String(newProduct.id) ||
+                    p.description.trim().toLowerCase() === newProduct.description.trim().toLowerCase()
+                );
+                if (exists) return prev;
+                const updated = [newProduct, ...prev];
+                syncTenantProductsCache(resolveCompanyId(currentUser), updated);
+                return updated;
+              });
+            }}
+            existingSales={sales}
+            locateClientClicks={locateClientClicks}
+            currentUser={currentUser}
+            adminUnlocked={adminUnlocked}
+            onRequestAdminUnlock={requestAdminUnlock}
+            preselectedClient={preselectedClient}
+            clearPreselectedClient={() => setPreselectedClient(null)}
+            cashRegister={cashRegister}
+            isGlobalRegisterOpen={isRegisterOpenForToday}
+            onRequestOpenRegister={() => {
+              setShowCashRegisterModal(true);
+            }}
+            onDirtyChange={setHasUnsavedChanges}
+          />
+
+          <div className="pt-6 border-t border-slate-850">
+            <SalesHistory
+              sales={sales}
+              budgets={unifiedBudgets}
+              onDeleteSale={handleDeleteSale}
+              onDeleteBudget={handleDeleteBudget}
+              onEditSale={handleEditSale}
+              onEditBudget={handleEditSale}
+              onExecuteBudget={handleExecuteBudget}
+              onImportBackup={handleImportBackup}
+              company={company}
+              onSaveSale={handleSaleSaved}
+              statusFilter={salesStatusFilter}
+              setStatusFilter={setSalesStatusFilter}
+              dateFilter={salesDateFilter}
+              setDateFilter={applyGlobalPeriod}
+              customDate={customDate}
+              setCustomDate={setCustomDate}
+              customStartDate={customStartDate}
+              customEndDate={customEndDate}
+              setCustomStartDate={(d) => handleGlobalDateRangeChange(d, customEndDate)}
+              setCustomEndDate={(d) => handleGlobalDateRangeChange(customStartDate, d)}
+              onDateRangeChange={handleGlobalDateRangeChange}
+              currentUser={currentUser}
+              isAttendant={isAttendant}
+              adminUnlocked={adminUnlocked}
+              onRequestAdminUnlock={requestAdminUnlock}
+              selectedSegmentFilter={selectedSegmentFilter}
+              onSelectedSegmentChange={setSelectedSegmentFilter}
+            />
+          </div>
+        </div>
+      );
+    }
+
+    if (activeTab === "papelaria") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <PapelariaPdvView
+            catalogProducts={catalogProducts}
+            setCatalogProducts={setCatalogProducts}
+            company={company}
+            onCompanyUpdate={(updatedProfile) => {
+              setCompany((prev) => {
+                const merged: CompanyProfile = {
+                  ...prev,
+                  ...updatedProfile,
+                  subscriptionStatus:
+                    updatedProfile.subscriptionStatus ?? prev.subscriptionStatus,
+                  trialEndsAt:
+                    updatedProfile.trialEndsAt ?? prev.trialEndsAt,
+                  paidUntil:
+                    updatedProfile.paidUntil ?? prev.paidUntil,
+                  lastPaymentId:
+                    updatedProfile.lastPaymentId ?? prev.lastPaymentId,
+                  isLifetime:
+                    updatedProfile.isLifetime ?? updatedProfile.is_lifetime ?? prev.isLifetime,
+                  is_lifetime:
+                    updatedProfile.is_lifetime ?? updatedProfile.isLifetime ?? prev.is_lifetime,
+                };
+                try {
+                  localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
+                } catch {}
+                return merged;
+              });
+            }}
+            currentUser={currentUser}
+            existingSales={sales}
+            isGlobalRegisterOpen={isRegisterOpenForToday}
+            onRequestOpenRegister={() => setShowCashRegisterModal(true)}
+            onSaleSaved={handleSaleSaved}
+            onSaleFlowCompleted={() => {
+              handleCloseFullscreen({
+                toastMessage: "Venda Papelaria finalizada e salva com sucesso!",
+              });
+            }}
+            onBackToSales={() => handleCloseFullscreen()}
+            addToast={addToast}
+          />
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === "celular") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <div className="space-y-6">
+            <CelularAssistenciaView
+              catalogProducts={catalogProducts}
+              setCatalogProducts={setCatalogProducts}
+              company={company}
+              onCompanyUpdate={(updatedProfile) => {
+                setCompany((prev) => {
+                  const merged: CompanyProfile = {
+                    ...prev,
+                    ...updatedProfile,
+                    subscriptionStatus:
+                      updatedProfile.subscriptionStatus ?? prev.subscriptionStatus,
+                    trialEndsAt:
+                      updatedProfile.trialEndsAt ?? prev.trialEndsAt,
+                    paidUntil:
+                      updatedProfile.paidUntil ?? prev.paidUntil,
+                    lastPaymentId:
+                      updatedProfile.lastPaymentId ?? prev.lastPaymentId,
+                    isLifetime:
+                      updatedProfile.isLifetime ?? updatedProfile.is_lifetime ?? prev.isLifetime,
+                    is_lifetime:
+                      updatedProfile.is_lifetime ?? updatedProfile.isLifetime ?? prev.is_lifetime,
+                  };
+                  try {
+                    localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
+                  } catch {}
+                  return merged;
+                });
+              }}
+              currentUser={currentUser}
+              existingSales={sales}
+              isGlobalRegisterOpen={isRegisterOpenForToday}
+              onRequestOpenRegister={() => setShowCashRegisterModal(true)}
+              onSaleSaved={handleSaleSaved}
+              onBudgetSaved={handleBudgetSaved}
+              onBudgetExecuted={handleBudgetExecuted}
+              onSaleFlowCompleted={(isBudget) => {
+                handleCloseFullscreen({
+                  toastMessage: isBudget
+                    ? "Orçamento de OS salvo com sucesso!"
+                    : "Ordem de Serviço / Venda finalizada e salva com sucesso!",
+                });
+              }}
+              activeEditingSale={activeEditingCelularSale}
+              clearActiveEditing={() => setActiveEditingCelularSale(null)}
+              onBackToSales={() => handleCloseFullscreen()}
+              addToast={addToast}
+            />
+
+            <div className="pt-6 border-t border-slate-850">
+              <SalesHistory
+                sales={sales}
+                budgets={unifiedBudgets}
+                onDeleteSale={handleDeleteSale}
+                onDeleteBudget={handleDeleteBudget}
+                onEditSale={handleEditSale}
+                onEditBudget={handleEditSale}
+                onExecuteBudget={handleExecuteBudget}
+                onImportBackup={handleImportBackup}
+                company={company}
+                onSaveSale={handleSaleSaved}
+                statusFilter={salesStatusFilter}
+                setStatusFilter={setSalesStatusFilter}
+                dateFilter={salesDateFilter}
+                setDateFilter={applyGlobalPeriod}
+                customDate={customDate}
+                setCustomDate={setCustomDate}
+                customStartDate={customStartDate}
+                customEndDate={customEndDate}
+                setCustomStartDate={(d) => handleGlobalDateRangeChange(d, customEndDate)}
+                setCustomEndDate={(d) => handleGlobalDateRangeChange(customStartDate, d)}
+                onDateRangeChange={handleGlobalDateRangeChange}
+                currentUser={currentUser}
+                isAttendant={isAttendant}
+                adminUnlocked={adminUnlocked}
+                onRequestAdminUnlock={requestAdminUnlock}
+                selectedSegmentFilter={selectedSegmentFilter}
+                onSelectedSegmentChange={setSelectedSegmentFilter}
+              />
+            </div>
+          </div>
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === "gastos") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <div className="space-y-4">
+            {renderPeriodToolbar()}
+            <ExpensesManager
+              expenses={expenses}
+              onAddExpense={handleAddExpense}
+              onDeleteExpense={handleDeleteExpense}
+              sales={sales}
+              bills={bills}
+              daysWorked={daysWorked}
+              cashRegister={cashRegister}
+              onRequestOpenRegister={() => {
+                setShowCashRegisterModal(true);
+              }}
+              currentUser={currentUser}
+              adminUnlocked={adminUnlocked}
+              globalFilterPeriod={filterPeriod}
+              globalStartDate={customStartDate}
+              globalEndDate={customEndDate}
+              onSelectGlobalPeriod={applyGlobalPeriod}
+              onGlobalDateRangeChange={handleGlobalDateRangeChange}
+              company={company}
+              selectedSegmentFilter={selectedSegmentFilter}
+            />
+          </div>
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === "gastosMeta") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <MonthlyExpensesMeta
+            todayNetProfit={todayNetProfitLive}
+            bills={bills}
+            setBills={setBills}
+            daysWorked={daysWorked}
+            setDaysWorked={setDaysWorked}
+            currentUser={currentUser}
+          />
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === "usuarios") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <UsersManager
+            currentUser={currentUser}
+            onUpdateCurrentUser={handleUpdateCurrentUser}
+            onNavigateToAtendentes={() => handleSwitchTab("atendentes")}
+          />
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === "relatorios") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <div className="space-y-4">
+            {renderPeriodToolbar()}
+            <FinancialReports
+              sales={sales}
+              expenses={expenses}
+              company={company}
+              cashRegister={cashRegister}
+              filterPeriod={filterPeriod}
+              customStartDate={customStartDate}
+              customEndDate={customEndDate}
+              onSelectPeriod={applyGlobalPeriod}
+              onDateRangeChange={handleGlobalDateRangeChange}
+              periodGoal={headerPeriodSummary.goal}
+              dailyMetaGoal={dailyMetaGoal}
+              customWeekdayGoals={customWeekdayGoals}
+            />
+          </div>
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === "produtos") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <ProductCatalogManager
+            catalogProducts={catalogProducts}
+            setCatalogProducts={setCatalogProducts}
+            addToast={addToast}
+            currentUser={currentUser}
+            company={company}
+          />
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === "clientes") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <ClientesManager
+            addToast={addToast}
+            currentUser={currentUser}
+            sales={sales}
+            onNewOrderWithClient={handleNewOrderWithClient}
+            onEditSale={handleEditSale}
+            onSaveSale={handleSaleSaved}
+            company={company}
+            adminUnlocked={adminUnlocked}
+          />
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === "atendentes") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <AttendantsManager
+            currentUser={currentUser}
+            sales={sales}
+            budgets={budgets}
+            expenses={expenses}
+            deletionRecords={deletionAuditRecords}
+            onClearDeletions={handleClearDeletionRecords}
+            company={company}
+          />
+        </React.Suspense>
+      );
+    }
+
+    if (activeTab === "suporte") {
+      return (
+        <React.Suspense fallback={<LazyLoader />}>
+          <SupportPanel
+            currentUser={currentUser}
+            company={company}
+            subscriptionAccess={companySubscriptionAccess}
+            onOpenCheckout={(method) => {
+              setCheckoutInitialMethod(method || null);
+              setShowSubscriptionModal(true);
+            }}
+            addToast={addToast}
+          />
+        </React.Suspense>
+      );
+    }
+
+    return (
+      <div className="space-y-6">
+        {renderPeriodToolbar()}
+        <MetricsCards
           sales={sales}
           expenses={expenses}
-          activeOperatorName={currentUser?.name || ""}
-          onOpenRegister={async (valorAbertura, operador) => {
-            await handleOpenRegister(valorAbertura, operador);
-            setIsStandbyActive(false);
-            setActiveTab(defaultSaleTab);
-          }}
-          onCloseRegister={handleCloseRegister}
-          currentUser={currentUser}
-          adminUnlocked={adminUnlocked}
-          isCashRegisterOpen={isRegisterOpenForToday}
-          onRefreshRegister={handleRefreshRegisterStable}
-          exitFlowActive={isExitCashCheckActive}
-          onShiftSwitchLogout={() => {
-            setShowCashRegisterModal(false);
-            setExitCashCheckMode(false);
-            executeActualLogout();
-          }}
+          company={company}
+          selectedSegmentFilter={selectedSegmentFilter}
+          cashRegister={cashRegister}
+          filterPeriod={filterPeriod}
+          customDate={customDate}
+          customStartDate={customStartDate}
+          customEndDate={customEndDate}
+          isDailyGoalAchieved={headerPeriodSummary.goal > 0 && headerPeriodSummary.netProfit >= headerPeriodSummary.goal}
+          dailyGoalValue={headerPeriodSummary.goal}
+          onPendingClick={() => setShowPendingModal(true)}
+          onWeeklyGoalClick={() => setShowWeeklyGoalModal(true)}
+          onCardClick={handleCardClick}
         />
 
-        <AdminUnlockModal
-          isOpen={adminUnlockOpen}
-          onClose={() => {
-            setAdminUnlockOpen(false);
-            setAdminUnlockSuccessCallback(null);
-          }}
-          onSuccess={handleAdminUnlockSuccess}
-          currentUser={currentUser}
-          message={adminUnlockMessage}
-        />
+        <div id="charts-section">
+          <DashboardCharts
+            sales={sales}
+            expenses={expenses}
+            company={company}
+            selectedSegmentFilter={selectedSegmentFilter}
+            goalValue={goalValue}
+            setGoalValue={setGoalValue}
+            goalType={goalType}
+            setGoalType={setGoalType}
+            onPlayBeep={playGoalBeep}
+            filterPeriod={filterPeriod}
+            setFilterPeriod={applyGlobalPeriod}
+            customDate={customDate}
+            setCustomDate={setCustomDate}
+            customStartDate={customStartDate}
+            customEndDate={customEndDate}
+          />
+        </div>
 
-        {/* Exit Backup Prompt Modal available directly on Standby screen */}
-        {renderExitBackupModal()}
-      </>
+        <div id="sales-history-section" className="pt-4 scroll-mt-6">
+          <SalesHistory
+            sales={sales}
+            budgets={unifiedBudgets}
+            onDeleteSale={handleDeleteSale}
+            onDeleteBudget={handleDeleteBudget}
+            onEditSale={handleEditSale}
+            onEditBudget={handleEditSale}
+            onExecuteBudget={handleExecuteBudget}
+            onImportBackup={handleImportBackup}
+            company={company}
+            onSaveSale={handleSaleSaved}
+            statusFilter={salesStatusFilter}
+            setStatusFilter={setSalesStatusFilter}
+            dateFilter={salesDateFilter}
+            setDateFilter={applyGlobalPeriod}
+            customDate={customDate}
+            setCustomDate={setCustomDate}
+            customStartDate={customStartDate}
+            customEndDate={customEndDate}
+            setCustomStartDate={(d) => handleGlobalDateRangeChange(d, customEndDate)}
+            setCustomEndDate={(d) => handleGlobalDateRangeChange(customStartDate, d)}
+            onDateRangeChange={handleGlobalDateRangeChange}
+            currentUser={currentUser}
+            isAttendant={isAttendant}
+            adminUnlocked={adminUnlocked}
+            onRequestAdminUnlock={requestAdminUnlock}
+            selectedSegmentFilter={selectedSegmentFilter}
+            onSelectedSegmentChange={setSelectedSegmentFilter}
+          />
+        </div>
+      </div>
     );
-  }
+  };
+
+  const quickLaunchItems: Array<{
+    id: typeof activeTab;
+    label: string;
+    desc: string;
+    icon: React.ReactNode;
+    cardClass: string;
+    sheenClass: string;
+    iconBoxClass: string;
+  }> = [
+    {
+      id: defaultSaleTab,
+      label: "Nova Venda",
+      desc: "Iniciar pedido, OS ou PDV rápido",
+      icon: <ShoppingCart className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-emerald-950/90 via-[#071612] to-slate-950 border-emerald-500/50 hover:border-emerald-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(16,185,129,0.14),inset_0_1px_0_rgba(52,211,153,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(16,185,129,0.15)_0%,transparent_45%,rgba(16,185,129,0.06)_100%)]",
+      iconBoxClass: "bg-emerald-500/20 border-emerald-400/50 text-emerald-300 shadow-[0_0_14px_rgba(16,185,129,0.3)]",
+    },
+    {
+      id: "orcamento",
+      label: "Orçamento",
+      desc: "Calcular medidas e enviar proposta",
+      icon: <Calculator className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-amber-950/90 via-[#1a1207] to-slate-950 border-amber-500/50 hover:border-amber-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(245,158,11,0.14),inset_0_1px_0_rgba(251,191,36,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(245,158,11,0.15)_0%,transparent_45%,rgba(245,158,11,0.06)_100%)]",
+      iconBoxClass: "bg-amber-500/20 border-amber-400/50 text-amber-300 shadow-[0_0_14px_rgba(245,158,11,0.3)]",
+    },
+    {
+      id: "dashboard",
+      label: "Painel",
+      desc: "Gráficos, metas e histórico geral",
+      icon: <LayoutDashboard className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-blue-950/90 via-[#081326] to-slate-950 border-blue-500/50 hover:border-blue-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(59,130,246,0.15),inset_0_1px_0_rgba(96,165,250,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(59,130,246,0.16)_0%,transparent_45%,rgba(6,182,212,0.07)_100%)]",
+      iconBoxClass: "bg-blue-500/20 border-blue-400/50 text-blue-300 shadow-[0_0_14px_rgba(59,130,246,0.3)]",
+    },
+    {
+      id: "gastos",
+      label: "Despesas",
+      desc: "Registrar compras e saídas",
+      icon: <TrendingDown className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-rose-950/90 via-[#1a0a12] to-slate-950 border-rose-500/50 hover:border-rose-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(244,63,94,0.15),inset_0_1px_0_rgba(251,113,133,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(244,63,94,0.15)_0%,transparent_45%,rgba(244,63,94,0.06)_100%)]",
+      iconBoxClass: "bg-rose-500/20 border-rose-400/50 text-rose-300 shadow-[0_0_14px_rgba(244,63,94,0.3)]",
+    },
+    {
+      id: "gastosMeta",
+      label: "Gastos & Meta",
+      desc: "Contas fixas e meta diária",
+      icon: <DollarSign className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-purple-950/90 via-[#140a26] to-slate-950 border-purple-500/50 hover:border-purple-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(168,85,247,0.15),inset_0_1px_0_rgba(192,132,252,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(168,85,247,0.16)_0%,transparent_45%,rgba(236,72,153,0.07)_100%)]",
+      iconBoxClass: "bg-purple-500/20 border-purple-400/50 text-purple-300 shadow-[0_0_14px_rgba(168,85,247,0.3)]",
+    },
+    {
+      id: "produtos",
+      label: "Produtos",
+      desc: "Catálogo, custos e segmentos",
+      icon: <Boxes className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-teal-950/90 via-[#071618] to-slate-950 border-teal-500/50 hover:border-teal-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(20,184,166,0.15),inset_0_1px_0_rgba(45,212,191,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(20,184,166,0.15)_0%,transparent_45%,rgba(20,184,166,0.06)_100%)]",
+      iconBoxClass: "bg-teal-500/20 border-teal-400/50 text-teal-300 shadow-[0_0_14px_rgba(20,184,166,0.3)]",
+    },
+    {
+      id: "clientes",
+      label: "Clientes",
+      desc: "CRM, histórico e cobranças",
+      icon: <Users className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-cyan-950/90 via-[#071722] to-slate-950 border-cyan-500/50 hover:border-cyan-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(6,182,212,0.15),inset_0_1px_0_rgba(34,211,238,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(6,182,212,0.15)_0%,transparent_45%,rgba(6,182,212,0.06)_100%)]",
+      iconBoxClass: "bg-cyan-500/20 border-cyan-400/50 text-cyan-300 shadow-[0_0_14px_rgba(6,182,212,0.3)]",
+    },
+    {
+      id: "relatorios",
+      label: "Relatórios",
+      desc: "DRE financeira e exportação PDF",
+      icon: <BarChart3 className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-indigo-950/90 via-[#0e0f26] to-slate-950 border-indigo-500/50 hover:border-indigo-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(99,102,241,0.15),inset_0_1px_0_rgba(129,140,248,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(99,102,241,0.16)_0%,transparent_45%,rgba(168,85,247,0.06)_100%)]",
+      iconBoxClass: "bg-indigo-500/20 border-indigo-400/50 text-indigo-300 shadow-[0_0_14px_rgba(99,102,241,0.3)]",
+    },
+    {
+      id: "company",
+      label: "Empresa",
+      desc: "Logo, endereço, horários e caixa",
+      icon: <Building2 className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-pink-950/90 via-[#1c0916] to-slate-950 border-pink-500/50 hover:border-pink-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(236,72,153,0.15),inset_0_1px_0_rgba(244,114,182,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(236,72,153,0.15)_0%,transparent_45%,rgba(244,63,94,0.06)_100%)]",
+      iconBoxClass: "bg-pink-500/20 border-pink-400/50 text-pink-300 shadow-[0_0_14px_rgba(236,72,153,0.3)]",
+    },
+    {
+      id: "atendentes",
+      label: "Atendentes",
+      desc: "Vendas por operador e auditoria",
+      icon: <UserCheck className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-sky-950/90 via-[#081524] to-slate-950 border-sky-500/50 hover:border-sky-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(14,165,233,0.15),inset_0_1px_0_rgba(56,189,248,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(14,165,233,0.15)_0%,transparent_45%,rgba(59,130,246,0.06)_100%)]",
+      iconBoxClass: "bg-sky-500/20 border-sky-400/50 text-sky-300 shadow-[0_0_14px_rgba(14,165,233,0.3)]",
+    },
+    {
+      id: "usuarios",
+      label: "Usuários",
+      desc: "Contas da equipe e permissões",
+      icon: <Fingerprint className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-fuchsia-950/90 via-[#1a0924] to-slate-950 border-fuchsia-500/50 hover:border-fuchsia-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(217,70,239,0.15),inset_0_1px_0_rgba(232,121,249,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(217,70,239,0.15)_0%,transparent_45%,rgba(168,85,247,0.06)_100%)]",
+      iconBoxClass: "bg-fuchsia-500/20 border-fuchsia-400/50 text-fuchsia-300 shadow-[0_0_14px_rgba(217,70,239,0.3)]",
+    },
+    {
+      id: "suporte",
+      label: "Suporte / Pagamento",
+      desc: "Chamados e renovação",
+      icon: <Headphones className="h-4 w-4 sm:h-5 sm:w-5" />,
+      cardClass:
+        "bg-gradient-to-br from-yellow-950/90 via-[#1a1506] to-slate-950 border-yellow-500/50 hover:border-yellow-400 shadow-[0_8px_24px_rgba(0,0,0,0.6),0_0_16px_rgba(234,179,8,0.14),inset_0_1px_0_rgba(250,204,21,0.18)]",
+      sheenClass: "bg-[linear-gradient(125deg,rgba(234,179,8,0.15)_0%,transparent_45%,rgba(245,158,11,0.06)_100%)]",
+      iconBoxClass: "bg-yellow-500/20 border-yellow-400/50 text-yellow-300 shadow-[0_0_14px_rgba(234,179,8,0.3)]",
+    },
+  ];
 
   return (
     <div className="min-h-[100dvh] md:min-h-screen w-full max-w-[100vw] overflow-x-hidden bg-transparent text-slate-100 flex flex-col justify-between box-border">
@@ -8495,1072 +9350,378 @@ export default function App() {
           </div>
         </div>
       )}
-      
-      {isInitialLoading && (
-        <div className="fixed inset-0 z-[9999] bg-[#090d16] flex flex-col items-center justify-center p-4 md:p-6 select-none font-sans">
-          {/* Ambient background glows */}
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-rose-600/10 rounded-full blur-[120px] pointer-events-none animate-pulse duration-[6000ms]" />
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-purple-600/10 rounded-full blur-[120px] pointer-events-none animate-pulse duration-[8000ms]" />
 
-          <div className="relative flex flex-col items-center max-w-sm w-full text-center space-y-6 animate-fade-in">
-            {/* Spinning Brand Ring */}
-            <div className="relative flex items-center justify-center">
-              <div className="w-16 h-16 rounded-full border-4 border-slate-800/80" />
-              <div className="absolute w-16 h-16 rounded-full border-4 border-t-rose-500 border-r-purple-500 border-b-transparent border-l-transparent animate-spin" />
-              <div className="absolute text-rose-500 text-xs font-black tracking-widest uppercase animate-pulse">
-                NÚCLEO
-              </div>
-            </div>
-
-            {/* Loading text messages with a sub-label */}
-            <div className="space-y-2">
-              <h3 className="text-lg font-black text-white uppercase tracking-widest font-mono">
-                Sincronizando Sistema
-              </h3>
-              <p className="text-xs text-slate-400">
-                Aguarde enquanto carregamos seus dados, caixa e produtos em tempo real do banco de dados seguro...
-              </p>
-            </div>
-
-            {/* Skeleton mockup container mimicking our sleek UI */}
-            <div className="w-full bg-slate-900/60 border border-slate-800/60 rounded-2xl p-4 space-y-3 backdrop-blur-sm shadow-2xl">
-              <div className="flex items-center justify-between">
-                <div className="h-2 w-24 bg-slate-800 rounded animate-pulse" />
-                <div className="h-2 w-12 bg-slate-800 rounded animate-pulse" />
-              </div>
-              <div className="h-8 w-full bg-slate-800/50 rounded-xl animate-pulse" />
-              <div className="h-16 w-full bg-slate-800/50 rounded-xl animate-pulse" />
-              <div className="grid grid-cols-2 gap-2">
-                <div className="h-10 bg-slate-800/40 rounded-lg animate-pulse" />
-                <div className="h-10 bg-slate-800/40 rounded-lg animate-pulse" />
-              </div>
-            </div>
-
-            {/* Tiny latency and protocol status line */}
-            <div className="flex items-center justify-center gap-2 text-[10px] text-slate-500 uppercase tracking-widest font-mono">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-ping" />
-              <span>Sincronização SuperDB Realtime Ativa</span>
-            </div>
-          </div>
-        </div>
-      )}
-      
-      {/* Master Admin Top Navigation Bar: Exibido APENAS para vendas.impactodigital2@gmail.com */}
-      {currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" && (
-        <div className="bg-gradient-to-r from-amber-950 via-slate-900 to-amber-950 border-b border-amber-500/40 px-2.5 md:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200 shadow-md">
-          <div className="flex items-center gap-2">
-            <span className="flex h-2.5 w-2.5 relative">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500" />
-            </span>
-            <span className="font-extrabold tracking-wide uppercase text-[11px] text-amber-300">
-              Painel Master Autorizado (vendas.impactodigital2@gmail.com)
-            </span>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {pendingSupportCount > 0 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMasterAdminInitialTab("suporte_mensagens");
-                  setActiveTab("adminMaster");
-                }}
-                className="px-3 py-1 rounded-lg text-xs font-black bg-red-600 hover:bg-red-500 text-white border border-red-400/60 shadow-md shadow-red-600/30 animate-pulse cursor-pointer flex items-center gap-1.5"
-                title="Abrir chamados de suporte pendentes na Central Master"
-              >
-                <span>
-                  {pendingSupportCount}{" "}
-                  {pendingSupportCount === 1
-                    ? "chamado aguardando resposta"
-                    : "chamados aguardando resposta"}
-                </span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setMasterAdminInitialTab("usuarios");
-                setActiveTab("adminMaster");
-              }}
-              className={`px-3 py-1 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 shadow-sm ${
-                activeTab === "adminMaster"
-                  ? "bg-amber-400 text-slate-950 border border-amber-300 shadow-amber-400/20"
-                  : "bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40"
-              }`}
-            >
-              <ShieldCheck className="h-3.5 w-3.5" />
-              <span>Aba Painel Master</span>
-            </button>
-            {activeTab === "adminMaster" && (
-              <button
-                type="button"
-                onClick={() => setActiveTab("sale")}
-                className="px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
-              >
-                Voltar às Vendas
-              </button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* 1. Global Navigation header toolbar */}
-      <Header 
-        activeTab={activeTab as any} 
-        setActiveTab={handleSwitchTab as any} 
-        companyName={company.tradingName} 
-        companyLogo={company.logo}
-        currentUser={currentUser}
-        onLogout={handleLogout}
-        onForceLogout={executeActualLogout}
-        onOpenStandby={() => setIsStandbyActive(true)}
-        dailyMetaGoal={headerPeriodSummary.goal}
-        todayNetProfitLive={headerPeriodSummary.netProfit}
-        todayRevenue={headerPeriodSummary.revenue}
-        todayExpense={headerPeriodSummary.expense}
-        revenueLabel={headerPeriodSummary.revenueLabel}
-        expenseLabel={headerPeriodSummary.expenseLabel}
-        profitLabel={headerPeriodSummary.profitLabel}
-        goalLabel={headerPeriodSummary.goalLabel}
-        hideMetaValues={hideMetaValues}
-        todaysDeliveriesCount={todaysDeliveries.length}
-        todaysMaterialsCount={todaysMaterialsCount}
-        onDeliveriesClick={() => {
-          playAlertSound("info");
-          setShowLogisticsAiModal(true);
-          fetchLogisticsAi();
-        }}
-        adminUnlocked={adminUnlocked}
-        onRequestAdminUnlock={requestAdminUnlock}
-        onLockAdmin={() => {
-          setAdminUnlocked(false);
-          addToast("🔒 Direitos de Administrador bloqueados novamente.", "info");
-        }}
-        onLocateClientClick={() => {
-          setShowClientSearchModal(true);
-        }}
-        pendingSalesCount={pendingSalesCount}
-        onRetiradasClick={() => setShowPendingModal(true)}
-        onMetasSemanaClick={() => setShowWeeklyGoalModal(true)}
-        isCashRegisterOpen={isRegisterOpenForToday}
-        onCashRegisterClick={() => setShowCashRegisterModal(true)}
-        dbSyncing={dbSyncing}
-        onOpenCheckout={() => {
-          setCheckoutInitialMethod(null);
-          setShowSubscriptionModal(true);
-        }}
-        artQueueCount={artQueuePendingCount}
-        onArtQueueClick={() => setShowArtQueueModal(true)}
-        subscriptionAccess={companySubscriptionAccess}
-        pendingSupportCount={isMasterUser ? pendingSupportCount : 0}
-        soundEnabled={soundEnabled}
-        onToggleSound={handleToggleSound}
-        isOnline={isBrowserConnected}
-        offlinePendingCount={offlinePendingCount}
-        savedOrcamentosCount={savedOrcamentosCount}
-        onOrcamentosClick={() => {
-          setShowSavedOrcamentosModal(true);
-        }}
-        onRevenueCardClick={() => handleSwitchTab("dashboard")}
-        onExpenseCardClick={() => handleSwitchTab("gastos")}
-        onProfitCardClick={() => handleSwitchTab("relatorios")}
-        onGoalCardClick={() => handleSwitchTab("gastosMeta")}
-      />
-
-      {readOnlyMode && (
-        <div className="bg-gradient-to-r from-amber-600/20 to-amber-500/20 text-amber-500 border-b border-amber-500/15 py-1.5 px-4 text-[11px] font-black text-center flex items-center justify-center gap-1.5 font-mono select-none">
-          <ShieldAlert className="h-3.5 w-3.5 text-amber-450 animate-pulse" />
-          <span>MODO APENAS LEITURA (O CAIXA DE HOJE JÁ FOI ENCERRADO E CONSOLIDADO)</span>
-        </div>
-      )}
-
-      {/* 2. Main content router viewport */}
-      <main className="flex-grow max-w-[1700px] 2xl:max-w-[1920px] w-full min-w-0 mx-auto px-2.5 sm:px-4 md:px-6 lg:px-8 py-2.5 md:py-5 space-y-3 md:space-y-6 overflow-x-hidden box-border">
-        {(isInitialLoading || isCheckingCashStatus) ? (
-          <div className="flex flex-col items-center justify-center py-20 text-slate-500 space-y-3 animate-fade-in">
-            <RefreshCw className="h-8 w-8 animate-spin text-cyan-500 stroke-[1.5]" />
-            <p className="text-xs font-mono uppercase tracking-widest text-slate-455">
-              {isCheckingCashStatus ? "Verificando status do caixa..." : "Sincronizando painel operacional..."}
-            </p>
-          </div>
-        ) : activeTab === "adminMaster" && isMasterUser ? (
-          /* PAINEL MASTER DISPONÍVEL EXCLUSIVAMENTE A vendas.impactodigital2@gmail.com */
+      {isFullscreenModuleOpen ? (
+        activeTab === "orcamento" ? (
           <React.Suspense fallback={<LazyLoader />}>
-            <AdminPanel
-              isMasterUser={isMasterUser}
-              currentUserEmail={currentUser?.email || ""}
-              initialTab={masterAdminInitialTab}
-              onPendingSupportChange={setPendingSupportCount}
+            <OrcamentoView
+              addToast={addToast}
+              company={company}
+              catalogProducts={catalogProducts}
+              onCatalogProductAdded={(newProduct) => {
+                setCatalogProducts((prev) => {
+                  const exists = prev.some(
+                    (p) =>
+                      String(p.id) === String(newProduct.id) ||
+                      p.description.trim().toLowerCase() === newProduct.description.trim().toLowerCase()
+                  );
+                  if (exists) return prev;
+                  const updated = [newProduct, ...prev];
+                  syncTenantProductsCache(resolveCompanyId(currentUser), updated);
+                  return updated;
+                });
+              }}
+              currentUser={currentUser}
+              adminUnlocked={adminUnlocked}
+              onRequestAdminUnlock={requestAdminUnlock}
+              userId={currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : undefined}
+              initialEditOrcamento={pendingOrcamentoToEdit}
+              onInitialEditConsumed={() => setPendingOrcamentoToEdit(null)}
+              sessionMonitorSlot={
+                currentUser ? (
+                  <ActiveSessionsPill
+                    currentUser={currentUser}
+                    onForceLogout={executeActualLogout}
+                  />
+                ) : null
+              }
+              onClose={() => handleCloseFullscreen()}
+              onBudgetCompleted={(msg) => {
+                handleCloseFullscreen({ toastMessage: msg });
+              }}
+              onSendToSale={(totalAmount, description, structuredData) => {
+                const depositVal = Number(structuredData?.downPayment) || 0;
+                setPreselectedClient({
+                  name: structuredData?.clientName || "",
+                  phone: structuredData?.clientPhone || "",
+                  serviceDescription: description,
+                  items: structuredData?.items,
+                  images: structuredData?.images,
+                  downPayment: depositVal > 0 ? depositVal : undefined,
+                });
+                openModuleInFullscreen("sale");
+                addToast(
+                  depositVal > 0
+                    ? `Orçamento consolidado de R$ ${totalAmount.toFixed(2)} (Sinal: R$ ${depositVal.toFixed(2)}) enviado para a Nova Venda!`
+                    : `Orçamento consolidado de R$ ${totalAmount.toFixed(2)} enviado para a Nova Venda!`,
+                  "success"
+                );
+              }}
             />
           </React.Suspense>
-        ) : (!isRegisterOpenForToday && !isMasterUser) ? (
-          /* HARD BLOCK SCREEN WHEN CASH REGISTER IS CLOSED (Master Admin has unrestricted access) */
-          <ClosedRegisterGate
-            onOpenRegisterClick={() => setShowCashRegisterModal(true)}
-            operatorName={currentUser?.name || currentUser?.username}
-          />
         ) : (
-          /* REGULAR OPERATIONAL VIEWPORTS CONTENT */
-          <>
-            {/* Unified System Dashboard Controller Bar (Ultra-Compact Dense UI) */}
-            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 md:gap-3 p-2.5 md:p-3 bg-slate-900/60 backdrop-blur-md rounded-xl border border-slate-800 shadow-md">
-          {/* Left Block: Active Screen Badge & Action Controls Inline */}
-          <div className="flex flex-wrap items-center gap-2.5">
-            {activeTab === "sale" || activeTab === "papelaria" || activeTab === "celular" ? (
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                {activeModulesCount >= 2 ? (
-                  <>
-                    {isGraficaEnabled && (
-                      <button
-                        type="button"
-                        onClick={() => handleSwitchTab("sale")}
-                        className={`flex items-center gap-1.5 px-3 py-1 rounded-full border transition-all cursor-pointer active:scale-95 shrink-0 ${
-                          activeTab === "sale"
-                            ? "bg-gradient-to-r from-emerald-500 via-teal-500 to-green-600 text-white border-emerald-200/80 shadow-[0_0_16px_rgba(16,185,129,0.45)]"
-                            : "bg-slate-950/80 hover:bg-slate-900 border-emerald-500/40 text-emerald-200 hover:text-white"
-                        }`}
-                        title="Alternar para Gráfica & Personalizados"
-                      >
-                        <Printer className="h-3.5 w-3.5 shrink-0" />
-                        <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
-                          {activeEditingSale ? "Editar Venda" : "🖨️ Gráfica"}
-                        </span>
-                      </button>
-                    )}
-
-                    {isPapelariaEnabled && (
-                      <button
-                        type="button"
-                        onClick={() => handleSwitchTab("papelaria")}
-                        className={`flex items-center gap-1.5 px-3 py-1 rounded-full border transition-all cursor-pointer active:scale-95 shrink-0 ${
-                          activeTab === "papelaria"
-                            ? "bg-gradient-to-r from-cyan-500 via-sky-500 to-indigo-600 text-white border-cyan-200/80 shadow-[0_0_18px_rgba(34,211,238,0.5)]"
-                            : "bg-slate-950/80 hover:bg-slate-900 border-cyan-500/40 text-cyan-200 hover:text-white"
-                        }`}
-                        title="Alternar para Papelaria & Balcão (PDV Rápido)"
-                      >
-                        <Pencil className="h-3.5 w-3.5 shrink-0" />
-                        <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
-                          ✏️ Papelaria
-                        </span>
-                      </button>
-                    )}
-
-                    {isCelularEnabled && (
-                      <button
-                        type="button"
-                        onClick={() => handleSwitchTab("celular")}
-                        className={`flex items-center gap-1.5 px-3 py-1 rounded-full border transition-all cursor-pointer active:scale-95 shrink-0 ${
-                          activeTab === "celular"
-                            ? "bg-gradient-to-r from-violet-500 via-purple-600 to-fuchsia-600 text-white border-violet-200/80 shadow-[0_0_18px_rgba(139,92,246,0.5)]"
-                            : "bg-slate-950/80 hover:bg-slate-900 border-violet-500/40 text-violet-200 hover:text-white"
-                        }`}
-                        title="Alternar para Assistência Técnica & Celular (Ordem de Serviço)"
-                      >
-                        <Smartphone className="h-3.5 w-3.5 shrink-0" />
-                        <span className="text-[11px] font-black tracking-wide whitespace-nowrap">
-                          📱 Celular
-                        </span>
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <div className="flex items-center gap-2 px-2.5 py-1 rounded-lg border bg-slate-950 border-brand-magenta/50 text-slate-100 shadow-[0_0_12px_rgba(236,72,153,0.22)] shrink-0">
-                    {activeTab === "celular" ? (
-                      <Smartphone className="h-3.5 w-3.5 text-violet-400" />
-                    ) : activeTab === "papelaria" ? (
-                      <Pencil className="h-3.5 w-3.5 text-cyan-400" />
-                    ) : (
-                      <Sparkles className="h-3.5 w-3.5 text-brand-magenta" />
-                    )}
-                    <span className="text-[11px] font-black uppercase tracking-wider">
-                      {activeEditingSale
-                        ? "Editar Venda"
-                        : activeTab === "celular"
-                          ? "Assistência Técnica & Celular"
-                          : activeTab === "papelaria"
-                            ? "Venda Papelaria & Balcão"
-                            : "Vendas e Caixa"}
-                    </span>
-                  </div>
-                )}
+          <FullscreenModuleShell
+            title={fullscreenMeta.title}
+            subtitle={fullscreenMeta.subtitle}
+            icon={fullscreenMeta.icon}
+            accentGradientClass={fullscreenMeta.accent}
+            currentUser={currentUser}
+            isCashRegisterOpen={isRegisterOpenForToday}
+            onCashRegisterClick={() => setShowCashRegisterModal(true)}
+            onOpenCalculator={() => setIsFullscreenCalcOpen(true)}
+            onClose={() => handleCloseFullscreen()}
+            onForceLogout={executeActualLogout}
+            hasBlockingModalOpen={hasFullscreenBlockingModalOpen}
+            headerExtra={renderFullscreenHeaderExtra()}
+          >
+            {renderActiveModuleContent()}
+          </FullscreenModuleShell>
+        )
+      ) : isStandbyActive ? (
+        <StandbyScreen
+          companyProfile={company}
+          currentUser={currentUser}
+          initialShowKiteScene={startStandbyWithKiteGame}
+          sessionMonitorSlot={
+            currentUser ? (
+              <ActiveSessionsPill
+                currentUser={currentUser}
+                onForceLogout={executeActualLogout}
+              />
+            ) : null
+          }
+          onStartNewSale={() => {
+            setIsFullscreenModuleOpen(false);
+            setStartStandbyWithKiteGame(false);
+            setIsStandbyActive(false);
+          }}
+          onStartPapelariaSale={() => {
+            setIsFullscreenModuleOpen(false);
+            setStartStandbyWithKiteGame(false);
+            setIsStandbyActive(false);
+          }}
+          onStartCelularSale={() => {
+            setIsFullscreenModuleOpen(false);
+            setStartStandbyWithKiteGame(false);
+            setIsStandbyActive(false);
+          }}
+          onOpenOrcamentos={() => {
+            setShowSavedOrcamentosModal(true);
+          }}
+          onOpenPendingSales={() => {
+            setShowPendingModal(true);
+          }}
+          onOpenDeliveries={() => {
+            playAlertSound("info");
+            setShowLogisticsAiModal(true);
+            fetchLogisticsAi();
+          }}
+          onOpenGoalsModal={() => {
+            setShowWeeklyGoalModal(true);
+          }}
+          onNavigateDock={(target) => {
+            if (target === "inicio") return;
+            if (target === "sale") {
+              if (!isRegisterOpenForToday && !isMasterUser) {
+                setShowCashRegisterModal(true);
+                return;
+              }
+              openModuleInFullscreen(defaultSaleTab, "standby");
+              return;
+            }
+            if (target === "orcamento") {
+              openModuleInFullscreen("orcamento", "standby");
+              return;
+            }
+            if (target === "artQueue") {
+              setShowArtQueueModal(true);
+              return;
+            }
+            if (target === "entregas") {
+              playAlertSound("info");
+              setShowLogisticsAiModal(true);
+              fetchLogisticsAi();
+              return;
+            }
+            handleSwitchTab(target as any, "standby");
+          }}
+          onLogout={handleLogout}
+          isCashRegisterOpen={isRegisterOpenForToday}
+          onOpenCashRegister={() => {
+            setShowCashRegisterModal(true);
+          }}
+          pendingSalesCount={pendingSalesCount}
+          todaysDeliveriesCount={todaysDeliveries.length}
+          orcamentosCount={savedOrcamentosCount}
+          artQueueCount={artQueuePendingCount}
+          dailyGoalValue={todayEffectiveGoal > 0 ? todayEffectiveGoal : (goalType === "daily" ? goalValue : 0)}
+          todaySalesTotal={todayFinancialSummary.revenue}
+          todayNetProfit={todayNetProfitLive}
+          hideMetaValues={hideMetaValues}
+          enableGrafica={isGraficaEnabled}
+          enablePapelaria={isPapelariaEnabled}
+          enableCelular={isCelularEnabled}
+        />
+      ) : (
+        <>
+          {/* Master Admin Top Navigation Bar: Exibido APENAS para vendas.impactodigital2@gmail.com */}
+          {currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" && (
+            <div className="bg-gradient-to-r from-amber-950 via-slate-900 to-amber-950 border-b border-amber-500/40 px-2.5 md:px-6 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-200 shadow-md">
+              <div className="flex items-center gap-2">
+                <span className="flex h-2.5 w-2.5 relative">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-amber-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-amber-500" />
+                </span>
+                <span className="font-extrabold tracking-wide uppercase text-[11px] text-amber-300">
+                  Painel Master Autorizado (vendas.impactodigital2@gmail.com)
+                </span>
               </div>
+              <div className="flex flex-wrap items-center gap-2">
+                {pendingSupportCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMasterAdminInitialTab("suporte_mensagens");
+                      openModuleInFullscreen("adminMaster", "main");
+                    }}
+                    className="px-3 py-1 rounded-lg text-xs font-black bg-red-600 hover:bg-red-500 text-white border border-red-400/60 shadow-md shadow-red-600/30 animate-pulse cursor-pointer flex items-center gap-1.5"
+                    title="Abrir chamados de suporte pendentes na Central Master"
+                  >
+                    <span>
+                      {pendingSupportCount}{" "}
+                      {pendingSupportCount === 1
+                        ? "chamado aguardando resposta"
+                        : "chamados aguardando resposta"}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMasterAdminInitialTab("usuarios");
+                    openModuleInFullscreen("adminMaster", "main");
+                  }}
+                  className="px-3 py-1 rounded-lg text-xs font-black transition-all cursor-pointer flex items-center gap-1.5 shadow-sm bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  <span>Aba Painel Master</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* 1. Global Navigation header toolbar */}
+          <Header
+            activeTab={activeTab as any}
+            setActiveTab={(tab: any) => handleSwitchTab(tab, "main")}
+            companyName={company.tradingName}
+            companyLogo={company.logo}
+            currentUser={currentUser}
+            onLogout={handleLogout}
+            onForceLogout={executeActualLogout}
+            onOpenStandby={() => {
+              setStartStandbyWithKiteGame(false);
+              setIsStandbyActive(true);
+            }}
+            dailyMetaGoal={headerPeriodSummary.goal}
+            todayNetProfitLive={headerPeriodSummary.netProfit}
+            todayRevenue={headerPeriodSummary.revenue}
+            todayExpense={headerPeriodSummary.expense}
+            revenueLabel={headerPeriodSummary.revenueLabel}
+            expenseLabel={headerPeriodSummary.expenseLabel}
+            profitLabel={headerPeriodSummary.profitLabel}
+            goalLabel={headerPeriodSummary.goalLabel}
+            hideMetaValues={hideMetaValues}
+            todaysDeliveriesCount={todaysDeliveries.length}
+            todaysMaterialsCount={todaysMaterialsCount}
+            onDeliveriesClick={() => {
+              playAlertSound("info");
+              setShowLogisticsAiModal(true);
+              fetchLogisticsAi();
+            }}
+            adminUnlocked={adminUnlocked}
+            onRequestAdminUnlock={requestAdminUnlock}
+            onLockAdmin={() => {
+              setAdminUnlocked(false);
+              addToast("🔒 Direitos de Administrador bloqueados novamente.", "info");
+            }}
+            onLocateClientClick={() => {
+              setShowClientSearchModal(true);
+            }}
+            pendingSalesCount={pendingSalesCount}
+            onRetiradasClick={() => setShowPendingModal(true)}
+            onMetasSemanaClick={() => setShowWeeklyGoalModal(true)}
+            isCashRegisterOpen={isRegisterOpenForToday}
+            onCashRegisterClick={() => setShowCashRegisterModal(true)}
+            dbSyncing={dbSyncing}
+            onOpenCheckout={() => {
+              setCheckoutInitialMethod(null);
+              setShowSubscriptionModal(true);
+            }}
+            artQueueCount={artQueuePendingCount}
+            onArtQueueClick={() => setShowArtQueueModal(true)}
+            subscriptionAccess={companySubscriptionAccess}
+            pendingSupportCount={isMasterUser ? pendingSupportCount : 0}
+            soundEnabled={soundEnabled}
+            onToggleSound={handleToggleSound}
+            isOnline={isBrowserConnected}
+            offlinePendingCount={offlinePendingCount}
+            savedOrcamentosCount={savedOrcamentosCount}
+            onOrcamentosClick={() => {
+              setShowSavedOrcamentosModal(true);
+            }}
+            onRevenueCardClick={() => handleSwitchTab("dashboard", "main")}
+            onExpenseCardClick={() => handleSwitchTab("gastos", "main")}
+            onProfitCardClick={() => handleSwitchTab("relatorios", "main")}
+            onGoalCardClick={() => handleSwitchTab("gastosMeta", "main")}
+          />
+
+          {readOnlyMode && (
+            <div className="bg-gradient-to-r from-amber-600/20 to-amber-500/20 text-amber-500 border-b border-amber-500/15 py-1.5 px-4 text-[11px] font-black text-center flex items-center justify-center gap-1.5 font-mono select-none">
+              <ShieldAlert className="h-3.5 w-3.5 text-amber-450 animate-pulse" />
+              <span>MODO APENAS LEITURA (O CAIXA DE HOJE JÁ FOI ENCERRADO E CONSOLIDADO)</span>
+            </div>
+          )}
+
+          {/* 2. Main Hub Launcher Viewport (Lightweight & Instant — modules open in Full-Screen Mode) */}
+          <main className="flex-grow max-w-[1600px] w-full min-w-0 mx-auto px-3 sm:px-5 lg:px-8 py-4 sm:py-6 space-y-4 overflow-x-hidden box-border">
+            {isCheckingCashStatus ? (
+              <div className="flex flex-col items-center justify-center py-20 text-slate-500 space-y-3 animate-fade-in">
+                <RefreshCw className="h-8 w-8 animate-spin text-cyan-500 stroke-[1.5]" />
+                <p className="text-xs font-mono uppercase tracking-widest text-slate-400">
+                  Verificando status do caixa...
+                </p>
+              </div>
+            ) : !isRegisterOpenForToday && !isMasterUser ? (
+              <ClosedRegisterGate
+                onOpenRegisterClick={() => setShowCashRegisterModal(true)}
+                operatorName={currentUser?.name || currentUser?.username}
+              />
             ) : (
-              <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-                {activeTab === "produtos" ? (
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchTab("produtos")}
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-full border border-cyan-300/80 bg-gradient-to-r from-cyan-400 via-sky-500 to-violet-500 text-white shadow-[0_0_20px_rgba(34,211,238,0.5)] text-sm font-semibold uppercase tracking-wide transition-all cursor-pointer active:scale-95 shrink-0"
-                    title="Catálogo de Produtos"
-                  >
-                    <Package className="h-4 w-4 shrink-0" />
-                    <span>PRODUTOS</span>
-                  </button>
-                ) : (
-                  <div className="flex items-center gap-2 px-2.5 py-1 bg-slate-950 rounded-lg border border-slate-850 shrink-0">
-                    {activeTab === "adminMaster" ? (
-                      <>
-                        <ShieldCheck className="h-3.5 w-3.5 text-amber-400" />
-                        <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Painel Master Admin</span>
-                      </>
-                    ) : activeTab === "company" ? (
-                      <>
-                        <Building2 className="h-3.5 w-3.5 text-brand-magenta" />
-                        <span className="text-[11px] font-black text-rose-100 uppercase tracking-wider">Empresa</span>
-                      </>
-                    ) : activeTab === "usuarios" ? (
-                      <>
-                        <Sparkles className="h-3.5 w-3.5 text-brand-cyan" />
-                        <span className="text-[11px] font-black text-cyan-100 uppercase tracking-wider">Usuários</span>
-                      </>
-                    ) : activeTab === "atendentes" ? (
-                      <>
-                        <UserCheck className="h-3.5 w-3.5 text-cyan-400" />
-                        <span className="text-[11px] font-black text-cyan-200 uppercase tracking-wider">Atendentes & Auditoria</span>
-                      </>
-                    ) : activeTab === "orcamento" ? (
-                      <>
-                        <Ruler className="h-3.5 w-3.5 text-amber-400" />
-                        <span className="text-[11px] font-black text-amber-200 uppercase tracking-wider">Módulo de Orçamento</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="h-3.5 w-3.5 text-brand-magenta animate-pulse" />
-                        <span className="text-[11px] font-black text-slate-100 uppercase tracking-wider">
-                          {activeTab === "relatorios"
-                            ? "DRE Financeira"
-                            : activeTab === "gastosMeta"
-                              ? "Gastos / Metas"
-                              : activeTab === "suporte"
-                                ? "Suporte / Pagamento"
-                                : "Resultados"}
-                        </span>
-                      </>
-                    )}
+              <section className="space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-[#0d1220] via-[#0c0f1c] to-[#0d1220] border border-white/15 shadow-[0_10px_28px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]">
+                  <div className="min-w-0">
+                    <h2 className="text-base sm:text-lg font-black text-white uppercase tracking-tight">
+                      Central de Acesso Rápido
+                    </h2>
+                    <p className="text-xs text-slate-400 mt-0.5">
+                      Escolha qualquer módulo abaixo para abrir em Tela Cheia Focada.
+                    </p>
                   </div>
-                )}
-
-                {activeTab !== "adminMaster" && isPapelariaEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchTab("papelaria")}
-                    className={
-                      activeTab === "produtos"
-                        ? "flex items-center gap-2 px-5 py-2.5 rounded-full border bg-slate-950/90 hover:bg-cyan-950/60 text-cyan-100 hover:text-white border-cyan-400/55 shadow-[0_0_14px_rgba(34,211,238,0.22)] text-sm font-semibold transition-all cursor-pointer active:scale-95 shrink-0"
-                        : "flex items-center gap-1.5 px-3 py-1 rounded-full border bg-gradient-to-r from-cyan-950/80 to-indigo-950/70 hover:from-cyan-900/85 hover:to-indigo-900/80 text-cyan-200 hover:text-white border-cyan-400/50 shadow-[0_0_12px_rgba(34,211,238,0.2)] transition-all cursor-pointer active:scale-95 shrink-0"
-                    }
-                    title="Ir para Venda Papelaria (PDV Rápido)"
-                  >
-                    <Pencil className={`${activeTab === "produtos" ? "h-4 w-4" : "h-3.5 w-3.5"} text-cyan-300 shrink-0`} />
-                    <span className={activeTab === "produtos" ? "whitespace-nowrap" : "text-[11px] font-black tracking-wide whitespace-nowrap"}>
-                      Papelaria
-                    </span>
-                  </button>
-                )}
-
-                {activeTab !== "adminMaster" && isCelularEnabled && (
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchTab("celular")}
-                    className={
-                      activeTab === "produtos"
-                        ? "flex items-center gap-2 px-5 py-2.5 rounded-full border bg-slate-950/90 hover:bg-violet-950/60 text-violet-100 hover:text-white border-violet-400/55 shadow-[0_0_14px_rgba(139,92,246,0.25)] text-sm font-semibold transition-all cursor-pointer active:scale-95 shrink-0"
-                        : "flex items-center gap-1.5 px-3 py-1 rounded-full border bg-gradient-to-r from-violet-950/80 to-fuchsia-950/70 hover:from-violet-900/85 hover:to-fuchsia-900/80 text-violet-200 hover:text-white border-violet-400/50 shadow-[0_0_12px_rgba(139,92,246,0.2)] transition-all cursor-pointer active:scale-95 shrink-0"
-                    }
-                    title="Ir para Assistência Técnica & Celular"
-                  >
-                    <Smartphone className={`${activeTab === "produtos" ? "h-4 w-4" : "h-3.5 w-3.5"} text-violet-300 shrink-0`} />
-                    <span className={activeTab === "produtos" ? "whitespace-nowrap" : "text-[11px] font-black tracking-wide whitespace-nowrap"}>
-                      Celular
-                    </span>
-                  </button>
-                )}
-              </div>
-            )}
-
-            {/* In-Line Title Details */}
-            {activeTab === "sale" && activeEditingSale && (
-              <span className="text-xs font-bold text-brand-magenta animate-pulse shrink-0 font-mono">
-                ✏️ EDITANDO: {activeEditingSale.clientName.toUpperCase()}
-              </span>
-            )}
-
-            {/* Direct Inline Action Control Buttons */}
-            <div className="flex items-center gap-1.5">
-              {currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" && (
-                <button
-                  type="button"
-                  onClick={() => setActiveTab(activeTab === "adminMaster" ? "sale" : "adminMaster")}
-                  className={`px-3 py-1 font-extrabold text-xs rounded-lg shadow-md border cursor-pointer transition-all active:scale-95 flex items-center gap-1.5 shrink-0 ${
-                    activeTab === "adminMaster"
-                      ? "bg-amber-400 text-slate-950 border-amber-300 font-black shadow-amber-400/30"
-                      : "bg-gradient-to-r from-amber-600 to-amber-700 hover:from-amber-500 hover:to-amber-600 text-white border-amber-500/40"
-                  }`}
-                  title="Painel Master: Gestão de Assinaturas e Usuários em Tempo Real (profiles)"
-                >
-                  <ShieldCheck className="h-3.5 w-3.5 text-amber-200" />
-                  <span>{activeTab === "adminMaster" ? "Voltar ao PDV" : "👑 Painel Master"}</span>
-                  {pendingSupportCount > 0 && activeTab !== "adminMaster" && (
-                    <span className="ml-0.5 px-1.5 py-0.5 rounded-full bg-red-500 text-white text-[10px] font-black leading-none animate-bounce">
-                      {pendingSupportCount}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {currentUser?.email?.toLowerCase().trim() === "sistemadevendaadm@gmail.com" && (
-                <button
-                  id="btn-admin-aplicar-nova-estrutura"
-                  type="button"
-                  onClick={handleApplyNewStructure}
-                  disabled={isApplyingStructure}
-                  className="px-3 py-1 bg-gradient-to-r from-emerald-600 via-teal-600 to-cyan-600 hover:from-emerald-500 hover:to-cyan-500 text-white font-extrabold text-xs rounded-lg shadow-md border border-emerald-400/40 cursor-pointer transition-all active:scale-95 flex items-center gap-1.5 shrink-0"
-                  title="Aplicar Nova Estrutura no SuperDB (configuracoes_sistema) e sincronizar clientes em tempo real"
-                >
-                  <Rocket className={`h-3.5 w-3.5 text-emerald-200 ${isApplyingStructure ? "animate-spin" : ""}`} />
-                  <span>{isApplyingStructure ? "Aplicando..." : "Aplicar Nova Estrutura"}</span>
-                  {pendingDraftsCount > 0 && (
-                    <span className="px-1.5 py-0.5 bg-amber-400 text-slate-950 text-[10px] font-black rounded-full leading-none">
-                      {pendingDraftsCount}
-                    </span>
-                  )}
-                </button>
-              )}
-
-              {activeEditingSale && activeTab === "sale" && (
-                <button
-                  onClick={() => setActiveEditingSale(null)}
-                  className="px-2 py-1 rounded-lg border border-red-500/20 text-red-400 bg-red-950/10 hover:bg-red-950/20 transition-all cursor-pointer text-xs font-bold"
-                  title="Cancelar Edição"
-                >
-                  Cancelar Edição
-                </button>
-              )}
-              
-              {dbSyncing && (
-                <div className="px-2.5 py-1 bg-slate-950 text-emerald-450 rounded-lg border border-emerald-950 flex items-center gap-1 text-[11px] font-bold animate-pulse h-[28px]">
-                  <RefreshCw className="h-3 w-3 animate-spin text-emerald-450" />
-                  <span className="hidden sm:inline">Sincronizado</span>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Right Block: Unified Global Period Selector */}
-          <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
-            <span className="text-[10px] uppercase font-black text-slate-500 tracking-wider hidden sm:inline font-mono">Período:</span>
-            <div className="flex flex-wrap gap-1 bg-slate-950 p-[3px] rounded-lg border border-slate-850 max-w-full">
-              {(["all", "today", "yesterday", "week", "custom"] as const).map((period) => (
-                <button
-                  key={period}
-                  type="button"
-                  onClick={() => applyGlobalPeriod(period)}
-                  className={`px-2 py-1 text-[11px] font-extrabold rounded-md transition-all cursor-pointer whitespace-nowrap ${
-                    filterPeriod === period
-                      ? "bg-brand-cyan/20 text-brand-cyan shadow-[0_0_6px_rgba(34,211,238,0.1)] font-black"
-                      : "text-slate-400 hover:text-slate-200"
-                  }`}
-                >
-                  {period === "all"
-                    ? "Tudo"
-                    : period === "today"
-                      ? "Hoje"
-                      : period === "yesterday"
-                        ? "Ontem"
-                        : period === "week"
-                          ? "7 dias"
-                          : "Por Data"}
-                </button>
-              ))}
-            </div>
-
-            {filterPeriod === "custom" && (
-              <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold text-slate-400 animate-fadeIn w-full sm:w-auto min-w-0">
-                <input
-                  type="date"
-                  value={customStartDate}
-                  onChange={(e) => handleGlobalDateRangeChange(e.target.value, customEndDate)}
-                  className="bg-slate-950 border border-slate-850 rounded-lg px-2 py-0.5 text-xs text-brand-cyan font-mono font-bold focus:outline-none focus:border-brand-cyan transition-all h-[28px] md:h-[26px] flex-1 sm:flex-initial min-w-[125px] max-w-full"
-                />
-                <span className="text-slate-600 text-[10px]">Até</span>
-                <input
-                  type="date"
-                  value={customEndDate}
-                  onChange={(e) => handleGlobalDateRangeChange(customStartDate, e.target.value)}
-                  className="bg-slate-950 border border-slate-850 rounded-lg px-2 py-0.5 text-xs text-brand-cyan font-mono font-bold focus:outline-none focus:border-brand-cyan transition-all h-[28px] md:h-[26px] flex-1 sm:flex-initial min-w-[125px] max-w-full"
-                />
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* METRICS VIEW PORT TABS */}
-        <div className="space-y-6 overflow-visible">
-          <AnimatePresence mode={isPerfLiteDevice() ? "sync" : "wait"}>
-            <motion.div
-              key={activeTab}
-              initial={isPerfLiteDevice() ? false : { opacity: 0, x: 20 }}
-              animate={{ opacity: 1, x: 0 }}
-              exit={isPerfLiteDevice() ? undefined : { opacity: 0, x: -20 }}
-              transition={isPerfLiteDevice() ? { duration: 0 } : { duration: 0.18, ease: "easeInOut" }}
-              className="space-y-6"
-            >
-              {activeTab === "company" ? (
-                /* Admin settings profile tab */
-                <React.Suspense fallback={<LazyLoader />}>
-                  <CompanySettings
-                    company={company}
-                    onSaveCompany={async (updatedCompany, skipRemoteSave = false) => {
-                      setIsSavingCompanyProfile(true);
-                      try {
-                        if (!skipRemoteSave && currentUser) {
-                          const targetCompanyId = resolveCompanyId(currentUser);
-                          companyLoadedForUserId.current = targetCompanyId;
-                          const success = await dbSaveCompanyProfile(targetCompanyId, {
-                            ...company,
-                            ...updatedCompany,
-                            subscriptionStatus:
-                              updatedCompany.subscriptionStatus ?? company.subscriptionStatus,
-                            trialEndsAt:
-                              updatedCompany.trialEndsAt ?? company.trialEndsAt,
-                            paidUntil:
-                              updatedCompany.paidUntil ?? company.paidUntil,
-                            lastPaymentId:
-                              updatedCompany.lastPaymentId ?? company.lastPaymentId,
-                            isLifetime:
-                              updatedCompany.isLifetime ?? updatedCompany.is_lifetime ?? company.isLifetime,
-                            is_lifetime:
-                              updatedCompany.is_lifetime ?? updatedCompany.isLifetime ?? company.is_lifetime,
-                          });
-                          if (!success) {
-                            addToast("❌ Erro ao salvar dados da empresa no SuperDB.", "error");
-                            return false;
-                          }
-                        }
-
-                        setCompany((prev) => {
-                          const merged: CompanyProfile = {
-                            ...prev,
-                            ...updatedCompany,
-                            subscriptionStatus:
-                              updatedCompany.subscriptionStatus ?? prev.subscriptionStatus,
-                            trialEndsAt:
-                              updatedCompany.trialEndsAt ?? prev.trialEndsAt,
-                            paidUntil:
-                              updatedCompany.paidUntil ?? prev.paidUntil,
-                            lastPaymentId:
-                              updatedCompany.lastPaymentId ?? prev.lastPaymentId,
-                            isLifetime:
-                              updatedCompany.isLifetime ?? updatedCompany.is_lifetime ?? prev.isLifetime,
-                            is_lifetime:
-                              updatedCompany.is_lifetime ?? updatedCompany.isLifetime ?? prev.is_lifetime,
-                          };
-                          try {
-                            localStorage.setItem("NUCLEO_COMPANY_PROFILE", JSON.stringify(merged));
-                            if (merged.tradingName) {
-                              localStorage.setItem("NUCLEO_COMPANY_TRADING_NAME", merged.tradingName);
-                            }
-                            window.dispatchEvent(new CustomEvent("company_remote_sync", { detail: merged }));
-                          } catch (e) {}
-                          return merged;
-                        });
-
-                        if (!skipRemoteSave) {
-                          addToast("Informações da empresa salvas com sucesso! 🏢", "success");
-                        }
-                        return true;
-                      } finally {
-                        setIsSavingCompanyProfile(false);
-                      }
-                    }}
-                    soundEnabled={soundEnabled}
-                    onToggleSound={handleToggleSound}
-                    currentUser={currentUser}
-                    onRefreshData={triggerRemoteSync}
-                    onGoToStandby={() => setIsStandbyActive(true)}
-                    cashRegister={cashRegister}
-                    onOpenRegister={handleOpenRegister}
-                    onCloseRegister={handleCloseRegister}
-                    onNavigateToAtendentes={() => setActiveTab("atendentes")}
-                    addToast={addToast}
-                  />
-                </React.Suspense>
-              ) : activeTab === "sale" ? (
-                /* Creation and operational tab list view */
-                <div className="space-y-6">
-                  <SaleForm
-                    onSaleSaved={handleSaleSaved}
-                    onBudgetSaved={handleBudgetSaved}
-                    onOrcamentoCreated={() => {
-                      setShowSavedOrcamentosModal(true);
-                    }}
-                    onBudgetExecuted={handleBudgetExecuted}
-                    onRefreshCatalog={async () => {
-                      const companyOwnerId = resolveCompanyId(currentUser);
-                      if (!companyOwnerId || !isSuperDbConfigured()) return;
-                      try {
-                        const fresh = await dbGetCatalogProducts(companyOwnerId);
-                        if (fresh) {
-                          setCatalogProducts(fresh);
-                        }
-                      } catch (err) {
-                        console.warn("Erro ao recarregar produtos:", err);
-                      }
-                    }}
-                    activeEditingSale={activeEditingSale}
-                    clearActiveEditing={() => setActiveEditingSale(null)}
-                    company={company}
-                    catalogProducts={catalogProducts}
-                    onCatalogProductAdded={(newProduct) => {
-                      setCatalogProducts((prev) => {
-                        const exists = prev.some(
-                          (p) =>
-                            String(p.id) === String(newProduct.id) ||
-                            p.description.trim().toLowerCase() === newProduct.description.trim().toLowerCase()
-                        );
-                        if (exists) return prev;
-                        const updated = [newProduct, ...prev];
-                        syncTenantProductsCache(resolveCompanyId(currentUser), updated);
-                        return updated;
-                      });
-                    }}
-                    existingSales={sales}
-                    locateClientClicks={locateClientClicks}
-                    currentUser={currentUser}
-                    adminUnlocked={adminUnlocked}
-                    onRequestAdminUnlock={requestAdminUnlock}
-                    preselectedClient={preselectedClient}
-                    clearPreselectedClient={() => setPreselectedClient(null)}
-                    cashRegister={cashRegister}
-                    isGlobalRegisterOpen={isRegisterOpenForToday}
-                    onRequestOpenRegister={() => {
-                      setActiveTab("sale");
-                      setShowCashRegisterModal(true);
-                    }}
-                    onDirtyChange={setHasUnsavedChanges}
-                  />
-                  
-                  <div className="pt-6 border-t border-slate-850">
-                    <SalesHistory
-                      sales={sales}
-                      budgets={unifiedBudgets}
-                      onDeleteSale={handleDeleteSale}
-                      onDeleteBudget={handleDeleteBudget}
-                      onEditSale={handleEditSale}
-                      onEditBudget={handleEditSale}
-                      onExecuteBudget={handleExecuteBudget}
-                      onImportBackup={handleImportBackup}
-                      company={company}
-                      onSaveSale={handleSaleSaved}
-                      statusFilter={salesStatusFilter}
-                      setStatusFilter={setSalesStatusFilter}
-                      dateFilter={salesDateFilter}
-                      setDateFilter={applyGlobalPeriod}
-                      customDate={customDate}
-                      setCustomDate={setCustomDate}
-                      customStartDate={customStartDate}
-                      customEndDate={customEndDate}
-                      setCustomStartDate={(d) => handleGlobalDateRangeChange(d, customEndDate)}
-                      setCustomEndDate={(d) => handleGlobalDateRangeChange(customStartDate, d)}
-                      onDateRangeChange={handleGlobalDateRangeChange}
-                      currentUser={currentUser}
-                      isAttendant={isAttendant}
-                      adminUnlocked={adminUnlocked}
-                      onRequestAdminUnlock={requestAdminUnlock}
-                      selectedSegmentFilter={selectedSegmentFilter}
-                      onSelectedSegmentChange={setSelectedSegmentFilter}
-                    />
-                  </div>
-                </div>
-              ) : activeTab === "papelaria" ? (
-                <React.Suspense fallback={<LazyLoader />}>
-                  <PapelariaPdvView
-                    catalogProducts={catalogProducts}
-                    setCatalogProducts={setCatalogProducts}
-                    company={company}
-                    onCompanyUpdate={(updatedProfile) => {
-                      setCompany((prev) => {
-                        const merged: CompanyProfile = {
-                          ...prev,
-                          ...updatedProfile,
-                          subscriptionStatus:
-                            updatedProfile.subscriptionStatus ?? prev.subscriptionStatus,
-                          trialEndsAt:
-                            updatedProfile.trialEndsAt ?? prev.trialEndsAt,
-                          paidUntil:
-                            updatedProfile.paidUntil ?? prev.paidUntil,
-                          lastPaymentId:
-                            updatedProfile.lastPaymentId ?? prev.lastPaymentId,
-                          isLifetime:
-                            updatedProfile.isLifetime ?? updatedProfile.is_lifetime ?? prev.isLifetime,
-                          is_lifetime:
-                            updatedProfile.is_lifetime ?? updatedProfile.isLifetime ?? prev.is_lifetime,
-                        };
-                        try {
-                          localStorage.setItem(
-                            "NUCLEO_COMPANY_PROFILE",
-                            JSON.stringify(merged)
-                          );
-                        } catch {}
-                        return merged;
-                      });
-                    }}
-                    currentUser={currentUser}
-                    existingSales={sales}
-                    isGlobalRegisterOpen={isRegisterOpenForToday}
-                    onRequestOpenRegister={() => setShowCashRegisterModal(true)}
-                    onSaleSaved={handleSaleSaved}
-                    onBackToSales={() => (isGraficaEnabled ? setActiveTab("sale") : setIsStandbyActive(true))}
-                    addToast={addToast}
-                  />
-                </React.Suspense>
-              ) : activeTab === "celular" ? (
-                <React.Suspense fallback={<LazyLoader />}>
-                  <div className="space-y-6">
-                    <CelularAssistenciaView
-                      catalogProducts={catalogProducts}
-                      setCatalogProducts={setCatalogProducts}
-                      company={company}
-                      onCompanyUpdate={(updatedProfile) => {
-                        setCompany((prev) => {
-                          const merged: CompanyProfile = {
-                            ...prev,
-                            ...updatedProfile,
-                            subscriptionStatus:
-                              updatedProfile.subscriptionStatus ?? prev.subscriptionStatus,
-                            trialEndsAt:
-                              updatedProfile.trialEndsAt ?? prev.trialEndsAt,
-                            paidUntil:
-                              updatedProfile.paidUntil ?? prev.paidUntil,
-                            lastPaymentId:
-                              updatedProfile.lastPaymentId ?? prev.lastPaymentId,
-                            isLifetime:
-                              updatedProfile.isLifetime ?? updatedProfile.is_lifetime ?? prev.isLifetime,
-                            is_lifetime:
-                              updatedProfile.is_lifetime ?? updatedProfile.isLifetime ?? prev.is_lifetime,
-                          };
-                          try {
-                            localStorage.setItem(
-                              "NUCLEO_COMPANY_PROFILE",
-                              JSON.stringify(merged)
-                            );
-                          } catch {}
-                          return merged;
-                        });
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => handleSwitchTab(defaultSaleTab, "main")}
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-400 via-emerald-500 to-teal-500 hover:brightness-110 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 shadow-[0_0_18px_rgba(16,185,129,0.35)]"
+                    >
+                      <Zap className="h-4 w-4 fill-slate-950 shrink-0" />
+                      <span>Iniciar Nova Venda</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStartStandbyWithKiteGame(false);
+                        setIsStandbyActive(true);
                       }}
-                      currentUser={currentUser}
-                      existingSales={sales}
-                      isGlobalRegisterOpen={isRegisterOpenForToday}
-                      onRequestOpenRegister={() => setShowCashRegisterModal(true)}
-                      onSaleSaved={handleSaleSaved}
-                      onBudgetSaved={handleBudgetSaved}
-                      onBudgetExecuted={handleBudgetExecuted}
-                      activeEditingSale={activeEditingCelularSale}
-                      clearActiveEditing={() => setActiveEditingCelularSale(null)}
-                      onBackToSales={() => (isGraficaEnabled ? setActiveTab("sale") : setIsStandbyActive(true))}
-                      addToast={addToast}
-                    />
-
-                    <div className="pt-6 border-t border-slate-850">
-                      <SalesHistory
-                        sales={sales}
-                        budgets={unifiedBudgets}
-                        onDeleteSale={handleDeleteSale}
-                        onDeleteBudget={handleDeleteBudget}
-                        onEditSale={handleEditSale}
-                        onEditBudget={handleEditSale}
-                        onExecuteBudget={handleExecuteBudget}
-                        onImportBackup={handleImportBackup}
-                        company={company}
-                        onSaveSale={handleSaleSaved}
-                        statusFilter={salesStatusFilter}
-                        setStatusFilter={setSalesStatusFilter}
-                        dateFilter={salesDateFilter}
-                        setDateFilter={applyGlobalPeriod}
-                        customDate={customDate}
-                        setCustomDate={setCustomDate}
-                        customStartDate={customStartDate}
-                        customEndDate={customEndDate}
-                        setCustomStartDate={(d) => handleGlobalDateRangeChange(d, customEndDate)}
-                        setCustomEndDate={(d) => handleGlobalDateRangeChange(customStartDate, d)}
-                        onDateRangeChange={handleGlobalDateRangeChange}
-                        currentUser={currentUser}
-                        isAttendant={isAttendant}
-                        adminUnlocked={adminUnlocked}
-                        onRequestAdminUnlock={requestAdminUnlock}
-                        selectedSegmentFilter={selectedSegmentFilter}
-                        onSelectedSegmentChange={setSelectedSegmentFilter}
-                      />
-                    </div>
-                  </div>
-                </React.Suspense>
-              ) : activeTab === "gastos" ? (
-                /* Dedicated standalone expense registration & reports dashboard */
-                <React.Suspense fallback={<LazyLoader />}>
-                  <ExpensesManager
-                    expenses={expenses}
-                    onAddExpense={handleAddExpense}
-                    onDeleteExpense={handleDeleteExpense}
-                    sales={sales}
-                    bills={bills}
-                    daysWorked={daysWorked}
-                    cashRegister={cashRegister}
-                    onRequestOpenRegister={() => {
-                      setActiveTab("sale");
-                      setShowCashRegisterModal(true);
-                    }}
-                    currentUser={currentUser}
-                    adminUnlocked={adminUnlocked}
-                    globalFilterPeriod={filterPeriod}
-                    globalStartDate={customStartDate}
-                    globalEndDate={customEndDate}
-                    onSelectGlobalPeriod={applyGlobalPeriod}
-                    onGlobalDateRangeChange={handleGlobalDateRangeChange}
-                    company={company}
-                    selectedSegmentFilter={selectedSegmentFilter}
-                  />
-                </React.Suspense>
-              ) : activeTab === "gastosMeta" ? (
-                <React.Suspense fallback={<LazyLoader />}>
-                  <MonthlyExpensesMeta
-                    todayNetProfit={todayNetProfitLive}
-                    bills={bills}
-                    setBills={setBills}
-                    daysWorked={daysWorked}
-                    setDaysWorked={setDaysWorked}
-                    currentUser={currentUser}
-                  />
-                </React.Suspense>
-              ) : activeTab === "usuarios" ? (
-                /* Users Management custom panel */
-                <React.Suspense fallback={<LazyLoader />}>
-                  <UsersManager
-                    currentUser={currentUser}
-                    onUpdateCurrentUser={handleUpdateCurrentUser}
-                    onNavigateToAtendentes={() => setActiveTab("atendentes")}
-                  />
-                </React.Suspense>
-              ) : activeTab === "relatorios" ? (
-                /* Custom Financial Reports panel */
-                <React.Suspense fallback={<LazyLoader />}>
-                  <FinancialReports
-                    sales={sales}
-                    expenses={expenses}
-                    company={company}
-                    cashRegister={cashRegister}
-                    filterPeriod={filterPeriod}
-                    customStartDate={customStartDate}
-                    customEndDate={customEndDate}
-                    onSelectPeriod={applyGlobalPeriod}
-                    onDateRangeChange={handleGlobalDateRangeChange}
-                    periodGoal={headerPeriodSummary.goal}
-                    dailyMetaGoal={dailyMetaGoal}
-                    customWeekdayGoals={customWeekdayGoals}
-                  />
-                </React.Suspense>
-              ) : activeTab === "produtos" ? (
-                /* Product & Stock Catalog directory tab */
-                <React.Suspense fallback={<LazyLoader />}>
-                  <ProductCatalogManager
-                    catalogProducts={catalogProducts}
-                    setCatalogProducts={setCatalogProducts}
-                    addToast={addToast}
-                    currentUser={currentUser}
-                    company={company}
-                  />
-                </React.Suspense>
-              ) : activeTab === "clientes" ? (
-                /* Secure multi-tenant Customer CRM manager tab */
-                <React.Suspense fallback={<LazyLoader />}>
-                  <ClientesManager
-                    addToast={addToast}
-                    currentUser={currentUser}
-                    sales={sales}
-                    onNewOrderWithClient={handleNewOrderWithClient}
-                    onEditSale={handleEditSale}
-                    onSaveSale={handleSaleSaved}
-                    company={company}
-                    adminUnlocked={adminUnlocked}
-                  />
-                </React.Suspense>
-              ) : activeTab === "atendentes" ? (
-                /* Atendentes & Audit of Deletions and Activity */
-                <React.Suspense fallback={<LazyLoader />}>
-                  <AttendantsManager
-                    currentUser={currentUser}
-                    sales={sales}
-                    budgets={budgets}
-                    expenses={expenses}
-                    deletionRecords={deletionAuditRecords}
-                    onClearDeletions={handleClearDeletionRecords}
-                    company={company}
-                  />
-                </React.Suspense>
-              ) : activeTab === "adminMaster" && currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" ? (
-                /* Master Admin Profiles Management */
-                <React.Suspense fallback={<LazyLoader />}>
-                  <AdminPanel
-                    isMasterUser={isMasterUser}
-                    currentUserEmail={currentUser?.email || ""}
-                    initialTab={masterAdminInitialTab}
-                    onPendingSupportChange={setPendingSupportCount}
-                  />
-                </React.Suspense>
-              ) : activeTab === "orcamento" ? (
-                /* Orcamento calculator and sketching canvas tab */
-                <React.Suspense fallback={<LazyLoader />}>
-                  <OrcamentoView 
-                    addToast={addToast} 
-                    company={company}
-                    catalogProducts={catalogProducts}
-                    onCatalogProductAdded={(newProduct) => {
-                      setCatalogProducts((prev) => {
-                        const exists = prev.some(
-                          (p) =>
-                            String(p.id) === String(newProduct.id) ||
-                            p.description.trim().toLowerCase() === newProduct.description.trim().toLowerCase()
-                        );
-                        if (exists) return prev;
-                        const updated = [newProduct, ...prev];
-                        syncTenantProductsCache(resolveCompanyId(currentUser), updated);
-                        return updated;
-                      });
-                    }}
-                    currentUser={currentUser}
-                    adminUnlocked={adminUnlocked}
-                    onRequestAdminUnlock={requestAdminUnlock}
-                    userId={currentUser ? (resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id) : undefined}
-                    initialEditOrcamento={pendingOrcamentoToEdit}
-                    onInitialEditConsumed={() => setPendingOrcamentoToEdit(null)}
-                    onClose={() => {
-                      setPendingOrcamentoToEdit(null);
-                      setActiveTab("sale");
-                    }}
-                    onSendToSale={(totalAmount, description, structuredData) => {
-                      const depositVal = Number(structuredData?.downPayment) || 0;
-                      setPreselectedClient({
-                        name: structuredData?.clientName || "",
-                        phone: structuredData?.clientPhone || "",
-                        serviceDescription: description,
-                        items: structuredData?.items,
-                        images: structuredData?.images,
-                        downPayment: depositVal > 0 ? depositVal : undefined,
-                      });
-                      setActiveTab("sale");
-                      addToast(
-                        depositVal > 0
-                          ? `Orçamento consolidado de R$ ${totalAmount.toFixed(2)} (Sinal: R$ ${depositVal.toFixed(2)}) enviado para a Nova Venda!`
-                          : `Orçamento consolidado de R$ ${totalAmount.toFixed(2)} enviado para a Nova Venda!`,
-                        "success"
-                      );
-                    }}
-                  />
-                </React.Suspense>
-              ) : activeTab === "suporte" ? (
-                /* Suporte / Pagamento conectado diretamente à tabela support_messages e checkout de assinatura */
-                <React.Suspense fallback={<LazyLoader />}>
-                  <SupportPanel
-                    currentUser={currentUser}
-                    company={company}
-                    subscriptionAccess={companySubscriptionAccess}
-                    onOpenCheckout={(method) => {
-                      setCheckoutInitialMethod(method || null);
-                      setShowSubscriptionModal(true);
-                    }}
-                    addToast={addToast}
-                  />
-                </React.Suspense>
-              ) : (
-                /* Interactive analytic charts cockpit view */
-                <div className="space-y-6">
-                  <MetricsCards 
-                    sales={sales} 
-                    expenses={expenses}
-                    company={company}
-                    selectedSegmentFilter={selectedSegmentFilter}
-                    cashRegister={cashRegister}
-                    filterPeriod={filterPeriod}
-                    customDate={customDate}
-                    customStartDate={customStartDate}
-                    customEndDate={customEndDate}
-                    isDailyGoalAchieved={headerPeriodSummary.goal > 0 && headerPeriodSummary.netProfit >= headerPeriodSummary.goal}
-                    dailyGoalValue={headerPeriodSummary.goal}
-                    onPendingClick={() => setShowPendingModal(true)} 
-                    onWeeklyGoalClick={() => setShowWeeklyGoalModal(true)}
-                    onCardClick={handleCardClick}
-                  />
-                  
-                  <div id="charts-section">
-                    <DashboardCharts 
-                      sales={sales} 
-                      expenses={expenses}
-                      company={company}
-                      selectedSegmentFilter={selectedSegmentFilter}
-                      goalValue={goalValue}
-                      setGoalValue={setGoalValue}
-                      goalType={goalType}
-                      setGoalType={setGoalType}
-                      onPlayBeep={playGoalBeep}
-                      filterPeriod={filterPeriod}
-                      setFilterPeriod={applyGlobalPeriod}
-                      customDate={customDate}
-                      setCustomDate={setCustomDate}
-                      customStartDate={customStartDate}
-                      customEndDate={customEndDate}
-                    />
-                  </div>
-                  
-                  {/* Detailed Database listing in the dashboard as well */}
-                  <div id="sales-history-section" className="pt-4 scroll-mt-6">
-                    <SalesHistory
-                      sales={sales}
-                      budgets={unifiedBudgets}
-                      onDeleteSale={handleDeleteSale}
-                      onDeleteBudget={handleDeleteBudget}
-                      onEditSale={handleEditSale}
-                      onEditBudget={handleEditSale}
-                      onExecuteBudget={handleExecuteBudget}
-                      onImportBackup={handleImportBackup}
-                      company={company}
-                      onSaveSale={handleSaleSaved}
-                      statusFilter={salesStatusFilter}
-                      setStatusFilter={setSalesStatusFilter}
-                      dateFilter={salesDateFilter}
-                      setDateFilter={applyGlobalPeriod}
-                      customDate={customDate}
-                      setCustomDate={setCustomDate}
-                      customStartDate={customStartDate}
-                      customEndDate={customEndDate}
-                      setCustomStartDate={(d) => handleGlobalDateRangeChange(d, customEndDate)}
-                      setCustomEndDate={(d) => handleGlobalDateRangeChange(customStartDate, d)}
-                      onDateRangeChange={handleGlobalDateRangeChange}
-                      currentUser={currentUser}
-                      isAttendant={isAttendant}
-                      adminUnlocked={adminUnlocked}
-                      onRequestAdminUnlock={requestAdminUnlock}
-                      selectedSegmentFilter={selectedSegmentFilter}
-                      onSelectedSegmentChange={setSelectedSegmentFilter}
-                    />
+                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-gradient-to-br from-cyan-950/90 to-slate-950 hover:border-cyan-400 border border-cyan-500/50 text-cyan-200 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 shadow-[0_0_14px_rgba(6,182,212,0.18)]"
+                    >
+                      <Coffee className="h-4 w-4 text-cyan-300 shrink-0" />
+                      <span>Tela de Descanso</span>
+                    </button>
                   </div>
                 </div>
-              )}
-            </motion.div>
-          </AnimatePresence>
-        </div>
-        </>
-        )}
-      </main>
 
-      {/* 3. Humble layout footer with signature */}
-      <footer className="border-t border-slate-900 bg-slate-950/60 py-6 text-center text-xs text-slate-500 font-mono">
-        <div className="max-w-7xl mx-auto px-4 flex flex-col md:flex-row justify-between items-center gap-4">
-          <p>© 2026 {company?.tradingName || "Sistema de Vendas Núcleo"} - Todos os direitos reservados.</p>
-          <p className="flex items-center gap-1.5 justify-center md:justify-end">
-            Desenvolvido sob o perfil de <span className="text-brand-cyan font-bold">{company?.tradingName || "Empresa"}</span>
-          </p>
-        </div>
-      </footer>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
+                  {quickLaunchItems.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => handleSwitchTab(item.id, "main")}
+                      className={`group relative overflow-hidden text-left p-3 sm:p-4 rounded-2xl border transition-all cursor-pointer hover:-translate-y-0.5 active:scale-[0.98] flex items-center gap-2.5 sm:gap-3.5 min-w-0 w-full focus:outline-none focus:ring-2 focus:ring-white/25 ${item.cardClass}`}
+                    >
+                      <div
+                        aria-hidden="true"
+                        className={`pointer-events-none absolute inset-0 ${item.sheenClass}`}
+                      />
+                      <div className={`relative h-9 w-9 sm:h-11 sm:w-11 rounded-xl border flex items-center justify-center shrink-0 ${item.iconBoxClass}`}>
+                        {item.icon}
+                      </div>
+                      <div className="relative min-w-0 flex-1">
+                        <div className="text-xs sm:text-sm font-black text-white uppercase tracking-tight leading-tight break-words">
+                          {item.label}
+                        </div>
+                        <p className="text-[10.5px] sm:text-[11.5px] text-slate-300/80 mt-0.5 leading-snug line-clamp-2 break-words">
+                          {item.desc}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+          </main>
+
+          {/* 3. Humble layout footer with signature */}
+          <footer className="border-t border-slate-900 bg-slate-950/60 py-6 text-center text-xs text-slate-500 font-mono">
+            <div className="max-w-7xl mx-auto px-4 flex flex-col md:flex-row justify-between items-center gap-4">
+              <p>© 2026 {company?.tradingName || "Sistema de Vendas Núcleo"} - Todos os direitos reservados.</p>
+              <p className="flex items-center gap-1.5 justify-center md:justify-end">
+                Desenvolvido sob o perfil de <span className="text-brand-cyan font-bold">{company?.tradingName || "Empresa"}</span>
+              </p>
+            </div>
+          </footer>
+        </>
+      )}
 
       {/* Modal for managing material withdrawal and picking up outstanding balances */}
       <PendingSalesModal
@@ -9977,7 +10138,7 @@ export default function App() {
                   onClick={() => {
                     playAlertSound("info");
                     handleAcknowledgeQueuedNotif("today_deliveries", () => {
-                      setActiveTab("sale");
+                      openModuleInFullscreen("sale");
                     });
                   }}
                   className="w-full bg-slate-850 hover:bg-slate-800 text-slate-350 hover:text-white font-extrabold text-sm rounded-2xl py-4 px-5 cursor-pointer transition-colors"
@@ -10920,7 +11081,13 @@ export default function App() {
         sales={sales}
         expenses={expenses}
         activeOperatorName={currentUser?.name || ""}
-        onOpenRegister={handleOpenRegister}
+        onOpenRegister={async (valorAbertura, operador) => {
+          const wasStandby = isStandbyActive;
+          await handleOpenRegister(valorAbertura, operador);
+          if (wasStandby && !isFullscreenModuleOpen) {
+            openModuleInFullscreen(defaultSaleTab, "standby");
+          }
+        }}
         onCloseRegister={handleCloseRegister}
         currentUser={currentUser}
         adminUnlocked={adminUnlocked}
@@ -11097,9 +11264,8 @@ export default function App() {
         onDbOrcamentosChange={setDbSavedOrcamentos}
         onEditOrcamento={(saved) => {
           setShowSavedOrcamentosModal(false);
-          setIsStandbyActive(false);
           setPendingOrcamentoToEdit(saved);
-          setActiveTab("orcamento");
+          openModuleInFullscreen("orcamento");
         }}
         onEditSaleBudget={(sale) => {
           setShowSavedOrcamentosModal(false);
@@ -11129,7 +11295,7 @@ export default function App() {
             downPayment: deposit > 0 ? deposit : undefined,
           });
           setShowSavedOrcamentosModal(false);
-          setActiveTab("sale");
+          openModuleInFullscreen("sale");
           addToast(
             deposit > 0
               ? `Orçamento consolidado de R$ ${total.toFixed(2)} (Sinal: R$ ${deposit.toFixed(2)}) enviado para a Nova Venda!`
@@ -11139,13 +11305,35 @@ export default function App() {
         }}
       />
 
+      {/* Calculadora acionada pela barra superior da Tela Cheia */}
+      <CalculatorModal
+        isOpen={isFullscreenCalcOpen}
+        onClose={() => setIsFullscreenCalcOpen(false)}
+      />
+
       {/* Botão flutuante permanente da Calculadora arrastável (F2 ou Alt+C) */}
       <FloatingCalculatorWidget />
 
-      {/* Botão flutuante permanente da Calculadora Rápida de m² (F4) ao lado esquerdo do botão padrão */}
+      {/* Botões flutuantes permanentes no canto inferior direito: Jogar + Calculadora Rápida de m² (F4) */}
       {mounted &&
         createPortal(
           <div className="fixed bottom-4 right-16 z-[140] flex items-center gap-2 print:hidden">
+            {currentUser && !isStandbyActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsFullscreenModuleOpen(false);
+                  setStartStandbyWithKiteGame(true);
+                  setIsStandbyActive(true);
+                }}
+                title="Abrir Tela de Descanso já com o mini-jogo de pipa ativo"
+                aria-label="Jogar mini-jogo de pipa na Tela de Descanso"
+                className="h-10 px-3 rounded-full bg-[#07142b]/85 hover:bg-[#0b2144]/95 text-emerald-300 hover:text-white border border-emerald-400/45 hover:border-emerald-300 shadow-[0_8px_24px_rgba(0,0,0,0.55),0_0_14px_rgba(16,185,129,0.22)] flex items-center gap-1.5 text-xs font-black backdrop-blur-md transition-all cursor-pointer active:scale-95"
+              >
+                <Gamepad2 className="h-4 w-4 shrink-0" />
+                <span>Jogar</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setIsQuickAreaCalcOpen(true)}
@@ -11204,7 +11392,7 @@ export default function App() {
               },
             ],
           }));
-          setActiveTab("sale");
+          openModuleInFullscreen("sale");
         }}
         addToast={addToast}
       />

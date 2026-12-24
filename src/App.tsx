@@ -56,6 +56,16 @@ const LazyLoader = () => (
 );
 import { Sale, CompanyProfile, Expense, User, CatalogProduct, BusinessSegment, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, inferSaleSegment, normalizeBusinessSegment, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus, getTodayBrasiliaYMD, parseLocalDateStr } from "./types";
 import { dedupeById } from "./utils/dedupe";
+import {
+  computeConsolidatedFinancials,
+  computeGoalForYmd,
+  computeGoalSumForRange,
+  createSegmentMatcherForSale,
+  createSegmentMatcherForExpense,
+  getLocalDateFromISO as getFinancialLocalDate,
+  shiftYmd as shiftFinancialYmd,
+  countDaysInclusive as countFinancialDaysInclusive,
+} from "./utils/financialMetrics";
 import { setProductSegmentInCache, setExpenseSegmentInCache } from "./utils/segmentStorage";
 import { loadProductMetaMap, saveProductMetaMap } from "./utils/productCategories";
 import { getLocalDeletionAuditRecords, saveLocalDeletionAuditRecord, clearLocalDeletionAuditRecords, fetchDeletionAuditFromSuperDB } from "./utils/deletionAudit";
@@ -1684,18 +1694,29 @@ export default function App() {
   const isOpenCooldownActive = () =>
     Date.now() < cashRegisterOpenCooldownUntilRef.current || isCashRegisterInOpenCooldown();
 
-  // 1. Estado de verificação inicial do caixa (evita assumir "Caixa Aberto" por padrão em novo navegador/login)
-  const [isCheckingCashStatus, setIsCheckingCashStatus] = useState<boolean>(() => isSuperDbConfigured());
+  const hasCachedCashRegister = (() => {
+    try {
+      const saved = localStorage.getItem("NUCLEO_CASH_REGISTER");
+      if (!saved) return false;
+      const parsed = JSON.parse(saved);
+      return !!(parsed && (parsed.currentSession || Array.isArray(parsed.history)));
+    } catch {
+      return false;
+    }
+  })();
+
+  // 1. Estado de verificação inicial do caixa (usa cache local imediatamente sem bloquear a tela)
+  const [isCheckingCashStatus, setIsCheckingCashStatus] = useState<boolean>(
+    () => isSuperDbConfigured() && !hasCachedCashRegister
+  );
   const [isGlobalRegisterOpen, setIsGlobalRegisterOpen] = useState<boolean>(() => {
     try {
       if (isCashRegisterInOpenCooldown()) return true;
       if (isCashRegisterInCloseCooldown()) return false;
-      if (!isSuperDbConfigured()) {
-        const saved = localStorage.getItem("NUCLEO_CASH_REGISTER");
-        if (saved) {
-          const parsed = JSON.parse(saved);
-          return !!parsed?.currentSession && isCashSessionActiveOrOpen(parsed.currentSession);
-        }
+      const saved = localStorage.getItem("NUCLEO_CASH_REGISTER");
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        return !!parsed?.currentSession && isCashSessionActiveOrOpen(parsed.currentSession);
       }
     } catch (e) {}
     return false;
@@ -1713,7 +1734,10 @@ export default function App() {
       return;
     }
 
-    setIsCheckingCashStatus(true);
+    // Só exibe estado de bloqueio se ainda não houver cache local do caixa
+    if (!hasCachedCashRegister) {
+      setIsCheckingCashStatus(true);
+    }
 
     // 2. Consulta inicial imediata exclusivamente na tabela caixa_status via rota server-side (SUPERDB_SERVICE_ROLE_KEY)
     const checkInitialSession = async () => {
@@ -2863,15 +2887,56 @@ export default function App() {
   });
 
   const [dbSyncing, setDbSyncing] = useState(false);
+
+  const hasLocalStartupCache = (user: User | null): boolean => {
+    if (!user || !user.id) return false;
+    try {
+      const staticKeys = [
+        "NUCLEO_SALES",
+        "NUCLEO_EXPENSES",
+        "NUCLEO_CATALOG_PRODUCTS",
+        "NUCLEO_COMPANY_PROFILE",
+        "NUCLEO_CASH_REGISTER",
+      ];
+      if (staticKeys.some((k) => {
+        const val = localStorage.getItem(k);
+        return !!val && val !== "[]" && val !== "null";
+      })) {
+        return true;
+      }
+      const cid = resolveCompanyId(user);
+      if (cid) {
+        for (let i = 0; i < localStorage.length; i++) {
+          const key = localStorage.key(i) || "";
+          if (key.includes(cid) && (key.startsWith("NUCLEO_SALES") || key.startsWith("NUCLEO_PRODUCTS") || key.startsWith("NUCLEO_EXPENSES"))) {
+            return true;
+          }
+        }
+      }
+    } catch {}
+    return false;
+  };
+
   const [isInitialLoading, setIsInitialLoading] = useState(() => {
     try {
-      return isSuperDbConfigured() && !!localStorage.getItem("NUCLEO_CURRENT_USER");
+      if (!isSuperDbConfigured()) return false;
+      const savedLocal = localStorage.getItem("NUCLEO_CURRENT_USER");
+      if (!savedLocal) return false;
+      const parsed = JSON.parse(savedLocal) as User;
+      if (!parsed || typeof parsed.id !== "string" || !parsed.id.trim()) return false;
+      const isMaster =
+        parsed.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" ||
+        parsed.id === "master-admin-impacto";
+      // Master continua exigindo confirmação imediata do JWT antes de abrir o painel
+      if (isMaster) return true;
+      // Para usuários comuns com cache local, abre instantaneamente (< 0.5s) e sincroniza em segundo plano
+      return !hasLocalStartupCache(parsed);
     } catch {
       return false;
     }
   });
 
-  // Check for active SuperDB Auth session on initial mount
+  // Check for active SuperDB Auth session on initial mount (cache-first + parallel background sync)
   useEffect(() => {
     const checkSession = async () => {
       if (!isSuperDbConfigured()) {
@@ -2898,6 +2963,70 @@ export default function App() {
       if (!savedLocalUser) {
         setCurrentUser(null);
         setIsInitialLoading(false);
+        return;
+      }
+
+      const savedIsMasterEarly =
+        savedLocalUser.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" ||
+        savedLocalUser.id === "master-admin-impacto";
+      const canOpenFromCacheImmediately = !savedIsMasterEarly && hasLocalStartupCache(savedLocalUser);
+
+      // Abertura instantânea: exibe imediatamente com dados em cache e sincroniza SuperDB em paralelo em segundo plano
+      if (canOpenFromCacheImmediately) {
+        const cachedCompanyId = resolveCompanyId(savedLocalUser);
+        if (cachedCompanyId) {
+          realtimeManager.setCompanyId(cachedCompanyId);
+        }
+        setCurrentUser((prev) => prev || savedLocalUser);
+        setIsInitialLoading(false);
+
+        Promise.all([
+          dbLoadSessionUser().catch((sessionErr) => {
+            console.warn("Background dbLoadSessionUser notice:", sessionErr);
+            return null;
+          }),
+          triggerRemoteSync(savedLocalUser, true).catch((syncErr) => {
+            console.warn("Background initial triggerRemoteSync failed:", syncErr);
+          }),
+        ]).then(([sessionUser]) => {
+          if (sessionUser && sessionUser.id) {
+            const isMaster = sessionUser.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
+            if (isMaster) {
+              sessionUser.role = "master";
+              sessionUser.cargo = "master";
+              sessionUser.is_admin = true;
+            }
+            const targetCompanyId = resolveCompanyId(sessionUser);
+            if (targetCompanyId) {
+              localStorage.setItem("NUCLEO_ACTIVE_COMPANY_ID", targetCompanyId);
+              realtimeManager.setCompanyId(targetCompanyId);
+            }
+            localStorage.setItem("NUCLEO_ACTIVE_USER_ID", String(sessionUser.id));
+            localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(sessionUser));
+            setCurrentUser((prev) => {
+              if (prev && prev.id === sessionUser.id && prev.status === sessionUser.status && prev.role === sessionUser.role && prev.company_id === sessionUser.company_id) {
+                return prev;
+              }
+              return sessionUser;
+            });
+          } else if (savedLocalUser) {
+            dbVerifyUserSession(savedLocalUser.id)
+              .then((dbUser) => {
+                if (dbUser && dbUser.id) {
+                  localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(dbUser));
+                  setCurrentUser((prev) => {
+                    if (prev && prev.id === dbUser.id && prev.status === dbUser.status && prev.role === dbUser.role && prev.company_id === dbUser.company_id) {
+                      return prev;
+                    }
+                    return dbUser;
+                  });
+                }
+              })
+              .catch((verifyErr) => {
+                console.warn("Background dbVerifyUserSession notice:", verifyErr);
+              });
+          }
+        });
         return;
       }
 
@@ -2940,13 +3069,11 @@ export default function App() {
           });
           localStorage.setItem("NUCLEO_CURRENT_USER", JSON.stringify(sessionUser));
           setIsInitialLoading(false); // Stop initial loading immediately once user is active
-          
-          // Trigger remote sync and check register status asynchronously in the background
-          setTimeout(() => {
-            triggerRemoteSync(sessionUser, true).catch((syncErr) => {
-              console.error("Background initial triggerRemoteSync failed:", syncErr);
-            });
-          }, 1000);
+
+          // Dispara sincronização em segundo plano imediatamente em paralelo sem esperar 1s
+          triggerRemoteSync(sessionUser, true).catch((syncErr) => {
+            console.error("Background initial triggerRemoteSync failed:", syncErr);
+          });
         } else {
           const savedIsMaster =
             savedLocalUser.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" ||
@@ -4941,66 +5068,69 @@ export default function App() {
     return target.getFullYear() === now.getFullYear() && target.getMonth() === now.getMonth();
   };
 
-  const [filterPeriod, setFilterPeriod] = useState<"all" | "today" | "week" | "month" | "custom">("today");
-  const [customDate, setCustomDate] = useState<string>(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    const day = String(localDate.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  });
-  const [customStartDate, setCustomStartDate] = useState<string>(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    return `${year}-${month}-01`;
-  });
-  const [customEndDate, setCustomEndDate] = useState<string>(() => {
-    const localDate = new Date();
-    const year = localDate.getFullYear();
-    const month = String(localDate.getMonth() + 1).padStart(2, '0');
-    const day = String(localDate.getDate()).padStart(2, '0');
-    return `${year}-${month}-${day}`;
-  });
+  const shiftBrasiliaYmd = (ymd: string, deltaDays: number): string => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    if (!y || !m || !d) return ymd;
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  };
+
+  type GlobalPeriod = "all" | "today" | "yesterday" | "week" | "month" | "custom";
+
+  const [filterPeriod, setFilterPeriod] = useState<GlobalPeriod>("today");
+  const [customDate, setCustomDate] = useState<string>(() => getTodayBrasiliaYMD());
+  const [customStartDate, setCustomStartDate] = useState<string>(() => getTodayBrasiliaYMD());
+  const [customEndDate, setCustomEndDate] = useState<string>(() => getTodayBrasiliaYMD());
 
   const [salesStatusFilter, setSalesStatusFilter] = useState<"all" | "pending" | "paid" >("all");
-  const [salesDateFilter, setSalesDateFilter] = useState<"today" | "week" | "month" | "all" | "custom">("today");
+  const [salesDateFilter, setSalesDateFilter] = useState<"today" | "yesterday" | "week" | "month" | "all" | "custom">("today");
+  const [selectedSegmentFilter, setSelectedSegmentFilter] = useState<"all" | BusinessSegment>("all");
 
-  // Sync filterPeriod and salesDateFilter to make the dashboard unified
-  React.useEffect(() => {
-    if (filterPeriod === "today" && salesDateFilter !== "today") {
-      setSalesDateFilter("today");
-    } else if (filterPeriod === "custom" && salesDateFilter !== "custom") {
-      setSalesDateFilter("custom");
-    } else if (filterPeriod === "week" && salesDateFilter !== "week") {
-      setSalesDateFilter("week");
-    } else if (filterPeriod === "month" && salesDateFilter !== "month") {
-      setSalesDateFilter("month");
-    } else if (filterPeriod === "all" && salesDateFilter !== "all") {
-      setSalesDateFilter("all");
-    }
-  }, [filterPeriod]);
+  // Single unified setter keeping top bar, DE/ATÉ inputs, SalesHistory, ExpensesManager, and FinancialReports in lockstep
+  const applyGlobalPeriod = React.useCallback((period: GlobalPeriod) => {
+    const todayStr = getTodayBrasiliaYMD();
+    setFilterPeriod(period);
+    setSalesDateFilter(period);
 
-  React.useEffect(() => {
-    if (salesDateFilter === "today" && filterPeriod !== "today") {
-      setFilterPeriod("today");
-    } else if (salesDateFilter === "custom" && filterPeriod !== "custom") {
-      setFilterPeriod("custom");
-    } else if (salesDateFilter === "week" && filterPeriod !== "week") {
-      setFilterPeriod("week");
-    } else if (salesDateFilter === "month" && filterPeriod !== "month") {
-      setFilterPeriod("month");
-    } else if (salesDateFilter === "all" && filterPeriod !== "all") {
-      setFilterPeriod("all");
+    if (period === "today") {
+      setCustomStartDate(todayStr);
+      setCustomEndDate(todayStr);
+      setCustomDate(todayStr);
+    } else if (period === "yesterday") {
+      const yStr = shiftBrasiliaYmd(todayStr, -1);
+      setCustomStartDate(yStr);
+      setCustomEndDate(yStr);
+      setCustomDate(yStr);
+    } else if (period === "week") {
+      setCustomStartDate(shiftBrasiliaYmd(todayStr, -6));
+      setCustomEndDate(todayStr);
+      setCustomDate(todayStr);
+    } else if (period === "month") {
+      setCustomStartDate(`${todayStr.slice(0, 7)}-01`);
+      setCustomEndDate(todayStr);
+      setCustomDate(todayStr);
+    } else if (period === "all") {
+      setCustomStartDate("");
+      setCustomEndDate("");
+    } else if (period === "custom") {
+      setCustomStartDate((prev) => prev || todayStr);
+      setCustomEndDate((prev) => prev || todayStr);
     }
-  }, [salesDateFilter]);
+  }, []);
+
+  const handleGlobalDateRangeChange = React.useCallback((start: string, end: string) => {
+    setFilterPeriod("custom");
+    setSalesDateFilter("custom");
+    setCustomStartDate(start);
+    setCustomEndDate(end);
+    if (start) setCustomDate(start);
+  }, []);
 
   const filteredSales = React.useMemo(() => {
     const todayStr = getTodayBrasiliaYMD();
-    
-    const oneWeekAgo = new Date();
-    oneWeekAgo.setHours(0, 0, 0, 0);
-    oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
+    const yesterdayStr = shiftBrasiliaYmd(todayStr, -1);
+    const weekStartStr = shiftBrasiliaYmd(todayStr, -6);
+    const monthPrefix = todayStr.slice(0, 7);
 
     const safeSales = Array.isArray(sales) ? sales : [];
     return safeSales.filter((sale) => {
@@ -5019,16 +5149,17 @@ export default function App() {
         const cleanDate = getLocalDateFromISO(dateStr);
         if (!cleanDate) return false;
         if (filterPeriod === "today") return cleanDate === todayStr;
-        if (filterPeriod === "week") {
-          return new Date(dateStr) >= oneWeekAgo || isDateInCurrentWeek(cleanDate);
-        }
-        if (filterPeriod === "month") {
-          return isDateInCurrentMonth(cleanDate);
-        }
+        if (filterPeriod === "yesterday") return cleanDate === yesterdayStr;
+        if (filterPeriod === "week") return cleanDate >= weekStartStr && cleanDate <= todayStr;
+        if (filterPeriod === "month") return cleanDate.startsWith(monthPrefix);
         if (filterPeriod === "custom") {
           if (customStartDate && customEndDate) {
-            return cleanDate >= customStartDate && cleanDate <= customEndDate;
+            const lo = customStartDate <= customEndDate ? customStartDate : customEndDate;
+            const hi = customStartDate <= customEndDate ? customEndDate : customStartDate;
+            return cleanDate >= lo && cleanDate <= hi;
           }
+          if (customStartDate) return cleanDate >= customStartDate;
+          if (customEndDate) return cleanDate <= customEndDate;
           return cleanDate === customDate;
         }
         return true;
@@ -5040,10 +5171,9 @@ export default function App() {
 
   const filteredExpenses = React.useMemo(() => {
     const todayStr = getTodayBrasiliaYMD();
-    
-    const oneWeekAgo = new Date();
-    oneWeekAgo.setHours(0, 0, 0, 0);
-    oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
+    const yesterdayStr = shiftBrasiliaYmd(todayStr, -1);
+    const weekStartStr = shiftBrasiliaYmd(todayStr, -6);
+    const monthPrefix = todayStr.slice(0, 7);
 
     const safeExpenses = dedupeById(Array.isArray(expenses) ? expenses : []);
     return safeExpenses.filter((exp) => {
@@ -5051,16 +5181,19 @@ export default function App() {
       if (tipo !== "operacional_comprovante") return false;
       if (!exp.date) return false;
       const expLocalDate = getLocalDateFromISO(exp.date);
-      if (filterPeriod === "today") {
-        return expLocalDate === todayStr;
-      }
-      if (filterPeriod === "week") {
-        return new Date(exp.date) >= oneWeekAgo;
-      }
+      if (!expLocalDate) return false;
+      if (filterPeriod === "today") return expLocalDate === todayStr;
+      if (filterPeriod === "yesterday") return expLocalDate === yesterdayStr;
+      if (filterPeriod === "week") return expLocalDate >= weekStartStr && expLocalDate <= todayStr;
+      if (filterPeriod === "month") return expLocalDate.startsWith(monthPrefix);
       if (filterPeriod === "custom") {
         if (customStartDate && customEndDate) {
-          return expLocalDate >= customStartDate && expLocalDate <= customEndDate;
+          const lo = customStartDate <= customEndDate ? customStartDate : customEndDate;
+          const hi = customStartDate <= customEndDate ? customEndDate : customStartDate;
+          return expLocalDate >= lo && expLocalDate <= hi;
         }
+        if (customStartDate) return expLocalDate >= customStartDate;
+        if (customEndDate) return expLocalDate <= customEndDate;
         return expLocalDate === customDate;
       }
       return true;
@@ -5069,25 +5202,30 @@ export default function App() {
 
   const currentBoxBalance = React.useMemo(() => {
     let totalInflow = 0;
-    
+
     const todayStr = getTodayBrasiliaYMD();
+    const yesterdayStr = shiftBrasiliaYmd(todayStr, -1);
+    const weekStartStr = shiftBrasiliaYmd(todayStr, -6);
+    const monthPrefix = todayStr.slice(0, 7);
     const targetDateStr = filterPeriod === "custom" && customDate ? customDate : todayStr;
-    const oneWeekAgo = new Date();
-    oneWeekAgo.setHours(0, 0, 0, 0);
-    oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
 
     const isDateInPeriod = (dateStr: string): boolean => {
       if (!dateStr) return false;
       const itemLocalDate = getLocalDateFromISO(dateStr);
+      if (!itemLocalDate) return false;
       if (filterPeriod === "today") return itemLocalDate === todayStr;
+      if (filterPeriod === "yesterday") return itemLocalDate === yesterdayStr;
+      if (filterPeriod === "week") return itemLocalDate >= weekStartStr && itemLocalDate <= todayStr;
+      if (filterPeriod === "month") return itemLocalDate.startsWith(monthPrefix);
       if (filterPeriod === "custom") {
         if (customStartDate && customEndDate) {
-          return itemLocalDate >= customStartDate && itemLocalDate <= customEndDate;
+          const lo = customStartDate <= customEndDate ? customStartDate : customEndDate;
+          const hi = customStartDate <= customEndDate ? customEndDate : customStartDate;
+          return itemLocalDate >= lo && itemLocalDate <= hi;
         }
+        if (customStartDate) return itemLocalDate >= customStartDate;
+        if (customEndDate) return itemLocalDate <= customEndDate;
         return itemLocalDate === targetDateStr;
-      }
-      if (filterPeriod === "week") {
-        try { return new Date(dateStr) >= oneWeekAgo; } catch (e) { return false; }
       }
       return true;
     };
@@ -5289,6 +5427,132 @@ export default function App() {
     return Number(Math.max(0, todayEffectiveGoal - todayNetProfitLive).toFixed(2));
   }, [todayEffectiveGoal, todayNetProfitLive]);
 
+  const headerPeriodSummary = React.useMemo(() => {
+    const todayStr = getTodayBrasiliaYMD();
+    const mods = resolveCompanyModules(company);
+    const activeSegCount = [mods.grafica, mods.papelaria, mods.celular].filter(Boolean).length;
+    const applySegmentFilter = activeSegCount > 1 && selectedSegmentFilter !== "all";
+    const segSuffix = applySegmentFilter ? ` • ${selectedSegmentFilter}` : "";
+
+    const matchesSaleSegment = createSegmentMatcherForSale(selectedSegmentFilter, activeSegCount);
+    const matchesExpenseSegment = createSegmentMatcherForExpense(selectedSegmentFilter, activeSegCount);
+
+    const formatShortBr = (ymd: string): string => {
+      const parts = ymd.split("-");
+      if (parts.length !== 3) return ymd;
+      return `${parts[2]}/${parts[1]}`;
+    };
+
+    let isDateInPeriod: (ymd: string) => boolean = (ymd) => ymd === todayStr;
+    let periodGoal = todayEffectiveGoal;
+    let revenueLabel = `Receitas Hoje${segSuffix}`;
+    let expenseLabel = `Despesas Hoje${segSuffix}`;
+    let profitLabel = `Lucro Hoje${segSuffix}`;
+    let goalLabel = `Meta do Dia${segSuffix}`;
+
+    if (filterPeriod === "yesterday") {
+      const yesterdayStr = shiftFinancialYmd(todayStr, -1);
+      isDateInPeriod = (ymd) => ymd === yesterdayStr;
+      periodGoal = computeGoalForYmd(yesterdayStr, dailyMetaGoal, customWeekdayGoals);
+      revenueLabel = `Receitas Ontem${segSuffix}`;
+      expenseLabel = `Despesas Ontem${segSuffix}`;
+      profitLabel = `Lucro Ontem${segSuffix}`;
+      goalLabel = `Meta Ontem${segSuffix}`;
+    } else if (filterPeriod === "week") {
+      const startYmd = shiftFinancialYmd(todayStr, -6);
+      isDateInPeriod = (ymd) => ymd >= startYmd && ymd <= todayStr;
+      periodGoal = computeGoalSumForRange(startYmd, todayStr, dailyMetaGoal, customWeekdayGoals);
+      revenueLabel = `Receitas (7 dias)${segSuffix}`;
+      expenseLabel = `Despesas (7 dias)${segSuffix}`;
+      profitLabel = `Lucro (7 dias)${segSuffix}`;
+      goalLabel = `Meta (7 dias)${segSuffix}`;
+    } else if (filterPeriod === "month") {
+      const monthPrefix = todayStr.slice(0, 7);
+      const startYmd = `${monthPrefix}-01`;
+      isDateInPeriod = (ymd) => ymd.startsWith(monthPrefix);
+      periodGoal = computeGoalSumForRange(startYmd, todayStr, dailyMetaGoal, customWeekdayGoals);
+      revenueLabel = `Receitas (Mês)${segSuffix}`;
+      expenseLabel = `Despesas (Mês)${segSuffix}`;
+      profitLabel = `Lucro (Mês)${segSuffix}`;
+      goalLabel = `Meta (Mês)${segSuffix}`;
+    } else if (filterPeriod === "custom") {
+      let startYmd = customStartDate || customDate || todayStr;
+      let endYmd = customEndDate || customDate || todayStr;
+      if (startYmd > endYmd) {
+        const tmp = startYmd;
+        startYmd = endYmd;
+        endYmd = tmp;
+      }
+      const days = countFinancialDaysInclusive(startYmd, endYmd);
+      isDateInPeriod = (ymd) => ymd >= startYmd && ymd <= endYmd;
+      periodGoal = computeGoalSumForRange(startYmd, endYmd, dailyMetaGoal, customWeekdayGoals);
+      const tag = days === 1 ? `(${formatShortBr(startYmd)})` : `(${days} dias)`;
+      revenueLabel = `Receitas ${tag}${segSuffix}`;
+      expenseLabel = `Despesas ${tag}${segSuffix}`;
+      profitLabel = `Lucro ${tag}${segSuffix}`;
+      goalLabel = `Meta ${tag}${segSuffix}`;
+    } else if (filterPeriod === "all") {
+      isDateInPeriod = () => true;
+      revenueLabel = `Receitas (Tudo)${segSuffix}`;
+      expenseLabel = `Despesas (Tudo)${segSuffix}`;
+      profitLabel = `Lucro (Tudo)${segSuffix}`;
+      goalLabel = `Meta (Tudo)${segSuffix}`;
+    }
+
+    const isWithinRange = (dateStr: string): boolean => {
+      if (!dateStr) return false;
+      if (filterPeriod === "all") return true;
+      const itemYmd = getFinancialLocalDate(dateStr);
+      if (!itemYmd) return false;
+      return isDateInPeriod(itemYmd);
+    };
+
+    // Mesma função exata de cálculo usada na aba Relatórios (zero divergência)
+    const consolidated = computeConsolidatedFinancials({
+      sales,
+      expenses,
+      isWithinRange,
+      matchesSaleSegment,
+      matchesExpenseSegment,
+    });
+
+    if (filterPeriod === "all") {
+      if (consolidated.activeDates.size === 0) {
+        periodGoal = todayEffectiveGoal;
+      } else {
+        let sumGoal = 0;
+        consolidated.activeDates.forEach((d) => {
+          sumGoal += computeGoalForYmd(d, dailyMetaGoal, customWeekdayGoals);
+        });
+        periodGoal = Number(sumGoal.toFixed(2));
+      }
+    }
+
+    return {
+      revenue: consolidated.totalRevenuePaid,
+      expense: consolidated.totalSaidasGeral,
+      netProfit: consolidated.lucroLiquidoReal,
+      goal: periodGoal,
+      revenueLabel,
+      expenseLabel,
+      profitLabel,
+      goalLabel,
+    };
+  }, [
+    sales,
+    expenses,
+    filterPeriod,
+    customDate,
+    customStartDate,
+    customEndDate,
+    selectedSegmentFilter,
+    company,
+    dailyMetaGoal,
+    todayEffectiveGoal,
+    customWeekdayGoals,
+    todayConsolidatedMetrics,
+  ]);
+
   const progressPercent = React.useMemo(() => {
     const profit = Math.max(0, todayNetProfitLive);
     return todayEffectiveGoal > 0 ? (profit / todayEffectiveGoal) * 100 : 0;
@@ -5358,7 +5622,7 @@ export default function App() {
     setSalesStatusFilter("all");
 
 
-      setSalesDateFilter(filterPeriod === "custom" ? "custom" : filterPeriod === "all" ? "all" : "today");
+      setSalesDateFilter(filterPeriod);
       setTimeout(() => {
         const element = document.getElementById("sales-history-section");
         if (element) {
@@ -5367,7 +5631,7 @@ export default function App() {
       }, 50);
     } else if (cardType === "entradas") {
       setSalesStatusFilter("paid");
-      setSalesDateFilter(filterPeriod === "custom" ? "custom" : filterPeriod === "all" ? "all" : "today");
+      setSalesDateFilter(filterPeriod);
       setTimeout(() => {
         const element = document.getElementById("sales-history-section");
         if (element) {
@@ -8253,10 +8517,14 @@ export default function App() {
         currentUser={currentUser}
         onLogout={handleLogout}
         onOpenStandby={() => setIsStandbyActive(true)}
-        dailyMetaGoal={todayEffectiveGoal}
-        todayNetProfitLive={todayNetProfitLive}
-        todayRevenue={todayFinancialSummary.revenue}
-        todayExpense={todayFinancialSummary.expense}
+        dailyMetaGoal={headerPeriodSummary.goal}
+        todayNetProfitLive={headerPeriodSummary.netProfit}
+        todayRevenue={headerPeriodSummary.revenue}
+        todayExpense={headerPeriodSummary.expense}
+        revenueLabel={headerPeriodSummary.revenueLabel}
+        expenseLabel={headerPeriodSummary.expenseLabel}
+        profitLabel={headerPeriodSummary.profitLabel}
+        goalLabel={headerPeriodSummary.goalLabel}
         hideMetaValues={hideMetaValues}
         todaysDeliveriesCount={todaysDeliveries.length}
         todaysMaterialsCount={todaysMaterialsCount}
@@ -8296,6 +8564,10 @@ export default function App() {
         onOrcamentosClick={() => {
           setShowSavedOrcamentosModal(true);
         }}
+        onRevenueCardClick={() => handleSwitchTab("dashboard")}
+        onExpenseCardClick={() => handleSwitchTab("gastos")}
+        onProfitCardClick={() => handleSwitchTab("relatorios")}
+        onGoalCardClick={() => handleSwitchTab("gastosMeta")}
       />
 
       {readOnlyMode && (
@@ -8582,18 +8854,26 @@ export default function App() {
           <div className="flex flex-wrap items-center gap-2 max-w-full min-w-0">
             <span className="text-[10px] uppercase font-black text-slate-500 tracking-wider hidden sm:inline font-mono">Período:</span>
             <div className="flex flex-wrap gap-1 bg-slate-950 p-[3px] rounded-lg border border-slate-850 max-w-full">
-              {(["all", "today", "week", "custom"] as const).map((period) => (
+              {(["all", "today", "yesterday", "week", "custom"] as const).map((period) => (
                 <button
                   key={period}
                   type="button"
-                  onClick={() => setFilterPeriod(period)}
+                  onClick={() => applyGlobalPeriod(period)}
                   className={`px-2 py-1 text-[11px] font-extrabold rounded-md transition-all cursor-pointer whitespace-nowrap ${
                     filterPeriod === period
                       ? "bg-brand-cyan/20 text-brand-cyan shadow-[0_0_6px_rgba(34,211,238,0.1)] font-black"
                       : "text-slate-400 hover:text-slate-200"
                   }`}
                 >
-                  {period === "all" ? "Tudo" : period === "today" ? "Hoje" : period === "week" ? "7 dias" : "Por Data"}
+                  {period === "all"
+                    ? "Tudo"
+                    : period === "today"
+                      ? "Hoje"
+                      : period === "yesterday"
+                        ? "Ontem"
+                        : period === "week"
+                          ? "7 dias"
+                          : "Por Data"}
                 </button>
               ))}
             </div>
@@ -8603,14 +8883,14 @@ export default function App() {
                 <input
                   type="date"
                   value={customStartDate}
-                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  onChange={(e) => handleGlobalDateRangeChange(e.target.value, customEndDate)}
                   className="bg-slate-950 border border-slate-850 rounded-lg px-2 py-0.5 text-xs text-brand-cyan font-mono font-bold focus:outline-none focus:border-brand-cyan transition-all h-[28px] md:h-[26px] flex-1 sm:flex-initial min-w-[125px] max-w-full"
                 />
                 <span className="text-slate-600 text-[10px]">Até</span>
                 <input
                   type="date"
                   value={customEndDate}
-                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  onChange={(e) => handleGlobalDateRangeChange(customStartDate, e.target.value)}
                   className="bg-slate-950 border border-slate-850 rounded-lg px-2 py-0.5 text-xs text-brand-cyan font-mono font-bold focus:outline-none focus:border-brand-cyan transition-all h-[28px] md:h-[26px] flex-1 sm:flex-initial min-w-[125px] max-w-full"
                 />
               </div>
@@ -8779,17 +9059,20 @@ export default function App() {
                       statusFilter={salesStatusFilter}
                       setStatusFilter={setSalesStatusFilter}
                       dateFilter={salesDateFilter}
-                      setDateFilter={setSalesDateFilter}
+                      setDateFilter={applyGlobalPeriod}
                       customDate={customDate}
                       setCustomDate={setCustomDate}
                       customStartDate={customStartDate}
                       customEndDate={customEndDate}
-                      setCustomStartDate={setCustomStartDate}
-                      setCustomEndDate={setCustomEndDate}
+                      setCustomStartDate={(d) => handleGlobalDateRangeChange(d, customEndDate)}
+                      setCustomEndDate={(d) => handleGlobalDateRangeChange(customStartDate, d)}
+                      onDateRangeChange={handleGlobalDateRangeChange}
                       currentUser={currentUser}
                       isAttendant={isAttendant}
                       adminUnlocked={adminUnlocked}
                       onRequestAdminUnlock={requestAdminUnlock}
+                      selectedSegmentFilter={selectedSegmentFilter}
+                      onSelectedSegmentChange={setSelectedSegmentFilter}
                     />
                   </div>
                 </div>
@@ -8897,17 +9180,20 @@ export default function App() {
                         statusFilter={salesStatusFilter}
                         setStatusFilter={setSalesStatusFilter}
                         dateFilter={salesDateFilter}
-                        setDateFilter={setSalesDateFilter}
+                        setDateFilter={applyGlobalPeriod}
                         customDate={customDate}
                         setCustomDate={setCustomDate}
                         customStartDate={customStartDate}
                         customEndDate={customEndDate}
-                        setCustomStartDate={setCustomStartDate}
-                        setCustomEndDate={setCustomEndDate}
+                        setCustomStartDate={(d) => handleGlobalDateRangeChange(d, customEndDate)}
+                        setCustomEndDate={(d) => handleGlobalDateRangeChange(customStartDate, d)}
+                        onDateRangeChange={handleGlobalDateRangeChange}
                         currentUser={currentUser}
                         isAttendant={isAttendant}
                         adminUnlocked={adminUnlocked}
                         onRequestAdminUnlock={requestAdminUnlock}
+                        selectedSegmentFilter={selectedSegmentFilter}
+                        onSelectedSegmentChange={setSelectedSegmentFilter}
                       />
                     </div>
                   </div>
@@ -8929,6 +9215,11 @@ export default function App() {
                     }}
                     currentUser={currentUser}
                     adminUnlocked={adminUnlocked}
+                    globalFilterPeriod={filterPeriod}
+                    globalStartDate={customStartDate}
+                    globalEndDate={customEndDate}
+                    onSelectGlobalPeriod={applyGlobalPeriod}
+                    onGlobalDateRangeChange={handleGlobalDateRangeChange}
                   />
                 </React.Suspense>
               ) : activeTab === "gastosMeta" ? (
@@ -8959,6 +9250,14 @@ export default function App() {
                     expenses={expenses}
                     company={company}
                     cashRegister={cashRegister}
+                    filterPeriod={filterPeriod}
+                    customStartDate={customStartDate}
+                    customEndDate={customEndDate}
+                    onSelectPeriod={applyGlobalPeriod}
+                    onDateRangeChange={handleGlobalDateRangeChange}
+                    periodGoal={headerPeriodSummary.goal}
+                    dailyMetaGoal={dailyMetaGoal}
+                    customWeekdayGoals={customWeekdayGoals}
                   />
                 </React.Suspense>
               ) : activeTab === "produtos" ? (
@@ -9101,7 +9400,7 @@ export default function App() {
                       setGoalType={setGoalType}
                       onPlayBeep={playGoalBeep}
                       filterPeriod={filterPeriod}
-                      setFilterPeriod={setFilterPeriod}
+                      setFilterPeriod={applyGlobalPeriod}
                       customDate={customDate}
                       setCustomDate={setCustomDate}
                       customStartDate={customStartDate}
@@ -9125,17 +9424,20 @@ export default function App() {
                       statusFilter={salesStatusFilter}
                       setStatusFilter={setSalesStatusFilter}
                       dateFilter={salesDateFilter}
-                      setDateFilter={setSalesDateFilter}
+                      setDateFilter={applyGlobalPeriod}
                       customDate={customDate}
                       setCustomDate={setCustomDate}
                       customStartDate={customStartDate}
                       customEndDate={customEndDate}
-                      setCustomStartDate={setCustomStartDate}
-                      setCustomEndDate={setCustomEndDate}
+                      setCustomStartDate={(d) => handleGlobalDateRangeChange(d, customEndDate)}
+                      setCustomEndDate={(d) => handleGlobalDateRangeChange(customStartDate, d)}
+                      onDateRangeChange={handleGlobalDateRangeChange}
                       currentUser={currentUser}
                       isAttendant={isAttendant}
                       adminUnlocked={adminUnlocked}
                       onRequestAdminUnlock={requestAdminUnlock}
+                      selectedSegmentFilter={selectedSegmentFilter}
+                      onSelectedSegmentChange={setSelectedSegmentFilter}
                     />
                   </div>
                 </div>

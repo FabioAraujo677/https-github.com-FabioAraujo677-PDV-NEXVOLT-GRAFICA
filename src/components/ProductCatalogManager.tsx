@@ -131,6 +131,10 @@ export function ProductCatalogManager({
   // Filtering and Success States
   const [searchTerm, setSearchTerm] = useState("");
   const [stockFilter, setStockFilter] = useState<"all" | "low" | "out" | "profitable">("all");
+  const [visibleProductsCount, setVisibleProductsCount] = useState(30);
+  useEffect(() => {
+    setVisibleProductsCount(30);
+  }, [searchTerm, selectedSegmentFilter, selectedCategoryFilter, stockFilter]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
@@ -1292,6 +1296,7 @@ export function ProductCatalogManager({
                   <p className="text-[10px] text-slate-500 mt-1">Insira um cadastro novo ou altere as abas de filtro.</p>
                 </div>
               ) : (
+                <>
                 <table className="w-full text-left border-collapse">
                   <thead>
                     <tr className="bg-slate-900/90 text-[10px] font-mono font-bold text-slate-400 border-b border-slate-800 selection:bg-slate-800 uppercase tracking-wider selection:text-white">
@@ -1303,7 +1308,7 @@ export function ProductCatalogManager({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-850/40 text-xs">
-                    {(Array.isArray(displayProducts) ? displayProducts : []).map((p) => {
+                    {(Array.isArray(displayProducts) ? displayProducts.slice(0, visibleProductsCount) : []).map((p) => {
                       const isLowStock = p.currentStock <= p.minStock;
                       const isOutOfStock = p.currentStock === 0;
                       return (
@@ -1500,6 +1505,22 @@ export function ProductCatalogManager({
                     })}
                   </tbody>
                 </table>
+                {Array.isArray(displayProducts) && displayProducts.length > visibleProductsCount && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 bg-slate-950/70 border-t border-slate-800 text-xs">
+                    <span className="text-slate-400 font-mono">
+                      Mostrando <strong className="text-slate-200">{Math.min(visibleProductsCount, displayProducts.length)}</strong> de{" "}
+                      <strong className="text-slate-200">{displayProducts.length}</strong> produtos
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setVisibleProductsCount((prev) => prev + 30)}
+                      className="px-3 py-1.5 rounded-lg bg-brand-cyan/15 hover:bg-brand-cyan/25 border border-brand-cyan/40 text-brand-cyan font-bold text-xs cursor-pointer transition-colors"
+                    >
+                      Carregar mais (+30)
+                    </button>
+                  </div>
+                )}
+                </>
               )}
             </div>
           </div>

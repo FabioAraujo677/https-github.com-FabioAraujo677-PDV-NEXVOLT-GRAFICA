@@ -56,8 +56,8 @@ interface DashboardChartsProps {
   goalType: "daily" | "overall";
   setGoalType: (type: "daily" | "overall") => void;
   onPlayBeep: () => void;
-  filterPeriod: "all" | "today" | "week" | "month" | "custom";
-  setFilterPeriod: (period: "all" | "today" | "week" | "month" | "custom") => void;
+  filterPeriod: "all" | "today" | "yesterday" | "week" | "month" | "custom";
+  setFilterPeriod: (period: "all" | "today" | "yesterday" | "week" | "month" | "custom") => void;
   customDate: string;
   setCustomDate: (date: string) => void;
   customStartDate?: string;
@@ -168,30 +168,44 @@ export function DashboardCharts({
   const getLocalDateFromISO = (isoStr: string): string => parseLocalDateStr(isoStr);
 
   // Core metrics calculation aligned to Brasília (America/Sao_Paulo)
+  const shiftYmd = (ymd: string, deltaDays: number): string => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    if (!y || !m || !d) return ymd;
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  };
+
   const dbTodayStr = getTodayBrasiliaYMD();
-  const dbOneWeekAgo = new Date();
-  dbOneWeekAgo.setHours(0, 0, 0, 0);
-  dbOneWeekAgo.setDate(dbOneWeekAgo.getDate() - 7);
+  const dbYesterdayStr = shiftYmd(dbTodayStr, -1);
+  const dbWeekStartStr = shiftYmd(dbTodayStr, -6);
+  const dbMonthPrefix = dbTodayStr.slice(0, 7);
 
   const isDateInSelectedPeriod = (dateStr: string): boolean => {
     if (!dateStr) return false;
     const itemLocalDate = getLocalDateFromISO(dateStr);
-    
+    if (!itemLocalDate) return false;
+
     if (filterPeriod === "today") {
       return itemLocalDate === dbTodayStr;
     }
-    if (filterPeriod === "custom") {
-      if (customStartDate && customEndDate) {
-        return itemLocalDate >= customStartDate && itemLocalDate <= customEndDate;
-      }
-      return itemLocalDate === customDate;
+    if (filterPeriod === "yesterday") {
+      return itemLocalDate === dbYesterdayStr;
     }
     if (filterPeriod === "week") {
-      try {
-        return new Date(dateStr) >= dbOneWeekAgo;
-      } catch (e) {
-        return false;
+      return itemLocalDate >= dbWeekStartStr && itemLocalDate <= dbTodayStr;
+    }
+    if (filterPeriod === "month") {
+      return itemLocalDate.startsWith(dbMonthPrefix);
+    }
+    if (filterPeriod === "custom") {
+      if (customStartDate && customEndDate) {
+        const lo = customStartDate <= customEndDate ? customStartDate : customEndDate;
+        const hi = customStartDate <= customEndDate ? customEndDate : customStartDate;
+        return itemLocalDate >= lo && itemLocalDate <= hi;
       }
+      if (customStartDate) return itemLocalDate >= customStartDate;
+      if (customEndDate) return itemLocalDate <= customEndDate;
+      return itemLocalDate === customDate;
     }
     return true; // "all"
   };

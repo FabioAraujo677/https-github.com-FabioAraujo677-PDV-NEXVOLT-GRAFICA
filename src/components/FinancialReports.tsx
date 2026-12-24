@@ -22,7 +22,12 @@ import {
   Zap,
   Target,
   ShieldAlert,
-  Printer
+  Printer,
+  ShoppingCart,
+  Banknote,
+  Wallet,
+  Lightbulb,
+  Info
 } from "lucide-react";
 import {
   BarChart,
@@ -37,21 +42,52 @@ import {
   Area,
   PieChart,
   Pie,
-  Cell
+  Cell,
+  ReferenceLine
 } from "recharts";
 import { jsPDF } from "jspdf";
 import { AttendantAuditReport } from "./AttendantAuditReport";
 import { FinancialConsultant } from "./FinancialConsultant";
+import { Donut3DChart, Bar3DShape, Donut3DSlice } from "./Financial3DCharts";
 import { dedupeById } from "../utils/dedupe";
+import {
+  computeConsolidatedFinancials,
+  computeGoalBreakdown,
+  computeGoalForYmd,
+  computeGoalSumForRange,
+} from "../utils/financialMetrics";
+
+type ReportPreset = "all" | "today" | "yesterday" | "week" | "month" | "custom";
 
 interface FinancialReportsProps {
   sales: Sale[];
   expenses: Expense[];
   company: CompanyProfile;
   cashRegister?: CashRegisterState;
+  filterPeriod?: ReportPreset;
+  customStartDate?: string;
+  customEndDate?: string;
+  onSelectPeriod?: (period: ReportPreset) => void;
+  onDateRangeChange?: (start: string, end: string) => void;
+  periodGoal?: number;
+  dailyMetaGoal?: number;
+  customWeekdayGoals?: Record<number, number>;
 }
 
-export function FinancialReports({ sales, expenses, company, cashRegister }: FinancialReportsProps) {
+export function FinancialReports({
+  sales,
+  expenses,
+  company,
+  cashRegister,
+  filterPeriod,
+  customStartDate,
+  customEndDate,
+  onSelectPeriod,
+  onDateRangeChange,
+  periodGoal,
+  dailyMetaGoal = 0,
+  customWeekdayGoals = {},
+}: FinancialReportsProps) {
   const [activeReportTab, setActiveReportTab] = useState<"financeiro" | "auditoria_atendente" | "acessos" | "consultor">("financeiro");
   // Local timezone safe date utility helper
   const getLocalDateFromISO = (isoStr: string): string => {
@@ -110,13 +146,72 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     return list;
   }, [companyModules.grafica, companyModules.papelaria, companyModules.celular]);
 
-  const [startDate, setStartDate] = useState<string>(getTodayDateString());
-  const [endDate, setEndDate] = useState<string>(getTodayDateString());
-  const [activePreset, setActivePreset] = useState<"today" | "week" | "month" | "custom">("today");
+  const shiftYmd = (ymd: string, deltaDays: number): string => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    if (!y || !m || !d) return ymd;
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  };
+
+  const getInitialDatesForPreset = (preset?: ReportPreset): { start: string; end: string } => {
+    const todayStr = getTodayDateString();
+    if (preset === "yesterday") {
+      const y = shiftYmd(todayStr, -1);
+      return { start: y, end: y };
+    }
+    if (preset === "week") {
+      return { start: shiftYmd(todayStr, -6), end: todayStr };
+    }
+    if (preset === "month") {
+      return { start: getFirstDayOfMonth(), end: todayStr };
+    }
+    if (preset === "all") {
+      return { start: "", end: "" };
+    }
+    if (preset === "custom") {
+      return {
+        start: customStartDate !== undefined ? customStartDate : todayStr,
+        end: customEndDate !== undefined ? customEndDate : todayStr,
+      };
+    }
+    return { start: todayStr, end: todayStr };
+  };
+
+  const [startDate, setStartDate] = useState<string>(() => getInitialDatesForPreset(filterPeriod).start);
+  const [endDate, setEndDate] = useState<string>(() => getInitialDatesForPreset(filterPeriod).end);
+  const [activePreset, setActivePreset] = useState<ReportPreset>(() => filterPeriod || "today");
   const [rawSegmentFilter, setSegmentFilter] = useState<"Tudo Junto" | BusinessSegment>(() =>
     activeSegments.length === 1 ? activeSegments[0] : "Tudo Junto"
   );
   const [displayMode, setDisplayMode] = useState<"geral" | "entradas" | "gastos" | "lucro" | "total_vendido">("geral");
+
+  // Keep FinancialReports synchronized whenever global period/dates change
+  React.useEffect(() => {
+    if (!filterPeriod) return;
+    setActivePreset(filterPeriod);
+    if (filterPeriod === "all") {
+      setStartDate("");
+      setEndDate("");
+    } else if (filterPeriod === "today") {
+      const t = getTodayDateString();
+      setStartDate(t);
+      setEndDate(t);
+    } else if (filterPeriod === "yesterday") {
+      const y = shiftYmd(getTodayDateString(), -1);
+      setStartDate(y);
+      setEndDate(y);
+    } else if (filterPeriod === "week") {
+      const t = getTodayDateString();
+      setStartDate(shiftYmd(t, -6));
+      setEndDate(t);
+    } else if (filterPeriod === "month") {
+      setStartDate(getFirstDayOfMonth());
+      setEndDate(getTodayDateString());
+    } else if (filterPeriod === "custom") {
+      if (customStartDate !== undefined) setStartDate(customStartDate);
+      if (customEndDate !== undefined) setEndDate(customEndDate);
+    }
+  }, [filterPeriod, customStartDate, customEndDate]);
 
   React.useEffect(() => {
     if (activeSegments.length === 1) {
@@ -143,31 +238,38 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     }).format(val);
   };
 
-  const applyPreset = (preset: "today" | "week" | "month" | "custom") => {
+  const applyPreset = (preset: ReportPreset) => {
     setActivePreset(preset);
-    const today = new Date();
+    if (onSelectPeriod) {
+      onSelectPeriod(preset);
+    }
+    const todayStr = getTodayDateString();
 
     switch (preset) {
+      case "all": {
+        setStartDate("");
+        setEndDate("");
+        break;
+      }
       case "today": {
-        const dStr = getTodayDateString();
-        setStartDate(dStr);
-        setEndDate(dStr);
+        setStartDate(todayStr);
+        setEndDate(todayStr);
+        break;
+      }
+      case "yesterday": {
+        const yStr = shiftYmd(todayStr, -1);
+        setStartDate(yStr);
+        setEndDate(yStr);
         break;
       }
       case "week": {
-        const sevenDaysAgo = new Date();
-        sevenDaysAgo.setDate(today.getDate() - 6);
-        const fStr = `${sevenDaysAgo.getFullYear()}-${String(sevenDaysAgo.getMonth() + 1).padStart(2, "0")}-${String(sevenDaysAgo.getDate()).padStart(2, "0")}`;
-        setStartDate(fStr);
-        setEndDate(getTodayDateString());
+        setStartDate(shiftYmd(todayStr, -6));
+        setEndDate(todayStr);
         break;
       }
       case "month": {
-        const firstDay = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
-        const lastDayOfM = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-        const lastDay = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(lastDayOfM.getDate()).padStart(2, "0")}`;
-        setStartDate(firstDay);
-        setEndDate(lastDay);
+        setStartDate(getFirstDayOfMonth());
+        setEndDate(todayStr);
         break;
       }
       case "custom": {
@@ -179,8 +281,17 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
   // Safe checks for date boundaries based on local date strings
   const isWithinRange = (dateStr: string) => {
     if (!dateStr) return false;
+    if (activePreset === "all" && !startDate && !endDate) return true;
     const itemLocalDate = getLocalDateFromISO(dateStr);
-    return itemLocalDate >= startDate && itemLocalDate <= endDate;
+    if (!itemLocalDate) return false;
+    if (startDate && endDate) {
+      const lo = startDate <= endDate ? startDate : endDate;
+      const hi = startDate <= endDate ? endDate : startDate;
+      return itemLocalDate >= lo && itemLocalDate <= hi;
+    }
+    if (startDate) return itemLocalDate >= startDate;
+    if (endDate) return itemLocalDate <= endDate;
+    return true;
   };
 
   // Filter lists based on date boundaries and active segment
@@ -197,130 +308,182 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     return expSeg === segmentFilter;
   };
 
-  const filteredSales = React.useMemo(
+  // Mesma função exata de cálculo consolidado do Cabeçalho Superior (zero divergência)
+  const consolidated = React.useMemo(
     () =>
-      safeSales.filter(
-        (s) => !s.isBudget && doesSaleMatchPeriod(s, isWithinRange) && matchesSaleSegment(s)
-      ),
-    [safeSales, startDate, endDate, segmentFilter]
-  );
-
-  const filteredExpenses = React.useMemo(
-    () =>
-      safeExpenses.filter((e) => {
-        const inRange = isWithinRange(e.date);
-        const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
-        return inRange && !isWithdrawal && matchesExpenseSegment(e);
+      computeConsolidatedFinancials({
+        sales: safeSales,
+        expenses: safeExpenses,
+        isWithinRange,
+        matchesSaleSegment,
+        matchesExpenseSegment,
       }),
-    [safeExpenses, startDate, endDate, segmentFilter, activeSegments.length]
+    [safeSales, safeExpenses, activePreset, startDate, endDate, segmentFilter, activeSegments.length]
   );
 
-  // Real cash inflow received within the filtered period & segment ("Recebido em Caixa")
-  const totalRevenuePaid = React.useMemo(() => {
-    let totalInflow = 0;
-    safeSales.forEach(sale => {
-      if (sale.isBudget || !matchesSaleSegment(sale)) return;
-      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-        sale.payments.forEach(payment => {
-          if (isWithinRange(payment.date)) {
-            totalInflow += Number(payment.amount) || 0;
-          }
-        });
-      } else {
-        if ((Number(sale.downPayment) || 0) > 0 && doesSaleCostMatchPeriod(sale, isWithinRange)) {
-          totalInflow += Number(sale.downPayment) || 0;
-        }
-      }
-    });
-    return totalInflow;
-  }, [safeSales, activePreset, startDate, endDate, segmentFilter]);
-
-  // Card 1: Valor Bruto (Vendas)
-  const faturamentoTotal = React.useMemo(() => {
-    return (Array.isArray(filteredSales) ? filteredSales : []).reduce((acc, s) => acc + (Number(s.totalValue) || 0), 0);
-  }, [filteredSales]);
+  const filteredSales = consolidated.filteredSales;
+  const filteredExpenses = consolidated.filteredExpenses;
+  const faturamentoTotal = consolidated.faturamentoTotal;
+  const totalRevenuePaid = consolidated.totalRevenuePaid;
   const totalSinalRecebido = totalRevenuePaid;
+  const totalCustosOp = consolidated.totalCustosOp;
+  const totalDespesasGerais = consolidated.totalDespesasGerais;
+  const totalSaidasGeral = consolidated.totalSaidasGeral;
+  const lucroLiquidoReal = consolidated.lucroLiquidoReal;
+  const margemLucro = consolidated.margemLucro;
+
   const totalSaldoDevedor = safeSales
     .filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName) && matchesSaleSegment(s))
     .reduce((acc, s) => acc + (Number(s.balanceDue) || 0), 0);
-  
+
   const totalDescontoConcedido = React.useMemo(() => {
     return filteredSales.reduce((acc, s) => acc + (Number(s.discount) || 0), 0);
   }, [filteredSales]);
 
-  // Card 2: Gastos Totais = Custos dos itens/peças vendidos naquela área + despesas do segmento (e Geral se Tudo Junto)
-  const totalCustosOp = React.useMemo(() => {
-    return filteredSales.reduce((acc, s) => acc + getSaleTotalCost(s), 0);
-  }, [filteredSales]);
+  // Meta Fixa do período sincronizada com o cabeçalho superior
+  const effectivePeriodGoal = React.useMemo(() => {
+    const matchesGlobalPreset = filterPeriod !== undefined && activePreset === filterPeriod;
+    if (
+      matchesGlobalPreset &&
+      periodGoal !== undefined &&
+      Number.isFinite(Number(periodGoal)) &&
+      (filterPeriod !== "custom" || (startDate === (customStartDate || "") && endDate === (customEndDate || "")))
+    ) {
+      return Number(Math.max(0, Number(periodGoal)).toFixed(2));
+    }
+    const baseDaily = Number(dailyMetaGoal) || 0;
+    if (activePreset === "all" && !startDate && !endDate) {
+      if (consolidated.activeDates.size === 0) return Number(Math.max(0, baseDaily).toFixed(2));
+      let sum = 0;
+      consolidated.activeDates.forEach((d) => {
+        sum += computeGoalForYmd(d, baseDaily, customWeekdayGoals);
+      });
+      return Number(sum.toFixed(2));
+    }
+    if (startDate && endDate) {
+      return computeGoalSumForRange(startDate, endDate, baseDaily, customWeekdayGoals);
+    }
+    if (startDate) return computeGoalForYmd(startDate, baseDaily, customWeekdayGoals);
+    if (endDate) return computeGoalForYmd(endDate, baseDaily, customWeekdayGoals);
+    return Number(Math.max(0, baseDaily).toFixed(2));
+  }, [
+    filterPeriod,
+    activePreset,
+    periodGoal,
+    startDate,
+    endDate,
+    customStartDate,
+    customEndDate,
+    dailyMetaGoal,
+    customWeekdayGoals,
+    consolidated.activeDates,
+  ]);
 
-  const totalDespesasGerais = (Array.isArray(filteredExpenses) ? filteredExpenses : []).reduce((acc, e) => acc + (Number(e.value) || 0), 0);
-  const totalSaidasGeral = totalCustosOp + totalDespesasGerais;
-
-  // Card 3: Lucro Real = Dinheiro Real em Caixa (Recebido) - Gastos Totais (Custo dos itens + Despesas)
-  const lucroLiquidoReal = Number((totalRevenuePaid - totalSaidasGeral).toFixed(2));
-  const margemLucro = totalRevenuePaid > 0 ? (lucroLiquidoReal / totalRevenuePaid) * 100 : (faturamentoTotal > 0 ? (lucroLiquidoReal / faturamentoTotal) * 100 : 0);
+  const goalBreakdown = React.useMemo(
+    () => computeGoalBreakdown(lucroLiquidoReal, effectivePeriodGoal),
+    [lucroLiquidoReal, effectivePeriodGoal]
+  );
 
   // Ticket Médio & Financial Health Metrics
   const totalVendasCount = filteredSales.length;
   const ticketMedio = totalVendasCount > 0 ? faturamentoTotal / totalVendasCount : 0;
-  const proporcaoGastosVendas = faturamentoTotal > 0 ? (totalSaidasGeral / faturamentoTotal) * 100 : 0;
-  const proporcaoLucroVendas = faturamentoTotal > 0 ? (Math.max(0, lucroLiquidoReal) / faturamentoTotal) * 100 : 0;
+  const proporcaoGastosSobreEntradas = totalRevenuePaid > 0 ? (totalSaidasGeral / totalRevenuePaid) * 100 : 0;
 
-  // Pie Chart Data (Valor Bruto em VERDE, Gastos Totais em VERMELHO, Lucro Real em AMARELO)
-  const pieChartData = React.useMemo(() => [
-    { name: "Valor Bruto (Vendas)", value: faturamentoTotal, color: "#10b981", rawLabel: "Vendas" },
-    { name: "Gastos Totais", value: totalSaidasGeral, color: "#ef4444", rawLabel: "Gastou" },
-    { name: "Lucro Real", value: Math.max(0, lucroLiquidoReal), color: "#f59e0b", rawLabel: "Sobrou" }
-  ], [faturamentoTotal, totalSaidasGeral, lucroLiquidoReal]);
+  // 3D Donut Chart Data — aligned 100% with real money (Entrou Verde, Gastou Vermelho, Sobrou Dourado)
+  const donut3DSlices = React.useMemo<Donut3DSlice[]>(() => [
+    {
+      id: "entrou",
+      label: "Entrou no Caixa",
+      value: Math.max(0, totalRevenuePaid),
+      topColorStart: "#4ade80",
+      topColorEnd: "#059669",
+      sideColorDark: "#047857",
+      sideColorLight: "#10b981",
+      glowColor: "rgba(16, 185, 129, 0.45)",
+      rimColor: "#86efac",
+    },
+    {
+      id: "gastou",
+      label: "Gastou",
+      value: Math.max(0, totalSaidasGeral),
+      topColorStart: "#fb7185",
+      topColorEnd: "#e11d48",
+      sideColorDark: "#881337",
+      sideColorLight: "#f43f5e",
+      glowColor: "rgba(244, 63, 94, 0.45)",
+      rimColor: "#fda4af",
+    },
+    {
+      id: "sobra",
+      label: "Sobrou no Bolso",
+      value: Math.max(0, lucroLiquidoReal),
+      displayValue: lucroLiquidoReal,
+      topColorStart: "#fef08a",
+      topColorEnd: "#f59e0b",
+      sideColorDark: "#92400e",
+      sideColorLight: "#fbbf24",
+      glowColor: "rgba(250, 204, 21, 0.45)",
+      rimColor: "#fef08a",
+    },
+  ], [totalRevenuePaid, totalSaidasGeral, lucroLiquidoReal]);
 
-  // Financial Health Mode Diagnosis
+  // Simplified Everyday Financial Diagnosis
   const healthMode = React.useMemo(() => {
-    if (faturamentoTotal === 0 && totalSaidasGeral === 0) {
+    const fmtNum = (val: number) => val.toFixed(2).replace(".", ",");
+
+    if (faturamentoTotal === 0 && totalRevenuePaid === 0 && totalSaidasGeral === 0) {
       return {
-        status: "neutral",
-        title: "Modo Neutro: Sem Movimentação",
-        badge: "ℹ️ SEM DADOS SUFICIENTES",
-        color: "text-slate-400 bg-slate-900/60 border-slate-800",
-        badgeColor: "bg-slate-800 text-slate-300 border-slate-700",
-        message: "Não foram registradas vendas nem despesas neste segmento/período selecionado.",
-        tip: "Selecione outro segmento ou período no filtro de datas para analisar a saúde financeira."
+        status: "neutral" as const,
+        badge: "SEM MOVIMENTO",
+        color: "border-slate-600/50 bg-gradient-to-r from-slate-900/95 via-slate-900/90 to-slate-950/95 shadow-[0_6px_22px_rgba(0,0,0,0.4)]",
+        badgeColor: "bg-slate-800/90 text-slate-300 border-slate-600/60",
+        message: "Sem vendas e sem gastos neste período. Troque o filtro de data acima para analisar outro período.",
       };
     }
 
-    if (lucroLiquidoReal < 0 || totalSaidasGeral > faturamentoTotal) {
+    if (totalRevenuePaid === 0 && totalSaidasGeral > 0) {
       return {
-        status: "danger",
-        title: "Alerta de Gastos: Custos e Despesas Superaram as Vendas",
-        badge: "🚨 MODO ALERTA VERMELHO: GASTOS EXCESSIVOS",
-        color: "text-rose-400 bg-rose-500/10 border-rose-500/30",
-        badgeColor: "bg-rose-500/20 text-rose-400 border-rose-500/40",
-        message: `Atenção (${segmentFilter})! Seus gastos totais (${formatBRL(totalSaidasGeral)}) superaram o valor bruto vendido (${formatBRL(faturamentoTotal)}) no período, gerando déficit de ${formatBRL(Math.abs(lucroLiquidoReal))}.`,
-        tip: `Seu Ticket Médio atual é de ${formatBRL(ticketMedio)}. Recomenda-se revisar margens de custo ou conter despesas.`
+        status: "danger" as const,
+        badge: "ATENÇÃO AO CAIXA",
+        color: "border-rose-500/65 bg-gradient-to-r from-rose-950/80 via-[#1f0c16]/95 to-slate-950/95 shadow-[0_0_24px_rgba(244,63,94,0.22)]",
+        badgeColor: "bg-rose-500/20 text-rose-300 border-rose-400/50",
+        message: `Ainda não entrou dinheiro no caixa neste período, mas houve ${formatBRL(totalSaidasGeral)} em gastos.`,
       };
     }
 
-    if (margemLucro < 25 || proporcaoGastosVendas > 75) {
+    const gastosPor100 = totalRevenuePaid > 0 ? (totalSaidasGeral / totalRevenuePaid) * 100 : 0;
+
+    if (lucroLiquidoReal < 0) {
+      const faltaPor100 = Math.max(0, gastosPor100 - 100);
       return {
-        status: "warning",
-        title: "Atenção à Margem: Lucro Moderado",
-        badge: "⚠️ MODO ATENÇÃO: MARGEM COMPROMETIDA",
-        color: "text-amber-400 bg-amber-500/10 border-amber-500/30",
-        badgeColor: "bg-amber-500/20 text-amber-400 border-amber-500/40",
-        message: `As vendas em ${segmentFilter} cobriram os custos, mas os gastos totais consumiram ${proporcaoGastosVendas.toFixed(1)}% do faturamento. O lucro real foi de ${formatBRL(lucroLiquidoReal)} (${margemLucro.toFixed(1)}%).`,
-        tip: `Seu Ticket Médio é de ${formatBRL(ticketMedio)} em ${totalVendasCount} vendas. Pequenas reduções em custos farão o lucro real disparar!`
+        status: "danger" as const,
+        badge: "GASTOU MAIS DO QUE ENTROU",
+        color: "border-rose-500/70 bg-gradient-to-r from-rose-950/85 via-[#220d17]/95 to-slate-950/95 shadow-[0_0_26px_rgba(244,63,94,0.25)]",
+        badgeColor: "bg-rose-500/20 text-rose-300 border-rose-400/55",
+        message: `De cada R$ 100 que entrou no caixa, você gastou R$ ${fmtNum(gastosPor100)} e faltou R$ ${fmtNum(faltaPor100)} para fechar a conta no azul.`,
+      };
+    }
+
+    const sobraPor100 = Math.max(0, 100 - gastosPor100);
+
+    if (sobraPor100 < 20) {
+      return {
+        status: "warning" as const,
+        badge: "SOBRA APERTADA",
+        color: "border-amber-400/70 bg-gradient-to-r from-amber-950/75 via-[#221908]/95 to-slate-950/95 shadow-[0_0_26px_rgba(250,204,21,0.22)]",
+        badgeColor: "bg-amber-400/20 text-amber-200 border-amber-300/60",
+        message: `De cada R$ 100 que entrou no caixa, R$ ${fmtNum(gastosPor100)} foi para pagar gastos e sobrou R$ ${fmtNum(sobraPor100)} livre no bolso.`,
       };
     }
 
     return {
-      status: "success",
-      title: "Vendas em Alta: Excelente Saúde Financeira",
-      badge: "🚀 MODO VENDAS EM ALTA • DESEMPENHO EXCELENTE",
-      color: "text-emerald-400 bg-emerald-500/10 border-emerald-500/30",
-      badgeColor: "bg-emerald-500/20 text-emerald-400 border-emerald-500/40",
-      message: `Excelente desempenho (${segmentFilter})! Você vendeu ${formatBRL(faturamentoTotal)} e o lucro real foi ${formatBRL(lucroLiquidoReal)} (Margem de ${margemLucro.toFixed(1)}%).`,
-      tip: `Seu Ticket Médio está forte em ${formatBRL(ticketMedio)} em ${totalVendasCount} pedidos. Gastos controlados em apenas ${proporcaoGastosVendas.toFixed(1)}%.`
+      status: "success" as const,
+      badge: "CAIXA SAUDÁVEL",
+      color: "border-emerald-400/70 bg-gradient-to-r from-emerald-950/75 via-[#072119]/95 to-slate-950/95 shadow-[0_0_26px_rgba(16,185,129,0.24)]",
+      badgeColor: "bg-emerald-400/20 text-emerald-200 border-emerald-300/60",
+      message: `De cada R$ 100 que entrou no caixa, R$ ${fmtNum(gastosPor100)} foi para pagar gastos e sobrou R$ ${fmtNum(sobraPor100)} livre no bolso.`,
     };
-  }, [faturamentoTotal, totalSaidasGeral, lucroLiquidoReal, margemLucro, proporcaoGastosVendas, ticketMedio, totalVendasCount, segmentFilter]);
+  }, [faturamentoTotal, totalRevenuePaid, totalSaidasGeral, lucroLiquidoReal]);
 
   const faturamentoVendasRapidas = React.useMemo(() => {
     return (Array.isArray(filteredSales) ? filteredSales : [])
@@ -567,7 +730,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     doc.save(`Relatorio_Produtos_Mais_Vendidos_${activePreset}_${todayStr}.pdf`);
   };
 
-  // Interactive Recharts calculations (segment-aware)
+  // Interactive Recharts calculations (segment-aware & aligned with real cash received)
   const getGroupedTimelineData = () => {
     const startObj = new Date(startDate);
     const endObj = new Date(endDate);
@@ -575,48 +738,60 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     
     // Choose monthly grouping if the date range covers more than 40 days
     const useMonthly = daysDiff > 40 || !startDate || !endDate;
-    const groups: { [key: string]: { label: string; key: string; faturamento: number; despesas: number; lucro: number } } = {};
+    const groups: { [key: string]: { label: string; key: string; faturamento: number; entrou: number; despesas: number; lucro: number } } = {};
+
+    const ensureBucket = (rawDate: string) => {
+      if (!rawDate) return null;
+      const d = new Date(rawDate + (rawDate.includes("T") ? "" : "T12:00:00"));
+      if (isNaN(d.getTime())) return null;
+      const key = useMonthly
+        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
+        : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+      const label = useMonthly
+        ? d.toLocaleDateString("pt-BR", { month: "short", year: "2-digit" })
+        : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
+      if (!groups[key]) {
+        groups[key] = { label, key, faturamento: 0, entrou: 0, despesas: 0, lucro: 0 };
+      }
+      return groups[key];
+    };
     
     // Record gross sales & operation costs on the sale's order date (respecting segmentFilter)
     (Array.isArray(filteredSales) ? filteredSales : []).forEach((sale) => {
       const orderDate = getSaleOrderDate(sale) || sale.date;
-      const d = new Date(orderDate + (orderDate.includes("T") ? "" : "T12:00:00"));
-      if (isNaN(d.getTime())) return;
-      const key = useMonthly 
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
-        : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      
-      const label = useMonthly
-        ? d.toLocaleDateString("pt-BR", { month: "short", year: "2-digit" })
-        : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
-        
-      if (!groups[key]) {
-        groups[key] = { label, key, faturamento: 0, despesas: 0, lucro: 0 };
+      const bucket = ensureBucket(orderDate);
+      if (!bucket) return;
+      bucket.faturamento += Number(sale.totalValue) || 0;
+      bucket.despesas += getSaleTotalCost(sale);
+    });
+
+    // Record real cash inflow received by payment date (exact same rule as totalRevenuePaid)
+    safeSales.forEach((sale) => {
+      if (sale.isBudget || !matchesSaleSegment(sale)) return;
+      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
+        sale.payments.forEach((payment) => {
+          if (isWithinRange(payment.date)) {
+            const bucket = ensureBucket(payment.date);
+            if (bucket) bucket.entrou += Number(payment.amount) || 0;
+          }
+        });
+      } else if ((Number(sale.downPayment) || 0) > 0 && doesSaleCostMatchPeriod(sale, isWithinRange)) {
+        const bucket = ensureBucket(getSaleOrderDate(sale) || sale.date);
+        if (bucket) bucket.entrou += Number(sale.downPayment) || 0;
       }
-      groups[key].faturamento += Number(sale.totalValue) || 0;
-      groups[key].despesas += getSaleTotalCost(sale);
     });
 
     (Array.isArray(filteredExpenses) ? filteredExpenses : []).forEach((exp) => {
-      const d = new Date(exp.date + (exp.date.includes("T") ? "" : "T12:00:00"));
-      if (isNaN(d.getTime())) return;
-      const key = useMonthly 
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
-        : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      
-      const label = useMonthly
-        ? d.toLocaleDateString("pt-BR", { month: "short", year: "2-digit" })
-        : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
-        
-      if (!groups[key]) {
-        groups[key] = { label, key, faturamento: 0, despesas: 0, lucro: 0 };
-      }
-      groups[key].despesas += Number(exp.value) || 0;
+      const bucket = ensureBucket(exp.date);
+      if (!bucket) return;
+      bucket.despesas += Number(exp.value) || 0;
     });
 
-    // Populate net profit in groups
+    // Populate real pocket profit (Entrou no Caixa - Gastou)
     Object.keys(groups).forEach((k) => {
-      groups[k].lucro = groups[k].faturamento - groups[k].despesas;
+      groups[k].entrou = Number(groups[k].entrou.toFixed(2));
+      groups[k].despesas = Number(groups[k].despesas.toFixed(2));
+      groups[k].lucro = Number((groups[k].entrou - groups[k].despesas).toFixed(2));
     });
 
     return Object.keys(groups)
@@ -668,11 +843,15 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     reportTitleSuffix?: string,
     outputMode: "download" | "print" = "download"
   ) => {
-    const activeStart = customStart || startDate;
-    const activeEnd = customEnd || endDate;
+    const activeStart = customStart !== undefined ? customStart : startDate;
+    const activeEnd = customEnd !== undefined ? customEnd : endDate;
 
-    const formattedStart = new Date(activeStart + "T12:00:00").toLocaleDateString("pt-BR");
-    const formattedEnd = new Date(activeEnd + "T12:00:00").toLocaleDateString("pt-BR");
+    const formattedStart = activeStart
+      ? new Date(activeStart + "T12:00:00").toLocaleDateString("pt-BR")
+      : "Início";
+    const formattedEnd = activeEnd
+      ? new Date(activeEnd + "T12:00:00").toLocaleDateString("pt-BR")
+      : "Hoje";
     const docDate = new Date().toLocaleDateString("pt-BR", {
       day: "2-digit",
       month: "2-digit",
@@ -684,25 +863,32 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
     const isWithinCustomRange = (dateStr: string) => {
       if (!dateStr) return false;
       const targetDate = getLocalDateFromISO(dateStr);
-      
-      const localDateNow = new Date();
-      const todayStr = `${localDateNow.getFullYear()}-${String(localDateNow.getMonth() + 1).padStart(2, '0')}-${String(localDateNow.getDate()).padStart(2, '0')}`;
-      
-      const oneWeekAgo = new Date();
-      oneWeekAgo.setHours(0, 0, 0, 0);
-      oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
+      if (!targetDate) return false;
 
+      const todayStr = getTodayDateString();
+      const yesterdayStr = shiftYmd(todayStr, -1);
+      const weekStartStr = shiftYmd(todayStr, -6);
+
+      if (activePreset === "all" && !customStart && !customEnd) {
+        return true;
+      }
       if (activePreset === "today" && !customStart && !customEnd) {
         return targetDate === todayStr;
       }
-      if (activePreset === "week" && !customStart && !customEnd) {
-        try {
-          return new Date(dateStr) >= oneWeekAgo;
-        } catch (e) {
-          return false;
-        }
+      if (activePreset === "yesterday" && !customStart && !customEnd) {
+        return targetDate === yesterdayStr;
       }
-      return targetDate >= activeStart && targetDate <= activeEnd;
+      if (activePreset === "week" && !customStart && !customEnd) {
+        return targetDate >= weekStartStr && targetDate <= todayStr;
+      }
+      if (activeStart && activeEnd) {
+        const lo = activeStart <= activeEnd ? activeStart : activeEnd;
+        const hi = activeStart <= activeEnd ? activeEnd : activeStart;
+        return targetDate >= lo && targetDate <= hi;
+      }
+      if (activeStart) return targetDate >= activeStart;
+      if (activeEnd) return targetDate <= activeEnd;
+      return true;
     };
 
     const pdfSales = safeSales.filter(
@@ -1447,148 +1633,200 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
         </div>
       </div>
 
-      {/* Date filter component & preset selection */}
-      <div className="bg-slate-950/60 p-3.5 md:p-5 rounded-xl border border-slate-850 font-sans space-y-3.5 md:space-y-4">
-        <div className="flex flex-col xl:flex-row justify-between items-start xl:items-center gap-4">
-          <div className="space-y-1 text-left">
-            <span className="text-[10px] font-extrabold uppercase tracking-widest text-brand-magenta">Filtros Rápidos e Busca</span>
-            <div className="flex flex-wrap gap-2 w-full md:w-auto">
-              {/* BUTTON DO DIA */}
-              <div className={`inline-flex items-center rounded-lg border text-xs overflow-hidden transition-all duration-200 ${
-                activePreset === "today"
-                  ? "bg-brand-cyan/20 border-brand-cyan text-brand-cyan shadow-sm"
-                  : "bg-slate-900 border-slate-850 text-slate-400 hover:bg-slate-850 hover:text-slate-200"
-              }`}>
-                <button
-                  type="button"
-                  onClick={() => applyPreset("today")}
-                  className="py-1.5 px-3.5 font-bold select-none cursor-pointer outline-none transition-colors border-r border-slate-800/40"
-                >
-                  Do Dia
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const targetDay = getTodayDateString();
-                    handleDownLoadPdfReport(targetDay, targetDay, "Diario");
-                  }}
-                  title="Gerar PDF do Dia"
-                  className="py-1.5 px-2 hover:bg-brand-cyan/25 hover:text-white transition-colors cursor-pointer outline-none"
-                >
-                  <FileDown className="h-3.5 w-3.5" />
-                </button>
-              </div>
+      {/* Barra Reorganizada de Filtros de Período e Modo de Exibição (100% Largura) */}
+      <div className="w-full rounded-2xl p-[1px] bg-gradient-to-r from-cyan-400/55 via-slate-700/45 to-pink-500/55 shadow-[0_0_24px_rgba(34,211,238,0.12),0_0_24px_rgba(236,72,153,0.12)]">
+        <div className="w-full rounded-[15px] bg-[#0a1224]/95 p-3.5 md:p-4 font-sans">
+          {/* LINHA SUPERIOR: 3 Blocos Bem Distribuídos */}
+          <div className="flex flex-wrap items-end justify-between gap-3 w-full">
+            {/* Bloco Esquerdo: Filtro Rápido */}
+            <div className="space-y-1.5 text-left min-w-0">
+              <span className="text-[10px] font-extrabold uppercase tracking-widest text-cyan-300 block">
+                Filtro Rápido:
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5 md:gap-2">
+                {/* BUTTON DO DIA */}
+                <div className={`inline-flex items-center rounded-xl border text-xs overflow-hidden transition-all duration-200 ${
+                  activePreset === "today"
+                    ? "bg-gradient-to-r from-cyan-500/30 to-sky-500/20 border-cyan-300 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.3)]"
+                    : "bg-slate-900/90 border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white"
+                }`}>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset("today")}
+                    className="py-2 px-3 font-bold select-none cursor-pointer outline-none transition-colors border-r border-slate-700/60 whitespace-nowrap"
+                  >
+                    Do Dia
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const targetDay = getTodayDateString();
+                      handleDownLoadPdfReport(targetDay, targetDay, "Diario");
+                    }}
+                    title="Gerar PDF do Dia"
+                    className="py-2 px-2 hover:bg-cyan-500/25 hover:text-white transition-colors cursor-pointer outline-none"
+                  >
+                    <FileDown className="h-3.5 w-3.5" />
+                  </button>
+                </div>
 
-              {/* BUTTON DA SEMANA */}
-              <div className={`inline-flex items-center rounded-lg border text-xs overflow-hidden transition-all duration-200 ${
-                activePreset === "week"
-                  ? "bg-brand-cyan/20 border-brand-cyan text-brand-cyan shadow-sm"
-                  : "bg-slate-900 border-slate-850 text-slate-400 hover:bg-slate-850 hover:text-slate-200"
-              }`}>
-                <button
-                  type="button"
-                  onClick={() => applyPreset("week")}
-                  className="py-1.5 px-3.5 font-bold select-none cursor-pointer outline-none transition-colors border-r border-slate-800/40"
-                >
-                  Da Semana
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const today = new Date();
-                    const sevenDaysAgo = new Date();
-                    sevenDaysAgo.setDate(today.getDate() - 6);
-                    const fStr = `${sevenDaysAgo.getFullYear()}-${String(sevenDaysAgo.getMonth() + 1).padStart(2, "0")}-${String(sevenDaysAgo.getDate()).padStart(2, "0")}`;
-                    handleDownLoadPdfReport(fStr, getTodayDateString(), "Semanal");
-                  }}
-                  title="Gerar PDF da Semana"
-                  className="py-1.5 px-2 hover:bg-brand-cyan/25 hover:text-white transition-colors cursor-pointer outline-none"
-                >
-                  <FileDown className="h-3.5 w-3.5" />
-                </button>
-              </div>
+                {/* BUTTON ONTEM */}
+                <div className={`inline-flex items-center rounded-xl border text-xs overflow-hidden transition-all duration-200 ${
+                  activePreset === "yesterday"
+                    ? "bg-gradient-to-r from-cyan-500/30 to-sky-500/20 border-cyan-300 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.3)]"
+                    : "bg-slate-900/90 border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white"
+                }`}>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset("yesterday")}
+                    className="py-2 px-3 font-bold select-none cursor-pointer outline-none transition-colors border-r border-slate-700/60 whitespace-nowrap"
+                  >
+                    Ontem
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const yDay = shiftYmd(getTodayDateString(), -1);
+                      handleDownLoadPdfReport(yDay, yDay, "Ontem");
+                    }}
+                    title="Gerar PDF de Ontem"
+                    className="py-2 px-2 hover:bg-cyan-500/25 hover:text-white transition-colors cursor-pointer outline-none"
+                  >
+                    <FileDown className="h-3.5 w-3.5" />
+                  </button>
+                </div>
 
-              {/* BUTTON DO MÊS */}
-              <div className={`inline-flex items-center rounded-lg border text-xs overflow-hidden transition-all duration-200 ${
-                activePreset === "month"
-                  ? "bg-brand-cyan/20 border-brand-cyan text-brand-cyan shadow-sm"
-                  : "bg-slate-900 border-slate-850 text-slate-400 hover:bg-slate-850 hover:text-slate-200"
-              }`}>
+                {/* BUTTON DA SEMANA */}
+                <div className={`inline-flex items-center rounded-xl border text-xs overflow-hidden transition-all duration-200 ${
+                  activePreset === "week"
+                    ? "bg-gradient-to-r from-cyan-500/30 to-sky-500/20 border-cyan-300 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.3)]"
+                    : "bg-slate-900/90 border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white"
+                }`}>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset("week")}
+                    className="py-2 px-3 font-bold select-none cursor-pointer outline-none transition-colors border-r border-slate-700/60 whitespace-nowrap"
+                  >
+                    Da Semana
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const tStr = getTodayDateString();
+                      handleDownLoadPdfReport(shiftYmd(tStr, -6), tStr, "Semanal");
+                    }}
+                    title="Gerar PDF da Semana (7 dias)"
+                    className="py-2 px-2 hover:bg-cyan-500/25 hover:text-white transition-colors cursor-pointer outline-none"
+                  >
+                    <FileDown className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* BUTTON DO MÊS */}
+                <div className={`inline-flex items-center rounded-xl border text-xs overflow-hidden transition-all duration-200 ${
+                  activePreset === "month"
+                    ? "bg-gradient-to-r from-cyan-500/30 to-sky-500/20 border-cyan-300 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.3)]"
+                    : "bg-slate-900/90 border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white"
+                }`}>
+                  <button
+                    type="button"
+                    onClick={() => applyPreset("month")}
+                    className="py-2 px-3 font-bold select-none cursor-pointer outline-none transition-colors border-r border-slate-700/60 whitespace-nowrap"
+                  >
+                    Do Mês
+                  </button>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleDownLoadPdfReport(getFirstDayOfMonth(), getTodayDateString(), "Mensal");
+                    }}
+                    title="Gerar PDF do Mês"
+                    className="py-2 px-2 hover:bg-cyan-500/25 hover:text-white transition-colors cursor-pointer outline-none"
+                  >
+                    <FileDown className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                {/* BUTTON TUDO */}
                 <button
                   type="button"
-                  onClick={() => applyPreset("month")}
-                  className="py-1.5 px-3.5 font-bold select-none cursor-pointer outline-none transition-colors border-r border-slate-800/40"
+                  onClick={() => applyPreset("all")}
+                  className={`py-2 px-3.5 rounded-xl border text-xs font-bold select-none cursor-pointer outline-none transition-all duration-200 whitespace-nowrap ${
+                    activePreset === "all"
+                      ? "bg-gradient-to-r from-cyan-500/30 to-sky-500/20 border-cyan-300 text-cyan-200 shadow-[0_0_12px_rgba(34,211,238,0.3)]"
+                      : "bg-slate-900/90 border-slate-700/80 text-slate-300 hover:bg-slate-800 hover:text-white"
+                  }`}
                 >
-                  Do Mês
-                </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    const today = new Date();
-                    const firstDay = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`;
-                    const lastDayOfM = new Date(today.getFullYear(), today.getMonth() + 1, 0);
-                    const lastDay = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-${String(lastDayOfM.getDate()).padStart(2, "0")}`;
-                    handleDownLoadPdfReport(firstDay, lastDay, "Mensal");
-                  }}
-                  title="Gerar PDF do Mês"
-                  className="py-1.5 px-2 hover:bg-brand-cyan/25 hover:text-white transition-colors cursor-pointer outline-none"
-                >
-                  <FileDown className="h-3.5 w-3.5" />
+                  Tudo
                 </button>
               </div>
             </div>
-          </div>
 
-          {/* Slices of dates */}
-          <div className="space-y-1 w-full xl:w-auto text-left">
-            <span className="text-[10px] font-extrabold uppercase tracking-widest text-brand-cyan">Seletor de Período Personalizado & Modo de Exibição</span>
-            <div className="flex flex-wrap items-center gap-2 md:gap-2.5 w-full xl:w-auto">
-              <div className={`flex items-center gap-1.5 p-1.5 px-2.5 rounded-lg border transition-all min-w-0 max-w-full ${
-                activePreset === "custom" 
-                  ? "bg-brand-cyan/10 border-brand-cyan text-brand-cyan shadow-sm" 
-                  : "bg-slate-950 border-slate-850"
-              }`}>
-                <span className="text-[10px] font-mono text-slate-500 uppercase font-bold shrink-0">De:</span>
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => {
-                    setStartDate(e.target.value);
-                    setActivePreset("custom"); // Custom transition
-                  }}
-                  className="bg-transparent border-none text-xs font-mono text-slate-200 outline-none p-0 cursor-pointer focus:ring-0 min-w-0 max-w-full"
-                />
+            {/* Bloco Central: Período Personalizado (DE -> ATÉ) */}
+            <div className="space-y-1.5 text-left min-w-0">
+              <span className="text-[10px] font-extrabold uppercase tracking-widest text-cyan-300 block">
+                Período:
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <div className={`flex items-center gap-1.5 py-2 px-2.5 rounded-xl border transition-all min-w-0 max-w-full ${
+                  activePreset === "custom"
+                    ? "bg-cyan-500/15 border-cyan-400 text-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.2)]"
+                    : "bg-slate-950/90 border-slate-700/80"
+                }`}>
+                  <span className="text-[10px] font-mono text-slate-400 uppercase font-bold shrink-0">De:</span>
+                  <input
+                    type="date"
+                    value={startDate}
+                    onChange={(e) => {
+                      const nextStart = e.target.value;
+                      setStartDate(nextStart);
+                      setActivePreset("custom");
+                      if (onDateRangeChange) {
+                        onDateRangeChange(nextStart, endDate);
+                      }
+                    }}
+                    className="bg-transparent border-none text-xs font-mono font-bold text-slate-100 outline-none p-0 cursor-pointer focus:ring-0 min-w-0 max-w-full"
+                  />
+                </div>
+
+                <ArrowRight className="h-3.5 w-3.5 text-slate-500 shrink-0 hidden sm:block" />
+
+                <div className={`flex items-center gap-1.5 py-2 px-2.5 rounded-xl border transition-all min-w-0 max-w-full ${
+                  activePreset === "custom"
+                    ? "bg-cyan-500/15 border-cyan-400 text-cyan-200 shadow-[0_0_10px_rgba(34,211,238,0.2)]"
+                    : "bg-slate-950/90 border-slate-700/80"
+                }`}>
+                  <span className="text-[10px] font-mono text-slate-400 uppercase font-bold shrink-0">Até:</span>
+                  <input
+                    type="date"
+                    value={endDate}
+                    onChange={(e) => {
+                      const nextEnd = e.target.value;
+                      setEndDate(nextEnd);
+                      setActivePreset("custom");
+                      if (onDateRangeChange) {
+                        onDateRangeChange(startDate, nextEnd);
+                      }
+                    }}
+                    className="bg-transparent border-none text-xs font-mono font-bold text-slate-100 outline-none p-0 cursor-pointer focus:ring-0 min-w-0 max-w-full"
+                  />
+                </div>
               </div>
-              
-              <ArrowRight className="h-3 w-3 text-slate-600 shrink-0 hidden md:block" />
+            </div>
 
-              <div className={`flex items-center gap-1.5 p-1.5 px-2.5 rounded-lg border transition-all min-w-0 max-w-full ${
-                activePreset === "custom" 
-                  ? "bg-brand-cyan/10 border-brand-cyan text-brand-cyan shadow-sm" 
-                  : "bg-slate-950 border-slate-850"
-              }`}>
-                <span className="text-[10px] font-mono text-slate-500 uppercase font-bold shrink-0">Até:</span>
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => {
-                    setEndDate(e.target.value);
-                    setActivePreset("custom"); // Custom transition
-                  }}
-                  className="bg-transparent border-none text-xs font-mono text-slate-200 outline-none p-0 cursor-pointer focus:ring-0 min-w-0 max-w-full"
-                />
-              </div>
-
+            {/* Bloco Direito: Ações (Imprimir e Gerar PDF) */}
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
               <button
                 type="button"
                 onClick={() => handleDownLoadPdfReport(startDate, endDate, "Periodo_Personalizado", "print")}
                 title="Imprimir período e segmento selecionados"
-                className="py-1.5 px-3 bg-slate-900 hover:bg-slate-800 text-cyan-300 text-xs font-bold rounded-lg border border-cyan-500/35 transition-all flex items-center gap-1.5 cursor-pointer select-none shrink-0"
+                className="py-2 px-3.5 bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-200 text-xs font-extrabold rounded-xl border border-cyan-400/60 shadow-[0_0_12px_rgba(34,211,238,0.16)] transition-all flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap"
               >
-                <Printer className="h-3.5 w-3.5 text-cyan-400" />
+                <Printer className="h-3.5 w-3.5 text-cyan-300" />
                 <span>Imprimir</span>
               </button>
 
@@ -1596,82 +1834,88 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                 type="button"
                 onClick={() => handleDownLoadPdfReport(startDate, endDate, "Periodo_Personalizado", "download")}
                 title="Gerar PDF do período customizado"
-                className="py-1.5 px-3 bg-slate-900 hover:bg-slate-800 text-slate-200 text-xs font-bold rounded-lg border border-slate-850 transition-all flex items-center gap-1.5 cursor-pointer outfit-none select-none shrink-0"
+                className="py-2 px-3.5 bg-slate-900 hover:bg-slate-800 text-slate-100 text-xs font-extrabold rounded-xl border border-slate-600/80 transition-all flex items-center gap-1.5 cursor-pointer select-none whitespace-nowrap"
               >
-                <FileDown className="h-3.5 w-3.5 text-brand-cyan" />
+                <FileDown className="h-3.5 w-3.5 text-cyan-300" />
                 <span>Gerar PDF</span>
               </button>
+            </div>
+          </div>
 
-              {/* Vertical Divider */}
-              <div className="h-6 w-px bg-slate-800/80 hidden xl:block mx-1" />
+          {/* LINHA INFERIOR: Modo de Exibição Ocupando 100% da Largura */}
+          <div className="border-t border-white/10 pt-3 mt-3 w-full space-y-2 text-left">
+            <div className="flex items-center gap-1.5">
+              <ListFilter className="h-3.5 w-3.5 text-brand-magenta shrink-0" />
+              <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-300">
+                Modo de Exibição do Relatório:
+              </span>
+            </div>
 
-              {/* Modo de Exibição Inline controls */}
-              <div className="flex items-center gap-1.5 shrink-0 ml-1">
-                <ListFilter className="h-3.5 w-3.5 text-brand-magenta shrink-0 animate-pulse" />
-                <span className="text-[10px] font-extrabold uppercase tracking-widest text-slate-400">Modo de Exibição:</span>
-              </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 w-full">
+              <button
+                type="button"
+                onClick={() => setDisplayMode("geral")}
+                className={`w-full py-2.5 px-3 rounded-xl border text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 cursor-pointer select-none text-center leading-tight ${
+                  displayMode === "geral"
+                    ? "bg-gradient-to-r from-pink-600 via-brand-magenta to-fuchsia-600 text-white border-pink-300/80 shadow-[0_0_16px_rgba(236,72,153,0.45)]"
+                    : "bg-pink-950/25 border-pink-500/35 text-pink-200/85 hover:bg-pink-900/40 hover:text-white"
+                }`}
+              >
+                <BarChart4 className="h-3.5 w-3.5 shrink-0" />
+                <span>Relatório Geral</span>
+              </button>
 
-              <div className="flex flex-wrap gap-1.5 items-center">
-                <button
-                  type="button"
-                  onClick={() => setDisplayMode("geral")}
-                  className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer select-none ${
-                    displayMode === "geral"
-                      ? "bg-brand-magenta text-white shadow-md shadow-brand-magenta/20"
-                      : "bg-slate-900 border border-slate-850/60 text-slate-400 hover:bg-slate-850 hover:text-slate-200"
-                  }`}
-                >
-                  <span>📊 Relatório Geral</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDisplayMode("entradas")}
-                  className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer select-none ${
-                    displayMode === "entradas"
-                      ? "bg-brand-cyan text-slate-950 font-extrabold shadow-md shadow-brand-cyan/20"
-                      : "bg-slate-900 border border-slate-850/60 text-slate-400 hover:bg-slate-850 hover:text-slate-200"
-                  }`}
-                >
-                  <ArrowUpRight className="h-3.5 w-3.5" />
-                  <span>Só Entradas (O que Entrou)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDisplayMode("gastos")}
-                  className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer select-none ${
-                    displayMode === "gastos"
-                      ? "bg-rose-500 text-white font-extrabold shadow-md shadow-rose-500/20"
-                      : "bg-slate-900 border border-slate-850/60 text-slate-400 hover:bg-slate-850 hover:text-slate-200"
-                  }`}
-                >
-                  <ArrowDownRight className="h-3.5 w-3.5" />
-                  <span>Só Gastos (Saídas)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDisplayMode("lucro")}
-                  className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer select-none ${
-                    displayMode === "lucro"
-                      ? "bg-emerald-500 text-slate-950 font-extrabold shadow-md shadow-emerald-500/20"
-                      : "bg-slate-900 border border-slate-850/60 text-slate-400 hover:bg-slate-850 hover:text-slate-200"
-                  }`}
-                >
-                  <Percent className="h-3.5 w-3.5" />
-                  <span>Só Ganho Real (Lucro)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setDisplayMode("total_vendido")}
-                  className={`py-1.5 px-3 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer select-none ${
-                    displayMode === "total_vendido"
-                      ? "bg-violet-600 text-white font-extrabold shadow-md shadow-violet-600/20"
-                      : "bg-slate-900 border border-slate-850/60 text-slate-400 hover:bg-slate-850 hover:text-slate-200"
-                  }`}
-                >
-                  <DollarSign className="h-3.5 w-3.5" />
-                  <span>Só Valor Vendido</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setDisplayMode("entradas")}
+                className={`w-full py-2.5 px-3 rounded-xl border text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 cursor-pointer select-none text-center leading-tight ${
+                  displayMode === "entradas"
+                    ? "bg-gradient-to-r from-emerald-500 to-green-600 text-slate-950 border-emerald-200/85 shadow-[0_0_16px_rgba(16,185,129,0.45)]"
+                    : "bg-emerald-950/30 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/45 hover:text-emerald-100"
+                }`}
+              >
+                <ArrowUpRight className="h-3.5 w-3.5 shrink-0" />
+                <span>Só Entradas (O que Entrou)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDisplayMode("gastos")}
+                className={`w-full py-2.5 px-3 rounded-xl border text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 cursor-pointer select-none text-center leading-tight ${
+                  displayMode === "gastos"
+                    ? "bg-gradient-to-r from-rose-500 to-red-600 text-white border-rose-300/85 shadow-[0_0_16px_rgba(244,63,94,0.45)]"
+                    : "bg-rose-950/30 border-rose-500/40 text-rose-300 hover:bg-rose-900/45 hover:text-rose-100"
+                }`}
+              >
+                <ArrowDownRight className="h-3.5 w-3.5 shrink-0" />
+                <span>Só Gastos (Saídas)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDisplayMode("lucro")}
+                className={`w-full py-2.5 px-3 rounded-xl border text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 cursor-pointer select-none text-center leading-tight ${
+                  displayMode === "lucro"
+                    ? "bg-gradient-to-r from-amber-400 to-yellow-500 text-slate-950 border-yellow-200/90 shadow-[0_0_16px_rgba(250,204,21,0.45)]"
+                    : "bg-amber-950/30 border-amber-500/40 text-amber-300 hover:bg-amber-900/45 hover:text-amber-100"
+                }`}
+              >
+                <Percent className="h-3.5 w-3.5 shrink-0" />
+                <span>Só Ganho Real (Lucro)</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDisplayMode("total_vendido")}
+                className={`w-full py-2.5 px-3 rounded-xl border text-xs font-extrabold transition-all flex items-center justify-center gap-1.5 cursor-pointer select-none text-center leading-tight col-span-2 sm:col-span-1 ${
+                  displayMode === "total_vendido"
+                    ? "bg-gradient-to-r from-cyan-400 to-blue-600 text-white border-cyan-200/85 shadow-[0_0_16px_rgba(34,211,238,0.45)]"
+                    : "bg-sky-950/30 border-sky-500/40 text-sky-300 hover:bg-sky-900/45 hover:text-sky-100"
+                }`}
+              >
+                <DollarSign className="h-3.5 w-3.5 shrink-0" />
+                <span>Só Valor Vendido</span>
+              </button>
             </div>
           </div>
         </div>
@@ -1679,183 +1923,247 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
 
       {displayMode === "geral" && (
         <>
-          {/* DIAGNÓSTICO DE SAÚDE FINANCEIRA E TICKET MÉDIO */}
-          <div className={`p-3.5 md:p-5 rounded-xl border font-sans space-y-3 md:space-y-4 transition-all duration-300 ${healthMode.color}`}>
-            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className={`text-[10px] font-black uppercase px-2.5 py-1 rounded-full border tracking-widest ${healthMode.badgeColor}`}>
-                  {healthMode.badge}
+          {/* 4 CARTÕES SEQUENCIAIS DIDÁTICOS 3D (ESQUERDA -> DIREITA) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 md:gap-4 w-full">
+            {/* Cartão 1 — Azul / Ciano 3D: Total Vendido (Pedidos) */}
+            <div className="relative overflow-hidden rounded-2xl border-2 border-cyan-400/80 bg-gradient-to-br from-cyan-500/30 via-[#062947] to-[#041326] p-4 flex flex-col justify-between shadow-[0_0_24px_rgba(34,211,238,0.3),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.32)] transition-transform duration-200 hover:-translate-y-0.5 min-w-0">
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-cyan-200/15 to-transparent" />
+              <div className="relative flex items-center gap-3">
+                <div className="h-11 w-11 rounded-xl shrink-0 flex items-center justify-center bg-gradient-to-br from-cyan-300 via-sky-500 to-blue-700 border border-cyan-200/70 shadow-[0_6px_16px_rgba(6,182,212,0.5),inset_0_1px_2px_rgba(255,255,255,0.55)]">
+                  <ShoppingCart className="h-5 w-5 text-white drop-shadow" />
+                </div>
+                <div className="h-8 w-px bg-cyan-300/30 shrink-0" />
+                <span className="text-[11px] font-black uppercase tracking-wider text-cyan-50 leading-tight">
+                  1. Total Vendido (Pedidos)
                 </span>
-                <h3 className="text-sm font-extrabold text-white uppercase tracking-wider">{healthMode.title}</h3>
               </div>
 
-              {/* Quick metric pill for ticket medio */}
-              <div className="flex items-center gap-3 bg-slate-950/80 px-3.5 py-1.5 rounded-xl border border-slate-800 shrink-0 shadow-lg">
-                <Target className="h-4 w-4 text-brand-cyan" />
-                <div className="text-left font-mono">
-                  <span className="text-[9px] text-slate-400 uppercase block font-sans">Ticket Médio por Venda</span>
-                  <span className="text-sm font-extrabold text-slate-100">{formatBRL(ticketMedio)}</span>
+              <div className="relative mt-3.5">
+                <span className="block text-2xl xl:text-[26px] font-black font-mono tracking-tight text-cyan-200 drop-shadow-[0_2px_10px_rgba(34,211,238,0.4)] truncate">
+                  {formatBRL(faturamentoTotal)}
+                </span>
+                <p className="mt-2 inline-flex flex-wrap items-center gap-x-1.5 rounded-lg bg-slate-950/60 border border-cyan-400/35 px-2.5 py-1 text-[10.5px] font-bold text-cyan-100 leading-snug">
+                  <span>Inclui {formatBRL(totalSaldoDevedor)} a receber (pendente)</span>
+                </p>
+              </div>
+
+              <div className="relative mt-3 pt-2.5 border-t border-cyan-300/20 flex flex-col gap-1 text-[10px] font-mono text-cyan-100/85">
+                <div className="flex justify-between gap-2">
+                  <span className="truncate">Tradicionais / O.S.:</span>
+                  <span className="font-bold text-white shrink-0">{formatBRL(faturamentoVendasPadrao)}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="truncate">Vendas Rápidas:</span>
+                  <span className="font-bold text-cyan-300 shrink-0">{formatBRL(faturamentoVendasRapidas)}</span>
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-2.5 md:gap-3 pt-2 border-t border-slate-800/60 font-mono text-left">
-              <div className="bg-slate-950/70 p-3 rounded-xl border border-slate-850">
-                <span className="text-[9px] text-slate-400 block uppercase font-sans">Total de Vendas</span>
-                <span className="text-sm font-black text-slate-100">{totalVendasCount} <span className="text-[10px] text-slate-400 font-normal">pedidos</span></span>
-              </div>
-              <div className="bg-slate-950/70 p-3 rounded-xl border border-slate-850">
-                <span className="text-[9px] text-slate-400 block uppercase font-sans">Ticket Médio</span>
-                <span className="text-sm font-black text-brand-cyan">{formatBRL(ticketMedio)}</span>
-              </div>
-              <div className="bg-slate-950/70 p-3 rounded-xl border border-slate-850">
-                <span className="text-[9px] text-slate-400 block uppercase font-sans">Comprometimento de Gastos</span>
-                <span className={`text-sm font-black ${proporcaoGastosVendas > 75 ? "text-rose-400" : "text-amber-400"}`}>
-                  {proporcaoGastosVendas.toFixed(1)}%
+            {/* Cartão 2 — Verde Esmeralda Vivo 3D: Dinheiro que Entrou */}
+            <div className="relative overflow-hidden rounded-2xl border-2 border-emerald-400/85 bg-gradient-to-br from-emerald-500/32 via-[#063526] to-[#041913] p-4 flex flex-col justify-between shadow-[0_0_24px_rgba(16,185,129,0.34),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.32)] transition-transform duration-200 hover:-translate-y-0.5 min-w-0">
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-emerald-200/16 to-transparent" />
+              <div className="relative flex items-center gap-3">
+                <div className="h-11 w-11 rounded-xl shrink-0 flex items-center justify-center bg-gradient-to-br from-emerald-300 via-emerald-500 to-green-700 border border-emerald-200/75 shadow-[0_6px_16px_rgba(16,185,129,0.55),inset_0_1px_2px_rgba(255,255,255,0.55)]">
+                  <Banknote className="h-5 w-5 text-white drop-shadow" />
+                </div>
+                <div className="h-8 w-px bg-emerald-300/30 shrink-0" />
+                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-50 leading-tight">
+                  2. Dinheiro que Entrou
                 </span>
               </div>
-              <div className="bg-slate-950/70 p-3 rounded-xl border border-slate-850">
-                <span className="text-[9px] text-slate-400 block uppercase font-sans">{lucroLiquidoReal < 0 ? "Déficit Líquido" : "Sobra Líquida (Amarelo)"}</span>
-                <span className={`text-sm font-black ${lucroLiquidoReal < 0 ? "text-rose-400" : "text-yellow-400"}`}>{formatBRL(lucroLiquidoReal)}</span>
+
+              <div className="relative mt-3.5">
+                <span className="block text-2xl xl:text-[26px] font-black font-mono tracking-tight text-emerald-200 drop-shadow-[0_2px_10px_rgba(52,211,153,0.45)] truncate">
+                  {formatBRL(totalRevenuePaid)}
+                </span>
+                <p className="mt-2 text-[11px] font-bold text-emerald-100/95 leading-snug">
+                  Dinheiro real que caiu no caixa
+                </p>
+              </div>
+
+              <div className="relative mt-3 pt-2.5 border-t border-emerald-300/20 flex justify-between items-center text-[10px] font-mono text-emerald-100/85 gap-2">
+                <span>Pedidos no período:</span>
+                <span className="font-bold text-white shrink-0">
+                  {totalVendasCount} {totalVendasCount === 1 ? "pedido" : "pedidos"}
+                </span>
               </div>
             </div>
 
-            <div className="text-left space-y-1 bg-slate-950/80 p-3.5 rounded-xl border border-slate-850">
-              <p className="text-xs text-slate-200 font-medium leading-relaxed">{healthMode.message}</p>
-              <p className="text-[11px] text-slate-400 italic font-sans">💡 <span className="font-bold text-slate-300">Análise Estratégica:</span> {healthMode.tip}</p>
+            {/* Cartão 3 — Vermelho / Coral Neon 3D: Total que Gastou */}
+            <div className="relative overflow-hidden rounded-2xl border-2 border-rose-400/85 bg-gradient-to-br from-rose-500/34 via-[#3b0d1b] to-[#1a060d] p-4 flex flex-col justify-between shadow-[0_0_24px_rgba(244,63,94,0.34),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.32)] transition-transform duration-200 hover:-translate-y-0.5 min-w-0">
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-rose-200/16 to-transparent" />
+              <div className="relative flex items-center gap-3">
+                <div className="h-11 w-11 rounded-xl shrink-0 flex items-center justify-center bg-gradient-to-br from-rose-300 via-rose-500 to-red-700 border border-rose-200/75 shadow-[0_6px_16px_rgba(244,63,94,0.55),inset_0_1px_2px_rgba(255,255,255,0.55)]">
+                  <TrendingDown className="h-5 w-5 text-white drop-shadow" />
+                </div>
+                <div className="h-8 w-px bg-rose-300/30 shrink-0" />
+                <span className="text-[11px] font-black uppercase tracking-wider text-rose-50 leading-tight">
+                  3. Total que Gastou
+                </span>
+              </div>
+
+              <div className="relative mt-3.5">
+                <span className="block text-2xl xl:text-[26px] font-black font-mono tracking-tight text-rose-200 drop-shadow-[0_2px_10px_rgba(251,113,133,0.45)] truncate">
+                  {formatBRL(totalSaidasGeral)}
+                </span>
+                <p className="mt-2 text-[10.5px] font-bold text-rose-100/95 leading-snug">
+                  Materiais/Peças ({formatBRL(totalCustosOp)}) + Despesas ({formatBRL(totalDespesasGerais)})
+                </p>
+              </div>
+
+              <div className="relative mt-3 pt-2.5 border-t border-rose-300/20 flex justify-between items-center text-[10px] font-mono text-rose-100/85 gap-2">
+                <span>Peso sobre o caixa:</span>
+                <span className="font-bold text-white shrink-0">
+                  {totalRevenuePaid > 0 ? `${proporcaoGastosSobreEntradas.toFixed(1)}%` : "0,0%"}
+                </span>
+              </div>
+            </div>
+
+            {/* Cartão 4 — Dourado / Verde Neon (meta paga) / Vermelho (prejuízo): Sobra & Meta do Período */}
+            <div className={`relative overflow-hidden rounded-2xl border-2 p-4 flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5 min-w-0 ${
+              lucroLiquidoReal < 0
+                ? "border-rose-500/90 bg-gradient-to-br from-rose-600/35 via-[#3e0b16] to-[#1a0509] shadow-[0_0_26px_rgba(244,63,94,0.4),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.3)]"
+                : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
+                  ? "border-emerald-400/90 bg-gradient-to-br from-emerald-500/34 via-[#063827] to-[#041913] shadow-[0_0_26px_rgba(16,185,129,0.38),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.35)]"
+                  : "border-amber-300/90 bg-gradient-to-br from-amber-400/34 via-[#3b2906] to-[#1a1103] shadow-[0_0_26px_rgba(250,204,21,0.36),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.35)]"
+            }`}>
+              <div className={`pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b to-transparent ${
+                lucroLiquidoReal < 0
+                  ? "from-rose-200/15"
+                  : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
+                    ? "from-emerald-200/18"
+                    : "from-yellow-200/18"
+              }`} />
+              <div className="relative flex items-center gap-3">
+                <div className={`h-11 w-11 rounded-xl shrink-0 flex items-center justify-center border ${
+                  lucroLiquidoReal < 0
+                    ? "bg-gradient-to-br from-rose-300 via-rose-500 to-red-800 border-rose-200/75 shadow-[0_6px_16px_rgba(244,63,94,0.55),inset_0_1px_2px_rgba(255,255,255,0.55)]"
+                    : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
+                      ? "bg-gradient-to-br from-emerald-300 via-emerald-500 to-green-700 border-emerald-100/80 shadow-[0_6px_16px_rgba(16,185,129,0.55),inset_0_1px_2px_rgba(255,255,255,0.6)]"
+                      : "bg-gradient-to-br from-yellow-200 via-amber-400 to-amber-700 border-yellow-100/80 shadow-[0_6px_16px_rgba(245,158,11,0.55),inset_0_1px_2px_rgba(255,255,255,0.6)]"
+                }`}>
+                  {lucroLiquidoReal >= 0 ? (
+                    <Wallet className={`h-5 w-5 drop-shadow-sm ${effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal ? "text-white" : "text-slate-950"}`} />
+                  ) : (
+                    <TrendingDown className="h-5 w-5 text-white drop-shadow" />
+                  )}
+                </div>
+                <div className={`h-8 w-px shrink-0 ${
+                  lucroLiquidoReal < 0
+                    ? "bg-rose-300/30"
+                    : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
+                      ? "bg-emerald-200/35"
+                      : "bg-amber-200/35"
+                }`} />
+                <span className={`text-[11px] font-black uppercase tracking-wider leading-tight ${
+                  lucroLiquidoReal < 0
+                    ? "text-rose-50"
+                    : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
+                      ? "text-emerald-50"
+                      : "text-amber-50"
+                }`}>
+                  4. Sobra & Meta do Período
+                </span>
+              </div>
+
+              <div className="relative mt-3.5">
+                <span className={`block text-2xl xl:text-[26px] font-black font-mono tracking-tight truncate ${
+                  lucroLiquidoReal < 0
+                    ? "text-rose-300 drop-shadow-[0_2px_12px_rgba(244,63,94,0.5)]"
+                    : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
+                      ? "text-emerald-300 drop-shadow-[0_2px_12px_rgba(16,185,129,0.5)]"
+                      : "text-yellow-300 drop-shadow-[0_2px_12px_rgba(250,204,21,0.5)]"
+                }`}>
+                  {formatBRL(lucroLiquidoReal)}
+                </span>
+                <p className={`mt-1.5 text-[10.5px] font-bold leading-snug ${
+                  lucroLiquidoReal < 0
+                    ? "text-rose-100/95"
+                    : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
+                      ? "text-emerald-100/95"
+                      : "text-amber-100/95"
+                }`}>
+                  Entrou {formatBRL(totalRevenuePaid)} - Gastou {formatBRL(totalSaidasGeral)}
+                </p>
+
+                {effectivePeriodGoal > 0 ? (
+                  lucroLiquidoReal < effectivePeriodGoal ? (
+                    <div className="mt-2 rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1.5 text-[10px] font-extrabold text-amber-200 leading-snug">
+                      Destinado à Meta de {formatBRL(effectivePeriodGoal)} • Falta {formatBRL(goalBreakdown.faltaParaMeta)} para sobrar lucro livre
+                    </div>
+                  ) : (
+                    <div className="mt-2 rounded-lg border border-emerald-400/60 bg-emerald-500/15 px-2.5 py-1.5 text-[10px] font-extrabold text-emerald-200 leading-snug">
+                      Meta de {formatBRL(effectivePeriodGoal)} paga! • Lucro livre no bolso: {formatBRL(goalBreakdown.lucroLivreExcedente)}
+                    </div>
+                  )
+                ) : (
+                  <div className="mt-2 rounded-lg border border-slate-600/50 bg-slate-900/60 px-2.5 py-1.5 text-[10px] font-semibold text-slate-300 leading-snug">
+                    Sem meta fixa configurada para este período
+                  </div>
+                )}
+              </div>
+
+              <div className={`relative mt-3 pt-2.5 border-t flex justify-between items-center text-[10px] font-mono gap-2 ${
+                lucroLiquidoReal < 0
+                  ? "border-rose-300/25 text-rose-100/85"
+                  : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
+                    ? "border-emerald-300/25 text-emerald-100/85"
+                    : "border-amber-200/25 text-amber-100/85"
+              }`}>
+                <span>{effectivePeriodGoal > 0 ? "Progresso da meta:" : "Margem sobre entradas:"}</span>
+                <span className={`font-black shrink-0 ${
+                  lucroLiquidoReal < 0
+                    ? "text-rose-200"
+                    : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
+                      ? "text-emerald-200"
+                      : "text-yellow-200"
+                }`}>
+                  {effectivePeriodGoal > 0
+                    ? `${Math.max(0, Math.round(goalBreakdown.progressPercent))}%`
+                    : `${margemLucro.toFixed(1)}%`}
+                </span>
+              </div>
             </div>
           </div>
 
-          {/* KPI Display Metrics overview (3 Main Cards: Valor Bruto, Gastos Totais, Lucro Real) */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5 md:gap-5">
-            {/* 1. VALOR BRUTO (VENDAS) */}
-            <div className="bg-slate-950/60 rounded-xl border border-slate-850 p-3.5 md:p-5 font-sans flex flex-col justify-between hover:border-slate-800 transition-all">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-brand-cyan uppercase tracking-widest block font-sans">
-                    1. VALOR BRUTO (VENDAS)
+          {/* QUADRO DE DIAGNÓSTICO SIMPLIFICADO EM LINGUAGEM DO DIA A DIA */}
+          <div className={`w-full rounded-2xl border-2 px-4 py-3.5 flex flex-col md:flex-row md:items-center justify-between gap-3 transition-all overflow-hidden ${healthMode.color}`}>
+            <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
+              <div className={`p-2 rounded-xl border shrink-0 ${healthMode.badgeColor}`}>
+                {healthMode.status === "danger" ? (
+                  <AlertTriangle className="h-4 w-4" />
+                ) : healthMode.status === "warning" ? (
+                  <Lightbulb className="h-4 w-4" />
+                ) : healthMode.status === "success" ? (
+                  <CheckCircle2 className="h-4 w-4" />
+                ) : (
+                  <Info className="h-4 w-4" />
+                )}
+              </div>
+              <div className="min-w-0 text-left space-y-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={`text-[9.5px] font-black uppercase tracking-wider px-2 py-0.5 rounded-md border ${healthMode.badgeColor}`}>
+                    {healthMode.badge}
                   </span>
-                  <ArrowUpRight className="h-4 w-4 text-brand-cyan animate-pulse" />
                 </div>
-                <p className="text-[10px] font-semibold text-slate-400 text-left">
-                  Total vendido em {segmentFilter === "Tudo Junto" ? "todos os segmentos" : segmentFilter}
+                <p className="text-xs sm:text-[13px] font-bold text-slate-100 leading-snug break-words">
+                  {healthMode.message}
                 </p>
-              </div>
-              
-              <div className="my-3.5 md:my-5 text-left font-sans">
-                <div className="space-y-1">
-                  <span className="text-2xl md:text-3xl font-black text-slate-100 font-mono tracking-tight block">
-                    {formatBRL(faturamentoTotal)}
-                  </span>
-                  <span className="text-[10px] font-semibold text-slate-400 block uppercase tracking-wider">
-                    Total Vendido no Período
-                  </span>
-                </div>
-                <div className="mt-3 pt-3 border-t border-slate-900 space-y-1">
-                  <span className="text-lg font-extrabold text-brand-cyan/95 font-mono block">
-                    {formatBRL(totalRevenuePaid)}
-                  </span>
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Dinheiro Real em Caixa (Recebidos)
-                  </span>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-850/80 space-y-1.5 text-xs font-mono text-slate-450">
-                <div className="flex justify-between items-center">
-                  <span>Vendas Tradicionais / O.S.:</span>
-                  <span className="font-bold text-slate-200">{formatBRL(faturamentoVendasPadrao)}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span>Vendas Rápidas:</span>
-                  <span className="font-bold text-brand-cyan">{formatBRL(faturamentoVendasRapidas)}</span>
-                </div>
               </div>
             </div>
 
-            {/* 2. GASTOS TOTAIS */}
-            <div className="bg-slate-950/60 rounded-xl border border-slate-850 p-3.5 md:p-5 font-sans flex flex-col justify-between hover:border-slate-800 transition-all">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-rose-500 uppercase tracking-widest block font-sans">
-                    2. GASTOS TOTAIS
+            <div className="flex items-center gap-2.5 bg-slate-950/85 px-3.5 py-2 rounded-xl border border-cyan-500/35 shrink-0 self-start md:self-center shadow-lg max-w-full">
+              <Target className="h-4 w-4 text-brand-cyan shrink-0" />
+              <div className="text-left min-w-0">
+                <span className="text-[9px] text-slate-400 uppercase font-bold block leading-tight whitespace-nowrap">
+                  Ticket Médio por Venda
+                </span>
+                <span className="text-sm font-black font-mono text-cyan-200 whitespace-nowrap">
+                  {formatBRL(ticketMedio)}
+                  <span className="text-[10px] font-semibold text-slate-400 ml-1.5">
+                    ({totalVendasCount} {totalVendasCount === 1 ? "venda" : "vendas"})
                   </span>
-                  <ArrowDownRight className="h-4 w-4 text-rose-500" />
-                </div>
-                <p className="text-[10px] font-semibold text-slate-400 text-left">
-                  Custo dos itens/peças + despesas ({segmentFilter === "Tudo Junto" ? "inclui Geral" : segmentFilter})
-                </p>
-              </div>
-
-              <div className="my-3.5 md:my-5 text-left font-sans">
-                <div className="space-y-1">
-                  <span className="text-2xl md:text-3xl font-black text-slate-100 font-mono tracking-tight block">
-                    {formatBRL(totalSaidasGeral)}
-                  </span>
-                  <span className="text-[10px] font-semibold text-slate-400 block uppercase tracking-wider">Total de Gastos/Custos</span>
-                </div>
-                <div className="mt-3 pt-3 border-t border-slate-900 space-y-1">
-                  <span className="text-lg font-bold text-rose-400 font-mono block">
-                    {formatBRL(totalCustosOp)}
-                  </span>
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Custo dos Itens / Peças Vendidos
-                  </span>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-850/80 space-y-1.5 text-xs font-mono text-slate-450">
-                <div className="flex justify-between items-center">
-                  <span>Despesas ({segmentFilter === "Tudo Junto" ? "Segmentos + Geral" : segmentFilter}):</span>
-                  <span className="font-bold text-rose-400/90">{formatBRL(totalDespesasGerais)}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span>Descontos Concedidos:</span>
-                  <span className="font-bold text-slate-300">{formatBRL(totalDescontoConcedido)}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* 3. LUCRO REAL */}
-            <div className="bg-slate-950/60 rounded-xl border border-slate-850 p-3.5 md:p-5 font-sans flex flex-col justify-between hover:border-slate-800 transition-all">
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-black text-emerald-400 uppercase tracking-widest block font-sans">
-                    3. LUCRO REAL
-                  </span>
-                  <Percent className="h-4 w-4 text-emerald-400" />
-                </div>
-                <p className="text-[10px] font-semibold text-slate-400 text-left">Dinheiro Recebido - Gastos Totais (Caixa Real)</p>
-              </div>
-
-              <div className="my-3.5 md:my-5 text-left font-sans">
-                <div className="space-y-1">
-                  <span className={`text-2xl md:text-3xl font-black font-mono tracking-tight block ${lucroLiquidoReal >= 0 ? "text-emerald-450" : "text-rose-500"}`}>
-                    {formatBRL(lucroLiquidoReal)}
-                  </span>
-                  <span className="text-[10px] font-semibold text-slate-400 block uppercase tracking-wider">Lucro Real do Período</span>
-                </div>
-                <div className="mt-3 pt-3 border-t border-slate-900 space-y-1">
-                  <span className="text-lg font-extrabold text-emerald-450 font-mono block">
-                    {margemLucro.toFixed(1)}%
-                  </span>
-                  <span className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block">
-                    Margem Real sobre Vendas
-                  </span>
-                </div>
-              </div>
-
-              <div className="pt-3 border-t border-slate-850/80 space-y-1.5 text-xs font-mono text-slate-450">
-                <div className="flex justify-between items-center">
-                  <span>Saldo a Receber Pendente:</span>
-                  <span className="font-bold text-slate-200">{formatBRL(totalSaldoDevedor)}</span>
-                </div>
-                <div className="flex justify-between items-center">
-                  <span>Status Financeiro:</span>
-                  <span className={`font-bold uppercase text-[10px] px-1.5 py-0.2 rounded border ${lucroLiquidoReal >= 0 ? "bg-emerald-500/10 text-emerald-450 border-emerald-500/15" : "bg-rose-500/10 text-rose-500 border-rose-500/15"}`}>
-                    {lucroLiquidoReal >= 0 ? "Superavitário" : "Déficit"}
-                  </span>
-                </div>
+                </span>
               </div>
             </div>
           </div>
@@ -1867,7 +2175,7 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
                 <h3 className="text-xs font-extrabold uppercase text-slate-300 tracking-wider flex flex-wrap items-center gap-1.5">
                   <span>🏆 Produtos Mais Vendidos</span>
                   <span className="text-[10px] font-mono text-brand-cyan normal-case bg-brand-cyan/10 px-2 py-0.5 rounded border border-brand-cyan/15">
-                    {activePreset === "today" ? "Hoje" : activePreset === "week" ? "Esta Semana" : activePreset === "month" ? "Este Mês" : "Período Selecionado"}
+                    {activePreset === "today" ? "Hoje" : activePreset === "yesterday" ? "Ontem" : activePreset === "week" ? "Últimos 7 dias" : activePreset === "month" ? "Este Mês" : activePreset === "all" ? "Todo o Período" : "Período Selecionado"}
                   </span>
                 </h3>
                 <p className="text-[10px] text-slate-500 font-mono mt-0.5 font-sans">Ranking de quantidade física e faturamento por produto faturado</p>
@@ -1934,100 +2242,131 @@ export function FinancialReports({ sales, expenses, company, cashRegister }: Fin
             )}
           </div>
 
-          {/* Main Charts area on Screen: Gráfico Redondo + Evolução Histórica */}
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5 md:gap-5">
-            {/* Gráfico Redondo / Pizza (5 cols) */}
-            <div className="lg:col-span-5 bg-slate-950/60 p-3.5 md:p-5 rounded-xl border border-slate-850 font-sans space-y-3.5 md:space-y-4 flex flex-col justify-between">
-              <div className="flex flex-wrap justify-between items-center gap-2 pb-2.5 border-b border-slate-850">
-                <h3 className="text-xs font-extrabold uppercase text-slate-200 tracking-wider flex items-center gap-2">
-                  <PieChartIcon className="h-4 w-4 text-brand-cyan" />
-                  <span>Proporção Financeira (Gráfico Redondo)</span>
+          {/* GRÁFICOS 3D VIBRANTES ALINHADOS COM O DINHEIRO REAL */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 md:gap-5 w-full">
+            {/* Gráfico Redondo / Rosca 3D (5 cols) */}
+            <div className="lg:col-span-5 rounded-2xl border border-cyan-500/35 bg-gradient-to-b from-[#0b162a]/95 via-[#070e1d]/95 to-[#050a14]/95 p-4 md:p-5 font-sans flex flex-col justify-between gap-4 shadow-[0_12px_30px_-8px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] min-w-0">
+              <div className="flex flex-wrap justify-between items-center gap-2 pb-2.5 border-b border-slate-700/60">
+                <h3 className="text-xs sm:text-[13px] font-black uppercase text-white tracking-wider flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-cyan-500/15 border border-cyan-400/40 text-cyan-300">
+                    <PieChartIcon className="h-4 w-4" />
+                  </div>
+                  <span>Proporção Financeira (Rosca 3D)</span>
                 </h3>
-                <span className="text-[9px] font-mono text-yellow-400 bg-yellow-500/10 px-2 py-0.5 rounded border border-yellow-500/20 font-bold">
-                  Vendeu x Gastou x Sobrou
-                </span>
               </div>
 
-              {/* Pie Chart Display */}
-              <div className="h-56 md:h-60 w-full relative flex items-center justify-center">
-                {faturamentoTotal === 0 && totalSaidasGeral === 0 ? (
-                  <div className="text-center text-slate-500 font-mono text-xs">Sem dados no período para o gráfico redondo</div>
-                ) : (
-                  <ResponsiveContainer width="100%" height="100%">
-                    <PieChart>
-                      <Pie
-                        data={pieChartData}
-                        cx="50%"
-                        cy="50%"
-                        innerRadius={48}
-                        outerRadius={80}
-                        paddingAngle={5}
-                        dataKey="value"
-                      >
-                        {(Array.isArray(pieChartData) ? pieChartData : []).map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={entry.color} stroke="#020617" strokeWidth={3} />
-                        ))}
-                      </Pie>
-                      <Tooltip
-                        formatter={(value: any) => [formatBRL(Number(value)), "Valor"]}
-                        contentStyle={{ backgroundColor: "#020617", borderColor: "#1e293b", borderRadius: "12px", color: "#fff", fontSize: "11px" }}
-                      />
-                    </PieChart>
-                  </ResponsiveContainer>
-                )}
-              </div>
+              {/* True 3D Extruded Donut Chart */}
+              <Donut3DChart
+                slices={donut3DSlices}
+                formatBRL={formatBRL}
+                centerLabel={lucroLiquidoReal >= 0 ? "Sobra Real" : "Faltou"}
+                centerValue={formatBRL(Math.abs(lucroLiquidoReal))}
+                centerValueColor={lucroLiquidoReal >= 0 ? "#fde047" : "#fb7185"}
+              />
 
-              {/* Color Legend Breakdown */}
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-2 pt-3 border-t border-slate-850/80 font-mono text-center">
-                <div className="p-2.5 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
-                  <span className="text-[9px] font-extrabold text-emerald-400 block uppercase font-sans">Valor Bruto</span>
-                  <span className="text-xs font-black text-white block mt-0.5">{formatBRL(faturamentoTotal)}</span>
-                  <span className="text-[8px] text-emerald-300 font-bold block mt-0.5">100% Base</span>
+              {/* 3 Large Clear 3D Legend Cards */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-700/50">
+                <div className="p-3 rounded-xl border border-emerald-400/65 bg-gradient-to-br from-emerald-500/25 via-[#073324] to-[#041812] shadow-[0_0_16px_rgba(16,185,129,0.22),inset_0_1px_0_rgba(255,255,255,0.22)] text-left">
+                  <span className="text-[10px] font-black text-emerald-200 block uppercase tracking-wide">
+                    Entrou no Caixa
+                  </span>
+                  <span className="text-sm font-black font-mono text-emerald-300 block mt-1 truncate">
+                    {formatBRL(totalRevenuePaid)}
+                  </span>
                 </div>
-                <div className="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/25">
-                  <span className="text-[9px] font-extrabold text-rose-400 block uppercase font-sans">Gastos Totais</span>
-                  <span className="text-xs font-black text-white block mt-0.5">{formatBRL(totalSaidasGeral)}</span>
-                  <span className="text-[8px] text-rose-300 font-bold block mt-0.5">{proporcaoGastosVendas.toFixed(1)}% do bruto</span>
+
+                <div className="p-3 rounded-xl border border-rose-400/65 bg-gradient-to-br from-rose-500/25 via-[#390c1a] to-[#19050b] shadow-[0_0_16px_rgba(244,63,94,0.22),inset_0_1px_0_rgba(255,255,255,0.22)] text-left">
+                  <span className="text-[10px] font-black text-rose-200 block uppercase tracking-wide">
+                    Gastou
+                  </span>
+                  <span className="text-sm font-black font-mono text-rose-300 block mt-1 truncate">
+                    {formatBRL(totalSaidasGeral)}
+                  </span>
                 </div>
-                <div className={`p-2.5 rounded-xl border ${lucroLiquidoReal < 0 ? "bg-rose-500/10 border-rose-500/25" : "bg-amber-500/10 border-amber-500/25"}`}>
-                  <span className={`text-[9px] font-extrabold block uppercase font-sans ${lucroLiquidoReal < 0 ? "text-rose-400" : "text-yellow-400"}`}>{lucroLiquidoReal < 0 ? "Déficit Real" : "Lucro Real"}</span>
-                  <span className={`text-xs font-black block mt-0.5 ${lucroLiquidoReal < 0 ? "text-rose-400" : "text-white"}`}>{formatBRL(lucroLiquidoReal)}</span>
-                  <span className={`text-[8px] font-bold block mt-0.5 ${lucroLiquidoReal < 0 ? "text-rose-300" : "text-yellow-300"}`}>{lucroLiquidoReal < 0 ? "Gastos > Vendas" : `${proporcaoLucroVendas.toFixed(1)}% sobra`}</span>
+
+                <div className={`p-3 rounded-xl border text-left ${
+                  lucroLiquidoReal >= 0
+                    ? "border-amber-300/75 bg-gradient-to-br from-amber-400/28 via-[#392706] to-[#1a1103] shadow-[0_0_16px_rgba(250,204,21,0.24),inset_0_1px_0_rgba(255,255,255,0.25)]"
+                    : "border-rose-500/75 bg-gradient-to-br from-rose-600/28 via-[#3d0a15] to-[#190408] shadow-[0_0_16px_rgba(244,63,94,0.28),inset_0_1px_0_rgba(255,255,255,0.2)]"
+                }`}>
+                  <span className={`text-[10px] font-black block uppercase tracking-wide ${
+                    lucroLiquidoReal >= 0 ? "text-amber-100" : "text-rose-200"
+                  }`}>
+                    {lucroLiquidoReal >= 0 ? "Sobrou no Bolso" : "Faltou no Caixa"}
+                  </span>
+                  <span className={`text-sm font-black font-mono block mt-1 truncate ${
+                    lucroLiquidoReal >= 0 ? "text-yellow-300" : "text-rose-300"
+                  }`}>
+                    {formatBRL(lucroLiquidoReal)}
+                  </span>
                 </div>
               </div>
             </div>
 
-            {/* Evolução Histórica / Gráfico de Barras (7 cols) */}
-            <div className="lg:col-span-7 bg-slate-950/60 p-3.5 md:p-5 rounded-xl border border-slate-850 font-sans space-y-3 flex flex-col justify-between">
-              <div className="flex justify-between items-center pb-2.5 border-b border-slate-850">
-                <h3 className="text-xs font-extrabold uppercase text-slate-200 tracking-wider flex items-center gap-2">
-                  <BarChart4 className="h-4 w-4 text-brand-magenta" />
-                  <span>📶 Evolução Temporal (Entradas, Gastos e Sobra)</span>
+            {/* Evolução por Dia / Gráfico de Barras 3D (7 cols) */}
+            <div className="lg:col-span-7 rounded-2xl border border-slate-600/45 bg-gradient-to-b from-[#0b162a]/95 via-[#070e1d]/95 to-[#050a14]/95 p-4 md:p-5 font-sans flex flex-col justify-between gap-3 shadow-[0_12px_30px_-8px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.08)] min-w-0">
+              <div className="flex flex-wrap justify-between items-center gap-2 pb-2.5 border-b border-slate-700/60">
+                <h3 className="text-xs sm:text-[13px] font-black uppercase text-white tracking-wider flex items-center gap-2">
+                  <div className="p-1.5 rounded-lg bg-rose-500/15 border border-rose-400/40 text-rose-300">
+                    <BarChart4 className="h-4 w-4" />
+                  </div>
+                  <span>Evolução por Dia (Entradas, Gastos e Sobra)</span>
                 </h3>
-                <span className="text-[9px] font-mono text-slate-500 uppercase">
-                  {chartData.length} Pontos
+                <span className="text-[10px] font-mono text-slate-300 bg-slate-900/90 border border-slate-700 px-2 py-0.5 rounded-md font-bold uppercase">
+                  {chartData.length} {chartData.length === 1 ? "dia" : "pontos"}
                 </span>
               </div>
 
-              <div className="h-64 w-full pt-2">
+              <div className="h-64 md:h-72 w-full pt-2">
                 {chartData.length === 0 ? (
-                  <div className="h-full flex flex-col items-center justify-center text-slate-555 border border-dashed border-slate-850 rounded-xl bg-slate-950/40 font-mono text-xs p-6">
-                    <span>Nenhum faturamento ou despesa localizada no filtro selecionado para rendering do gráfico.</span>
+                  <div className="h-full flex flex-col items-center justify-center text-slate-400 border border-dashed border-slate-700 rounded-xl bg-slate-950/40 font-mono text-xs p-6 text-center">
+                    <span>Nenhuma entrada ou gasto registrado neste período para exibir o gráfico.</span>
                   </div>
                 ) : (
                   <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={chartData} margin={{ top: 5, right: 10, left: -5, bottom: 5 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
-                      <XAxis dataKey="label" stroke="#94a3b8" fontSize={9} tickLine={false} />
-                      <YAxis stroke="#94a3b8" fontSize={9} tickLine={false} tickFormatter={(v) => `R$${v}`} />
-                      <Tooltip content={<CustomChartTooltip />} cursor={{ fill: "#1e293b", opacity: 0.2 }} />
-                      <Legend iconSize={10} wrapperStyle={{ fontSize: "10px", marginTop: "10px" }} />
-                      <Bar name="Vendeu (Verde)" dataKey="faturamento" fill="#10b981" radius={[4, 4, 0, 0]} />
-                      <Bar name="Gastos (Vermelho)" dataKey="despesas" fill="#ef4444" radius={[4, 4, 0, 0]} />
-                      <Bar name="Sobrou (Amarelo)" dataKey="lucro" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                    <BarChart data={chartData} margin={{ top: 14, right: 14, left: -4, bottom: 8 }} barGap={6} barCategoryGap="24%">
+                      <CartesianGrid strokeDasharray="3 3" stroke="#334155" opacity={0.45} vertical={false} />
+                      <XAxis dataKey="label" stroke="#cbd5e1" fontSize={10.5} fontWeight={700} tickLine={false} axisLine={{ stroke: "#475569" }} />
+                      <YAxis stroke="#cbd5e1" fontSize={10} fontWeight={600} tickLine={false} axisLine={false} tickFormatter={(v) => `R$${v}`} />
+                      <ReferenceLine y={0} stroke="#64748b" strokeWidth={1.5} />
+                      <Tooltip content={<CustomChartTooltip />} cursor={{ fill: "#38bdf8", opacity: 0.08 }} />
+                      <Bar
+                        name="Entrou no Caixa"
+                        dataKey="entrou"
+                        fill="#10b981"
+                        shape={<Bar3DShape colorScheme="green" />}
+                      />
+                      <Bar
+                        name="Gastou"
+                        dataKey="despesas"
+                        fill="#ef4444"
+                        shape={<Bar3DShape colorScheme="red" />}
+                      />
+                      <Bar
+                        name="Sobrou no Bolso"
+                        dataKey="lucro"
+                        fill="#f59e0b"
+                        shape={<Bar3DShape colorScheme="gold" />}
+                      />
                     </BarChart>
                   </ResponsiveContainer>
                 )}
+              </div>
+
+              {/* Clean Vivid 3D Color Legend */}
+              <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-2 pt-2.5 border-t border-slate-700/50 text-xs font-bold">
+                <span className="inline-flex items-center gap-2 text-emerald-200">
+                  <span className="h-3.5 w-3.5 rounded bg-gradient-to-br from-emerald-300 via-emerald-500 to-green-800 border border-emerald-200/70 shadow-[0_0_8px_rgba(16,185,129,0.5)]" />
+                  Entrou no Caixa (Verde)
+                </span>
+                <span className="inline-flex items-center gap-2 text-rose-200">
+                  <span className="h-3.5 w-3.5 rounded bg-gradient-to-br from-rose-300 via-rose-500 to-red-800 border border-rose-200/70 shadow-[0_0_8px_rgba(244,63,94,0.5)]" />
+                  Gastou (Vermelho)
+                </span>
+                <span className="inline-flex items-center gap-2 text-amber-100">
+                  <span className="h-3.5 w-3.5 rounded bg-gradient-to-br from-yellow-200 via-amber-400 to-amber-700 border border-yellow-100/80 shadow-[0_0_8px_rgba(250,204,21,0.5)]" />
+                  Sobrou no Bolso (Dourado)
+                </span>
               </div>
             </div>
           </div>

@@ -6,7 +6,7 @@ import { Sale, Expense, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleOpe
 interface MetricsCardsProps {
   sales: Sale[];
   expenses?: Expense[];
-  filterPeriod?: "all" | "today" | "week" | "month" | "custom";
+  filterPeriod?: "all" | "today" | "yesterday" | "week" | "month" | "custom";
   customDate?: string;
   customStartDate?: string;
   customEndDate?: string;
@@ -36,33 +36,50 @@ export function MetricsCards({
   const getLocalDateFromISO = (isoStr: string): string => parseLocalDateStr(isoStr);
 
   // Target dates normalized to Brasília (America/Sao_Paulo)
-  const todayStr = getTodayBrasiliaYMD();
-  const targetDateStr = filterPeriod === "custom" && customDate ? customDate : todayStr;
+  const shiftYmd = (ymd: string, deltaDays: number): string => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    if (!y || !m || !d) return ymd;
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  };
 
-  const oneWeekAgo = new Date();
-  oneWeekAgo.setHours(0, 0, 0, 0);
-  oneWeekAgo.setDate(oneWeekAgo.getDate() - 7);
+  const todayStr = getTodayBrasiliaYMD();
+  const yesterdayStr = shiftYmd(todayStr, -1);
+  const weekStartStr = shiftYmd(todayStr, -6);
+  const monthPrefix = todayStr.slice(0, 7);
+  const targetDateStr = filterPeriod === "yesterday"
+    ? yesterdayStr
+    : filterPeriod === "custom" && (customStartDate || customDate)
+      ? (customStartDate || customDate)
+      : todayStr;
 
   // Check if date falls in selected period
   const isDateInPeriod = (dateStr: string): boolean => {
     if (!dateStr) return false;
     const itemLocalDate = getLocalDateFromISO(dateStr);
-    
+    if (!itemLocalDate) return false;
+
     if (filterPeriod === "today") {
       return itemLocalDate === todayStr;
     }
-    if (filterPeriod === "custom") {
-      if (customStartDate && customEndDate) {
-        return itemLocalDate >= customStartDate && itemLocalDate <= customEndDate;
-      }
-      return itemLocalDate === targetDateStr;
+    if (filterPeriod === "yesterday") {
+      return itemLocalDate === yesterdayStr;
     }
     if (filterPeriod === "week") {
-      try {
-        return new Date(dateStr) >= oneWeekAgo;
-      } catch (e) {
-        return false;
+      return itemLocalDate >= weekStartStr && itemLocalDate <= todayStr;
+    }
+    if (filterPeriod === "month") {
+      return itemLocalDate.startsWith(monthPrefix);
+    }
+    if (filterPeriod === "custom") {
+      if (customStartDate && customEndDate) {
+        const lo = customStartDate <= customEndDate ? customStartDate : customEndDate;
+        const hi = customStartDate <= customEndDate ? customEndDate : customStartDate;
+        return itemLocalDate >= lo && itemLocalDate <= hi;
       }
+      if (customStartDate) return itemLocalDate >= customStartDate;
+      if (customEndDate) return itemLocalDate <= customEndDate;
+      return itemLocalDate === targetDateStr;
     }
     return true; // "all"
   };
@@ -232,10 +249,15 @@ export function MetricsCards({
     }
   };
 
-  const periodLabelStr = 
-    filterPeriod === "today" ? "hoje" : 
-    filterPeriod === "week" ? "na semana" : 
-    filterPeriod === "custom" ? `em ${targetDateStr.split("-").reverse().join("/")}` : 
+  const periodLabelStr =
+    filterPeriod === "today" ? "hoje" :
+    filterPeriod === "yesterday" ? "ontem" :
+    filterPeriod === "week" ? "7 dias" :
+    filterPeriod === "month" ? "este mês" :
+    filterPeriod === "custom"
+      ? (customStartDate && customEndDate && customStartDate !== customEndDate
+          ? `${customStartDate.split("-").reverse().slice(0, 2).join("/")} - ${customEndDate.split("-").reverse().slice(0, 2).join("/")}`
+          : `em ${targetDateStr.split("-").reverse().join("/")}`) :
     "acumulado";
 
   return (
@@ -260,7 +282,7 @@ export function MetricsCards({
               {formatBRL(totalRevenuePaid)}
             </h3>
             <p className="mt-1 md:mt-1.5 text-[10px] md:text-xs text-slate-400 flex flex-wrap items-center gap-1 leading-normal">
-              <span className="truncate">Inflow real de caixa {filterPeriod === "today" ? "(hoje)" : filterPeriod === "week" ? "(semana)" : filterPeriod === "custom" ? "(período)" : "(acumulado)"}</span>
+              <span className="truncate">Inflow real de caixa {filterPeriod === "today" ? "(hoje)" : filterPeriod === "yesterday" ? "(ontem)" : filterPeriod === "week" ? "(7 dias)" : filterPeriod === "month" ? "(este mês)" : filterPeriod === "custom" ? "(período)" : "(acumulado)"}</span>
               <span className="text-brand-cyan font-semibold opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap text-[9px] md:text-[11px]">→ ver baixas</span>
             </p>
           </div>

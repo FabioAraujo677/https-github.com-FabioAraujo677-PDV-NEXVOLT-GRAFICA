@@ -19,6 +19,10 @@ interface HeaderProps {
   todayNetProfitLive: number;
   todayRevenue?: number;
   todayExpense?: number;
+  revenueLabel?: string;
+  expenseLabel?: string;
+  profitLabel?: string;
+  goalLabel?: string;
   hideMetaValues: boolean;
   todaysDeliveriesCount: number;
   todaysMaterialsCount: number;
@@ -49,6 +53,10 @@ interface HeaderProps {
   offlinePendingCount?: number;
   savedOrcamentosCount?: number;
   onOrcamentosClick?: () => void;
+  onRevenueCardClick?: () => void;
+  onExpenseCardClick?: () => void;
+  onProfitCardClick?: () => void;
+  onGoalCardClick?: () => void;
 }
 
 function FuturisticHeaderClock() {
@@ -137,6 +145,10 @@ export function Header({
   todayNetProfitLive, 
   todayRevenue = 0,
   todayExpense = 0,
+  revenueLabel,
+  expenseLabel,
+  profitLabel,
+  goalLabel,
   hideMetaValues,
   todaysDeliveriesCount,
   todaysMaterialsCount,
@@ -163,6 +175,10 @@ export function Header({
   offlinePendingCount = 0,
   savedOrcamentosCount = 0,
   onOrcamentosClick,
+  onRevenueCardClick,
+  onExpenseCardClick,
+  onProfitCardClick,
+  onGoalCardClick,
 }: HeaderProps) {
   const isGeneralAdmin = currentUser?.email === "sistemadevendaadm@gmail.com" || currentUser?.email === "sistemavendaadm@gmail.com" || currentUser?.email === "vendas.impactodigital2@gmail.com";
 
@@ -224,6 +240,11 @@ export function Header({
     : isOperacionalNegative
       ? saldoOperacionalHoje
       : 0;
+
+  const resolvedRevenueLabel = revenueLabel || "Receitas Hoje";
+  const resolvedExpenseLabel = expenseLabel || "Despesas Hoje";
+  const resolvedProfitLabel = profitLabel || "Lucro Hoje";
+  const resolvedGoalLabel = goalLabel || "Meta do Dia";
 
   const isMasterUser =
     currentUser?.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
@@ -455,45 +476,65 @@ export function Header({
             </div>
           </div>
 
-          {/* Direita: 4 Mini-Cards Financeiros Dinâmicos (DATA DE HOJE) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 w-full 2xl:w-auto 2xl:min-w-[660px] min-w-0">
-            {/* Card 1 (Verde Esmeralda Neon): Receitas Hoje */}
-            <div className="flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-emerald-400/50 rounded-2xl shadow-[0_0_18px_rgba(16,185,129,0.2)] hover:border-emerald-400/80 transition-colors min-w-0 w-full">
+          {/* Direita: 4 Mini-Cards Financeiros Dinâmicos e Clicáveis (Atalhos Rápidos) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 w-full 2xl:w-auto 2xl:min-w-[680px] min-w-0">
+            {/* Card 1 (Verde Esmeralda Neon): Receitas do Período -> Painel (Vendas) */}
+            <button
+              type="button"
+              onClick={() => (onRevenueCardClick ? onRevenueCardClick() : setActiveTab("dashboard"))}
+              title="Abrir Painel de Vendas filtrado neste período"
+              className="text-left cursor-pointer flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-emerald-400/50 rounded-2xl shadow-[0_0_18px_rgba(16,185,129,0.2)] hover:border-emerald-300 hover:bg-emerald-950/30 hover:-translate-y-0.5 active:translate-y-0 transition-all min-w-0 w-full focus:outline-none focus:ring-2 focus:ring-emerald-400/60"
+            >
               <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-emerald-500/20 border border-emerald-400/45 flex items-center justify-center text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.25)] shrink-0">
                 <TrendingUp className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
                 <span className="text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300/90 block whitespace-nowrap truncate">
-                  Receitas Hoje
+                  {resolvedRevenueLabel}
                 </span>
                 <span className="text-sm md:text-base xl:text-[15px] font-mono font-black text-white tabular-nums block truncate">
                   {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayRevenue.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
+                <span className="text-[8.5px] font-mono text-emerald-300/70 block whitespace-nowrap truncate">
+                  Ver vendas do período
+                </span>
               </div>
-            </div>
+            </button>
 
-            {/* Card 2 (Magenta/Rosa Neon): Despesas Hoje */}
-            <div className="flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-pink-500/50 rounded-2xl shadow-[0_0_18px_rgba(236,72,153,0.2)] hover:border-pink-400/80 transition-colors min-w-0 w-full">
+            {/* Card 2 (Magenta/Rosa Neon): Despesas do Período -> Aba Despesas */}
+            <button
+              type="button"
+              onClick={() => (onExpenseCardClick ? onExpenseCardClick() : setActiveTab("gastos"))}
+              title="Abrir aba Despesas filtrada neste período"
+              className="text-left cursor-pointer flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-pink-500/50 rounded-2xl shadow-[0_0_18px_rgba(236,72,153,0.2)] hover:border-pink-300 hover:bg-pink-950/30 hover:-translate-y-0.5 active:translate-y-0 transition-all min-w-0 w-full focus:outline-none focus:ring-2 focus:ring-pink-400/60"
+            >
               <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-pink-500/20 border border-pink-400/45 flex items-center justify-center text-pink-300 shadow-[0_0_10px_rgba(236,72,153,0.25)] shrink-0">
                 <TrendingDown className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
                 <span className="text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider text-pink-300/90 block whitespace-nowrap truncate">
-                  Despesas Hoje
+                  {resolvedExpenseLabel}
                 </span>
                 <span className="text-sm md:text-base xl:text-[15px] font-mono font-black text-white tabular-nums block truncate">
                   {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayExpense.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
+                <span className="text-[8.5px] font-mono text-pink-300/70 block whitespace-nowrap truncate">
+                  Custos + despesas manuais
+                </span>
               </div>
-            </div>
+            </button>
 
-            {/* Card 3 (Lucro Líquido Real após Meta Fixa / Vermelho prejuízo / Verde Neon excedente): Lucro Hoje */}
-            <div className={`flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl transition-colors min-w-0 w-full ${
+            {/* Card 3 (Lucro Líquido Real após Meta Fixa): -> Aba Relatórios */}
+            <button
+              type="button"
+              onClick={() => (onProfitCardClick ? onProfitCardClick() : setActiveTab("relatorios"))}
+              title="Abrir aba Relatórios (Demonstrativo Financeiro)"
+              className={`text-left cursor-pointer flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl hover:-translate-y-0.5 active:translate-y-0 transition-all min-w-0 w-full focus:outline-none focus:ring-2 ${
               isOperacionalNegative
-                ? "border-rose-500/60 shadow-[0_0_18px_rgba(244,63,94,0.25)] hover:border-rose-400/80"
+                ? "border-rose-500/60 shadow-[0_0_18px_rgba(244,63,94,0.25)] hover:border-rose-300 hover:bg-rose-950/30 focus:ring-rose-400/60"
                 : hasExceededMeta
-                  ? "border-emerald-400/70 shadow-[0_0_20px_rgba(16,185,129,0.28)] hover:border-emerald-300/85"
-                  : "border-cyan-400/50 shadow-[0_0_18px_rgba(6,182,212,0.2)] hover:border-cyan-300/80"
+                  ? "border-emerald-400/70 shadow-[0_0_20px_rgba(16,185,129,0.28)] hover:border-emerald-300 hover:bg-emerald-950/30 focus:ring-emerald-400/60"
+                  : "border-cyan-400/50 shadow-[0_0_18px_rgba(6,182,212,0.2)] hover:border-cyan-300 hover:bg-cyan-950/30 focus:ring-cyan-400/60"
             }`}>
               <div className={`h-7 w-7 xl:h-8 xl:w-8 rounded-xl border flex items-center justify-center shrink-0 ${
                 isOperacionalNegative
@@ -505,14 +546,16 @@ export function Header({
                 <Wallet className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
               </div>
               <div className="leading-tight min-w-0 flex-1">
-                <span className={`text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider block whitespace-nowrap truncate ${
-                  isOperacionalNegative
-                    ? "text-rose-400"
-                    : hasExceededMeta
-                      ? "text-emerald-300"
-                      : "text-cyan-300/90"
-                }`}>
-                  Lucro Hoje
+                <span
+                  className={`text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider block whitespace-nowrap truncate ${
+                    isOperacionalNegative
+                      ? "text-rose-400"
+                      : hasExceededMeta
+                        ? "text-emerald-300"
+                        : "text-cyan-300/90"
+                  }`}
+                >
+                  {resolvedProfitLabel}
                 </span>
                 <span className={`text-sm md:text-base xl:text-[15px] font-mono font-black tabular-nums block truncate ${
                   isOperacionalNegative
@@ -527,19 +570,33 @@ export function Header({
                       ? `- R$ ${Math.abs(lucroLiquidoReal).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
                       : `R$ ${lucroLiquidoReal.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                 </span>
-                {isAbatendoMetaFixa && !hideMetaValues && metaDiariaFixa > 0 && (
-                  <span className="text-[8.5px] xl:text-[9.5px] font-mono font-semibold text-amber-300/85 block whitespace-nowrap truncate mt-0.5">
-                    Abatendo meta fixa
+                {!hideMetaValues && (
+                  <span className={`text-[8.5px] xl:text-[9px] font-mono font-semibold block whitespace-nowrap truncate mt-0.5 ${
+                    isOperacionalNegative
+                      ? "text-rose-300/85"
+                      : hasExceededMeta
+                        ? "text-emerald-300/85"
+                        : "text-amber-300/85"
+                  }`}>
+                    {isOperacionalNegative
+                      ? "Prejuízo no período"
+                      : isAbatendoMetaFixa && metaDiariaFixa > 0
+                        ? "Abatendo meta fixa"
+                        : "Lucro livre após meta"}
                   </span>
                 )}
               </div>
-            </div>
+            </button>
 
-            {/* Card 4 (Roxo Neon / Verde & Dourado ao Superar): Meta do Dia (Valor que falta p/ bater a meta) */}
-            <div className={`flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl transition-colors min-w-0 w-full ${
+            {/* Card 4 (Meta do Período): -> Aba Gastos & Meta (3 valores claros) */}
+            <button
+              type="button"
+              onClick={() => (onGoalCardClick ? onGoalCardClick() : setActiveTab("gastosMeta"))}
+              title="Abrir aba Gastos & Meta (configurar meta diária fixa)"
+              className={`text-left cursor-pointer flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl hover:-translate-y-0.5 active:translate-y-0 transition-all min-w-0 w-full focus:outline-none focus:ring-2 ${
               isGoalReached
-                ? "border-emerald-400/70 shadow-[0_0_20px_rgba(52,211,153,0.28)] hover:border-amber-300/80"
-                : "border-violet-500/50 shadow-[0_0_18px_rgba(139,92,246,0.2)] hover:border-violet-400/80"
+                ? "border-emerald-400/70 shadow-[0_0_20px_rgba(52,211,153,0.28)] hover:border-amber-300 hover:bg-emerald-950/25 focus:ring-emerald-400/60"
+                : "border-violet-500/50 shadow-[0_0_18px_rgba(139,92,246,0.2)] hover:border-violet-300 hover:bg-violet-950/25 focus:ring-violet-400/60"
             }`}>
               <div className={`h-7 w-7 xl:h-8 xl:w-8 rounded-xl border flex items-center justify-center shrink-0 ${
                 isGoalReached
@@ -550,10 +607,12 @@ export function Header({
               </div>
               <div className="leading-tight min-w-0 flex-1">
                 <div className="flex items-center justify-between gap-1 min-w-0">
-                  <span className={`text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider whitespace-nowrap truncate ${
-                    isGoalReached ? "text-emerald-300" : "text-violet-300/90"
-                  }`}>
-                    Meta do Dia
+                  <span
+                    className={`text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider whitespace-nowrap truncate ${
+                      isGoalReached ? "text-emerald-300" : "text-violet-300/90"
+                    }`}
+                  >
+                    {resolvedGoalLabel}
                   </span>
                   <span className={`text-[9px] xl:text-[10px] font-mono font-black tabular-nums shrink-0 ${
                     isGoalReached
@@ -563,10 +622,14 @@ export function Header({
                     {Math.max(0, Math.round(progressPercent))}%
                   </span>
                 </div>
-                <span className={`text-sm md:text-base xl:text-[15px] font-mono font-black tabular-nums block truncate ${
+                <span className={`text-xs md:text-[13px] xl:text-[14px] font-mono font-black tabular-nums block truncate ${
                   isGoalReached ? "text-emerald-300" : "text-white"
                 }`}>
-                  {hideMetaValues ? "R$ ••••••" : `R$ ${faltaParaMeta.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+                  {hideMetaValues
+                    ? "R$ ••••••"
+                    : faltaParaMeta > 0
+                      ? `Falta R$ ${faltaParaMeta.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
+                      : "R$ 0,00 - Meta Batida!"}
                 </span>
                 <div className="w-full bg-slate-800/90 rounded-full h-1 mt-0.5 overflow-hidden">
                   <div
@@ -579,18 +642,16 @@ export function Header({
                   />
                 </div>
                 {!hideMetaValues && (
-                  <span className={`text-[8.5px] xl:text-[9.5px] font-mono font-bold block truncate mt-0.5 tabular-nums ${
+                  <span className={`text-[8px] xl:text-[8.5px] font-mono font-bold block truncate mt-0.5 tabular-nums ${
                     faltaParaMeta > 0
-                      ? "text-amber-300/90"
+                      ? "text-amber-200/95"
                       : "text-emerald-300 drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
                   }`}>
-                    {faltaParaMeta > 0
-                      ? `Falta p/ meta de R$ ${metaDiariaFixa.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                      : `Meta de R$ ${metaDiariaFixa.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} batida!`}
+                    {`Meta: R$ ${metaDiariaFixa.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Sobra: ${saldoOperacionalHoje < 0 ? "-" : ""}R$ ${Math.abs(saldoOperacionalHoje).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
                   </span>
                 )}
               </div>
-            </div>
+            </button>
           </div>
         </div>
 

@@ -62,19 +62,22 @@ interface SalesHistoryProps {
   onSaveSale?: (sale: Sale) => void;
   statusFilter?: "all" | "pending" | "paid";
   setStatusFilter?: (status: "all" | "pending" | "paid") => void;
-  dateFilter?: "today" | "week" | "month" | "all" | "custom";
-  setDateFilter?: (date: "today" | "week" | "month" | "all" | "custom") => void;
+  dateFilter?: "today" | "yesterday" | "week" | "month" | "all" | "custom";
+  setDateFilter?: (date: "today" | "yesterday" | "week" | "month" | "all" | "custom") => void;
   customDate?: string;
   setCustomDate?: (date: string) => void;
   customStartDate?: string;
   customEndDate?: string;
   setCustomStartDate?: (date: string) => void;
   setCustomEndDate?: (date: string) => void;
+  onDateRangeChange?: (start: string, end: string) => void;
   initialView?: "sales" | "budgets";
   currentUser?: User | null;
   isAttendant?: boolean;
   adminUnlocked?: boolean;
   onRequestAdminUnlock?: (callback: () => void, message?: string) => void;
+  selectedSegmentFilter?: "all" | BusinessSegment;
+  onSelectedSegmentChange?: (segment: "all" | BusinessSegment) => void;
 }
 
 export function SalesHistory({
@@ -98,11 +101,14 @@ export function SalesHistory({
   customEndDate,
   setCustomStartDate,
   setCustomEndDate,
+  onDateRangeChange,
   initialView = "sales",
   currentUser,
   isAttendant = false,
   adminUnlocked = false,
-  onRequestAdminUnlock
+  onRequestAdminUnlock,
+  selectedSegmentFilter,
+  onSelectedSegmentChange
 }: SalesHistoryProps) {
   // Local reactive state synchronized with props for instantaneous optimistic UI updates
   const [localSales, setLocalSales] = useState<Sale[]>(Array.isArray(sales) ? sales : []);
@@ -204,17 +210,36 @@ export function SalesHistory({
     return list;
   }, [companyModules.grafica, companyModules.papelaria, companyModules.celular]);
 
-  const [rawSelectedSegment, setSelectedSegment] = useState<"all" | BusinessSegment>(() =>
-    activeSegments.length === 1 ? activeSegments[0] : "all"
+  const [rawSelectedSegment, setRawSelectedSegment] = useState<"all" | BusinessSegment>(() =>
+    selectedSegmentFilter ?? (activeSegments.length === 1 ? activeSegments[0] : "all")
   );
+
+  React.useEffect(() => {
+    if (selectedSegmentFilter !== undefined && selectedSegmentFilter !== rawSelectedSegment) {
+      setRawSelectedSegment(selectedSegmentFilter);
+    }
+  }, [selectedSegmentFilter]);
+
+  const setSelectedSegment = (seg: "all" | BusinessSegment) => {
+    setRawSelectedSegment(seg);
+    if (onSelectedSegmentChange) {
+      onSelectedSegmentChange(activeSegments.length <= 1 ? "all" : seg);
+    }
+  };
 
   React.useEffect(() => {
     if (activeSegments.length === 1) {
       if (rawSelectedSegment !== activeSegments[0]) {
-        setSelectedSegment(activeSegments[0]);
+        setRawSelectedSegment(activeSegments[0]);
+      }
+      if (onSelectedSegmentChange) {
+        onSelectedSegmentChange("all");
       }
     } else if (rawSelectedSegment !== "all" && !activeSegments.includes(rawSelectedSegment)) {
-      setSelectedSegment("all");
+      setRawSelectedSegment("all");
+      if (onSelectedSegmentChange) {
+        onSelectedSegmentChange("all");
+      }
     }
   }, [activeSegments, rawSelectedSegment]);
 
@@ -386,7 +411,7 @@ export function SalesHistory({
   const activeStatusFilter = statusFilter !== undefined ? statusFilter : localStatusFilter;
   const activeSetStatusFilter = setStatusFilter !== undefined ? setStatusFilter : setLocalStatusFilter;
 
-  const [localDateFilter, setLocalDateFilter] = useState<"today" | "week" | "month" | "all" | "custom">("today");
+  const [localDateFilter, setLocalDateFilter] = useState<"today" | "yesterday" | "week" | "month" | "all" | "custom">("today");
   const activeDateFilter = dateFilter !== undefined ? dateFilter : localDateFilter;
   const activeSetDateFilter = setDateFilter !== undefined ? setDateFilter : setLocalDateFilter;
 
@@ -418,6 +443,13 @@ export function SalesHistory({
   const activeSetStartDate = setCustomStartDate !== undefined ? setCustomStartDate : setLocalStartDate;
   const activeSetEndDate = setCustomEndDate !== undefined ? setCustomEndDate : setLocalEndDate;
 
+  const [visibleSalesCount, setVisibleSalesCount] = useState(30);
+  const [visibleBudgetsCount, setVisibleBudgetsCount] = useState(30);
+  React.useEffect(() => {
+    setVisibleSalesCount(30);
+    setVisibleBudgetsCount(30);
+  }, [searchTerm, selectedSegment, activeStatusFilter, activeDateFilter, activeStartDate, activeEndDate, selectedAttendant, currentView]);
+
   const formatBRL = (val: number) => {
     return new Intl.NumberFormat("pt-BR", {
       style: "currency",
@@ -441,12 +473,21 @@ export function SalesHistory({
     return getLocalDateFromISO(item.date || item.orderDate || "");
   };
 
+  const shiftYmdLocal = (ymd: string, deltaDays: number): string => {
+    const [y, m, d] = ymd.split("-").map(Number);
+    if (!y || !m || !d) return ymd;
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+  };
+
   const doesItemMatchPeriodFilter = (
     item: Sale,
-    period: "today" | "week" | "month" | "all" | "custom",
+    period: "today" | "yesterday" | "week" | "month" | "all" | "custom",
     todayStr: string
   ): boolean => {
     if (period === "all") return true;
+    const yesterdayStr = shiftYmdLocal(todayStr, -1);
+    const weekStartStr = shiftYmdLocal(todayStr, -6);
 
     const isDateStrInPeriod = (dateStr: string): boolean => {
       if (!dateStr) return false;
@@ -454,12 +495,17 @@ export function SalesHistory({
       if (!cleanDate) return false;
 
       if (period === "today") return cleanDate === todayStr;
-      if (period === "week") return isDateInCurrentWeek(cleanDate);
+      if (period === "yesterday") return cleanDate === yesterdayStr;
+      if (period === "week") return cleanDate >= weekStartStr && cleanDate <= todayStr;
       if (period === "month") return isDateInCurrentMonth(cleanDate);
       if (period === "custom") {
         if (activeStartDate && activeEndDate) {
-          return cleanDate >= activeStartDate && cleanDate <= activeEndDate;
+          const lo = activeStartDate <= activeEndDate ? activeStartDate : activeEndDate;
+          const hi = activeStartDate <= activeEndDate ? activeEndDate : activeStartDate;
+          return cleanDate >= lo && cleanDate <= hi;
         }
+        if (activeStartDate) return cleanDate >= activeStartDate;
+        if (activeEndDate) return cleanDate <= activeEndDate;
         return cleanDate === activeSelectedDate;
       }
       return true;
@@ -575,18 +621,25 @@ export function SalesHistory({
 
     const localDate = new Date();
     const todayStr = `${localDate.getFullYear()}-${String(localDate.getMonth() + 1).padStart(2, '0')}-${String(localDate.getDate()).padStart(2, '0')}`;
+    const yesterdayStr = shiftYmdLocal(todayStr, -1);
+    const weekStartStr = shiftYmdLocal(todayStr, -6);
 
     const isDateStrInPeriod = (dateStr: string): boolean => {
       if (!dateStr) return false;
       const cleanDate = getLocalDateFromISO(dateStr);
       if (!cleanDate) return false;
       if (activeDateFilter === "today") return cleanDate === todayStr;
-      if (activeDateFilter === "week") return isDateInCurrentWeek(cleanDate);
+      if (activeDateFilter === "yesterday") return cleanDate === yesterdayStr;
+      if (activeDateFilter === "week") return cleanDate >= weekStartStr && cleanDate <= todayStr;
       if (activeDateFilter === "month") return isDateInCurrentMonth(cleanDate);
       if (activeDateFilter === "custom") {
         if (activeStartDate && activeEndDate) {
-          return cleanDate >= activeStartDate && cleanDate <= activeEndDate;
+          const lo = activeStartDate <= activeEndDate ? activeStartDate : activeEndDate;
+          const hi = activeStartDate <= activeEndDate ? activeEndDate : activeStartDate;
+          return cleanDate >= lo && cleanDate <= hi;
         }
+        if (activeStartDate) return cleanDate >= activeStartDate;
+        if (activeEndDate) return cleanDate <= activeEndDate;
         return cleanDate === activeSelectedDate;
       }
       return true;
@@ -598,6 +651,45 @@ export function SalesHistory({
     const timeB = new Date((b as any).created_at || b.date || 0).getTime() || 0;
     return timeB - timeA;
   });
+
+  const salesTableTotals = (() => {
+    let totalItems = 0;
+    let totalCost = 0;
+    let totalValue = 0;
+    let totalPaid = 0;
+    let totalPending = 0;
+    let totalRealProfit = 0;
+    let totalPredictedProfit = 0;
+
+    for (const sale of filteredSales) {
+      const itemsCount = Array.isArray(sale.items) ? sale.items.length : 0;
+      const saleCost = getSaleTotalCost(sale);
+      const saleValue = Number(sale.totalValue) || 0;
+      const paid = Array.isArray(sale.payments) && sale.payments.length > 0
+        ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
+        : (Number(sale.downPayment) || 0);
+      const pending = Math.max(0, Number(sale.balanceDue) || 0);
+
+      totalItems += itemsCount;
+      totalCost += saleCost;
+      totalValue += saleValue;
+      totalPaid += paid;
+      totalPending += pending;
+      totalRealProfit += paid - saleCost;
+      totalPredictedProfit += saleValue - saleCost;
+    }
+
+    return {
+      count: filteredSales.length,
+      totalItems,
+      totalCost: Number(totalCost.toFixed(2)),
+      totalValue: Number(totalValue.toFixed(2)),
+      totalPaid: Number(totalPaid.toFixed(2)),
+      totalPending: Number(totalPending.toFixed(2)),
+      totalRealProfit: Number(totalRealProfit.toFixed(2)),
+      totalPredictedProfit: Number(totalPredictedProfit.toFixed(2)),
+    };
+  })();
 
   const filteredBudgets = (Array.isArray(localBudgets) ? localBudgets : []).filter((budget) => {
     const cname = String(budget?.clientName || "").trim().toUpperCase();
@@ -634,8 +726,23 @@ export function SalesHistory({
       return targetLocalDate === todayStr;
     }
 
+    if (activeDateFilter === "yesterday") {
+      const localDate = new Date();
+      const year = localDate.getFullYear();
+      const month = String(localDate.getMonth() + 1).padStart(2, '0');
+      const day = String(localDate.getDate()).padStart(2, '0');
+      const todayStr = `${year}-${month}-${day}`;
+      return targetLocalDate === shiftYmdLocal(todayStr, -1);
+    }
+
     if (activeDateFilter === "week") {
-      return isDateInCurrentWeek(targetLocalDate);
+      const localDate = new Date();
+      const year = localDate.getFullYear();
+      const month = String(localDate.getMonth() + 1).padStart(2, '0');
+      const day = String(localDate.getDate()).padStart(2, '0');
+      const todayStr = `${year}-${month}-${day}`;
+      const weekStartStr = shiftYmdLocal(todayStr, -6);
+      return targetLocalDate >= weekStartStr && targetLocalDate <= todayStr;
     }
 
     if (activeDateFilter === "month") {
@@ -645,8 +752,12 @@ export function SalesHistory({
     if (activeDateFilter === "custom") {
       if (!rawDateToCheck) return false;
       if (activeStartDate && activeEndDate) {
-        return targetLocalDate >= activeStartDate && targetLocalDate <= activeEndDate;
+        const lo = activeStartDate <= activeEndDate ? activeStartDate : activeEndDate;
+        const hi = activeStartDate <= activeEndDate ? activeEndDate : activeStartDate;
+        return targetLocalDate >= lo && targetLocalDate <= hi;
       }
+      if (activeStartDate) return targetLocalDate >= activeStartDate;
+      if (activeEndDate) return targetLocalDate <= activeEndDate;
       return targetLocalDate === activeSelectedDate;
     }
 
@@ -1224,7 +1335,11 @@ export function SalesHistory({
     const currentDayStr = String(localDate.getDate()).padStart(2, '0');
     const todayStr = `${currentYear}-${currentMonthStr}-${currentDayStr}`;
 
+    const yesterdayStr = shiftYmdLocal(todayStr, -1);
+    const weekStartStr = shiftYmdLocal(todayStr, -6);
+
     let today = 0;
+    let yesterday = 0;
     let week = 0;
     let month = 0;
     let all = 0;
@@ -1266,7 +1381,13 @@ export function SalesHistory({
         if (doesSaleMatchPeriod(item, (d) => getLocalDateFromISO(d) === todayStr)) {
           today++;
         }
-        if (doesSaleMatchPeriod(item, (d) => isDateInCurrentWeek(getLocalDateFromISO(d)))) {
+        if (doesSaleMatchPeriod(item, (d) => getLocalDateFromISO(d) === yesterdayStr)) {
+          yesterday++;
+        }
+        if (doesSaleMatchPeriod(item, (d) => {
+          const clean = getLocalDateFromISO(d);
+          return !!clean && clean >= weekStartStr && clean <= todayStr;
+        })) {
           week++;
         }
         if (doesSaleMatchPeriod(item, (d) => isDateInCurrentMonth(getLocalDateFromISO(d)))) {
@@ -1277,8 +1398,12 @@ export function SalesHistory({
             const cleanDate = getLocalDateFromISO(d);
             if (!cleanDate) return false;
             if (activeStartDate && activeEndDate) {
-              return cleanDate >= activeStartDate && cleanDate <= activeEndDate;
+              const lo = activeStartDate <= activeEndDate ? activeStartDate : activeEndDate;
+              const hi = activeStartDate <= activeEndDate ? activeEndDate : activeStartDate;
+              return cleanDate >= lo && cleanDate <= hi;
             }
+            if (activeStartDate) return cleanDate >= activeStartDate;
+            if (activeEndDate) return cleanDate <= activeEndDate;
             return cleanDate === activeSelectedDate;
           })
         ) {
@@ -1294,22 +1419,31 @@ export function SalesHistory({
       if (targetLocalDate === todayStr) {
         today++;
       }
-      if (isDateInCurrentWeek(targetLocalDate)) {
+      if (targetLocalDate === yesterdayStr) {
+        yesterday++;
+      }
+      if (targetLocalDate >= weekStartStr && targetLocalDate <= todayStr) {
         week++;
       }
       if (isDateInCurrentMonth(targetLocalDate)) {
         month++;
       }
       if (activeStartDate && activeEndDate) {
-        if (targetLocalDate >= activeStartDate && targetLocalDate <= activeEndDate) {
+        const lo = activeStartDate <= activeEndDate ? activeStartDate : activeEndDate;
+        const hi = activeStartDate <= activeEndDate ? activeEndDate : activeStartDate;
+        if (targetLocalDate >= lo && targetLocalDate <= hi) {
           custom++;
         }
+      } else if (activeStartDate) {
+        if (targetLocalDate >= activeStartDate) custom++;
+      } else if (activeEndDate) {
+        if (targetLocalDate <= activeEndDate) custom++;
       } else if (targetLocalDate === activeSelectedDate) {
         custom++;
       }
     });
 
-    return { today, week, month, all, custom };
+    return { today, yesterday, week, month, all, custom };
   }, [localSales, localBudgets, currentView, selectedSegment, activeSelectedDate, activeStartDate, activeEndDate, searchTerm, activeStatusFilter]);
 
   return (
@@ -1500,7 +1634,8 @@ export function SalesHistory({
           <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-850 overflow-x-auto w-full md:w-auto shrink-0">
             {([
               { key: "today", label: "Hoje (Dia)", count: counts.today },
-              { key: "week", label: "Esta Semana", count: counts.week },
+              { key: "yesterday", label: "Ontem", count: counts.yesterday },
+              { key: "week", label: "7 dias", count: counts.week },
               { key: "month", label: "Este Mês", count: counts.month },
               { key: "all", label: "Todas", count: counts.all },
               { key: "custom", label: "Por Data", count: counts.custom }
@@ -1536,14 +1671,28 @@ export function SalesHistory({
               <input
                 type="date"
                 value={activeStartDate}
-                onChange={(e) => activeSetStartDate(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (onDateRangeChange) {
+                    onDateRangeChange(next, activeEndDate);
+                  } else {
+                    activeSetStartDate(next);
+                  }
+                }}
                 className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-white lg:text-brand-magenta font-mono font-bold focus:outline-none focus:border-brand-magenta transition-all"
               />
               <span>Até:</span>
               <input
                 type="date"
                 value={activeEndDate}
-                onChange={(e) => activeSetEndDate(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value;
+                  if (onDateRangeChange) {
+                    onDateRangeChange(activeStartDate, next);
+                  } else {
+                    activeSetEndDate(next);
+                  }
+                }}
                 className="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-xs text-white lg:text-brand-magenta font-mono font-bold focus:outline-none focus:border-brand-magenta transition-all"
               />
             </div>
@@ -1656,7 +1805,7 @@ export function SalesHistory({
               </thead>
               <tbody className="divide-y divide-slate-850/60 bg-slate-950/20 font-medium">
                 <AnimatePresence mode="popLayout">
-                  {(Array.isArray(filteredSales) ? filteredSales : []).map((sale, index) => {
+                  {(Array.isArray(filteredSales) ? filteredSales.slice(0, visibleSalesCount) : []).map((sale, index) => {
                     const saleTotalCost = getSaleTotalCost(sale);
                     const totalPaid = Array.isArray(sale.payments) && sale.payments.length > 0
                       ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
@@ -1925,7 +2074,70 @@ export function SalesHistory({
                 })}
               </AnimatePresence>
             </tbody>
+            <tfoot>
+              <tr className="bg-slate-950/95 border-t-2 border-cyan-400/60 shadow-[0_-6px_24px_rgba(34,211,238,0.12)] font-mono">
+                <td colSpan={3} className="p-3 md:p-4 text-left">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-[11px] md:text-xs font-black uppercase tracking-wider text-brand-cyan">
+                      TOTAL DO PERÍODO:
+                    </span>
+                    <span className="text-[10px] font-bold text-slate-400">
+                      ({salesTableTotals.count} {salesTableTotals.count === 1 ? "venda" : "vendas"})
+                    </span>
+                  </div>
+                </td>
+                <td className="p-3 md:p-4 text-center text-white font-black text-xs md:text-sm tabular-nums">
+                  {salesTableTotals.totalItems}
+                </td>
+                <td className="p-3 md:p-4 text-right text-red-400 font-black text-xs md:text-sm tabular-nums whitespace-nowrap">
+                  {formatBRL(salesTableTotals.totalCost)}
+                </td>
+                <td className="p-3 md:p-4 text-right text-white font-black text-xs md:text-sm tabular-nums whitespace-nowrap">
+                  {formatBRL(salesTableTotals.totalValue)}
+                </td>
+                <td className="p-3 md:p-4 text-right tabular-nums whitespace-nowrap">
+                  <div className="text-emerald-400 font-black text-xs md:text-sm">
+                    {formatBRL(salesTableTotals.totalPaid)}
+                  </div>
+                  {salesTableTotals.totalPending > 0.001 && (
+                    <div className="text-[10px] font-bold text-yellow-400 mt-0.5">
+                      Pendente: {formatBRL(salesTableTotals.totalPending)}
+                    </div>
+                  )}
+                </td>
+                <td className="p-3 md:p-4 text-right tabular-nums whitespace-nowrap">
+                  <div className="flex flex-col items-end gap-0.5">
+                    <span className={`px-2 py-0.5 rounded text-xs font-black border ${
+                      salesTableTotals.totalRealProfit >= 0
+                        ? "text-brand-cyan bg-brand-cyan/10 border-brand-cyan/35 shadow-[0_0_10px_rgba(34,211,238,0.18)]"
+                        : "text-rose-400 bg-rose-500/10 border-rose-500/35"
+                    }`}>
+                      {formatBRL(salesTableTotals.totalRealProfit)} <span className="text-[9px] font-normal text-slate-300">real</span>
+                    </span>
+                    <span className="text-[10px] text-slate-400 font-semibold">
+                      Previsto: {formatBRL(salesTableTotals.totalPredictedProfit)}
+                    </span>
+                  </div>
+                </td>
+                <td colSpan={2} className="p-3 md:p-4" />
+              </tr>
+            </tfoot>
             </table>
+            {Array.isArray(filteredSales) && filteredSales.length > visibleSalesCount && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 bg-slate-950/80 border-t border-slate-800 text-xs">
+                <span className="text-slate-400 font-mono">
+                  Mostrando <strong className="text-slate-200">{Math.min(visibleSalesCount, filteredSales.length)}</strong> de{" "}
+                  <strong className="text-slate-200">{filteredSales.length}</strong> vendas (totais acima somam todo o período)
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVisibleSalesCount((prev) => prev + 30)}
+                  className="px-3 py-1.5 rounded-lg bg-brand-cyan/15 hover:bg-brand-cyan/25 border border-brand-cyan/40 text-brand-cyan font-bold text-xs cursor-pointer transition-colors"
+                >
+                  Carregar mais (+30)
+                </button>
+              </div>
+            )}
           </div>
         )
       ) : (
@@ -1952,7 +2164,7 @@ export function SalesHistory({
               </thead>
               <tbody className="divide-y divide-slate-850/60 bg-slate-950/20 font-medium">
                 <AnimatePresence mode="popLayout">
-                  {(Array.isArray(filteredBudgets) ? filteredBudgets : []).map((budget, index) => {
+                  {(Array.isArray(filteredBudgets) ? filteredBudgets.slice(0, visibleBudgetsCount) : []).map((budget, index) => {
                     return (
                       <motion.tr
                         key={budget.id}
@@ -2113,6 +2325,21 @@ export function SalesHistory({
               </AnimatePresence>
             </tbody>
             </table>
+            {Array.isArray(filteredBudgets) && filteredBudgets.length > visibleBudgetsCount && (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 bg-slate-950/80 border-t border-slate-800 text-xs">
+                <span className="text-slate-400 font-mono">
+                  Mostrando <strong className="text-slate-200">{Math.min(visibleBudgetsCount, filteredBudgets.length)}</strong> de{" "}
+                  <strong className="text-slate-200">{filteredBudgets.length}</strong> orçamentos
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVisibleBudgetsCount((prev) => prev + 30)}
+                  className="px-3 py-1.5 rounded-lg bg-brand-cyan/15 hover:bg-brand-cyan/25 border border-brand-cyan/40 text-brand-cyan font-bold text-xs cursor-pointer transition-colors"
+                >
+                  Carregar mais (+30)
+                </button>
+              </div>
+            )}
           </div>
         )
       )}

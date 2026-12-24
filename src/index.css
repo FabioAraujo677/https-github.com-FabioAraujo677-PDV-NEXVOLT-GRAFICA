@@ -367,3 +367,65 @@ body.light .recharts-legend-item-text {
   animation: cashExitAttentionBlink 1.05s ease-in-out infinite;
 }
 
+/* ========================================================= */
+/* MODO DE ALTO DESEMPENHO (AUTO: TABLET & MOBILE)           */
+/* Aplicado somente quando html/body possuem .perf-lite      */
+/* (<= 1024px ou navigator.maxTouchPoints > 0).              */
+/* No computador (> 1024px sem touch), 100% original.        */
+/* ========================================================= */
+html.perf-lite,
+body.perf-lite {
+  background-attachment: scroll !important;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* Desliga backdrop-filter (blur em tempo real) e usa fundo escuro sólido semitransparente */
+.perf-lite [class*="backdrop-blur"] {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+body.perf-lite:not(.light) [class*="backdrop-blur"]:not(.bg-transparent) {
+  background-color: rgba(15, 16, 28, 0.94) !important;
+}
+
+body.perf-lite.light [class*="backdrop-blur"]:not(.bg-transparent) {
+  background-color: rgba(255, 255, 255, 0.97) !important;
+}
+
+/* Remove glows gigantes de fundo com blur extremo que derrubam FPS no Android/iPad */
+.perf-lite [class*="blur-3xl"],
+.perf-lite [class*="blur-2xl"],
+.perf-lite [class*="blur-[1"],
+.perf-lite [class*="blur-[8"],
+.perf-lite [class*="blur-[9"] {
+  display: none !important;
+}
+
+/* Simplifica box-shadows neon múltiplos e pesados */
+.perf-lite [class*="shadow-[0_0_"] {
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.32) !important;
+}
+
+.perf-lite .shadow-2xl,
+.perf-lite .shadow-xl {
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.35) !important;
+}
+
+/* Reduz drop-shadows de texto em tempo real */
+.perf-lite [class*="drop-shadow-["] {
+  filter: none !important;
+}
+
+/* Pausa animações decorativas contínuas (preserva .animate-spin e alerta de fechamento de caixa) */
+.perf-lite .animate-ping,
+.perf-lite .animate-bounce,
+.perf-lite .animate-pulse {
+  animation: none !important;
+}
+
+/* Melhora resposta ao toque e fluidez de rolagem */
+.perf-lite button,
+.perf-lite a {
+  touch-action: manipulation;
+}

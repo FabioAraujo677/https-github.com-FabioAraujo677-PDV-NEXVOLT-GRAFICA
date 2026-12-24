@@ -2,6 +2,7 @@ import {StrictMode, Component, ErrorInfo, ReactNode} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import './index.css';
+import { initPerfLiteMode } from './utils/perfMode';
 
 // 1. Fallback robusto para localStorage/sessionStorage (vital para navegadores de celular em modo privado/guia anônima)
 if (typeof window !== 'undefined') {
@@ -57,6 +58,9 @@ if (typeof window !== 'undefined') {
     }
     originalConsoleError.apply(window.console, args);
   };
+
+  // Ativa automaticamente o modo leve de alto desempenho em tablets e celulares (<= 1024px ou touch)
+  initPerfLiteMode();
 }
 
 // 2. Componente de ErrorBoundary para auto-recuperação de falhas em tela preta (erros de render)

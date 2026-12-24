@@ -1,5 +1,6 @@
 import React, { useEffect, useRef } from "react";
 import { motion } from "motion/react";
+import { isPerfLiteDevice } from "../utils/perfMode";
 
 interface StandbyKiteSceneProps {
   /** Referência ao elemento visual do logotipo central para garantir que pipas e linhas nunca cruzem o rosto ou texto */
@@ -669,7 +670,7 @@ export const StandbyKiteScene: React.FC<StandbyKiteSceneProps> = ({ logoRef }) =
     if (!ctx) return;
 
     const reducedMotionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
-    let reduceMotion = reducedMotionQuery.matches;
+    let reduceMotion = reducedMotionQuery.matches || isPerfLiteDevice();
 
     const kites: KiteRuntime[] = INITIAL_KITES.map((cfg, i) => ({
       cfg,

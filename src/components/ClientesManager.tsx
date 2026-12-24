@@ -102,6 +102,10 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [searchTerm, setSearchTerm] = useState<string>("");
+  const [visibleClientsCount, setVisibleClientsCount] = useState<number>(30);
+  useEffect(() => {
+    setVisibleClientsCount(30);
+  }, [searchTerm]);
   const [selectedCliente, setSelectedCliente] = useState<Cliente | null>(null);
   
   // Form states
@@ -1188,7 +1192,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
             </div>
           ) : (
             <div className="flex flex-col gap-1.5">
-              {(Array.isArray(filteredClientes) ? filteredClientes : []).map((cliente) => {
+              {(Array.isArray(filteredClientes) ? filteredClientes.slice(0, visibleClientsCount) : []).map((cliente) => {
                 const totalMatchingSales = getClientSales(cliente).length;
                 return (
                   <div 
@@ -1270,6 +1274,21 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
                   </div>
                 );
               })}
+              {Array.isArray(filteredClientes) && filteredClientes.length > visibleClientsCount && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 mt-1 bg-slate-950/70 border border-slate-800 rounded-lg text-xs">
+                  <span className="text-slate-400 font-mono">
+                    Mostrando <strong className="text-slate-200">{Math.min(visibleClientsCount, filteredClientes.length)}</strong> de{" "}
+                    <strong className="text-slate-200">{filteredClientes.length}</strong> clientes
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleClientsCount((prev) => prev + 30)}
+                    className="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 font-bold text-xs cursor-pointer transition-colors"
+                  >
+                    Carregar mais (+30)
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

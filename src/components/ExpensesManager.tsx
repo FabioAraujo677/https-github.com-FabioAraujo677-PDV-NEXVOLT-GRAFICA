@@ -58,6 +58,11 @@ interface ExpensesManagerProps {
   onRequestOpenRegister?: () => void;
   currentUser?: User | null;
   adminUnlocked?: boolean;
+  globalFilterPeriod?: "all" | "today" | "yesterday" | "week" | "month" | "custom";
+  globalStartDate?: string;
+  globalEndDate?: string;
+  onSelectGlobalPeriod?: (period: "all" | "today" | "yesterday" | "week" | "month" | "custom") => void;
+  onGlobalDateRangeChange?: (start: string, end: string) => void;
 }
 
 const CATEGORY_COLORS: { [key: string]: string } = {
@@ -158,7 +163,23 @@ interface ReceiptPhotoPart {
   fileName: string;
 }
 
-export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales, bills = [], daysWorked = 1, cashRegister, onRequestOpenRegister, currentUser, adminUnlocked }: ExpensesManagerProps) {
+export function ExpensesManager({
+  expenses,
+  onAddExpense,
+  onDeleteExpense,
+  sales,
+  bills = [],
+  daysWorked = 1,
+  cashRegister,
+  onRequestOpenRegister,
+  currentUser,
+  adminUnlocked,
+  globalFilterPeriod,
+  globalStartDate,
+  globalEndDate,
+  onSelectGlobalPeriod,
+  onGlobalDateRangeChange,
+}: ExpensesManagerProps) {
   const isAttendant = currentUser && (
     currentUser.role === "atendente" ||
     currentUser.role === "seller" ||
@@ -808,7 +829,47 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
   const [reportEnd, setReportEnd] = useState(() => getTodayBrasiliaYMD());
 
   // Expenses filter options for main list
-  const [listPeriod, setListPeriod] = useState<"all" | "today" | "week" | "month">("today");
+  const [listPeriod, setListPeriod] = useState<"all" | "today" | "yesterday" | "week" | "month" | "custom">(() =>
+    globalFilterPeriod || "today"
+  );
+
+  // Keep ExpensesManager synchronized with global top period filter
+  useEffect(() => {
+    if (!globalFilterPeriod) return;
+    setListPeriod(globalFilterPeriod);
+    const todayYMD = getTodayBrasiliaYMD();
+    const shiftYmdExp = (ymd: string, delta: number) => {
+      const [y, m, d] = ymd.split("-").map(Number);
+      if (!y || !m || !d) return ymd;
+      const dt = new Date(Date.UTC(y, m - 1, d + delta));
+      return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+    };
+    if (globalFilterPeriod === "today") {
+      setReportPeriod("day");
+      setReportDate(todayYMD);
+      setReportStart(todayYMD);
+      setReportEnd(todayYMD);
+    } else if (globalFilterPeriod === "yesterday") {
+      const yYmd = shiftYmdExp(todayYMD, -1);
+      setReportPeriod("day");
+      setReportDate(yYmd);
+      setReportStart(yYmd);
+      setReportEnd(yYmd);
+    } else if (globalFilterPeriod === "week") {
+      setReportPeriod("custom");
+      setReportStart(shiftYmdExp(todayYMD, -6));
+      setReportEnd(todayYMD);
+    } else if (globalFilterPeriod === "month") {
+      setReportPeriod("month");
+      setReportMonth(todayYMD.slice(0, 7));
+      setReportStart(`${todayYMD.slice(0, 7)}-01`);
+      setReportEnd(todayYMD);
+    } else if (globalFilterPeriod === "custom") {
+      setReportPeriod("custom");
+      if (globalStartDate !== undefined) setReportStart(globalStartDate);
+      if (globalEndDate !== undefined) setReportEnd(globalEndDate);
+    }
+  }, [globalFilterPeriod, globalStartDate, globalEndDate]);
 
   // Selection of active dashboard card filter (defaults to operational/receipt expenses so sale costs don't pollute the list)
   const [activeCardFilter, setActiveCardFilter] = useState<"standalone" | "sales" | "consolidated" | "bills">("standalone");
@@ -986,44 +1047,40 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       if (listPeriod === "today") {
         return expDate === todayYMD;
       }
+      if (listPeriod === "yesterday") {
+        const [ty, tm, td] = todayYMD.split("-").map(Number);
+        const dt = new Date(Date.UTC(ty, tm - 1, td - 1));
+        const yYmd = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+        return expDate === yYmd;
+      }
       if (listPeriod === "week") {
-        return isSameWeek(expDate);
+        const [ty, tm, td] = todayYMD.split("-").map(Number);
+        const dt = new Date(Date.UTC(ty, tm - 1, td - 6));
+        const wStart = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+        return expDate >= wStart && expDate <= todayYMD;
       }
       if (listPeriod === "month") {
         return expDate.slice(0, 7) === thisMonthYM;
       }
+      if (listPeriod === "custom") {
+        const s = globalStartDate || reportStart;
+        const e = globalEndDate || reportEnd;
+        if (s && e) {
+          const lo = s <= e ? s : e;
+          const hi = s <= e ? e : s;
+          return expDate >= lo && expDate <= hi;
+        }
+        if (s) return expDate >= s;
+        if (e) return expDate <= e;
+      }
       return true; // all
     });
-  }, [expenses, listPeriod]);
+  }, [expenses, listPeriod, globalStartDate, globalEndDate, reportStart, reportEnd]);
 
   // Filtered sales for the selected listPeriod
   const filteredSalesByPeriod = useMemo(() => {
     const todayYMD = getTodayBrasiliaYMD();
     const thisMonthYM = todayYMD.slice(0, 7);
-
-    const isSameWeek = (dateStr: string) => {
-      try {
-        const parts = dateStr.slice(0, 10).split('-');
-        if (parts.length !== 3) return false;
-        const y = parseInt(parts[0], 10);
-        const m = parseInt(parts[1], 10) - 1;
-        const d = parseInt(parts[2], 10);
-        const saleDate = new Date(y, m, d, 12, 0, 0);
-
-        const [ty, tm, td] = todayYMD.split('-').map((n) => parseInt(n, 10));
-        const today = new Date(ty, tm - 1, td, 0, 0, 0);
-        const startOfWeek = new Date(today);
-        startOfWeek.setDate(today.getDate() - today.getDay());
-
-        const endOfWeek = new Date(startOfWeek);
-        endOfWeek.setDate(startOfWeek.getDate() + 6);
-        endOfWeek.setHours(23, 59, 59, 999);
-
-        return saleDate >= startOfWeek && saleDate <= endOfWeek;
-      } catch {
-        return false;
-      }
-    };
 
     const safeSales = Array.isArray(sales) ? sales : [];
     return safeSales.filter((sale) => {
@@ -1034,15 +1091,35 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
       if (listPeriod === "today") {
         return saleDate === todayYMD;
       }
+      if (listPeriod === "yesterday") {
+        const [ty, tm, td] = todayYMD.split("-").map(Number);
+        const dt = new Date(Date.UTC(ty, tm - 1, td - 1));
+        const yYmd = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+        return saleDate === yYmd;
+      }
       if (listPeriod === "week") {
-        return isSameWeek(saleDate);
+        const [ty, tm, td] = todayYMD.split("-").map(Number);
+        const dt = new Date(Date.UTC(ty, tm - 1, td - 6));
+        const wStart = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
+        return saleDate >= wStart && saleDate <= todayYMD;
       }
       if (listPeriod === "month") {
         return saleDate.slice(0, 7) === thisMonthYM;
       }
+      if (listPeriod === "custom") {
+        const s = globalStartDate || reportStart;
+        const e = globalEndDate || reportEnd;
+        if (s && e) {
+          const lo = s <= e ? s : e;
+          const hi = s <= e ? e : s;
+          return saleDate >= lo && saleDate <= hi;
+        }
+        if (s) return saleDate >= s;
+        if (e) return saleDate <= e;
+      }
       return true; // all
     });
-  }, [sales, listPeriod]);
+  }, [sales, listPeriod, globalStartDate, globalEndDate, reportStart, reportEnd]);
 
   // Combined expenses mapping for list display based on period & activeCardFilter
   const displayedExpenses = useMemo(() => {
@@ -2178,28 +2255,50 @@ export function ExpensesManager({ expenses, onAddExpense, onDeleteExpense, sales
             <div className="flex flex-wrap items-center gap-1 bg-slate-950/80 p-0.5 rounded-lg border border-slate-850 text-[10.5px] w-full md:w-auto max-w-full">
               <button
                 type="button"
-                onClick={() => setListPeriod("today")}
+                onClick={() => {
+                  setListPeriod("today");
+                  onSelectGlobalPeriod?.("today");
+                }}
                 className={`px-2 py-1 rounded cursor-pointer transition-all ${listPeriod === "today" ? "bg-slate-900 border border-slate-800 text-white font-bold" : "text-slate-450 hover:text-slate-250"}`}
               >
                 Hoje
               </button>
               <button
                 type="button"
-                onClick={() => setListPeriod("week")}
-                className={`px-2 py-1 rounded cursor-pointer transition-all ${listPeriod === "week" ? "bg-slate-900 border border-slate-800 text-white font-bold" : "text-slate-450 hover:text-slate-250"}`}
+                onClick={() => {
+                  setListPeriod("yesterday");
+                  onSelectGlobalPeriod?.("yesterday");
+                }}
+                className={`px-2 py-1 rounded cursor-pointer transition-all ${listPeriod === "yesterday" ? "bg-slate-900 border border-slate-800 text-white font-bold" : "text-slate-450 hover:text-slate-250"}`}
               >
-                Semana
+                Ontem
               </button>
               <button
                 type="button"
-                onClick={() => setListPeriod("month")}
+                onClick={() => {
+                  setListPeriod("week");
+                  onSelectGlobalPeriod?.("week");
+                }}
+                className={`px-2 py-1 rounded cursor-pointer transition-all ${listPeriod === "week" ? "bg-slate-900 border border-slate-800 text-white font-bold" : "text-slate-450 hover:text-slate-250"}`}
+              >
+                7 dias
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setListPeriod("month");
+                  onSelectGlobalPeriod?.("month");
+                }}
                 className={`px-2 py-1 rounded cursor-pointer transition-all ${listPeriod === "month" ? "bg-slate-900 border border-slate-800 text-white font-bold" : "text-slate-450 hover:text-slate-250"}`}
               >
                 Mês
               </button>
               <button
                 type="button"
-                onClick={() => setListPeriod("all")}
+                onClick={() => {
+                  setListPeriod("all");
+                  onSelectGlobalPeriod?.("all");
+                }}
                 className={`px-2 py-1 rounded cursor-pointer transition-all ${listPeriod === "all" ? "bg-slate-900 border border-slate-800 text-white font-bold" : "text-slate-450 hover:text-slate-250"}`}
               >
                 Todas

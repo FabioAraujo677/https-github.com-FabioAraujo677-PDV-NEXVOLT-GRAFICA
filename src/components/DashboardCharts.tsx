@@ -13,8 +13,26 @@ import {
   CheckCircle2
 } from "lucide-react";
 import React, { useState } from "react";
-import { Sale, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleCostDate, getSaleTotalCost, getSaleOperationCost, calculateSaleRealProfitOnDate, getTodayBrasiliaYMD, parseLocalDateStr } from "../types";
+import {
+  BusinessSegment,
+  CompanyProfile,
+  Expense,
+  Sale,
+  getSaleCostDate,
+  getSaleTotalCost,
+  getSaleOperationCost,
+  calculateSaleRealProfitOnDate,
+  resolveCompanyModules,
+} from "../types";
 import { dedupeById } from "../utils/dedupe";
+import {
+  computeConsolidatedFinancials,
+  createPeriodRangeMatcher,
+  createSegmentMatcherForExpense,
+  createSegmentMatcherForSale,
+  getLocalDateFromISO,
+  getTodaySaoPauloYMD,
+} from "../utils/financialMetrics";
 import {
   LineChart,
   Line,
@@ -50,7 +68,9 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 
 interface DashboardChartsProps {
   sales: Sale[];
-  expenses?: any[];
+  expenses?: Expense[];
+  company?: CompanyProfile;
+  selectedSegmentFilter?: "all" | BusinessSegment;
   goalValue: number;
   setGoalValue: (val: number) => void;
   goalType: "daily" | "overall";
@@ -67,6 +87,8 @@ interface DashboardChartsProps {
 export function DashboardCharts({
   sales,
   expenses = [],
+  company,
+  selectedSegmentFilter = "all",
   goalValue,
   setGoalValue,
   goalType,
@@ -79,27 +101,32 @@ export function DashboardCharts({
   customStartDate = "",
   customEndDate = ""
 }: DashboardChartsProps) {
+  const mods = resolveCompanyModules(company);
+  const activeSegCount = [mods.grafica, mods.papelaria, mods.celular].filter(Boolean).length;
+  const matchesSaleSegment = React.useMemo(
+    () => createSegmentMatcherForSale(selectedSegmentFilter, activeSegCount),
+    [selectedSegmentFilter, activeSegCount]
+  );
+  const matchesExpenseSegment = React.useMemo(
+    () => createSegmentMatcherForExpense(selectedSegmentFilter, activeSegCount),
+    [selectedSegmentFilter, activeSegCount]
+  );
 
-  const safeSales = Array.isArray(sales) ? sales : [];
-  const safeExpenses = Array.isArray(expenses) ? expenses : [];
+  const safeSales = React.useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
+  const safeExpenses = React.useMemo(() => dedupeById(Array.isArray(expenses) ? expenses : []), [expenses]);
 
-  // helper to group and sort sales by month for the line chart
+  // helper to group and sort sales by month for the line chart (timezone-safe America/Sao_Paulo)
   const getMonthlyRevenueData = () => {
     const groups: { [key: string]: { monthKey: string; faturamento: number; lucro: number } } = {};
-    
-    // Process all sales to make a proper monthly evolution based on actual payment entries instead of order totals
+
     safeSales.forEach((sale) => {
-      if (sale.isBudget) return;
-      
-      // First, 100% of operation costs are deducted from the month of the sale cost/order date
+      if (sale.isBudget || !matchesSaleSegment(sale)) return;
+
       const costDateStr = getSaleCostDate(sale);
       if (costDateStr) {
-        const d = new Date(costDateStr);
-        if (!isNaN(d.getTime())) {
-          const year = d.getFullYear();
-          const month = String(d.getMonth() + 1).padStart(2, '0');
-          const key = `${year}-${month}`;
-          
+        const ymd = getLocalDateFromISO(costDateStr);
+        if (ymd && ymd.length >= 7) {
+          const key = ymd.slice(0, 7);
           if (!groups[key]) {
             groups[key] = { monthKey: key, faturamento: 0, lucro: 0 };
           }
@@ -107,49 +134,36 @@ export function DashboardCharts({
         }
       }
 
-      // Record payments into their correct payment month
       if (Array.isArray(sale.payments) && sale.payments.length > 0) {
         sale.payments.forEach(payment => {
           if (!payment.date) return;
-          const d = new Date(payment.date);
-          if (isNaN(d.getTime())) return;
-          
-          const year = d.getFullYear();
-          const month = String(d.getMonth() + 1).padStart(2, '0');
-          const key = `${year}-${month}`;
-          
+          const ymd = getLocalDateFromISO(payment.date);
+          if (!ymd || ymd.length < 7) return;
+          const key = ymd.slice(0, 7);
           if (!groups[key]) {
             groups[key] = { monthKey: key, faturamento: 0, lucro: 0 };
           }
-          groups[key].faturamento += payment.amount;
-          groups[key].lucro += payment.amount;
+          groups[key].faturamento += Number(payment.amount) || 0;
+          groups[key].lucro += Number(payment.amount) || 0;
         });
-      } else {
-        if (sale.downPayment > 0 && sale.date) {
-          const d = new Date(sale.date);
-          if (isNaN(d.getTime())) return;
-          
-          const year = d.getFullYear();
-          const month = String(d.getMonth() + 1).padStart(2, '0');
-          const key = `${year}-${month}`;
-          
+      } else if ((Number(sale.downPayment) || 0) > 0 && sale.date) {
+        const ymd = getLocalDateFromISO(sale.date);
+        if (ymd && ymd.length >= 7) {
+          const key = ymd.slice(0, 7);
           if (!groups[key]) {
             groups[key] = { monthKey: key, faturamento: 0, lucro: 0 };
           }
-          groups[key].faturamento += sale.downPayment;
-          groups[key].lucro += sale.downPayment;
+          groups[key].faturamento += Number(sale.downPayment) || 0;
+          groups[key].lucro += Number(sale.downPayment) || 0;
         }
       }
     });
 
     const sortedKeys = Object.keys(groups).sort();
-    
-    if (sortedKeys.length === 0) {
-      return [];
-    }
+    if (sortedKeys.length === 0) return [];
 
     const monthNames = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
-    
+
     return sortedKeys.map((key) => {
       const [year, month] = key.split("-");
       const monthIndex = parseInt(month, 10) - 1;
@@ -165,137 +179,70 @@ export function DashboardCharts({
 
   const monthlyData = getMonthlyRevenueData();
 
-  const getLocalDateFromISO = (isoStr: string): string => parseLocalDateStr(isoStr);
-
-  // Core metrics calculation aligned to Brasília (America/Sao_Paulo)
-  const shiftYmd = (ymd: string, deltaDays: number): string => {
-    const [y, m, d] = ymd.split("-").map(Number);
-    if (!y || !m || !d) return ymd;
-    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
-    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
-  };
-
-  const dbTodayStr = getTodayBrasiliaYMD();
-  const dbYesterdayStr = shiftYmd(dbTodayStr, -1);
-  const dbWeekStartStr = shiftYmd(dbTodayStr, -6);
-  const dbMonthPrefix = dbTodayStr.slice(0, 7);
-
-  const isDateInSelectedPeriod = (dateStr: string): boolean => {
-    if (!dateStr) return false;
-    const itemLocalDate = getLocalDateFromISO(dateStr);
-    if (!itemLocalDate) return false;
-
-    if (filterPeriod === "today") {
-      return itemLocalDate === dbTodayStr;
-    }
-    if (filterPeriod === "yesterday") {
-      return itemLocalDate === dbYesterdayStr;
-    }
-    if (filterPeriod === "week") {
-      return itemLocalDate >= dbWeekStartStr && itemLocalDate <= dbTodayStr;
-    }
-    if (filterPeriod === "month") {
-      return itemLocalDate.startsWith(dbMonthPrefix);
-    }
-    if (filterPeriod === "custom") {
-      if (customStartDate && customEndDate) {
-        const lo = customStartDate <= customEndDate ? customStartDate : customEndDate;
-        const hi = customStartDate <= customEndDate ? customEndDate : customStartDate;
-        return itemLocalDate >= lo && itemLocalDate <= hi;
-      }
-      if (customStartDate) return itemLocalDate >= customStartDate;
-      if (customEndDate) return itemLocalDate <= customEndDate;
-      return itemLocalDate === customDate;
-    }
-    return true; // "all"
-  };
-
-  const activeSales = safeSales.filter(
-    (sale) => !sale.isBudget && doesSaleMatchPeriod(sale, isDateInSelectedPeriod)
+  const dbTodayStr = getTodaySaoPauloYMD();
+  const isDateInSelectedPeriod = React.useMemo(
+    () => createPeriodRangeMatcher(filterPeriod, customStartDate, customEndDate, customDate, dbTodayStr),
+    [filterPeriod, customStartDate, customEndDate, customDate, dbTodayStr]
   );
 
-  // 1. FATURAMENTO TOTAL: sums only the cash-inflow payment amounts in the period
-  let totalSales = 0;
-  safeSales.forEach(sale => {
-    if (sale.isBudget) return;
-    if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-      sale.payments.forEach(payment => {
-        if (isDateInSelectedPeriod(payment.date)) {
-          totalSales += Number(payment.amount) || 0;
-        }
-      });
-    } else {
-      if ((Number(sale.downPayment) || 0) > 0 && doesSaleCostMatchPeriod(sale, isDateInSelectedPeriod)) {
-        totalSales += Number(sale.downPayment) || 0;
-      }
-    }
-  });
-
-  const salesWithCostInPeriod = safeSales.filter(
-    (sale) => !sale.isBudget && doesSaleCostMatchPeriod(sale, isDateInSelectedPeriod)
+  // Fonte única de verdade financeira (100% idêntica ao Header, Painel e Relatórios)
+  const consolidated = React.useMemo(
+    () =>
+      computeConsolidatedFinancials({
+        sales: safeSales,
+        expenses: safeExpenses,
+        isWithinRange: isDateInSelectedPeriod,
+        matchesSaleSegment,
+        matchesExpenseSegment,
+      }),
+    [safeSales, safeExpenses, isDateInSelectedPeriod, matchesSaleSegment, matchesExpenseSegment]
   );
-  const totalSaleCosts = salesWithCostInPeriod.reduce((sum, s) => {
-    return sum + getSaleTotalCost(s);
-  }, 0);
-  const totalStandaloneExpenses = safeExpenses
-    .filter((e) => {
-      const tipo = e.tipo_gasto || "operacional_comprovante";
-      if (tipo !== "operacional_comprovante") return false;
-      const inPeriod = isDateInSelectedPeriod(e.date);
-      const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
-      return inPeriod && !isWithdrawal;
-    })
-    .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
-  const totalExpenses = Number((totalSaleCosts + totalStandaloneExpenses).toFixed(2));
-  const totalNetProfit = Number((totalSales - totalExpenses).toFixed(2));
-  const totalReceived = totalSales;
+
+  const activeSales = consolidated.filteredSales;
+  const totalSales = consolidated.totalRevenuePaid;
+  const totalExpenses = consolidated.totalSaidasGeral;
+  const totalNetProfit = consolidated.lucroLiquidoReal;
+  const totalReceived = consolidated.totalRevenuePaid;
 
   // Average ticket (ticket médio)
-  const averageTicket = activeSales.length > 0 ? totalSales / activeSales.length : 0;
+  const averageTicket = activeSales.length > 0 ? consolidated.faturamentoTotal / activeSales.length : 0;
   // Margin percentage
   const profitMarginPercent = totalSales > 0 ? (totalNetProfit / totalSales) * 100 : 0;
 
   // Today's Date in Brasília matching sales & expenses database
   const todayStr = dbTodayStr;
-  
-  // Real Cash Basis today's profit: payments received today minus 100% of direct costs of sales closed today
-  let todayRevenueReceived = 0;
-  let todaySalesCosts = 0;
-  let todaySalesNetProfit = 0;
 
-  safeSales.forEach(sale => {
-    if (sale.isBudget) return;
-    const { receivedToday, proportionalCost: costToday, realProfitToday } = calculateSaleRealProfitOnDate(sale, todayStr);
-    if (receivedToday > 0 || costToday > 0) {
-      todayRevenueReceived += receivedToday;
-      todaySalesCosts += costToday;
-      todaySalesNetProfit += realProfitToday;
-    }
-  });
+  const todayConsolidated = React.useMemo(
+    () =>
+      computeConsolidatedFinancials({
+        sales: safeSales,
+        expenses: safeExpenses,
+        isWithinRange: (dateStr: string) => !!dateStr && getLocalDateFromISO(dateStr) === todayStr,
+        matchesSaleSegment,
+        matchesExpenseSegment,
+      }),
+    [safeSales, safeExpenses, todayStr, matchesSaleSegment, matchesExpenseSegment]
+  );
 
-  // Calculate today's general/standalone expenses excluding withdrawals/sangrias
-  const todayExpensesValue = safeExpenses
-    .filter(e => {
-      const tipo = e.tipo_gasto || "operacional_comprovante";
-      if (tipo !== "operacional_comprovante") return false;
-      return e.date && getLocalDateFromISO(e.date) === todayStr && !(e.description && /retirada|sangria/i.test(e.description));
-    })
-    .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
+  const todayNetProfit = todayConsolidated.lucroLiquidoReal;
 
-  const todayNetProfit = Number((todaySalesNetProfit - todayExpensesValue).toFixed(2));
+  // Calculate all-time real cash basis net profit
+  const allTimeConsolidated = React.useMemo(
+    () =>
+      computeConsolidatedFinancials({
+        sales: safeSales,
+        expenses: safeExpenses,
+        isWithinRange: (dateStr: string) => Boolean(dateStr),
+        matchesSaleSegment,
+        matchesExpenseSegment,
+      }),
+    [safeSales, safeExpenses, matchesSaleSegment, matchesExpenseSegment]
+  );
+  const allTimeNetProfit = allTimeConsolidated.lucroLiquidoReal;
 
-  // Calculate raw sales all-time total net profit (Competence / Accrual basis)
-  let totalSalesNetProfit = 0;
-  safeSales.forEach(sale => {
-    if (sale.isBudget) return;
-    const saleCost = getSaleOperationCost(sale);
-    const motoboyCost = sale.useMotoboy ? (sale.motoboyCost || 0) : 0;
-    const profit = typeof sale.netProfit === 'number' ? sale.netProfit : (sale.totalValue - saleCost - motoboyCost);
-    totalSalesNetProfit += profit;
-  });
-
-  const totalExpensesValue = safeExpenses.reduce((sum, e) => sum + e.value, 0);
-  const allTimeNetProfit = totalSalesNetProfit - totalExpensesValue;
+  // Keep reference to calculateSaleRealProfitOnDate if needed for legacy helpers
+  void calculateSaleRealProfitOnDate;
+  void getSaleOperationCost;
 
   // Goal analytics parameters
   const currentGoalProgress = goalType === "daily" ? todayNetProfit : allTimeNetProfit;

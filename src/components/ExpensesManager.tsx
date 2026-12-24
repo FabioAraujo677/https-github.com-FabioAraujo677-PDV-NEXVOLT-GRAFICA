@@ -28,9 +28,16 @@ import {
   Edit,
   Phone
 } from "lucide-react";
-import { Expense, ExpenseItemDetail, ExpenseSegment, Sale, getSaleOperationCost, CashRegisterState, User, inferExpenseSegment, inferSaleSegment, getTodayBrasiliaYMD, parseLocalDateStr } from "../types";
+import { BusinessSegment, CompanyProfile, Expense, ExpenseItemDetail, ExpenseSegment, Sale, getSaleOperationCost, getSaleTotalCost, CashRegisterState, User, inferExpenseSegment, inferSaleSegment, resolveCompanyModules, getTodayBrasiliaYMD, parseLocalDateStr } from "../types";
 import { dbSaveExpense, isSuperDbConfigured, resolveCompanyId } from "../superdb";
 import { loadExpenseSegmentMap, setExpenseSegmentInCache } from "../utils/segmentStorage";
+import {
+  computeConsolidatedFinancials,
+  computeGoalBreakdown,
+  createPeriodRangeMatcher,
+  createSegmentMatcherForExpense,
+  createSegmentMatcherForSale,
+} from "../utils/financialMetrics";
 import { MonthlyBill } from "./MonthlyExpensesMeta";
 import { dedupeById } from "../utils/dedupe";
 import {
@@ -63,6 +70,8 @@ interface ExpensesManagerProps {
   globalEndDate?: string;
   onSelectGlobalPeriod?: (period: "all" | "today" | "yesterday" | "week" | "month" | "custom") => void;
   onGlobalDateRangeChange?: (start: string, end: string) => void;
+  company?: CompanyProfile;
+  selectedSegmentFilter?: "all" | BusinessSegment;
 }
 
 const CATEGORY_COLORS: { [key: string]: string } = {
@@ -179,6 +188,8 @@ export function ExpensesManager({
   globalEndDate,
   onSelectGlobalPeriod,
   onGlobalDateRangeChange,
+  company,
+  selectedSegmentFilter = "all",
 }: ExpensesManagerProps) {
   const isAttendant = currentUser && (
     currentUser.role === "atendente" ||
@@ -1008,118 +1019,47 @@ export function ExpensesManager({
     }).format(val);
   };
 
-  // Filtered standalone expenses for the selected listPeriod
-  const filteredExpensesByPeriod = useMemo(() => {
-    const todayYMD = getTodayBrasiliaYMD();
-    const thisMonthYM = todayYMD.slice(0, 7);
+  // Matcher único de período (alinhado ao Header, Painel e Relatórios em America/Sao_Paulo)
+  const isDateInListPeriod = useMemo(
+    () =>
+      createPeriodRangeMatcher(
+        listPeriod,
+        globalStartDate || reportStart,
+        globalEndDate || reportEnd,
+        globalStartDate || reportStart
+      ),
+    [listPeriod, globalStartDate, globalEndDate, reportStart, reportEnd]
+  );
 
-    const isSameWeek = (dateStr: string) => {
-      try {
-        const parts = dateStr.slice(0, 10).split('-');
-        if (parts.length !== 3) return false;
-        const y = parseInt(parts[0], 10);
-        const m = parseInt(parts[1], 10) - 1;
-        const d = parseInt(parts[2], 10);
-        const expenseDate = new Date(y, m, d, 12, 0, 0);
+  const mods = resolveCompanyModules(company);
+  const activeSegCount = [mods.grafica, mods.papelaria, mods.celular].filter(Boolean).length;
+  const matchesSaleSegment = useMemo(
+    () => createSegmentMatcherForSale(selectedSegmentFilter, activeSegCount),
+    [selectedSegmentFilter, activeSegCount]
+  );
+  const matchesExpenseSegment = useMemo(
+    () => createSegmentMatcherForExpense(selectedSegmentFilter, activeSegCount),
+    [selectedSegmentFilter, activeSegCount]
+  );
 
-        const [ty, tm, td] = todayYMD.split('-').map((n) => parseInt(n, 10));
-        const today = new Date(ty, tm - 1, td, 0, 0, 0);
-        const startOfWeek = new Date(today);
-        startOfWeek.setDate(today.getDate() - today.getDay());
+  // Fonte única de verdade financeira (100% idêntica ao Cabeçalho, Painel e Relatórios)
+  const consolidatedFinancials = useMemo(
+    () =>
+      computeConsolidatedFinancials({
+        sales: Array.isArray(sales) ? sales : [],
+        expenses: Array.isArray(expenses) ? expenses : [],
+        isWithinRange: isDateInListPeriod,
+        matchesSaleSegment,
+        matchesExpenseSegment,
+      }),
+    [sales, expenses, isDateInListPeriod, matchesSaleSegment, matchesExpenseSegment]
+  );
 
-        const endOfWeek = new Date(startOfWeek);
-        endOfWeek.setDate(startOfWeek.getDate() + 6);
-        endOfWeek.setHours(23, 59, 59, 999);
-
-        return expenseDate >= startOfWeek && expenseDate <= endOfWeek;
-      } catch {
-        return false;
-      }
-    };
-
-    const safeExpenses = dedupeById(Array.isArray(expenses) ? expenses : []);
-    return safeExpenses.filter((exp) => {
-      // Exibe exclusivamente despesas operacionais / comprovantes (exclui custos automáticos de venda)
-      const tipo = exp.tipo_gasto || "operacional_comprovante";
-      if (tipo !== "operacional_comprovante") return false;
-
-      const expDate = getLocalDateFromISO(exp.date);
-      if (listPeriod === "today") {
-        return expDate === todayYMD;
-      }
-      if (listPeriod === "yesterday") {
-        const [ty, tm, td] = todayYMD.split("-").map(Number);
-        const dt = new Date(Date.UTC(ty, tm - 1, td - 1));
-        const yYmd = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
-        return expDate === yYmd;
-      }
-      if (listPeriod === "week") {
-        const [ty, tm, td] = todayYMD.split("-").map(Number);
-        const dt = new Date(Date.UTC(ty, tm - 1, td - 6));
-        const wStart = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
-        return expDate >= wStart && expDate <= todayYMD;
-      }
-      if (listPeriod === "month") {
-        return expDate.slice(0, 7) === thisMonthYM;
-      }
-      if (listPeriod === "custom") {
-        const s = globalStartDate || reportStart;
-        const e = globalEndDate || reportEnd;
-        if (s && e) {
-          const lo = s <= e ? s : e;
-          const hi = s <= e ? e : s;
-          return expDate >= lo && expDate <= hi;
-        }
-        if (s) return expDate >= s;
-        if (e) return expDate <= e;
-      }
-      return true; // all
-    });
-  }, [expenses, listPeriod, globalStartDate, globalEndDate, reportStart, reportEnd]);
+  // Filtered standalone expenses for the selected listPeriod (inclui TODAS despesas avulsas/manuais/comprovantes)
+  const filteredExpensesByPeriod = consolidatedFinancials.filteredExpenses;
 
   // Filtered sales for the selected listPeriod
-  const filteredSalesByPeriod = useMemo(() => {
-    const todayYMD = getTodayBrasiliaYMD();
-    const thisMonthYM = todayYMD.slice(0, 7);
-
-    const safeSales = Array.isArray(sales) ? sales : [];
-    return safeSales.filter((sale) => {
-      if (sale.isBudget) return false;
-      const orderDate = getSaleOrderDate(sale);
-      if (!orderDate) return false;
-      const saleDate = getLocalDateFromISO(orderDate);
-      if (listPeriod === "today") {
-        return saleDate === todayYMD;
-      }
-      if (listPeriod === "yesterday") {
-        const [ty, tm, td] = todayYMD.split("-").map(Number);
-        const dt = new Date(Date.UTC(ty, tm - 1, td - 1));
-        const yYmd = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
-        return saleDate === yYmd;
-      }
-      if (listPeriod === "week") {
-        const [ty, tm, td] = todayYMD.split("-").map(Number);
-        const dt = new Date(Date.UTC(ty, tm - 1, td - 6));
-        const wStart = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
-        return saleDate >= wStart && saleDate <= todayYMD;
-      }
-      if (listPeriod === "month") {
-        return saleDate.slice(0, 7) === thisMonthYM;
-      }
-      if (listPeriod === "custom") {
-        const s = globalStartDate || reportStart;
-        const e = globalEndDate || reportEnd;
-        if (s && e) {
-          const lo = s <= e ? s : e;
-          const hi = s <= e ? e : s;
-          return saleDate >= lo && saleDate <= hi;
-        }
-        if (s) return saleDate >= s;
-        if (e) return saleDate <= e;
-      }
-      return true; // all
-    });
-  }, [sales, listPeriod, globalStartDate, globalEndDate, reportStart, reportEnd]);
+  const filteredSalesByPeriod = consolidatedFinancials.filteredSales;
 
   // Combined expenses mapping for list display based on period & activeCardFilter
   const displayedExpenses = useMemo(() => {
@@ -1203,7 +1143,7 @@ export function ExpensesManager({
             list.push({
               id: `${sale.id}-direct-cost`,
               description: `Custo Operacional (Venda p/ ${sale.clientName})`,
-              value: sale.operationCost,
+              value: getSaleOperationCost(sale),
               date: orderDate,
               category: "Materiais/Insumos",
               segmento: saleSeg,
@@ -1214,11 +1154,12 @@ export function ExpensesManager({
             });
           }
         }
-        if (sale.useMotoboy && sale.motoboyCost > 0) {
+        const motoboyVal = sale.useMotoboy ? (Number(sale.motoboyCost ?? (sale as any).motoboy_cost) || 0) : 0;
+        if (motoboyVal > 0) {
           list.push({
             id: `${sale.id}-motoboy`,
             description: `Frete Motoboy (Venda p/ ${sale.clientName})`,
-            value: sale.motoboyCost,
+            value: motoboyVal,
             date: orderDate,
             category: "Combustível/Viagem",
             segmento: saleSeg,
@@ -1274,7 +1215,7 @@ export function ExpensesManager({
           list.push({
             id: `${sale.id}-direct-cost`,
             description: `Custo Operacional (Venda p/ ${sale.clientName})`,
-            value: sale.operationCost,
+            value: getSaleOperationCost(sale),
             date: orderDate,
             category: "Materiais/Insumos",
             segmento: saleSeg,
@@ -1285,11 +1226,12 @@ export function ExpensesManager({
           });
         }
       }
-      if (sale.useMotoboy && sale.motoboyCost > 0) {
+      const motoboyVal = sale.useMotoboy ? (Number(sale.motoboyCost ?? (sale as any).motoboy_cost) || 0) : 0;
+      if (motoboyVal > 0) {
         list.push({
           id: `${sale.id}-motoboy`,
           description: `Frete Motoboy (Venda p/ ${sale.clientName})`,
-          value: sale.motoboyCost,
+          value: motoboyVal,
           date: orderDate,
           category: "Combustível/Viagem",
           segmento: saleSeg,
@@ -1312,12 +1254,14 @@ export function ExpensesManager({
     const safeExpenses = Array.isArray(expenses) ? expenses : [];
     const safeSales = Array.isArray(sales) ? sales : [];
     
-    // 1. Standalone registered expenses
-    safeExpenses.forEach((e) => {
+    // 1. Standalone registered expenses (sem duplicar custo_venda nem sangrias/retiradas)
+    dedupeById(safeExpenses).forEach((e) => {
+      if (e.tipo_gasto === "custo_venda") return;
+      if (e.description && /retirada|sangria/i.test(e.description)) return;
       list.push({
         id: e.id,
         description: e.description,
-        value: e.value,
+        value: Number(e.value) || 0,
         date: e.date,
         category: e.category,
       });
@@ -1325,35 +1269,35 @@ export function ExpensesManager({
 
     // 2. Direct operational costs inside completed sales
     safeSales.forEach((sale) => {
+      if (sale.isBudget) return;
       const orderDate = getSaleOrderDate(sale);
       if (getSaleOperationCost(sale) > 0) {
-        // If has breakdown items, let's use them
         if (Array.isArray(sale.costItems) && sale.costItems.length > 0) {
           sale.costItems.forEach((bItem, idx) => {
             list.push({
               id: `${sale.id}-cost-${idx}`,
               description: `${bItem.description} (Venda p/ ${sale.clientName})`,
-              value: bItem.value,
+              value: Number(bItem.value) || 0,
               date: orderDate,
-              category: "Materiais/Insumos", // default for item sales costs
+              category: "Materiais/Insumos",
             });
           });
         } else {
           list.push({
             id: `${sale.id}-direct-cost`,
             description: `Custo Operacional (Venda p/ ${sale.clientName})`,
-            value: sale.operationCost,
+            value: getSaleOperationCost(sale),
             date: orderDate,
             category: "Materiais/Insumos",
           });
         }
       }
-      // Add motoboy expense if active
-      if (sale.useMotoboy && sale.motoboyCost > 0) {
+      const motoboyVal = sale.useMotoboy ? (Number(sale.motoboyCost ?? (sale as any).motoboy_cost) || 0) : 0;
+      if (motoboyVal > 0) {
         list.push({
           id: `${sale.id}-motoboy`,
           description: `Frete Motoboy (Venda p/ ${sale.clientName})`,
-          value: sale.motoboyCost,
+          value: motoboyVal,
           date: orderDate,
           category: "Combustível/Viagem",
         });
@@ -1363,11 +1307,12 @@ export function ExpensesManager({
     return dedupeById(list);
   }, [expenses, sales]);
 
-  // Filter analytics data based on selected period
+  // Filter analytics data based on selected period (timezone-safe America/Sao_Paulo)
   const filteredAnalyticsData = useMemo(() => {
     const safeCombined = Array.isArray(combinedAnalyticsExpenses) ? combinedAnalyticsExpenses : [];
     return safeCombined.filter((item) => {
-      const itemDate = item.date.slice(0, 10);
+      const itemDate = getLocalDateFromISO(item.date);
+      if (!itemDate) return false;
 
       if (reportPeriod === "day") {
         return itemDate === reportDate;
@@ -1424,36 +1369,22 @@ export function ExpensesManager({
       .slice(0, 7); // top 7 items
   }, [filteredAnalyticsData]);
 
-  // Card-specific metric selectors linked with the selected listPeriod
-  const standaloneTotal = useMemo(() => {
-    return filteredExpensesByPeriod.reduce((sum, e) => sum + e.value, 0);
-  }, [filteredExpensesByPeriod]);
+  // Card-specific metric selectors linked with the unified consolidated calculation
+  const standaloneTotal = consolidatedFinancials.totalDespesasGerais;
 
   const standaloneCount = useMemo(() => {
     return filteredExpensesByPeriod.length;
   }, [filteredExpensesByPeriod]);
 
-  const salesCostsTotal = useMemo(() => {
-    return filteredSalesByPeriod.reduce((sum, s) => sum + getSaleOperationCost(s) + (s.useMotoboy ? s.motoboyCost : 0), 0);
-  }, [filteredSalesByPeriod]);
+  const salesCostsTotal = consolidatedFinancials.totalCustosOp;
 
-  const periodSalesNetProfit = useMemo(() => {
-    return filteredSalesByPeriod.reduce((sum, s) => {
-      if (s.isBudget) return sum;
-      const saleCost = getSaleOperationCost(s);
-      const motoboyCost = s.useMotoboy ? (s.motoboyCost || 0) : 0;
-      const profit = typeof s.netProfit === 'number' ? s.netProfit : (s.totalValue - saleCost - motoboyCost);
-      return sum + profit;
-    }, 0);
-  }, [filteredSalesByPeriod]);
+  const periodSalesNetProfit = consolidatedFinancials.lucroLiquidoReal;
 
   const salesCostsCount = useMemo(() => {
-    return filteredSalesByPeriod.filter(s => getSaleOperationCost(s) > 0 || (s.useMotoboy && s.motoboyCost > 0)).length;
+    return filteredSalesByPeriod.filter((s) => getSaleTotalCost(s) > 0).length;
   }, [filteredSalesByPeriod]);
 
-  const consolidatedTotal = useMemo(() => {
-    return standaloneTotal + salesCostsTotal;
-  }, [standaloneTotal, salesCostsTotal]);
+  const consolidatedTotal = consolidatedFinancials.totalSaidasGeral;
 
   const consolidatedCount = useMemo(() => {
     return standaloneCount + salesCostsCount;
@@ -1469,10 +1400,15 @@ export function ExpensesManager({
   }, [totalMonthlyBills, daysWorked]);
 
   const metaExpenseValue = useMemo(() => {
-    if (listPeriod === "today") return dailyMetaGoalValue;
+    if (listPeriod === "today" || listPeriod === "yesterday") return dailyMetaGoalValue;
     if (listPeriod === "week") return dailyMetaGoalValue * 7;
     return totalMonthlyBills; // monthly or all
   }, [listPeriod, dailyMetaGoalValue, totalMonthlyBills]);
+
+  const expenseGoalBreakdown = useMemo(
+    () => computeGoalBreakdown(periodSalesNetProfit, metaExpenseValue),
+    [periodSalesNetProfit, metaExpenseValue]
+  );
 
   // Helper labels for selected report period
   const reportPeriodLabel = useMemo(() => {
@@ -1705,22 +1641,22 @@ export function ExpensesManager({
               }
             </p>
 
-            {/* Sales Profit Coverage calculation details */}
+            {/* Sales Profit Coverage calculation details (Regime de Caixa Real unificado) */}
             <div className="mt-2.5 pt-2 border-t border-slate-800/80 space-y-1">
               <div className="flex items-center justify-between text-[9px] text-slate-400">
-                <span>Coberto por Lucro:</span>
-                <span className="font-bold text-slate-100">{formatBRL(periodSalesNetProfit)}</span>
+                <span>Sobra Real do Caixa:</span>
+                <span className={`font-bold ${periodSalesNetProfit < 0 ? "text-rose-400" : "text-slate-100"}`}>{formatBRL(periodSalesNetProfit)}</span>
               </div>
               <div className="flex items-center justify-between text-[9px]">
-                {periodSalesNetProfit >= (consolidatedTotal + metaExpenseValue) ? (
+                {expenseGoalBreakdown.isGoalReached ? (
                   <>
-                    <span className="text-emerald-450 font-bold uppercase tracking-wider">Meta Diária Coberta! 🎉</span>
-                    <span className="font-black text-emerald-400">-{formatBRL(periodSalesNetProfit - (consolidatedTotal + metaExpenseValue))}</span>
+                    <span className="text-emerald-450 font-bold uppercase tracking-wider">Meta Coberta! 🎉</span>
+                    <span className="font-black text-emerald-400">+{formatBRL(expenseGoalBreakdown.lucroLivreExcedente)}</span>
                   </>
                 ) : (
                   <>
-                    <span className="text-amber-455 font-bold uppercase tracking-wider">Falta para Cobrir:</span>
-                    <span className="font-black text-amber-500">{formatBRL((consolidatedTotal + metaExpenseValue) - periodSalesNetProfit)}</span>
+                    <span className="text-amber-455 font-bold uppercase tracking-wider">Falta para Meta:</span>
+                    <span className="font-black text-amber-500">{formatBRL(expenseGoalBreakdown.faltaParaMeta)}</span>
                   </>
                 )}
               </div>

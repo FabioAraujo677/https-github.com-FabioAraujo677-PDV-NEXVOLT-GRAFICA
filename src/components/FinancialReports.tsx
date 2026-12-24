@@ -55,6 +55,12 @@ import {
   computeGoalBreakdown,
   computeGoalForYmd,
   computeGoalSumForRange,
+  countDaysInclusive,
+  createSegmentMatcherForExpense,
+  createSegmentMatcherForSale,
+  getLocalDateFromISO,
+  getTodaySaoPauloYMD,
+  shiftYmd,
 } from "../utils/financialMetrics";
 
 type ReportPreset = "all" | "today" | "yesterday" | "week" | "month" | "custom";
@@ -89,42 +95,10 @@ export function FinancialReports({
   customWeekdayGoals = {},
 }: FinancialReportsProps) {
   const [activeReportTab, setActiveReportTab] = useState<"financeiro" | "auditoria_atendente" | "acessos" | "consultor">("financeiro");
-  // Local timezone safe date utility helper
-  const getLocalDateFromISO = (isoStr: string): string => {
-    if (!isoStr) return "";
-    const clean = isoStr.replace(/['"]/g, "").trim();
-    if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-      return clean;
-    }
-    if (clean.includes("T00:00:00") || clean.includes(" 00:00:00") || clean.includes("T03:00:00")) {
-      return clean.substring(0, 10);
-    }
-    const isUtcMidnight = (clean.endsWith("Z") || clean.includes("+00")) && (clean.includes("T00:00:00") || clean.includes(" 00:00:00"));
-    if (isUtcMidnight) {
-      return clean.substring(0, 10);
-    }
-    try {
-      const d = new Date(clean);
-      if (isNaN(d.getTime())) return clean.substring(0, 10);
-      const year = d.getFullYear();
-      const month = String(d.getMonth() + 1).padStart(2, '0');
-      const day = String(d.getDate()).padStart(2, '0');
-      return `${year}-${month}-${day}`;
-    } catch (e) {
-      return clean.substring(0, 10);
-    }
-  };
+  // Date boundary defaults strictly in America/Sao_Paulo
+  const getTodayDateString = () => getTodaySaoPauloYMD();
 
-  // Date boundary defaults
-  const getFirstDayOfMonth = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`;
-  };
-
-  const getTodayDateString = () => {
-    const d = new Date();
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-  };
+  const getFirstDayOfMonth = () => `${getTodaySaoPauloYMD().slice(0, 7)}-01`;
 
   const companyModules = React.useMemo(
     () => resolveCompanyModules(company),
@@ -145,13 +119,6 @@ export function FinancialReports({
     if (companyModules.celular) list.push("Celular");
     return list;
   }, [companyModules.grafica, companyModules.papelaria, companyModules.celular]);
-
-  const shiftYmd = (ymd: string, deltaDays: number): string => {
-    const [y, m, d] = ymd.split("-").map(Number);
-    if (!y || !m || !d) return ymd;
-    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
-    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
-  };
 
   const getInitialDatesForPreset = (preset?: ReportPreset): { start: string; end: string } => {
     const todayStr = getTodayDateString();
@@ -177,40 +144,98 @@ export function FinancialReports({
     return { start: todayStr, end: todayStr };
   };
 
+  const isValidCompleteYmd = (val: string): boolean => {
+    if (!val) return true; // permite limpar o campo
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(val)) return false;
+    const [y, m, d] = val.split("-").map(Number);
+    if (y < 2000 || y > 2100 || m < 1 || m > 12 || d < 1 || d > 31) return false;
+    const check = new Date(Date.UTC(y, m - 1, d));
+    return (
+      check.getUTCFullYear() === y &&
+      check.getUTCMonth() === m - 1 &&
+      check.getUTCDate() === d
+    );
+  };
+
   const [startDate, setStartDate] = useState<string>(() => getInitialDatesForPreset(filterPeriod).start);
   const [endDate, setEndDate] = useState<string>(() => getInitialDatesForPreset(filterPeriod).end);
+  const [draftStartDate, setDraftStartDate] = useState<string>(() => getInitialDatesForPreset(filterPeriod).start);
+  const [draftEndDate, setDraftEndDate] = useState<string>(() => getInitialDatesForPreset(filterPeriod).end);
   const [activePreset, setActivePreset] = useState<ReportPreset>(() => filterPeriod || "today");
+  const dateDebounceRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
   const [rawSegmentFilter, setSegmentFilter] = useState<"Tudo Junto" | BusinessSegment>(() =>
     activeSegments.length === 1 ? activeSegments[0] : "Tudo Junto"
   );
   const [displayMode, setDisplayMode] = useState<"geral" | "entradas" | "gastos" | "lucro" | "total_vendido">("geral");
 
+  React.useEffect(() => {
+    return () => {
+      if (dateDebounceRef.current) {
+        clearTimeout(dateDebounceRef.current);
+      }
+    };
+  }, []);
+
+  const scheduleDateRangeCommit = React.useCallback(
+    (nextStart: string, nextEnd: string) => {
+      if (dateDebounceRef.current) {
+        clearTimeout(dateDebounceRef.current);
+        dateDebounceRef.current = null;
+      }
+      // Só aplica quando ambas as datas estiverem completas (YYYY-MM-DD válido) ou vazias
+      if (!isValidCompleteYmd(nextStart) || !isValidCompleteYmd(nextEnd)) {
+        return;
+      }
+      dateDebounceRef.current = setTimeout(() => {
+        React.startTransition(() => {
+          setStartDate(nextStart);
+          setEndDate(nextEnd);
+          setActivePreset("custom");
+          if (onDateRangeChange) {
+            onDateRangeChange(nextStart, nextEnd);
+          }
+        });
+      }, 250);
+    },
+    [onDateRangeChange]
+  );
+
   // Keep FinancialReports synchronized whenever global period/dates change
   React.useEffect(() => {
     if (!filterPeriod) return;
-    setActivePreset(filterPeriod);
+    if (dateDebounceRef.current) {
+      clearTimeout(dateDebounceRef.current);
+      dateDebounceRef.current = null;
+    }
+    setActivePreset((prev) => (prev === filterPeriod ? prev : filterPeriod));
+    let nextS = "";
+    let nextE = "";
     if (filterPeriod === "all") {
-      setStartDate("");
-      setEndDate("");
+      nextS = "";
+      nextE = "";
     } else if (filterPeriod === "today") {
       const t = getTodayDateString();
-      setStartDate(t);
-      setEndDate(t);
+      nextS = t;
+      nextE = t;
     } else if (filterPeriod === "yesterday") {
       const y = shiftYmd(getTodayDateString(), -1);
-      setStartDate(y);
-      setEndDate(y);
+      nextS = y;
+      nextE = y;
     } else if (filterPeriod === "week") {
       const t = getTodayDateString();
-      setStartDate(shiftYmd(t, -6));
-      setEndDate(t);
+      nextS = shiftYmd(t, -6);
+      nextE = t;
     } else if (filterPeriod === "month") {
-      setStartDate(getFirstDayOfMonth());
-      setEndDate(getTodayDateString());
+      nextS = getFirstDayOfMonth();
+      nextE = getTodayDateString();
     } else if (filterPeriod === "custom") {
-      if (customStartDate !== undefined) setStartDate(customStartDate);
-      if (customEndDate !== undefined) setEndDate(customEndDate);
+      nextS = customStartDate !== undefined ? customStartDate : startDate;
+      nextE = customEndDate !== undefined ? customEndDate : endDate;
     }
+    setStartDate((prev) => (prev === nextS ? prev : nextS));
+    setEndDate((prev) => (prev === nextE ? prev : nextE));
+    setDraftStartDate((prev) => (prev === nextS ? prev : nextS));
+    setDraftEndDate((prev) => (prev === nextE ? prev : nextE));
   }, [filterPeriod, customStartDate, customEndDate]);
 
   React.useEffect(() => {
@@ -231,82 +256,101 @@ export function FinancialReports({
         : "Tudo Junto";
 
   // Format helper
-  const formatBRL = (val: number) => {
+  const formatBRL = React.useCallback((val: number) => {
     return new Intl.NumberFormat("pt-BR", {
       style: "currency",
       currency: "BRL"
     }).format(val);
-  };
+  }, []);
 
-  const applyPreset = (preset: ReportPreset) => {
-    setActivePreset(preset);
-    if (onSelectPeriod) {
-      onSelectPeriod(preset);
+  const applyPreset = React.useCallback((preset: ReportPreset) => {
+    if (dateDebounceRef.current) {
+      clearTimeout(dateDebounceRef.current);
+      dateDebounceRef.current = null;
     }
     const todayStr = getTodayDateString();
+    let nextS = startDate;
+    let nextE = endDate;
 
     switch (preset) {
       case "all": {
-        setStartDate("");
-        setEndDate("");
+        nextS = "";
+        nextE = "";
         break;
       }
       case "today": {
-        setStartDate(todayStr);
-        setEndDate(todayStr);
+        nextS = todayStr;
+        nextE = todayStr;
         break;
       }
       case "yesterday": {
         const yStr = shiftYmd(todayStr, -1);
-        setStartDate(yStr);
-        setEndDate(yStr);
+        nextS = yStr;
+        nextE = yStr;
         break;
       }
       case "week": {
-        setStartDate(shiftYmd(todayStr, -6));
-        setEndDate(todayStr);
+        nextS = shiftYmd(todayStr, -6);
+        nextE = todayStr;
         break;
       }
       case "month": {
-        setStartDate(getFirstDayOfMonth());
-        setEndDate(todayStr);
+        nextS = getFirstDayOfMonth();
+        nextE = todayStr;
         break;
       }
       case "custom": {
         break;
       }
     }
-  };
 
-  // Safe checks for date boundaries based on local date strings
-  const isWithinRange = (dateStr: string) => {
-    if (!dateStr) return false;
-    if (activePreset === "all" && !startDate && !endDate) return true;
-    const itemLocalDate = getLocalDateFromISO(dateStr);
-    if (!itemLocalDate) return false;
-    if (startDate && endDate) {
-      const lo = startDate <= endDate ? startDate : endDate;
-      const hi = startDate <= endDate ? endDate : startDate;
-      return itemLocalDate >= lo && itemLocalDate <= hi;
+    setActivePreset(preset);
+    if (preset !== "custom") {
+      setDraftStartDate(nextS);
+      setDraftEndDate(nextE);
     }
-    if (startDate) return itemLocalDate >= startDate;
-    if (endDate) return itemLocalDate <= endDate;
-    return true;
-  };
+    React.startTransition(() => {
+      if (preset !== "custom") {
+        setStartDate(nextS);
+        setEndDate(nextE);
+      }
+      if (onSelectPeriod) {
+        onSelectPeriod(preset);
+      }
+    });
+  }, [onSelectPeriod, startDate, endDate]);
+
+  // Safe memoized checks for date boundaries based on America/Sao_Paulo strings
+  const isWithinRange = React.useMemo(() => {
+    if (activePreset === "all" && !startDate && !endDate) {
+      return (dateStr: string) => Boolean(dateStr);
+    }
+    const lo = startDate && endDate ? (startDate <= endDate ? startDate : endDate) : startDate;
+    const hi = startDate && endDate ? (startDate <= endDate ? endDate : startDate) : endDate;
+    return (dateStr: string) => {
+      if (!dateStr) return false;
+      const itemLocalDate = getLocalDateFromISO(dateStr);
+      if (!itemLocalDate) return false;
+      if (lo && hi) return itemLocalDate >= lo && itemLocalDate <= hi;
+      if (lo) return itemLocalDate >= lo;
+      if (hi) return itemLocalDate <= hi;
+      return true;
+    };
+  }, [activePreset, startDate, endDate]);
 
   // Filter lists based on date boundaries and active segment
   const safeSales = React.useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
   const safeExpenses = React.useMemo(() => (Array.isArray(expenses) ? expenses : []), [expenses]);
 
-  const matchesSaleSegment = (s: Sale): boolean =>
-    segmentFilter === "Tudo Junto" || inferSaleSegment(s) === segmentFilter;
+  const matchesSaleSegment = React.useMemo(
+    () => createSegmentMatcherForSale(segmentFilter, activeSegments.length),
+    [segmentFilter, activeSegments.length]
+  );
 
-  const matchesExpenseSegment = (e: Expense): boolean => {
-    if (segmentFilter === "Tudo Junto") return true;
-    const expSeg = inferExpenseSegment(e);
-    if (activeSegments.length === 1 && expSeg === "Geral") return true;
-    return expSeg === segmentFilter;
-  };
+  const matchesExpenseSegment = React.useMemo(
+    () => createSegmentMatcherForExpense(segmentFilter, activeSegments.length),
+    [segmentFilter, activeSegments.length]
+  );
 
   // Mesma função exata de cálculo consolidado do Cabeçalho Superior (zero divergência)
   const consolidated = React.useMemo(
@@ -332,9 +376,11 @@ export function FinancialReports({
   const lucroLiquidoReal = consolidated.lucroLiquidoReal;
   const margemLucro = consolidated.margemLucro;
 
-  const totalSaldoDevedor = safeSales
-    .filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName) && matchesSaleSegment(s))
-    .reduce((acc, s) => acc + (Number(s.balanceDue) || 0), 0);
+  const totalSaldoDevedor = React.useMemo(() => {
+    return safeSales
+      .filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName) && matchesSaleSegment(s))
+      .reduce((acc, s) => acc + (Number(s.balanceDue) || 0), 0);
+  }, [safeSales, matchesSaleSegment]);
 
   const totalDescontoConcedido = React.useMemo(() => {
     return filteredSales.reduce((acc, s) => acc + (Number(s.discount) || 0), 0);
@@ -730,76 +776,102 @@ export function FinancialReports({
     doc.save(`Relatorio_Produtos_Mais_Vendidos_${activePreset}_${todayStr}.pdf`);
   };
 
-  // Interactive Recharts calculations (segment-aware & aligned with real cash received)
-  const getGroupedTimelineData = () => {
-    const startObj = new Date(startDate);
-    const endObj = new Date(endDate);
-    const daysDiff = (endObj.getTime() - startObj.getTime()) / (1000 * 3600 * 24);
-    
-    // Choose monthly grouping if the date range covers more than 40 days
-    const useMonthly = daysDiff > 40 || !startDate || !endDate;
-    const groups: { [key: string]: { label: string; key: string; faturamento: number; entrou: number; despesas: number; lucro: number } } = {};
+  // Memoized Recharts timeline with automatic monthly grouping for periods > 31 days
+  const chartTimeline = React.useMemo(() => {
+    const monthNames = ["Jan", "Fev", "Mar", "Abr", "Mai", "Jun", "Jul", "Ago", "Set", "Out", "Nov", "Dez"];
+    const hasBounds = Boolean(startDate && endDate);
+    const lo = hasBounds ? (startDate <= endDate ? startDate : endDate) : "";
+    const hi = hasBounds ? (startDate <= endDate ? endDate : startDate) : "";
+    const daysCount = hasBounds ? countDaysInclusive(lo, hi) : 999;
 
-    const ensureBucket = (rawDate: string) => {
-      if (!rawDate) return null;
-      const d = new Date(rawDate + (rawDate.includes("T") ? "" : "T12:00:00"));
-      if (isNaN(d.getTime())) return null;
-      const key = useMonthly
-        ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`
-        : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-      const label = useMonthly
-        ? d.toLocaleDateString("pt-BR", { month: "short", year: "2-digit" })
-        : d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" });
-      if (!groups[key]) {
-        groups[key] = { label, key, faturamento: 0, entrou: 0, despesas: 0, lucro: 0 };
-      }
-      return groups[key];
-    };
-    
-    // Record gross sales & operation costs on the sale's order date (respecting segmentFilter)
-    (Array.isArray(filteredSales) ? filteredSales : []).forEach((sale) => {
-      const orderDate = getSaleOrderDate(sale) || sale.date;
-      const bucket = ensureBucket(orderDate);
-      if (!bucket) return;
-      bucket.faturamento += Number(sale.totalValue) || 0;
-      bucket.despesas += getSaleTotalCost(sale);
-    });
+    const buildBuckets = (useMonthly: boolean) => {
+      const groups: { [key: string]: { label: string; key: string; faturamento: number; entrou: number; despesas: number; lucro: number } } = {};
 
-    // Record real cash inflow received by payment date (exact same rule as totalRevenuePaid)
-    safeSales.forEach((sale) => {
-      if (sale.isBudget || !matchesSaleSegment(sale)) return;
-      if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-        sale.payments.forEach((payment) => {
-          if (isWithinRange(payment.date)) {
-            const bucket = ensureBucket(payment.date);
-            if (bucket) bucket.entrou += Number(payment.amount) || 0;
+      const ensureBucket = (rawDate: string) => {
+        if (!rawDate) return null;
+        const ymd = getLocalDateFromISO(rawDate);
+        if (!ymd || ymd.length < 10) return null;
+        const key = useMonthly ? ymd.slice(0, 7) : ymd;
+        if (!groups[key]) {
+          let label: string;
+          if (useMonthly) {
+            const [yy, mm] = ymd.split("-");
+            const monthIdx = Math.max(0, Math.min(11, parseInt(mm, 10) - 1));
+            label = `${monthNames[monthIdx]}/${yy.slice(2)}`;
+          } else {
+            const [, mm, dd] = ymd.split("-");
+            label = `${dd}/${mm}`;
           }
-        });
-      } else if ((Number(sale.downPayment) || 0) > 0 && doesSaleCostMatchPeriod(sale, isWithinRange)) {
-        const bucket = ensureBucket(getSaleOrderDate(sale) || sale.date);
-        if (bucket) bucket.entrou += Number(sale.downPayment) || 0;
-      }
+          groups[key] = { label, key, faturamento: 0, entrou: 0, despesas: 0, lucro: 0 };
+        }
+        return groups[key];
+      };
+
+      // Record gross sales & operation costs on the sale's order date (respecting segmentFilter)
+      (Array.isArray(filteredSales) ? filteredSales : []).forEach((sale) => {
+        const orderDate = getSaleOrderDate(sale) || sale.date;
+        const bucket = ensureBucket(orderDate);
+        if (!bucket) return;
+        bucket.faturamento += Number(sale.totalValue) || 0;
+        bucket.despesas += getSaleTotalCost(sale);
+      });
+
+      // Record real cash inflow received by payment date (exact same rule as totalRevenuePaid)
+      safeSales.forEach((sale) => {
+        if (sale.isBudget || !matchesSaleSegment(sale)) return;
+        if (Array.isArray(sale.payments) && sale.payments.length > 0) {
+          sale.payments.forEach((payment) => {
+            if (isWithinRange(payment.date)) {
+              const bucket = ensureBucket(payment.date);
+              if (bucket) bucket.entrou += Number(payment.amount) || 0;
+            }
+          });
+        } else if ((Number(sale.downPayment) || 0) > 0 && doesSaleCostMatchPeriod(sale, isWithinRange)) {
+          const bucket = ensureBucket(getSaleOrderDate(sale) || sale.date);
+          if (bucket) bucket.entrou += Number(sale.downPayment) || 0;
+        }
+      });
+
+      (Array.isArray(filteredExpenses) ? filteredExpenses : []).forEach((exp) => {
+        const bucket = ensureBucket(exp.date);
+        if (!bucket) return;
+        bucket.despesas += Number(exp.value) || 0;
+      });
+
+      Object.keys(groups).forEach((k) => {
+        groups[k].entrou = Number(groups[k].entrou.toFixed(2));
+        groups[k].despesas = Number(groups[k].despesas.toFixed(2));
+        groups[k].lucro = Number((groups[k].entrou - groups[k].despesas).toFixed(2));
+      });
+
+      return Object.keys(groups)
+        .sort()
+        .map((k) => groups[k]);
+    };
+
+    const startMonthly = !hasBounds || daysCount > 31;
+    let data = buildBuckets(startMonthly);
+    let isMonthly = startMonthly;
+    if (!isMonthly && data.length > 31) {
+      isMonthly = true;
+      data = buildBuckets(true);
+    }
+
+    return { data, isMonthly };
+  }, [startDate, endDate, filteredSales, filteredExpenses, safeSales, matchesSaleSegment, isWithinRange]);
+
+  const chartData = chartTimeline.data;
+  const isChartMonthly = chartTimeline.isMonthly;
+
+  const entriesBreakdownTotals = React.useMemo(() => {
+    let normal = 0;
+    let rapida = 0;
+    entriesList.forEach((e) => {
+      if (e.clientName === "Venda Rápida") rapida += Number(e.amount) || 0;
+      else normal += Number(e.amount) || 0;
     });
-
-    (Array.isArray(filteredExpenses) ? filteredExpenses : []).forEach((exp) => {
-      const bucket = ensureBucket(exp.date);
-      if (!bucket) return;
-      bucket.despesas += Number(exp.value) || 0;
-    });
-
-    // Populate real pocket profit (Entrou no Caixa - Gastou)
-    Object.keys(groups).forEach((k) => {
-      groups[k].entrou = Number(groups[k].entrou.toFixed(2));
-      groups[k].despesas = Number(groups[k].despesas.toFixed(2));
-      groups[k].lucro = Number((groups[k].entrou - groups[k].despesas).toFixed(2));
-    });
-
-    return Object.keys(groups)
-      .sort()
-      .map((k) => groups[k]);
-  };
-
-  const chartData = getGroupedTimelineData();
+    return { normal, rapida };
+  }, [entriesList]);
 
   const triggerHiddenIframePrint = (doc: jsPDF) => {
     if (typeof document === "undefined") return;
@@ -1780,14 +1852,11 @@ export function FinancialReports({
                   <span className="text-[10px] font-mono text-slate-400 uppercase font-bold shrink-0">De:</span>
                   <input
                     type="date"
-                    value={startDate}
+                    value={draftStartDate}
                     onChange={(e) => {
                       const nextStart = e.target.value;
-                      setStartDate(nextStart);
-                      setActivePreset("custom");
-                      if (onDateRangeChange) {
-                        onDateRangeChange(nextStart, endDate);
-                      }
+                      setDraftStartDate(nextStart);
+                      scheduleDateRangeCommit(nextStart, draftEndDate);
                     }}
                     className="bg-transparent border-none text-xs font-mono font-bold text-slate-100 outline-none p-0 cursor-pointer focus:ring-0 min-w-0 max-w-full"
                   />
@@ -1803,14 +1872,11 @@ export function FinancialReports({
                   <span className="text-[10px] font-mono text-slate-400 uppercase font-bold shrink-0">Até:</span>
                   <input
                     type="date"
-                    value={endDate}
+                    value={draftEndDate}
                     onChange={(e) => {
                       const nextEnd = e.target.value;
-                      setEndDate(nextEnd);
-                      setActivePreset("custom");
-                      if (onDateRangeChange) {
-                        onDateRangeChange(startDate, nextEnd);
-                      }
+                      setDraftEndDate(nextEnd);
+                      scheduleDateRangeCommit(draftStartDate, nextEnd);
                     }}
                     className="bg-transparent border-none text-xs font-mono font-bold text-slate-100 outline-none p-0 cursor-pointer focus:ring-0 min-w-0 max-w-full"
                   />
@@ -2310,10 +2376,17 @@ export function FinancialReports({
                   <div className="p-1.5 rounded-lg bg-rose-500/15 border border-rose-400/40 text-rose-300">
                     <BarChart4 className="h-4 w-4" />
                   </div>
-                  <span>Evolução por Dia (Entradas, Gastos e Sobra)</span>
+                  <span>
+                    {isChartMonthly
+                      ? "Evolução Mensal (Entradas, Gastos e Sobra)"
+                      : "Evolução por Dia (Entradas, Gastos e Sobra)"}
+                  </span>
                 </h3>
                 <span className="text-[10px] font-mono text-slate-300 bg-slate-900/90 border border-slate-700 px-2 py-0.5 rounded-md font-bold uppercase">
-                  {chartData.length} {chartData.length === 1 ? "dia" : "pontos"}
+                  {chartData.length}{" "}
+                  {isChartMonthly
+                    ? chartData.length === 1 ? "mês" : "meses"
+                    : chartData.length === 1 ? "dia" : "dias"}
                 </span>
               </div>
 
@@ -2334,18 +2407,21 @@ export function FinancialReports({
                         name="Entrou no Caixa"
                         dataKey="entrou"
                         fill="#10b981"
+                        isAnimationActive={chartData.length <= 12}
                         shape={<Bar3DShape colorScheme="green" />}
                       />
                       <Bar
                         name="Gastou"
                         dataKey="despesas"
                         fill="#ef4444"
+                        isAnimationActive={chartData.length <= 12}
                         shape={<Bar3DShape colorScheme="red" />}
                       />
                       <Bar
                         name="Sobrou no Bolso"
                         dataKey="lucro"
                         fill="#f59e0b"
+                        isAnimationActive={chartData.length <= 12}
                         shape={<Bar3DShape colorScheme="gold" />}
                       />
                     </BarChart>
@@ -2449,13 +2525,13 @@ export function FinancialReports({
               <div className="flex justify-between gap-3 md:gap-6">
                 <span className="text-slate-450">Vendas normais (sinais/parcelas):</span>
                 <span className="font-bold text-slate-200">
-                  {formatBRL(entriesList.filter(e => e.clientName !== "Venda Rápida").reduce((acc, curr) => acc + curr.amount, 0))}
+                  {formatBRL(entriesBreakdownTotals.normal)}
                 </span>
               </div>
               <div className="flex justify-between gap-3 md:gap-6">
                 <span className="text-slate-450">Vendas Rápidas:</span>
                 <span className="font-bold text-brand-cyan">
-                  {formatBRL(entriesList.filter(e => e.clientName === "Venda Rápida").reduce((acc, curr) => acc + curr.amount, 0))}
+                  {formatBRL(entriesBreakdownTotals.rapida)}
                 </span>
               </div>
             </div>

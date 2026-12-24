@@ -5561,15 +5561,15 @@ export default function App() {
   const isGoalReached = todayEffectiveGoal > 0 && todayNetProfitLive >= todayEffectiveGoal;
   const isNearGoal = todayEffectiveGoal > 0 && !isGoalReached && progressPercent >= 90;
 
-  // Track if today's expenses goal has already been celebrated
+  // Track if today's expenses goal has already been celebrated (America/Sao_Paulo)
   const [notifiedExpensesGoalReached, setNotifiedExpensesGoalReached] = useState<boolean>(() => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = getTodayBrasiliaYMD();
     const saved = localStorage.getItem(`NUCLEO_NOTIFIED_EXPENSES_GOAL_${today}`);
     return saved === "true";
   });
 
   useEffect(() => {
-    const today = new Date().toISOString().split("T")[0];
+    const today = getTodayBrasiliaYMD();
     if (isGoalReached) {
       const saved = localStorage.getItem(`NUCLEO_NOTIFIED_EXPENSES_GOAL_${today}`);
       if (saved !== "true") {
@@ -9220,6 +9220,8 @@ export default function App() {
                     globalEndDate={customEndDate}
                     onSelectGlobalPeriod={applyGlobalPeriod}
                     onGlobalDateRangeChange={handleGlobalDateRangeChange}
+                    company={company}
+                    selectedSegmentFilter={selectedSegmentFilter}
                   />
                 </React.Suspense>
               ) : activeTab === "gastosMeta" ? (
@@ -9377,14 +9379,16 @@ export default function App() {
                 <div className="space-y-6">
                   <MetricsCards 
                     sales={sales} 
-                    expenses={expenses} 
+                    expenses={expenses}
+                    company={company}
+                    selectedSegmentFilter={selectedSegmentFilter}
                     cashRegister={cashRegister}
                     filterPeriod={filterPeriod}
                     customDate={customDate}
                     customStartDate={customStartDate}
                     customEndDate={customEndDate}
-                    isDailyGoalAchieved={isGoalReached || (goalType === "daily" && goalValue > 0 && todayNetProfitLive >= goalValue)}
-                    dailyGoalValue={goalType === "daily" && goalValue > 0 ? goalValue : todayEffectiveGoal}
+                    isDailyGoalAchieved={headerPeriodSummary.goal > 0 && headerPeriodSummary.netProfit >= headerPeriodSummary.goal}
+                    dailyGoalValue={headerPeriodSummary.goal}
                     onPendingClick={() => setShowPendingModal(true)} 
                     onWeeklyGoalClick={() => setShowWeeklyGoalModal(true)}
                     onCardClick={handleCardClick}
@@ -9394,6 +9398,8 @@ export default function App() {
                     <DashboardCharts 
                       sales={sales} 
                       expenses={expenses}
+                      company={company}
+                      selectedSegmentFilter={selectedSegmentFilter}
                       goalValue={goalValue}
                       setGoalValue={setGoalValue}
                       goalType={goalType}

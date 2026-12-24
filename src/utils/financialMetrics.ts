@@ -8,38 +8,82 @@ import {
   inferSaleSegment,
   inferExpenseSegment,
   BusinessSegment,
+  getTodayBrasiliaYMD,
+  parseLocalDateStr,
 } from "../types";
 import { dedupeById } from "./dedupe";
 
+export type FinancialFilterPeriod = "all" | "today" | "yesterday" | "week" | "month" | "custom";
+
+export const getTodaySaoPauloYMD = (): string => getTodayBrasiliaYMD();
+
 export function getLocalDateFromISO(isoStr: string): string {
-  if (!isoStr) return "";
-  const clean = String(isoStr).replace(/['"]/g, "").trim();
-  if (/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
-    return clean;
+  return parseLocalDateStr(isoStr);
+}
+
+export function createPeriodRangeMatcher(
+  filterPeriod: FinancialFilterPeriod,
+  customStartDate = "",
+  customEndDate = "",
+  customDate = "",
+  todayOverride?: string
+): (dateStr: string) => boolean {
+  const todayStr = todayOverride || getTodayBrasiliaYMD();
+  const yesterdayStr = shiftYmd(todayStr, -1);
+  const weekStartStr = shiftYmd(todayStr, -6);
+  const monthPrefix = todayStr.slice(0, 7);
+
+  if (filterPeriod === "all") {
+    return (dateStr: string) => Boolean(dateStr);
   }
-  if (
-    clean.includes("T00:00:00") ||
-    clean.includes(" 00:00:00") ||
-    clean.includes("T03:00:00")
-  ) {
-    return clean.substring(0, 10);
+  if (filterPeriod === "today") {
+    return (dateStr: string) => !!dateStr && getLocalDateFromISO(dateStr) === todayStr;
   }
-  const isUtcMidnight =
-    (clean.endsWith("Z") || clean.includes("+00")) &&
-    (clean.includes("T00:00:00") || clean.includes(" 00:00:00"));
-  if (isUtcMidnight) {
-    return clean.substring(0, 10);
+  if (filterPeriod === "yesterday") {
+    return (dateStr: string) => !!dateStr && getLocalDateFromISO(dateStr) === yesterdayStr;
   }
-  try {
-    const d = new Date(clean);
-    if (isNaN(d.getTime())) return clean.substring(0, 10);
-    const year = d.getFullYear();
-    const month = String(d.getMonth() + 1).padStart(2, "0");
-    const day = String(d.getDate()).padStart(2, "0");
-    return `${year}-${month}-${day}`;
-  } catch {
-    return clean.substring(0, 10);
+  if (filterPeriod === "week") {
+    return (dateStr: string) => {
+      if (!dateStr) return false;
+      const ymd = getLocalDateFromISO(dateStr);
+      return !!ymd && ymd >= weekStartStr && ymd <= todayStr;
+    };
   }
+  if (filterPeriod === "month") {
+    return (dateStr: string) => {
+      if (!dateStr) return false;
+      const ymd = getLocalDateFromISO(dateStr);
+      return !!ymd && ymd.startsWith(monthPrefix);
+    };
+  }
+  // custom
+  const start = customStartDate || "";
+  const end = customEndDate || "";
+  if (start && end) {
+    const lo = start <= end ? start : end;
+    const hi = start <= end ? end : start;
+    return (dateStr: string) => {
+      if (!dateStr) return false;
+      const ymd = getLocalDateFromISO(dateStr);
+      return !!ymd && ymd >= lo && ymd <= hi;
+    };
+  }
+  if (start) {
+    return (dateStr: string) => {
+      if (!dateStr) return false;
+      const ymd = getLocalDateFromISO(dateStr);
+      return !!ymd && ymd >= start;
+    };
+  }
+  if (end) {
+    return (dateStr: string) => {
+      if (!dateStr) return false;
+      const ymd = getLocalDateFromISO(dateStr);
+      return !!ymd && ymd <= end;
+    };
+  }
+  const fallback = customDate || todayStr;
+  return (dateStr: string) => !!dateStr && getLocalDateFromISO(dateStr) === fallback;
 }
 
 export function shiftYmd(ymd: string, deltaDays: number): string {

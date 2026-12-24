@@ -1,11 +1,30 @@
 import { DollarSign, ShieldAlert, BadgePercent, TrendingUp, HandCoins, Truck, LayoutDashboard, Trophy, Sparkles, PartyPopper, Wallet } from "lucide-react";
 import React, { useEffect, useRef } from "react";
 import confetti from "canvas-confetti";
-import { Sale, Expense, doesSaleMatchPeriod, doesSaleCostMatchPeriod, getSaleOperationCost, isQuickSaleClient, getTodayBrasiliaYMD, parseLocalDateStr } from "../types";
+import {
+  BusinessSegment,
+  CompanyProfile,
+  Sale,
+  Expense,
+  isQuickSaleClient,
+  resolveCompanyModules,
+} from "../types";
+import { dedupeById } from "../utils/dedupe";
+import {
+  computeConsolidatedFinancials,
+  computeGoalBreakdown,
+  createPeriodRangeMatcher,
+  createSegmentMatcherForExpense,
+  createSegmentMatcherForSale,
+  getTodaySaoPauloYMD,
+  shiftYmd,
+} from "../utils/financialMetrics";
 
 interface MetricsCardsProps {
   sales: Sale[];
   expenses?: Expense[];
+  company?: CompanyProfile;
+  selectedSegmentFilter?: "all" | BusinessSegment;
   filterPeriod?: "all" | "today" | "yesterday" | "week" | "month" | "custom";
   customDate?: string;
   customStartDate?: string;
@@ -20,7 +39,9 @@ interface MetricsCardsProps {
 
 export function MetricsCards({ 
   sales, 
-  expenses = [], 
+  expenses = [],
+  company,
+  selectedSegmentFilter = "all",
   filterPeriod = "today",
   customDate = "",
   customStartDate = "",
@@ -32,146 +53,98 @@ export function MetricsCards({
   onCardClick,
   cashRegister
 }: MetricsCardsProps) {
-  
-  const getLocalDateFromISO = (isoStr: string): string => parseLocalDateStr(isoStr);
-
-  // Target dates normalized to Brasília (America/Sao_Paulo)
-  const shiftYmd = (ymd: string, deltaDays: number): string => {
-    const [y, m, d] = ymd.split("-").map(Number);
-    if (!y || !m || !d) return ymd;
-    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
-    return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}-${String(dt.getUTCDate()).padStart(2, "0")}`;
-  };
-
-  const todayStr = getTodayBrasiliaYMD();
+  const todayStr = getTodaySaoPauloYMD();
   const yesterdayStr = shiftYmd(todayStr, -1);
-  const weekStartStr = shiftYmd(todayStr, -6);
-  const monthPrefix = todayStr.slice(0, 7);
   const targetDateStr = filterPeriod === "yesterday"
     ? yesterdayStr
     : filterPeriod === "custom" && (customStartDate || customDate)
       ? (customStartDate || customDate)
       : todayStr;
 
-  // Check if date falls in selected period
-  const isDateInPeriod = (dateStr: string): boolean => {
-    if (!dateStr) return false;
-    const itemLocalDate = getLocalDateFromISO(dateStr);
-    if (!itemLocalDate) return false;
+  const isDateInPeriod = React.useMemo(
+    () => createPeriodRangeMatcher(filterPeriod, customStartDate, customEndDate, targetDateStr, todayStr),
+    [filterPeriod, customStartDate, customEndDate, targetDateStr, todayStr]
+  );
 
-    if (filterPeriod === "today") {
-      return itemLocalDate === todayStr;
-    }
-    if (filterPeriod === "yesterday") {
-      return itemLocalDate === yesterdayStr;
-    }
-    if (filterPeriod === "week") {
-      return itemLocalDate >= weekStartStr && itemLocalDate <= todayStr;
-    }
-    if (filterPeriod === "month") {
-      return itemLocalDate.startsWith(monthPrefix);
-    }
-    if (filterPeriod === "custom") {
-      if (customStartDate && customEndDate) {
-        const lo = customStartDate <= customEndDate ? customStartDate : customEndDate;
-        const hi = customStartDate <= customEndDate ? customEndDate : customStartDate;
-        return itemLocalDate >= lo && itemLocalDate <= hi;
-      }
-      if (customStartDate) return itemLocalDate >= customStartDate;
-      if (customEndDate) return itemLocalDate <= customEndDate;
-      return itemLocalDate === targetDateStr;
-    }
-    return true; // "all"
-  };
+  const mods = resolveCompanyModules(company);
+  const activeSegCount = [mods.grafica, mods.papelaria, mods.celular].filter(Boolean).length;
+  const matchesSaleSegment = React.useMemo(
+    () => createSegmentMatcherForSale(selectedSegmentFilter, activeSegCount),
+    [selectedSegmentFilter, activeSegCount]
+  );
+  const matchesExpenseSegment = React.useMemo(
+    () => createSegmentMatcherForExpense(selectedSegmentFilter, activeSegCount),
+    [selectedSegmentFilter, activeSegCount]
+  );
 
-  const safeSalesList = Array.isArray(sales) ? sales : [];
-  const safeExpensesList = Array.isArray(expenses) ? expenses : [];
+  const safeSalesList = React.useMemo(() => (Array.isArray(sales) ? sales : []), [sales]);
+  const safeExpensesList = React.useMemo(() => dedupeById(Array.isArray(expenses) ? expenses : []), [expenses]);
 
-  // 2. Entradas do Período (Receitas Pagas no período: payments ou sinal legado no período)
-  let totalRevenuePaid = 0;
-  safeSalesList.forEach(sale => {
-    if (sale.isBudget) return;
-    if (sale.payments && sale.payments.length > 0) {
-      sale.payments.forEach(payment => {
-        if (isDateInPeriod(payment.date)) {
-          totalRevenuePaid += Number(payment.amount) || 0;
-        }
-      });
-    } else {
-      // Legacy fallback
-      if ((Number(sale.downPayment) || 0) > 0 && doesSaleCostMatchPeriod(sale, isDateInPeriod)) {
-        totalRevenuePaid += Number(sale.downPayment) || 0;
-      }
-    }
-  });
+  // Fonte única de verdade financeira (100% idêntica ao Cabeçalho Superior e Relatórios)
+  const consolidated = React.useMemo(
+    () =>
+      computeConsolidatedFinancials({
+        sales: safeSalesList,
+        expenses: safeExpensesList,
+        isWithinRange: isDateInPeriod,
+        matchesSaleSegment,
+        matchesExpenseSegment,
+      }),
+    [safeSalesList, safeExpensesList, isDateInPeriod, matchesSaleSegment, matchesExpenseSegment]
+  );
 
-  // 1. Faturamento Total (Soma de todos os serviços/vendas fechados na data/período selecionada - Bruto Gerado)
-  const salesInPeriod = safeSalesList.filter((s) => !s.isBudget && doesSaleMatchPeriod(s, isDateInPeriod));
-  const salesWithCostInPeriod = safeSalesList.filter((s) => !s.isBudget && doesSaleCostMatchPeriod(s, isDateInPeriod));
-  const totalSalesValue = salesInPeriod.reduce((sum, s) => sum + (Number(s.totalValue) || 0), 0);
+  const salesInPeriod = consolidated.filteredSales;
+  const totalSalesValue = consolidated.faturamentoTotal;
+  const totalRevenuePaid = consolidated.totalRevenuePaid;
+  const totalOperationCost = consolidated.totalSaidasGeral;
+  const totalNetProfit = consolidated.lucroLiquidoReal;
 
   // 3. Pendentes de Caixa (Saldo devedor total acumulado geral de clientes identificados - Backlog)
-  const pendingSalesList = safeSalesList.filter((s) => !s.isBudget && !isQuickSaleClient(s.clientName) && (s.balanceDue || 0) > 0.001);
+  const pendingSalesList = safeSalesList.filter(
+    (s) => !s.isBudget && matchesSaleSegment(s) && !isQuickSaleClient(s.clientName) && (s.balanceDue || 0) > 0.001
+  );
   const totalPending = pendingSalesList.reduce((sum, sale) => sum + (Number(sale.balanceDue) || 0), 0);
   const activePendingCount = pendingSalesList.length;
 
-  // Extra indicators (Discounts and motoboy costs matching sale origin/cost period)
-  const totalMotoboy = salesWithCostInPeriod.reduce((sum, sale) => {
+  // Indicadores complementares dos pedidos do período
+  const totalMotoboy = salesInPeriod.reduce((sum, sale) => {
     if (sale.useMotoboy) {
       return sum + (Number(sale.motoboyCost ?? (sale as any).motoboy_cost) || 0);
     }
     return sum;
   }, 0);
 
-  // 4. Custos Operacionais do período (Despesas + 100% Custos dos Produtos/Vendas + Motoboy na data da venda)
-  const expensesInPeriod = safeExpensesList.filter((e) => {
-    const tipo = e.tipo_gasto || "operacional_comprovante";
-    if (tipo !== "operacional_comprovante") return false;
-    const isInPeriod = isDateInPeriod(e.date);
-    const isWithdrawal = e.description && /retirada|sangria/i.test(e.description);
-    return isInPeriod && !isWithdrawal;
-  });
-  const totalStandaloneExpenses = expensesInPeriod.reduce((sum, exp) => sum + (Number(exp.value) || 0), 0);
-  const totalSaleOperationCost = salesWithCostInPeriod.reduce((sum, sale) => {
-    return sum + getSaleOperationCost(sale);
-  }, 0);
-  const totalProductAndDeliveryCost = Number((totalSaleOperationCost + totalMotoboy).toFixed(2));
-  const totalOperationCost = Number((totalProductAndDeliveryCost + totalStandaloneExpenses).toFixed(2));
-
-  // 5. Lucro Líquido Real do Período (Receitas Pagas - Custos dos Produtos - Despesas)
-  const totalNetProfit = Number((totalRevenuePaid - totalProductAndDeliveryCost - totalStandaloneExpenses).toFixed(2));
-
   const totalDiscount = salesInPeriod.reduce((sum, sale) => {
     return sum + (Number(sale.discount) || 0);
   }, 0);
 
-  // 6. Novo: Saldo Estimado em Dinheiro (Gaveta)
+  // 6. Saldo Estimado em Dinheiro (Gaveta)
   const currentSession = cashRegister?.currentSession;
   const startingCash = currentSession?.valorAbertura || 0;
 
   let totalCashRevenue = 0;
-  sales.forEach(sale => {
-    if (sale.isBudget) return;
+  safeSalesList.forEach(sale => {
+    if (sale.isBudget || !matchesSaleSegment(sale)) return;
     if (sale.payments && sale.payments.length > 0) {
       sale.payments.forEach(p => {
         if (isDateInPeriod(p.date) && String(p.method || "dinheiro").toLowerCase() === "dinheiro") {
-          totalCashRevenue += p.amount;
+          totalCashRevenue += Number(p.amount) || 0;
         }
       });
     } else if (isDateInPeriod(sale.date) && String(sale.paymentMethod || "dinheiro").toLowerCase() === "dinheiro") {
-      totalCashRevenue += (sale.balanceDue === 0 ? sale.totalValue : (sale.downPayment || 0));
+      totalCashRevenue += (sale.balanceDue === 0 ? (Number(sale.totalValue) || 0) : (Number(sale.downPayment) || 0));
     }
   });
 
-  const totalCashExpenses = expenses
+  const totalCashExpenses = consolidated.filteredExpenses
     .filter(e => {
-      if (!isDateInPeriod(e.date)) return false;
       const desc = (e.description || "").toLowerCase();
-      // Heuristic for cash expenses if paymentMethod isn't explicitly set
+      const method = String((e as any).paymentMethod || "").toLowerCase();
+      if (method === "pix" || method === "cartão" || method === "cartao") return false;
       const isExplicitNonCash = desc.includes("[pix]") || desc.includes("[cartão]") || desc.includes("[cartao]");
       return !isExplicitNonCash;
     })
-    .reduce((sum, e) => sum + e.value, 0);
+    .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
 
   const estimatedDrawerBalance = startingCash + totalCashRevenue - totalCashExpenses;
 
@@ -182,16 +155,20 @@ export function MetricsCards({
     }).format(val);
   };
 
-  // Check if daily goal is reached
+  const goalBreakdown = React.useMemo(
+    () => computeGoalBreakdown(totalNetProfit, dailyGoalValue),
+    [totalNetProfit, dailyGoalValue]
+  );
+
+  // Check if daily/period goal is reached
   const effectiveIsDailyGoalAchieved = React.useMemo(() => {
     if (typeof isDailyGoalAchieved === "boolean") {
       return isDailyGoalAchieved;
     }
-    // Fallback detection from storage or props
+    if (dailyGoalValue > 0) {
+      return goalBreakdown.isGoalReached;
+    }
     try {
-      if (dailyGoalValue > 0 && totalNetProfit >= dailyGoalValue) {
-        return true;
-      }
       const savedGoal = localStorage.getItem("NUCLEO_GOAL_VALUE");
       const parsedGoal = savedGoal ? parseFloat(savedGoal.replace(/\./g, "").replace(",", ".")) : 0;
       if (parsedGoal > 0 && totalNetProfit >= parsedGoal) return true;
@@ -199,7 +176,7 @@ export function MetricsCards({
       const weekdayGoals = localStorage.getItem("NUCLEO_WEEKDAY_GOALS");
       if (weekdayGoals) {
         const parsedWeekday = JSON.parse(weekdayGoals);
-        const todayDay = new Date().getDay();
+        const todayDay = new Date(`${todayStr}T12:00:00`).getDay();
         const goalToday = parsedWeekday[todayDay];
         if (typeof goalToday === "number" && goalToday > 0 && totalNetProfit >= goalToday) {
           return true;
@@ -209,7 +186,7 @@ export function MetricsCards({
       // ignore
     }
     return false;
-  }, [isDailyGoalAchieved, dailyGoalValue, totalNetProfit]);
+  }, [isDailyGoalAchieved, dailyGoalValue, goalBreakdown.isGoalReached, totalNetProfit, todayStr]);
 
   const hasFiredCelebrationRef = useRef(false);
 
@@ -381,13 +358,15 @@ export function MetricsCards({
                 : formatBRL(totalNetProfit)}
             </h3>
             <p className={`text-[10px] md:text-[11px] leading-normal truncate ${
-              effectiveIsDailyGoalAchieved ? "text-emerald-200/90 font-medium" : totalNetProfit < 0 ? "text-rose-300/90 font-medium" : "text-slate-300"
+              effectiveIsDailyGoalAchieved ? "text-emerald-200/90 font-medium" : totalNetProfit < 0 ? "text-rose-300/90 font-medium" : goalBreakdown.isAbatendoMetaFixa && goalBreakdown.metaFixa > 0 ? "text-amber-300/90 font-medium" : "text-slate-300"
             }`}>
               {effectiveIsDailyGoalAchieved
-                ? "🎉 Parabéns! O alvo diário foi superado hoje!"
+                ? "🎉 Parabéns! Meta do período superada!"
                 : totalNetProfit < 0
                   ? "Caixa negativo: custos superam o valor já recebido"
-                  : "Recebimentos reais - Custos operacionais do período"}
+                  : goalBreakdown.metaFixa > 0 && goalBreakdown.isAbatendoMetaFixa
+                    ? `Abatendo meta fixa de ${formatBRL(goalBreakdown.metaFixa)} (falta ${formatBRL(goalBreakdown.faltaParaMeta)})`
+                    : "Recebimentos reais - Custos e despesas do período"}
             </p>
           </div>
           <div className={`rounded-xl text-white shadow-xl transition-all duration-300 shrink-0 ${

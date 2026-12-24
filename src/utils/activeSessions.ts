@@ -5,44 +5,43 @@ import { isSoundEffectsEnabled } from "./globalFeedback";
 export type DeviceType = "desktop" | "tablet" | "mobile";
 
 export interface ActiveSessionRecord {
-  id: string;
+  id?: string;
   user_id: string;
   email: string;
-  user_name: string;
   device_id: string;
   device_name: string;
-  device_type: DeviceType;
   location: string;
   logged_in_at: string;
   last_seen_at: string;
-  is_active: boolean;
-  revoked_at?: string | null;
+  force_logout: boolean;
 }
 
 export interface FetchSessionsResult {
   sessions: ActiveSessionRecord[];
   currentRevoked: boolean;
-  tableMissing: boolean;
 }
 
 const DEVICE_ID_STORAGE_KEY = "NUCLEO_DEVICE_UNIQUE_ID";
 const LOGIN_TIME_SESSION_KEY = "NUCLEO_CURRENT_SESSION_LOGGED_IN_AT";
+const FRESH_LOGIN_TS_KEY = "NUCLEO_FRESH_LOGIN_TS";
 const LOCATION_CACHE_KEY = "NUCLEO_APPROX_LOCATION_CACHE";
 
-export const ONLINE_WINDOW_MS = 2 * 60 * 1000; // 2 minutos
-export const HEARTBEAT_INTERVAL_MS = 45 * 1000; // 45 segundos
-export const POLL_INTERVAL_MS = 12 * 1000; // 12 segundos
+export const REMOTE_LOGOUT_NOTICE =
+  "Sua sessão foi encerrada remotamente pelo administrador.";
+
+export const ONLINE_WINDOW_MS = 5 * 60 * 1000; // 5 minutos
+export const HEARTBEAT_INTERVAL_MS = 30 * 1000; // 30 segundos
+export const POLL_INTERVAL_MS = 15 * 1000; // 15 segundos
 
 const TABLE_NAME = "sessoes_ativas";
 
 let cachedLocationPromise: Promise<string> | null = null;
-let lastKnownTableMissing = false;
 
 function generateUuidFallback(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
   }
-  return "dev-xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
     const r = (Math.random() * 16) | 0;
     const v = c === "x" ? r : (r & 0x3) | 0x8;
     return v.toString(16);
@@ -64,8 +63,30 @@ export function getOrCreateDeviceId(): string {
   }
 }
 
-export function getSessionRowId(userId: string, deviceId: string): string {
-  return `${userId.trim()}__${deviceId.trim()}`;
+export function markFreshLoginStarted(userId?: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(FRESH_LOGIN_TS_KEY, String(Date.now()));
+    if (userId) {
+      window.sessionStorage.setItem(
+        `${LOGIN_TIME_SESSION_KEY}_${String(userId).trim()}`,
+        new Date().toISOString()
+      );
+    }
+  } catch {}
+}
+
+function consumeFreshLoginFlag(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const raw = window.sessionStorage.getItem(FRESH_LOGIN_TS_KEY);
+    if (!raw) return false;
+    window.sessionStorage.removeItem(FRESH_LOGIN_TS_KEY);
+    const ts = Number(raw);
+    return Number.isFinite(ts) && Date.now() - ts < 30 * 1000;
+  } catch {
+    return false;
+  }
 }
 
 function getOrCreateLoggedInAt(userId: string): string {
@@ -84,44 +105,94 @@ function getOrCreateLoggedInAt(userId: string): string {
   }
 }
 
+export function isPrimaryOrMasterAdmin(user?: User | null): boolean {
+  if (!user) return false;
+  const email = String(user.email || "").trim().toLowerCase();
+  if (email === "vendas.impactodigital2@gmail.com") return true;
+
+  const role = String(user.role || user.cargo || "").trim().toLowerCase();
+  if (
+    role === "atendente" ||
+    role === "seller" ||
+    role === "operador" ||
+    role === "sub_usuario"
+  ) {
+    return false;
+  }
+  if (role === "master") return true;
+
+  const userId = String(user.id || "").trim();
+  const ownerId = String(user.owner_id || "").trim();
+  if (ownerId && ownerId !== userId && role !== "administrador" && user.is_admin !== true) {
+    return false;
+  }
+
+  return (
+    role === "admin" ||
+    role === "administrador" ||
+    user.is_admin === true ||
+    !ownerId ||
+    ownerId === userId
+  );
+}
+
+export function inferDeviceTypeFromName(deviceName?: string | null): DeviceType {
+  const lower = String(deviceName || "").toLowerCase();
+  if (lower.includes("ipad") || lower.includes("tablet")) return "tablet";
+  if (lower.includes("celular") || lower.includes("iphone") || lower.includes("ipod")) {
+    return "mobile";
+  }
+  if (lower.includes("android") && !lower.includes("tablet")) return "mobile";
+  return "desktop";
+}
+
 export function detectDeviceInfo(): { deviceName: string; deviceType: DeviceType } {
   if (typeof navigator === "undefined") {
-    return { deviceName: "Computador • Navegador", deviceType: "desktop" };
+    return { deviceName: "Computador PC • Navegador", deviceType: "desktop" };
   }
 
   const ua = navigator.userAgent || "";
   const lower = ua.toLowerCase();
   const maxTouch = Number(navigator.maxTouchPoints || 0);
   const width = typeof window !== "undefined" ? window.innerWidth : 1280;
+  const minScreen =
+    typeof window !== "undefined" && window.screen
+      ? Math.min(window.screen.width || width, window.screen.height || width)
+      : width;
 
-  let os = "Dispositivo";
+  let deviceLabel = "Computador PC";
   let deviceType: DeviceType = "desktop";
 
   if (/ipad/.test(lower) || (/macintosh/.test(lower) && maxTouch > 1)) {
-    os = "iPad";
+    deviceLabel = "iPad";
     deviceType = "tablet";
   } else if (/iphone|ipod/.test(lower)) {
-    os = "iPhone";
+    deviceLabel = "Celular (iPhone)";
     deviceType = "mobile";
   } else if (/android/.test(lower)) {
-    if (/mobile/.test(lower) && width < 768) {
-      os = "Android";
+    const isPhone = /mobile/.test(lower) && minScreen < 600 && width < 768;
+    if (isPhone) {
+      deviceLabel = "Celular (Android)";
       deviceType = "mobile";
     } else {
-      os = "Android Tablet";
+      deviceLabel = "Tablet Android";
       deviceType = "tablet";
     }
+  } else if (/linux/.test(lower) && maxTouch > 1) {
+    // Android tablets in Chrome "Desktop site" mode report Linux + maxTouchPoints > 1
+    deviceLabel = "Tablet Android";
+    deviceType = "tablet";
   } else if (/windows/.test(lower)) {
-    os = "Windows";
+    deviceLabel = "Computador PC (Windows)";
     deviceType = "desktop";
   } else if (/mac os x|macintosh/.test(lower)) {
-    os = "Mac";
+    deviceLabel = "Computador PC (Mac)";
     deviceType = "desktop";
   } else if (/cros/.test(lower)) {
-    os = "Chromebook";
+    deviceLabel = "Computador PC (Chromebook)";
     deviceType = "desktop";
   } else if (/linux/.test(lower)) {
-    os = "Linux";
+    deviceLabel = "Computador PC (Linux)";
     deviceType = "desktop";
   }
 
@@ -133,7 +204,7 @@ export function detectDeviceInfo(): { deviceName: string; deviceType: DeviceType
   else if (/firefox|fxios/i.test(ua)) browser = "Firefox";
   else if (/safari/i.test(ua)) browser = "Safari";
 
-  return { deviceName: `${os} • ${browser}`, deviceType };
+  return { deviceName: `${deviceLabel} • ${browser}`, deviceType };
 }
 
 export async function getApproximateLocation(): Promise<string> {
@@ -142,9 +213,7 @@ export async function getApproximateLocation(): Promise<string> {
   try {
     const cached = window.sessionStorage.getItem(LOCATION_CACHE_KEY);
     if (cached && cached.trim()) return cached.trim();
-  } catch {
-    // ignore storage errors
-  }
+  } catch {}
 
   if (cachedLocationPromise) return cachedLocationPromise;
 
@@ -178,25 +247,11 @@ export async function getApproximateLocation(): Promise<string> {
   return cachedLocationPromise;
 }
 
-function isMissingTableError(error: any): boolean {
-  if (!error) return false;
-  const code = String(error.code || "").toUpperCase();
-  const msg = String(error.message || error.details || "").toLowerCase();
-  return (
-    code === "42P01" ||
-    code === "PGRST205" ||
-    msg.includes("does not exist") ||
-    msg.includes("could not find the table") ||
-    msg.includes("relation \"sessoes_ativas\"") ||
-    msg.includes("404")
-  );
-}
-
 export function isSessionOnline(
   session: ActiveSessionRecord,
   nowMs = Date.now()
 ): boolean {
-  if (!session || session.is_active === false || session.revoked_at) {
+  if (!session || session.force_logout === true) {
     return false;
   }
   const seenMs = Date.parse(session.last_seen_at || "");
@@ -210,130 +265,175 @@ export function buildLocalCurrentSession(
 ): ActiveSessionRecord {
   const userId = String(user.id || "").trim();
   const deviceId = getOrCreateDeviceId();
-  const { deviceName, deviceType } = detectDeviceInfo();
+  const { deviceName } = detectDeviceInfo();
   const nowIso = new Date().toISOString();
   return {
-    id: getSessionRowId(userId, deviceId),
+    id: `${userId}_${deviceId}`,
     user_id: userId,
     email: String(user.email || user.username || "").trim(),
-    user_name: String(user.name || user.username || "Usuário").trim(),
     device_id: deviceId,
     device_name: deviceName,
-    device_type: deviceType,
     location,
     logged_in_at: getOrCreateLoggedInAt(userId),
     last_seen_at: nowIso,
-    is_active: true,
-    revoked_at: null,
+    force_logout: false,
   };
 }
 
 /**
- * Registers or refreshes the current browser/device heartbeat strictly under `user.id`.
- * Never blocks UI rendering and silently handles missing table until SQL is applied.
+ * Registers or refreshes the current browser/device heartbeat in `sessoes_ativas`
+ * strictly under `String(user.id)`, using `onConflict: 'user_id,device_id'`.
+ * Logs any SuperDB error with `console.error` and falls back to `select` + `insert`/`update`.
  */
 export async function upsertCurrentSessionHeartbeat(
   user: User,
   options?: { isFreshLogin?: boolean; location?: string }
-): Promise<{ ok: boolean; tableMissing: boolean; record: ActiveSessionRecord }> {
+): Promise<{ ok: boolean; forcedLogout: boolean; record: ActiveSessionRecord }> {
   const userId = String(user?.id || "").trim();
+  const isFresh =
+    Boolean(options?.isFreshLogin) || consumeFreshLoginFlag();
   const localRecord = buildLocalCurrentSession(
     user,
     options?.location || "Identificando região..."
   );
 
   if (!userId || !isSuperDbConfigured()) {
-    return { ok: false, tableMissing: false, record: localRecord };
+    return { ok: false, forcedLogout: false, record: localRecord };
   }
 
   const client = getSuperdb();
   if (!client) {
-    return { ok: false, tableMissing: false, record: localRecord };
+    return { ok: false, forcedLogout: false, record: localRecord };
   }
 
   try {
+    // On periodic heartbeats or page reloads (not a fresh sign-in),
+    // verify first that this device was NOT flagged for force_logout.
+    if (!isFresh) {
+      const { data: existingCheck } = await client
+        .from(TABLE_NAME)
+        .select("id, user_id, device_id, force_logout")
+        .eq("user_id", userId)
+        .eq("device_id", localRecord.device_id)
+        .maybeSingle();
+
+      if (existingCheck && existingCheck.force_logout === true) {
+        return {
+          ok: false,
+          forcedLogout: true,
+          record: {
+            ...localRecord,
+            id: existingCheck.id || localRecord.id,
+            force_logout: true,
+          },
+        };
+      }
+    }
+
     const nowIso = new Date().toISOString();
-    const payload: Record<string, any> = {
-      id: localRecord.id,
+    const payload = {
       user_id: userId,
       email: localRecord.email,
-      user_name: localRecord.user_name,
       device_id: localRecord.device_id,
       device_name: localRecord.device_name,
-      device_type: localRecord.device_type,
       location:
         options?.location && options.location !== "Identificando região..."
           ? options.location
           : localRecord.location,
       logged_in_at: localRecord.logged_in_at,
       last_seen_at: nowIso,
-      is_active: true,
-      revoked_at: null,
-      updated_at: nowIso,
+      force_logout: false,
     };
 
-    // On normal heartbeat (not fresh login), verify this device was NOT revoked first
-    if (!options?.isFreshLogin && !lastKnownTableMissing) {
-      const { data: existing, error: selErr } = await client
-        .from(TABLE_NAME)
-        .select("id, user_id, is_active, revoked_at")
-        .eq("user_id", userId)
-        .eq("id", localRecord.id)
-        .maybeSingle();
-
-      if (selErr && isMissingTableError(selErr)) {
-        lastKnownTableMissing = true;
-        return { ok: false, tableMissing: true, record: localRecord };
-      }
-
-      if (existing && (existing.is_active === false || existing.revoked_at)) {
-        return {
-          ok: false,
-          tableMissing: false,
-          record: {
-            ...localRecord,
-            is_active: false,
-            revoked_at: existing.revoked_at || nowIso,
-          },
-        };
-      }
-    }
-
-    const { error } = await client
+    const { error: upsertError } = await client
       .from(TABLE_NAME)
-      .upsert(payload, { onConflict: "id" });
+      .upsert(payload, { onConflict: "user_id,device_id" });
 
-    if (error) {
-      if (isMissingTableError(error)) {
-        lastKnownTableMissing = true;
-        return { ok: false, tableMissing: true, record: localRecord };
-      }
-      return { ok: false, tableMissing: false, record: localRecord };
+    if (!upsertError) {
+      return {
+        ok: true,
+        forcedLogout: false,
+        record: { ...localRecord, ...payload },
+      };
     }
 
-    lastKnownTableMissing = false;
-    return { ok: true, tableMissing: false, record: { ...localRecord, ...payload } };
-  } catch {
-    return { ok: false, tableMissing: lastKnownTableMissing, record: localRecord };
+    console.error("[ActiveSessions] Erro no upsert em sessoes_ativas:", upsertError);
+
+    // Fallback: explicit select + update / insert
+    const { data: existingRows, error: selectErr } = await client
+      .from(TABLE_NAME)
+      .select("id, device_id")
+      .eq("user_id", userId)
+      .eq("device_id", localRecord.device_id)
+      .limit(1);
+
+    if (selectErr) {
+      console.error("[ActiveSessions] Erro no fallback SELECT sessoes_ativas:", selectErr);
+      return { ok: false, forcedLogout: false, record: localRecord };
+    }
+
+    const existing = Array.isArray(existingRows) ? existingRows[0] : null;
+    if (existing?.id) {
+      const { error: updateErr } = await client
+        .from(TABLE_NAME)
+        .update({
+          email: payload.email,
+          device_name: payload.device_name,
+          location: payload.location,
+          last_seen_at: nowIso,
+          force_logout: false,
+        })
+        .eq("user_id", userId)
+        .eq("device_id", localRecord.device_id);
+
+      if (updateErr) {
+        console.error("[ActiveSessions] Erro no fallback UPDATE sessoes_ativas:", updateErr);
+        return { ok: false, forcedLogout: false, record: localRecord };
+      }
+      return {
+        ok: true,
+        forcedLogout: false,
+        record: { ...localRecord, ...payload, id: existing.id },
+      };
+    }
+
+    const generatedId = generateUuidFallback();
+    const { error: insertErr } = await client
+      .from(TABLE_NAME)
+      .insert({ id: generatedId, ...payload });
+
+    if (insertErr) {
+      console.error("[ActiveSessions] Erro no fallback INSERT sessoes_ativas:", insertErr);
+      return { ok: false, forcedLogout: false, record: localRecord };
+    }
+
+    return {
+      ok: true,
+      forcedLogout: false,
+      record: { ...localRecord, ...payload, id: generatedId },
+    };
+  } catch (err) {
+    console.error("[ActiveSessions] Exceção ao registrar sessão ativa:", err);
+    return { ok: false, forcedLogout: false, record: localRecord };
   }
 }
 
 /**
- * Fetches ONLY active/recent sessions strictly matching `user.id`.
- * Also checks whether the current device itself was remotely disconnected.
+ * Fetches all active sessions strictly matching:
+ * `SELECT * FROM sessoes_ativas WHERE user_id = String(user.id) AND force_logout = false`
+ * filtered to devices seen within the last 5 minutes, while simultaneously checking
+ * whether the current device received `force_logout = true`.
  */
 export async function fetchOnlineSessionsForUser(
   user: User
 ): Promise<FetchSessionsResult> {
   const userId = String(user?.id || "").trim();
   const deviceId = getOrCreateDeviceId();
-  const currentRowId = getSessionRowId(userId, deviceId);
 
   if (!userId || !isSuperDbConfigured()) {
     return {
       sessions: userId ? [buildLocalCurrentSession(user)] : [],
       currentRevoked: false,
-      tableMissing: false,
     };
   }
 
@@ -342,59 +442,63 @@ export async function fetchOnlineSessionsForUser(
     return {
       sessions: [buildLocalCurrentSession(user)],
       currentRevoked: false,
-      tableMissing: false,
     };
   }
 
   try {
-    const { data, error } = await client
-      .from(TABLE_NAME)
-      .select(
-        "id, user_id, email, user_name, device_id, device_name, device_type, location, logged_in_at, last_seen_at, is_active, revoked_at"
-      )
-      .eq("user_id", userId)
-      .order("last_seen_at", { ascending: false });
+    const [activeRes, ownStatusRes] = await Promise.all([
+      client
+        .from(TABLE_NAME)
+        .select("*")
+        .eq("user_id", userId)
+        .eq("force_logout", false)
+        .order("last_seen_at", { ascending: false }),
+      client
+        .from(TABLE_NAME)
+        .select("device_id, force_logout")
+        .eq("user_id", userId)
+        .eq("device_id", deviceId)
+        .maybeSingle(),
+    ]);
 
-    if (error) {
-      if (isMissingTableError(error)) {
-        lastKnownTableMissing = true;
-        return {
-          sessions: [buildLocalCurrentSession(user)],
-          currentRevoked: false,
-          tableMissing: true,
-        };
-      }
+    const currentRevoked = Boolean(
+      ownStatusRes?.data && ownStatusRes.data.force_logout === true
+    );
+
+    if (activeRes.error) {
+      console.error("[ActiveSessions] Erro ao buscar sessoes_ativas:", activeRes.error);
       return {
         sessions: [buildLocalCurrentSession(user)],
-        currentRevoked: false,
-        tableMissing: lastKnownTableMissing,
+        currentRevoked,
       };
     }
 
-    lastKnownTableMissing = false;
-    const rows: ActiveSessionRecord[] = (Array.isArray(data) ? data : []).filter(
-      (row: any) => String(row?.user_id || "").trim() === userId
-    );
-
-    const ownRow = rows.find(
-      (row) => row.id === currentRowId || row.device_id === deviceId
-    );
-    const currentRevoked = Boolean(
-      ownRow && (ownRow.is_active === false || ownRow.revoked_at)
-    );
+    const rows: ActiveSessionRecord[] = (
+      Array.isArray(activeRes.data) ? activeRes.data : []
+    ).filter((row: any) => String(row?.user_id || "").trim() === userId);
 
     const nowMs = Date.now();
-    const onlineSessions = rows.filter((row) => isSessionOnline(row, nowMs));
-
-    // Ensure current device stays visible right after login while heartbeat commits
-    if (
-      !currentRevoked &&
-      !onlineSessions.some((row) => row.device_id === deviceId)
-    ) {
-      onlineSessions.unshift(buildLocalCurrentSession(user));
+    const onlineMap = new Map<string, ActiveSessionRecord>();
+    for (const row of rows) {
+      if (!row.device_id) continue;
+      if (!isSessionOnline(row, nowMs)) continue;
+      const existing = onlineMap.get(row.device_id);
+      if (
+        !existing ||
+        Date.parse(row.last_seen_at || "") > Date.parse(existing.last_seen_at || "")
+      ) {
+        onlineMap.set(row.device_id, {
+          ...row,
+          force_logout: Boolean(row.force_logout),
+        });
+      }
     }
 
-    // Sort: current device first, then most recently seen
+    if (!currentRevoked && !onlineMap.has(deviceId)) {
+      onlineMap.set(deviceId, buildLocalCurrentSession(user));
+    }
+
+    const onlineSessions = Array.from(onlineMap.values());
     onlineSessions.sort((a, b) => {
       if (a.device_id === deviceId && b.device_id !== deviceId) return -1;
       if (b.device_id === deviceId && a.device_id !== deviceId) return 1;
@@ -404,19 +508,79 @@ export async function fetchOnlineSessionsForUser(
     return {
       sessions: onlineSessions,
       currentRevoked,
-      tableMissing: false,
     };
-  } catch {
+  } catch (err) {
+    console.error("[ActiveSessions] Exceção ao listar sessoes_ativas:", err);
     return {
       sessions: [buildLocalCurrentSession(user)],
       currentRevoked: false,
-      tableMissing: lastKnownTableMissing,
     };
   }
 }
 
 /**
- * Remotely disconnects another device strictly belonging to the same `user_id`.
+ * Subscribes to SuperDB Realtime changes on `sessoes_ativas` filtered by `user_id`,
+ * triggering immediate forced logout when `force_logout = true` targets this device
+ * and triggering list refresh for new connections/disconnects.
+ */
+export function subscribeToActiveSessionsRealtime(
+  userId: string,
+  currentDeviceId: string,
+  handlers: {
+    onForceLogoutSelf: () => void;
+    onSessionsChanged: () => void;
+  }
+): () => void {
+  const safeUserId = String(userId || "").trim();
+  if (!safeUserId || !isSuperDbConfigured()) return () => {};
+
+  const client = getSuperdb();
+  if (!client || typeof client.channel !== "function") return () => {};
+
+  try {
+    const channel = client
+      .channel(`sessoes_ativas_${safeUserId}`)
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: TABLE_NAME,
+          filter: `user_id=eq.${safeUserId}`,
+        },
+        (payload: any) => {
+          const row = payload?.new || payload?.record;
+          if (
+            row &&
+            String(row.user_id || "").trim() === safeUserId &&
+            row.device_id === currentDeviceId &&
+            row.force_logout === true
+          ) {
+            handlers.onForceLogoutSelf();
+            return;
+          }
+          handlers.onSessionsChanged();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      try {
+        if (typeof client.removeChannel === "function") {
+          void client.removeChannel(channel);
+        } else if (typeof channel?.unsubscribe === "function") {
+          void channel.unsubscribe();
+        }
+      } catch {}
+    };
+  } catch {
+    return () => {};
+  }
+}
+
+/**
+ * Remotely disconnects a single other device strictly belonging to the same `user_id`
+ * by setting `force_logout = true`.
  */
 export async function disconnectRemoteDeviceSession(
   userId: string,
@@ -436,24 +600,14 @@ export async function disconnectRemoteDeviceSession(
   }
 
   try {
-    const nowIso = new Date().toISOString();
     const { error } = await client
       .from(TABLE_NAME)
-      .update({
-        is_active: false,
-        revoked_at: nowIso,
-        updated_at: nowIso,
-      })
+      .update({ force_logout: true })
       .eq("user_id", safeUserId)
-      .eq("id", targetSession.id);
+      .eq("device_id", targetSession.device_id);
 
     if (error) {
-      if (isMissingTableError(error)) {
-        return {
-          success: false,
-          error: "Tabela sessoes_ativas ainda não foi criada no SuperDB.",
-        };
-      }
+      console.error("[ActiveSessions] Erro ao desconectar aparelho:", error);
       return { success: false, error: "Não foi possível desconectar o aparelho." };
     }
 
@@ -464,9 +618,58 @@ export async function disconnectRemoteDeviceSession(
 }
 
 /**
- * Marks the current device session as inactive when the user signs out.
+ * Remotely disconnects ALL other devices strictly belonging to the same `user_id`
+ * by setting `force_logout = true` where `device_id != currentDeviceId`.
  */
-export async function markCurrentSessionLoggedOut(userId?: string | null): Promise<void> {
+export async function disconnectAllOtherDeviceSessions(
+  userId: string,
+  currentDeviceId: string
+): Promise<{ success: boolean; error?: string }> {
+  const safeUserId = String(userId || "").trim();
+  const safeDeviceId = String(currentDeviceId || "").trim();
+  if (!safeUserId || !safeDeviceId) {
+    return { success: false, error: "Sessão atual não identificada." };
+  }
+  if (!isSuperDbConfigured()) {
+    return { success: false, error: "Banco SuperDB não configurado." };
+  }
+
+  const client = getSuperdb();
+  if (!client) {
+    return { success: false, error: "Conexão SuperDB indisponível." };
+  }
+
+  try {
+    const { error } = await client
+      .from(TABLE_NAME)
+      .update({ force_logout: true })
+      .eq("user_id", safeUserId)
+      .neq("device_id", safeDeviceId);
+
+    if (error) {
+      console.error("[ActiveSessions] Erro ao desconectar todos os aparelhos:", error);
+      return {
+        success: false,
+        error: "Não foi possível desconectar os outros aparelhos.",
+      };
+    }
+
+    return { success: true };
+  } catch {
+    return {
+      success: false,
+      error: "Erro de rede ao desconectar os outros aparelhos.",
+    };
+  }
+}
+
+/**
+ * Marks the current device session with `force_logout = true` on clean sign-out
+ * so it disappears from online lists immediately.
+ */
+export async function markCurrentSessionLoggedOut(
+  userId?: string | null
+): Promise<void> {
   const safeUserId = String(userId || "").trim();
   if (!safeUserId || !isSuperDbConfigured()) return;
 
@@ -475,23 +678,16 @@ export async function markCurrentSessionLoggedOut(userId?: string | null): Promi
 
   try {
     const deviceId = getOrCreateDeviceId();
-    const rowId = getSessionRowId(safeUserId, deviceId);
-    const nowIso = new Date().toISOString();
     await client
       .from(TABLE_NAME)
-      .update({
-        is_active: false,
-        revoked_at: nowIso,
-        updated_at: nowIso,
-      })
+      .update({ force_logout: true })
       .eq("user_id", safeUserId)
-      .eq("id", rowId);
+      .eq("device_id", deviceId);
     try {
       window.sessionStorage.removeItem(`${LOGIN_TIME_SESSION_KEY}_${safeUserId}`);
+      window.sessionStorage.removeItem(FRESH_LOGIN_TS_KEY);
     } catch {}
-  } catch {
-    // Non-blocking best-effort cleanup
-  }
+  } catch {}
 }
 
 /**
@@ -526,14 +722,12 @@ export function playNewLoginSecurityChime(): void {
       osc.stop(end + 0.02);
     };
 
-    playNote(880, 0, 0.11); // A5
-    playNote(1174.66, 0.11, 0.18); // D6
-    playNote(1567.98, 0.22, 0.24); // G6
+    playNote(880, 0, 0.11);
+    playNote(1174.66, 0.11, 0.18);
+    playNote(1567.98, 0.22, 0.24);
 
     window.setTimeout(() => {
       void ctx.close().catch(() => {});
     }, 900);
-  } catch {
-    // Ignore autoplay restrictions safely
-  }
+  } catch {}
 }

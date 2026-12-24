@@ -57,7 +57,13 @@ const LazyLoader = () => (
 import { Sale, CompanyProfile, Expense, User, CatalogProduct, BusinessSegment, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, inferSaleSegment, normalizeBusinessSegment, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus, getTodayBrasiliaYMD, parseLocalDateStr } from "./types";
 import { dedupeById } from "./utils/dedupe";
 import { isPerfLiteDevice } from "./utils/perfMode";
-import { markCurrentSessionLoggedOut } from "./utils/activeSessions";
+import {
+  markCurrentSessionLoggedOut,
+  markFreshLoginStarted,
+  REMOTE_LOGOUT_NOTICE,
+  upsertCurrentSessionHeartbeat,
+} from "./utils/activeSessions";
+import { hasPendingWrites, mergeRecordsByIdLatest } from "./utils/atomicSync";
 import {
   computeConsolidatedFinancials,
   computeGoalForYmd,
@@ -1048,6 +1054,7 @@ export default function App() {
   salesRef.current = sales;
   const budgetsRef = useRef<Sale[]>(budgets);
   budgetsRef.current = budgets;
+  const fullSalesHistoryLoadedRef = useRef<boolean>(false);
 
   // Unified budgets: combines Nova Venda budgets (sales with is_budget = true)
   // and Orçamentos e Medidas (orcamentos table), deduplicating by ID and excluding converted sales
@@ -3301,9 +3308,12 @@ export default function App() {
     if (!activeUser || !activeUser.id || !String(activeUser.id).trim()) return;
     if (!isSuperDbConfigured()) return;
     
-    // Guard against concurrent execution overlapping
+    // Guard against concurrent execution overlapping or overwriting in-flight writes
     if (isSyncingRef.current) {
       console.log("Database sync already in progress, skipping duplicate call.");
+      return;
+    }
+    if (isBackground && hasPendingWrites()) {
       return;
     }
 
@@ -3364,6 +3374,7 @@ export default function App() {
         companyLoadedForUserId.current = targetCompanyId;
         salesRef.current = [];
         budgetsRef.current = [];
+        fullSalesHistoryLoadedRef.current = false;
         cashRegisterRef.current = { currentSession: null, history: [] };
       }
 
@@ -3650,9 +3661,10 @@ export default function App() {
       let expensesPromiseIdx = -1;
       let registerPromiseIdx = -1;
 
+      const shouldFetchFullSalesHistory = Boolean(forceAll || fullSalesHistoryLoadedRef.current);
       if (shouldSyncSales) {
         salesPromiseIdx = dataPromises.length;
-        dataPromises.push(dbGetSales(companyOwnerId));
+        dataPromises.push(dbGetSales(companyOwnerId, { limit: shouldFetchFullSalesHistory ? 0 : 150 }));
       }
       if (shouldSyncExpenses) {
         expensesPromiseIdx = dataPromises.length;
@@ -3667,34 +3679,46 @@ export default function App() {
       if (dataPromises.length > 0) {
         const dataResults = await Promise.all(dataPromises);
 
-        // 3.1 Sync Sales & Budgets (ordered by created_at desc, excluding any cash_register rows)
+        // If a local write started while we were fetching, skip overwriting local state
+        if (isBackground && hasPendingWrites()) {
+          return;
+        }
+
+        // 3.1 Sync Sales & Budgets (atomic merge by id keeping newest timestamp, excluding any cash_register rows)
         if (salesPromiseIdx !== -1) {
           const remoteSales = dataResults[salesPromiseIdx];
           if (remoteSales) {
+            if (shouldFetchFullSalesHistory) {
+              fullSalesHistoryLoadedRef.current = true;
+            }
             const cleanRemote = (Array.isArray(remoteSales) ? remoteSales : []).filter((s: any) => {
               const cname = String(s?.clientName || "").trim().toUpperCase();
               const sid = String(s?.id || "").trim().toLowerCase();
               return cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER") && !sid.startsWith("cash_register_state");
             });
-            const sortByCreatedDesc = (arr: Sale[]) =>
-              [...arr].sort((a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0));
 
-            const finalSales = sortByCreatedDesc(cleanRemote.filter((s: any) => !s.isBudget));
-            const finalBudgets = sortByCreatedDesc(cleanRemote.filter((s: any) => s.isBudget));
-            
-            // PROTEÇÃO CRÍTICA: Mesclar com vendas locais para NUNCA apagar vendas registradas localmente!
+            const finalSales = cleanRemote.filter((s: any) => !s.isBudget);
+            const finalBudgets = cleanRemote.filter((s: any) => s.isBudget);
+
+            // PROTEÇÃO ATÔMICA: Mesclar por ID preservando sempre o registro mais recente
             setSales((prevLocalSales) => {
-              const remoteMap = new Map<string, Sale>();
-              finalSales.forEach((s: Sale) => remoteMap.set(s.id, s));
-
-              // Manter todas as vendas que estão na máquina local mas ainda não no retorno remoto
-              const localPendingSales = prevLocalSales.filter((s) => {
+              const cleanLocal = prevLocalSales.filter((s) => {
                 const cname = String(s?.clientName || "").trim().toUpperCase();
-                return !remoteMap.has(s.id) && cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER");
+                return cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER");
               });
-              const merged = sortByCreatedDesc([...localPendingSales, ...finalSales]);
+              const merged = mergeRecordsByIdLatest(cleanLocal, finalSales, { keepLocalOnly: true });
 
-              const isSame = prevLocalSales.length === merged.length && prevLocalSales.every((s, i) => s.id === merged[i]?.id && s.totalValue === merged[i]?.totalValue && s.balanceDue === merged[i]?.balanceDue && s.date === merged[i]?.date);
+              const isSame =
+                prevLocalSales.length === merged.length &&
+                prevLocalSales.every(
+                  (s, i) =>
+                    s.id === merged[i]?.id &&
+                    s.totalValue === merged[i]?.totalValue &&
+                    s.balanceDue === merged[i]?.balanceDue &&
+                    s.date === merged[i]?.date &&
+                    s.materialEntregue === merged[i]?.materialEntregue &&
+                    (s as any).updated_at === (merged[i] as any)?.updated_at
+                );
               if (isSame) return prevLocalSales;
 
               localStorage.setItem("NUCLEO_SALES", JSON.stringify(merged));
@@ -3703,12 +3727,16 @@ export default function App() {
             });
 
             setBudgets((prevLocalBudgets) => {
-              const remoteMap = new Map<string, Sale>();
-              finalBudgets.forEach((b: Sale) => remoteMap.set(b.id, b));
-              const localPendingBudgets = prevLocalBudgets.filter((b) => !remoteMap.has(b.id));
-              const merged = sortByCreatedDesc([...localPendingBudgets, ...finalBudgets]);
+              const merged = mergeRecordsByIdLatest(prevLocalBudgets, finalBudgets, { keepLocalOnly: true });
 
-              const isSame = prevLocalBudgets.length === merged.length && prevLocalBudgets.every((b, i) => b.id === merged[i]?.id && b.totalValue === merged[i]?.totalValue);
+              const isSame =
+                prevLocalBudgets.length === merged.length &&
+                prevLocalBudgets.every(
+                  (b, i) =>
+                    b.id === merged[i]?.id &&
+                    b.totalValue === merged[i]?.totalValue &&
+                    (b as any).updated_at === (merged[i] as any)?.updated_at
+                );
               if (isSame) return prevLocalBudgets;
 
               localStorage.setItem("NUCLEO_BUDGETS", JSON.stringify(merged));
@@ -3718,18 +3746,24 @@ export default function App() {
           }
         }
 
-        // 3.2 Sync Expenses (ordered by created_at desc)
+        // 3.2 Sync Expenses (atomic merge by id keeping newest timestamp)
         if (expensesPromiseIdx !== -1) {
           const remoteExpenses = dataResults[expensesPromiseIdx];
           if (Array.isArray(remoteExpenses)) {
-            const sortedExpenses = [...remoteExpenses].sort(
-              (a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0)
-            );
             setExpenses((prev) => {
-              const isSame = prev.length === sortedExpenses.length && prev.every((e, i) => e.id === sortedExpenses[i]?.id && e.value === sortedExpenses[i]?.value && e.date === sortedExpenses[i]?.date);
+              const merged = mergeRecordsByIdLatest(prev, remoteExpenses, { keepLocalOnly: true });
+              const isSame =
+                prev.length === merged.length &&
+                prev.every(
+                  (e, i) =>
+                    e.id === merged[i]?.id &&
+                    e.value === merged[i]?.value &&
+                    e.date === merged[i]?.date &&
+                    (e as any).updated_at === (merged[i] as any)?.updated_at
+                );
               if (isSame) return prev;
-              localStorage.setItem("NUCLEO_EXPENSES", JSON.stringify(sortedExpenses));
-              return sortedExpenses;
+              localStorage.setItem("NUCLEO_EXPENSES", JSON.stringify(merged));
+              return merged;
             });
           }
         }
@@ -4127,60 +4161,72 @@ export default function App() {
   const fetchSalesTimeoutRef = useRef<any>(null);
   const fetchExpensesTimeoutRef = useRef<any>(null);
 
-  // Busca e sincroniza vendas e orçamentos da tabela 'sales' em tempo real (com debounce e checagem de igualdade)
-  const fetchSales = useCallback(async (immediate = false) => {
+  // Busca e sincroniza vendas e orçamentos da tabela 'sales' em tempo real (atômico, com paginação inicial de 150)
+  const fetchSales = useCallback(async (immediate = false, fetchAll = false) => {
     if (!currentUser?.id || !isSuperDbConfigured()) return;
     const companyOwnerId = resolveCompanyId(currentUser);
     if (!companyOwnerId) return;
 
     const doFetch = async () => {
+      if (!fetchAll && hasPendingWrites()) return;
       try {
-        const remoteSales = await dbGetSales(companyOwnerId);
+        const shouldLoadAll = Boolean(fetchAll || fullSalesHistoryLoadedRef.current);
+        const remoteSales = await dbGetSales(companyOwnerId, { limit: shouldLoadAll ? 0 : 150 });
+        if (!fetchAll && hasPendingWrites()) return;
         if (remoteSales) {
+          if (shouldLoadAll) {
+            fullSalesHistoryLoadedRef.current = true;
+          }
           const cleanRemote = (Array.isArray(remoteSales) ? remoteSales : []).filter((s: any) => {
             const cname = String(s?.clientName || "").trim().toUpperCase();
             const sid = String(s?.id || "").trim().toLowerCase();
             return cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER") && !sid.startsWith("cash_register_state");
           });
-          const sortByCreatedDesc = (arr: Sale[]) =>
-            [...arr].sort((a: any, b: any) => (new Date(b?.created_at || b?.date || 0).getTime() || 0) - (new Date(a?.created_at || a?.date || 0).getTime() || 0));
 
-          const finalSales = sortByCreatedDesc(cleanRemote.filter((s: any) => !s.isBudget));
-          const finalBudgets = sortByCreatedDesc(cleanRemote.filter((s: any) => s.isBudget));
+          const finalSales = cleanRemote.filter((s: any) => !s.isBudget);
+          const finalBudgets = cleanRemote.filter((s: any) => s.isBudget);
 
           setSales((prevLocalSales) => {
+            const cleanLocal = prevLocalSales.filter((s) => {
+              const cname = String(s?.clientName || "").trim().toUpperCase();
+              return cname !== "CASH_REGISTER_SYNCED_STATE" && !cname.startsWith("CASH_REGISTER");
+            });
+            const merged = mergeRecordsByIdLatest(cleanLocal, finalSales, { keepLocalOnly: true });
             const isSame =
-              prevLocalSales.length === finalSales.length &&
+              prevLocalSales.length === merged.length &&
               prevLocalSales.every(
                 (s, i) =>
-                  s.id === finalSales[i]?.id &&
-                  s.totalValue === finalSales[i]?.totalValue &&
-                  s.balanceDue === finalSales[i]?.balanceDue &&
-                  s.date === finalSales[i]?.date &&
-                  s.materialEntregue === finalSales[i]?.materialEntregue &&
-                  s.clientName === finalSales[i]?.clientName &&
-                  s.motoboyCost === finalSales[i]?.motoboyCost &&
-                  s.deliveryAddress === finalSales[i]?.deliveryAddress
+                  s.id === merged[i]?.id &&
+                  s.totalValue === merged[i]?.totalValue &&
+                  s.balanceDue === merged[i]?.balanceDue &&
+                  s.date === merged[i]?.date &&
+                  s.materialEntregue === merged[i]?.materialEntregue &&
+                  s.clientName === merged[i]?.clientName &&
+                  s.motoboyCost === merged[i]?.motoboyCost &&
+                  s.deliveryAddress === merged[i]?.deliveryAddress &&
+                  (s as any).updated_at === (merged[i] as any)?.updated_at
               );
             if (isSame) return prevLocalSales;
-            localStorage.setItem("NUCLEO_SALES", JSON.stringify(finalSales));
-            salesRef.current = finalSales;
-            return finalSales;
+            localStorage.setItem("NUCLEO_SALES", JSON.stringify(merged));
+            salesRef.current = merged;
+            return merged;
           });
 
           setBudgets((prevLocalBudgets) => {
+            const merged = mergeRecordsByIdLatest(prevLocalBudgets, finalBudgets, { keepLocalOnly: true });
             const isSame =
-              prevLocalBudgets.length === finalBudgets.length &&
+              prevLocalBudgets.length === merged.length &&
               prevLocalBudgets.every(
                 (b, i) =>
-                  b.id === finalBudgets[i]?.id &&
-                  b.totalValue === finalBudgets[i]?.totalValue &&
-                  b.clientName === finalBudgets[i]?.clientName
+                  b.id === merged[i]?.id &&
+                  b.totalValue === merged[i]?.totalValue &&
+                  b.clientName === merged[i]?.clientName &&
+                  (b as any).updated_at === (merged[i] as any)?.updated_at
               );
             if (isSame) return prevLocalBudgets;
-            localStorage.setItem("NUCLEO_BUDGETS", JSON.stringify(finalBudgets));
-            budgetsRef.current = finalBudgets;
-            return finalBudgets;
+            localStorage.setItem("NUCLEO_BUDGETS", JSON.stringify(merged));
+            budgetsRef.current = merged;
+            return merged;
           });
         }
       } catch (err) {
@@ -4197,21 +4243,32 @@ export default function App() {
     }
   }, [currentUser]);
 
-  // Busca e sincroniza despesas da tabela 'expenses' em tempo real (com debounce e checagem de igualdade)
+  // Busca e sincroniza despesas da tabela 'expenses' em tempo real (com debounce e merge atômico)
   const fetchExpenses = useCallback(async (immediate = false) => {
     if (!currentUser?.id || !isSuperDbConfigured()) return;
     const companyOwnerId = resolveCompanyId(currentUser);
     if (!companyOwnerId) return;
 
     const doFetch = async () => {
+      if (hasPendingWrites()) return;
       try {
         const remoteExpenses = await dbGetExpenses(companyOwnerId);
+        if (hasPendingWrites()) return;
         if (remoteExpenses) {
           setExpenses((prev) => {
-            const isSame = prev.length === remoteExpenses.length && prev.every((e, i) => e.id === remoteExpenses[i]?.id && e.value === remoteExpenses[i]?.value && e.date === remoteExpenses[i]?.date);
+            const merged = mergeRecordsByIdLatest(prev, remoteExpenses, { keepLocalOnly: true });
+            const isSame =
+              prev.length === merged.length &&
+              prev.every(
+                (e, i) =>
+                  e.id === merged[i]?.id &&
+                  e.value === merged[i]?.value &&
+                  e.date === merged[i]?.date &&
+                  (e as any).updated_at === (merged[i] as any)?.updated_at
+              );
             if (isSame) return prev;
-            localStorage.setItem("NUCLEO_EXPENSES", JSON.stringify(remoteExpenses));
-            return remoteExpenses;
+            localStorage.setItem("NUCLEO_EXPENSES", JSON.stringify(merged));
+            return merged;
           });
         }
       } catch (err) {
@@ -5123,11 +5180,14 @@ export default function App() {
     } else if (period === "all") {
       setCustomStartDate("");
       setCustomEndDate("");
+      if (!fullSalesHistoryLoadedRef.current) {
+        void fetchSales(true, true);
+      }
     } else if (period === "custom") {
       setCustomStartDate((prev) => prev || todayStr);
       setCustomEndDate((prev) => prev || todayStr);
     }
-  }, []);
+  }, [fetchSales]);
 
   const handleGlobalDateRangeChange = React.useCallback((start: string, end: string) => {
     setFilterPeriod("custom");
@@ -5135,7 +5195,10 @@ export default function App() {
     setCustomStartDate(start);
     setCustomEndDate(end);
     if (start) setCustomDate(start);
-  }, []);
+    if (start && !fullSalesHistoryLoadedRef.current) {
+      void fetchSales(true, true);
+    }
+  }, [fetchSales]);
 
   const filteredSales = React.useMemo(() => {
     const todayStr = getTodayBrasiliaYMD();
@@ -7808,6 +7871,8 @@ export default function App() {
           if (newUserId) {
             localStorage.setItem("NUCLEO_ACTIVE_USER_ID", newUserId);
           }
+          markFreshLoginStarted(newUserId);
+          void upsertCurrentSessionHeartbeat(user, { isFreshLogin: true });
           if (isSuperDbConfigured()) {
             setIsCheckingCashStatus(true);
           }
@@ -7828,11 +7893,12 @@ export default function App() {
     setShowExitBackupModal(true);
   };
 
-  const executeActualLogout = async () => {
+  const executeActualLogout = async (options?: { remoteForceLogout?: boolean }) => {
     setExitCashCheckMode(false);
     const logoutUserId = currentUser?.id;
+    const isRemoteForceLogout = Boolean(options?.remoteForceLogout);
     // Mark current device session inactive strictly under this user_id before clearing auth
-    if (logoutUserId) {
+    if (logoutUserId && !isRemoteForceLogout) {
       await Promise.race([
         markCurrentSessionLoggedOut(logoutUserId),
         new Promise((resolve) => setTimeout(resolve, 400)),
@@ -7841,6 +7907,12 @@ export default function App() {
     // 1. Purge ALL tenant data from localStorage, sessionStorage, realtime scope, and IndexedDB on logout
     realtimeManager.resetCompanyId();
     clearAllTenantBrowserCache({ keepAuthSession: false });
+
+    if (isRemoteForceLogout) {
+      try {
+        window.sessionStorage.setItem("FORCE_LOGOUT_NOTICE", REMOTE_LOGOUT_NOTICE);
+      } catch {}
+    }
 
     // 2. Reset all in-memory React states
     setSales([]);
@@ -7861,6 +7933,7 @@ export default function App() {
     lastRungArtAlarmKeyRef.current = null;
     salesRef.current = [];
     budgetsRef.current = [];
+    fullSalesHistoryLoadedRef.current = false;
     cashRegisterRef.current = { currentSession: null, history: [] };
     companyLoadedForUserId.current = null;
     initialSyncDoneForUserRef.current = null;
@@ -7875,8 +7948,8 @@ export default function App() {
       new Promise((resolve) => setTimeout(resolve, 700)),
     ]);
 
-    // 4. Force complete reload to clear browser RAM state and redirect cleanly
-    window.location.replace("/");
+    // 4. Force complete reload to clear browser RAM state and redirect cleanly to login
+    window.location.replace(isRemoteForceLogout ? "/?session_ended=remote" : "/");
   };
 
   const proceedAfterExitBackup = () => {

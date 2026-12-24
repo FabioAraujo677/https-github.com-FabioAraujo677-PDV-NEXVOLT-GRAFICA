@@ -37,6 +37,7 @@ import {
   sanitizeApiErrorMessage
 } from "../superdb";
 import { OFFICIAL_DEFAULT_BACKGROUND } from "../utils/backgroundPreferences";
+import { REMOTE_LOGOUT_NOTICE } from "../utils/activeSessions";
 import nexvoltRobotMascot from "../assets/images/nexvolt_robot_mascot_1796674638553.jpg";
 
 interface AuthScreenProps {
@@ -167,6 +168,27 @@ export function AuthScreen({
     }, 1000);
     return () => clearInterval(timer);
   }, [recoveryResendCooldown]);
+
+  // Detect remote force_logout redirect notice from administrator
+  useEffect(() => {
+    try {
+      const searchParams = new URLSearchParams(window.location.search);
+      const notice = window.sessionStorage.getItem("FORCE_LOGOUT_NOTICE");
+      if (notice || searchParams.get("session_ended") === "remote") {
+        setError(notice || REMOTE_LOGOUT_NOTICE);
+        window.sessionStorage.removeItem("FORCE_LOGOUT_NOTICE");
+        if (searchParams.has("session_ended")) {
+          searchParams.delete("session_ended");
+          const qs = searchParams.toString();
+          window.history.replaceState(
+            null,
+            "",
+            `${window.location.pathname}${qs ? `?${qs}` : ""}`
+          );
+        }
+      }
+    } catch {}
+  }, []);
 
   // Detect recovery link parameters in URL search or hash
   useEffect(() => {

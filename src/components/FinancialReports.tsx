@@ -1990,103 +1990,120 @@ export function FinancialReports({
       {displayMode === "geral" && (
         <>
           {/* 4 CARTÕES SEQUENCIAIS DIDÁTICOS 3D (ESQUERDA -> DIREITA) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5 md:gap-4 w-full">
-            {/* Cartão 1 — Azul / Ciano 3D: Total Vendido (Pedidos) */}
-            <div className="relative overflow-hidden rounded-2xl border-2 border-cyan-400/80 bg-gradient-to-br from-cyan-500/30 via-[#062947] to-[#041326] p-4 flex flex-col justify-between shadow-[0_0_24px_rgba(34,211,238,0.3),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.32)] transition-transform duration-200 hover:-translate-y-0.5 min-w-0">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 w-full">
+            {/* Cartão 1 — Azul / Ciano 3D: 1. TOTAL VENDIDO */}
+            <div className="relative overflow-hidden rounded-2xl border-2 border-cyan-400/80 bg-gradient-to-br from-cyan-500/30 via-[#062947] to-[#041326] p-3.5 flex flex-col justify-between shadow-[0_0_24px_rgba(34,211,238,0.3),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.32)] transition-transform duration-200 hover:-translate-y-0.5 min-w-0">
               <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-cyan-200/15 to-transparent" />
-              <div className="relative flex items-center gap-3">
-                <div className="h-11 w-11 rounded-xl shrink-0 flex items-center justify-center bg-gradient-to-br from-cyan-300 via-sky-500 to-blue-700 border border-cyan-200/70 shadow-[0_6px_16px_rgba(6,182,212,0.5),inset_0_1px_2px_rgba(255,255,255,0.55)]">
-                  <ShoppingCart className="h-5 w-5 text-white drop-shadow" />
+              <div className="relative flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg shrink-0 flex items-center justify-center bg-gradient-to-br from-cyan-300 via-sky-500 to-blue-700 border border-cyan-200/70 shadow-[0_4px_12px_rgba(6,182,212,0.45),inset_0_1px_2px_rgba(255,255,255,0.55)]">
+                  <ShoppingCart className="h-4 w-4 text-white drop-shadow" />
                 </div>
-                <div className="h-8 w-px bg-cyan-300/30 shrink-0" />
-                <span className="text-[11px] font-black uppercase tracking-wider text-cyan-50 leading-tight">
-                  1. Total Vendido (Pedidos)
+                <div className="h-6 w-px bg-cyan-300/30 shrink-0" />
+                <span className="text-[11px] font-black uppercase tracking-wider text-cyan-50 leading-tight truncate">
+                  1. Total Vendido
                 </span>
               </div>
 
-              <div className="relative mt-3.5">
-                <span className="block text-2xl xl:text-[26px] font-black font-mono tracking-tight text-cyan-200 drop-shadow-[0_2px_10px_rgba(34,211,238,0.4)] truncate">
+              <div className="relative">
+                <span className="block text-2xl font-bold font-mono tracking-tight my-1.5 text-cyan-200 drop-shadow-[0_2px_10px_rgba(34,211,238,0.4)] truncate">
                   {formatBRL(faturamentoTotal)}
                 </span>
-                <p className="mt-2 inline-flex flex-wrap items-center gap-x-1.5 rounded-lg bg-slate-950/60 border border-cyan-400/35 px-2.5 py-1 text-[10.5px] font-bold text-cyan-100 leading-snug">
-                  <span>Inclui {formatBRL(totalSaldoDevedor)} a receber (pendente)</span>
-                </p>
               </div>
 
-              <div className="relative mt-3 pt-2.5 border-t border-cyan-300/20 flex flex-col gap-1 text-[10px] font-mono text-cyan-100/85">
-                <div className="flex justify-between gap-2">
-                  <span className="truncate">Tradicionais / O.S.:</span>
+              <div className="relative pt-1.5 border-t border-cyan-300/20 divide-y divide-white/10 text-xs font-mono">
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-cyan-100/85 font-sans truncate">Vendas Tradicionais:</span>
                   <span className="font-bold text-white shrink-0">{formatBRL(faturamentoVendasPadrao)}</span>
                 </div>
-                <div className="flex justify-between gap-2">
-                  <span className="truncate">Vendas Rápidas:</span>
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-cyan-100/85 font-sans truncate">Vendas Rápidas:</span>
                   <span className="font-bold text-cyan-300 shrink-0">{formatBRL(faturamentoVendasRapidas)}</span>
+                </div>
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-cyan-100/85 font-sans truncate">A Receber (Pendente):</span>
+                  <span className={`font-bold shrink-0 ${totalSaldoDevedor > 0 ? "text-amber-300" : "text-cyan-200"}`}>
+                    {formatBRL(totalSaldoDevedor)}
+                  </span>
                 </div>
               </div>
             </div>
 
-            {/* Cartão 2 — Verde Esmeralda Vivo 3D: Dinheiro que Entrou */}
-            <div className="relative overflow-hidden rounded-2xl border-2 border-emerald-400/85 bg-gradient-to-br from-emerald-500/32 via-[#063526] to-[#041913] p-4 flex flex-col justify-between shadow-[0_0_24px_rgba(16,185,129,0.34),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.32)] transition-transform duration-200 hover:-translate-y-0.5 min-w-0">
+            {/* Cartão 2 — Verde Esmeralda Vivo 3D: 2. DINHEIRO QUE ENTROU */}
+            <div className="relative overflow-hidden rounded-2xl border-2 border-emerald-400/85 bg-gradient-to-br from-emerald-500/32 via-[#063526] to-[#041913] p-3.5 flex flex-col justify-between shadow-[0_0_24px_rgba(16,185,129,0.34),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.32)] transition-transform duration-200 hover:-translate-y-0.5 min-w-0">
               <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-emerald-200/16 to-transparent" />
-              <div className="relative flex items-center gap-3">
-                <div className="h-11 w-11 rounded-xl shrink-0 flex items-center justify-center bg-gradient-to-br from-emerald-300 via-emerald-500 to-green-700 border border-emerald-200/75 shadow-[0_6px_16px_rgba(16,185,129,0.55),inset_0_1px_2px_rgba(255,255,255,0.55)]">
-                  <Banknote className="h-5 w-5 text-white drop-shadow" />
+              <div className="relative flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg shrink-0 flex items-center justify-center bg-gradient-to-br from-emerald-300 via-emerald-500 to-green-700 border border-emerald-200/75 shadow-[0_4px_12px_rgba(16,185,129,0.5),inset_0_1px_2px_rgba(255,255,255,0.55)]">
+                  <Banknote className="h-4 w-4 text-white drop-shadow" />
                 </div>
-                <div className="h-8 w-px bg-emerald-300/30 shrink-0" />
-                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-50 leading-tight">
+                <div className="h-6 w-px bg-emerald-300/30 shrink-0" />
+                <span className="text-[11px] font-black uppercase tracking-wider text-emerald-50 leading-tight truncate">
                   2. Dinheiro que Entrou
                 </span>
               </div>
 
-              <div className="relative mt-3.5">
-                <span className="block text-2xl xl:text-[26px] font-black font-mono tracking-tight text-emerald-200 drop-shadow-[0_2px_10px_rgba(52,211,153,0.45)] truncate">
+              <div className="relative">
+                <span className="block text-2xl font-bold font-mono tracking-tight my-1.5 text-emerald-200 drop-shadow-[0_2px_10px_rgba(52,211,153,0.45)] truncate">
                   {formatBRL(totalRevenuePaid)}
                 </span>
-                <p className="mt-2 text-[11px] font-bold text-emerald-100/95 leading-snug">
-                  Dinheiro real que caiu no caixa
-                </p>
               </div>
 
-              <div className="relative mt-3 pt-2.5 border-t border-emerald-300/20 flex justify-between items-center text-[10px] font-mono text-emerald-100/85 gap-2">
-                <span>Pedidos no período:</span>
-                <span className="font-bold text-white shrink-0">
-                  {totalVendasCount} {totalVendasCount === 1 ? "pedido" : "pedidos"}
-                </span>
+              <div className="relative pt-1.5 border-t border-emerald-300/20 divide-y divide-white/10 text-xs font-mono">
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-emerald-100/85 font-sans truncate">Recebido no Caixa:</span>
+                  <span className="font-bold text-emerald-200 shrink-0">{formatBRL(totalRevenuePaid)}</span>
+                </div>
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-emerald-100/85 font-sans truncate">Qtd. de Pedidos:</span>
+                  <span className="font-bold text-white shrink-0">
+                    {totalVendasCount} {totalVendasCount === 1 ? "pedido" : "pedidos"}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-emerald-100/85 font-sans truncate">Ticket Médio:</span>
+                  <span className="font-bold text-emerald-300 shrink-0">{formatBRL(ticketMedio)}</span>
+                </div>
               </div>
             </div>
 
-            {/* Cartão 3 — Vermelho / Coral Neon 3D: Total que Gastou */}
-            <div className="relative overflow-hidden rounded-2xl border-2 border-rose-400/85 bg-gradient-to-br from-rose-500/34 via-[#3b0d1b] to-[#1a060d] p-4 flex flex-col justify-between shadow-[0_0_24px_rgba(244,63,94,0.34),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.32)] transition-transform duration-200 hover:-translate-y-0.5 min-w-0">
+            {/* Cartão 3 — Vermelho / Coral Neon 3D: 3. TOTAL QUE GASTOU */}
+            <div className="relative overflow-hidden rounded-2xl border-2 border-rose-400/85 bg-gradient-to-br from-rose-500/34 via-[#3b0d1b] to-[#1a060d] p-3.5 flex flex-col justify-between shadow-[0_0_24px_rgba(244,63,94,0.34),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.32)] transition-transform duration-200 hover:-translate-y-0.5 min-w-0">
               <div className="pointer-events-none absolute inset-x-0 top-0 h-1/2 bg-gradient-to-b from-rose-200/16 to-transparent" />
-              <div className="relative flex items-center gap-3">
-                <div className="h-11 w-11 rounded-xl shrink-0 flex items-center justify-center bg-gradient-to-br from-rose-300 via-rose-500 to-red-700 border border-rose-200/75 shadow-[0_6px_16px_rgba(244,63,94,0.55),inset_0_1px_2px_rgba(255,255,255,0.55)]">
-                  <TrendingDown className="h-5 w-5 text-white drop-shadow" />
+              <div className="relative flex items-center gap-2.5">
+                <div className="h-8 w-8 rounded-lg shrink-0 flex items-center justify-center bg-gradient-to-br from-rose-300 via-rose-500 to-red-700 border border-rose-200/75 shadow-[0_4px_12px_rgba(244,63,94,0.5),inset_0_1px_2px_rgba(255,255,255,0.55)]">
+                  <TrendingDown className="h-4 w-4 text-white drop-shadow" />
                 </div>
-                <div className="h-8 w-px bg-rose-300/30 shrink-0" />
-                <span className="text-[11px] font-black uppercase tracking-wider text-rose-50 leading-tight">
+                <div className="h-6 w-px bg-rose-300/30 shrink-0" />
+                <span className="text-[11px] font-black uppercase tracking-wider text-rose-50 leading-tight truncate">
                   3. Total que Gastou
                 </span>
               </div>
 
-              <div className="relative mt-3.5">
-                <span className="block text-2xl xl:text-[26px] font-black font-mono tracking-tight text-rose-200 drop-shadow-[0_2px_10px_rgba(251,113,133,0.45)] truncate">
+              <div className="relative">
+                <span className="block text-2xl font-bold font-mono tracking-tight my-1.5 text-rose-200 drop-shadow-[0_2px_10px_rgba(251,113,133,0.45)] truncate">
                   {formatBRL(totalSaidasGeral)}
                 </span>
-                <p className="mt-2 text-[10.5px] font-bold text-rose-100/95 leading-snug">
-                  Materiais/Peças ({formatBRL(totalCustosOp)}) + Despesas ({formatBRL(totalDespesasGerais)})
-                </p>
               </div>
 
-              <div className="relative mt-3 pt-2.5 border-t border-rose-300/20 flex justify-between items-center text-[10px] font-mono text-rose-100/85 gap-2">
-                <span>Peso sobre o caixa:</span>
-                <span className="font-bold text-white shrink-0">
-                  {totalRevenuePaid > 0 ? `${proporcaoGastosSobreEntradas.toFixed(1)}%` : "0,0%"}
-                </span>
+              <div className="relative pt-1.5 border-t border-rose-300/20 divide-y divide-white/10 text-xs font-mono">
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-rose-100/85 font-sans truncate">Materiais / Peças:</span>
+                  <span className="font-bold text-white shrink-0">{formatBRL(totalCustosOp)}</span>
+                </div>
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-rose-100/85 font-sans truncate">Despesas:</span>
+                  <span className="font-bold text-rose-200 shrink-0">{formatBRL(totalDespesasGerais)}</span>
+                </div>
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-rose-100/85 font-sans truncate">Peso sobre o Caixa:</span>
+                  <span className="font-bold text-white shrink-0">
+                    {totalRevenuePaid > 0 ? `${proporcaoGastosSobreEntradas.toFixed(1)}%` : "0,0%"}
+                  </span>
+                </div>
               </div>
             </div>
 
-            {/* Cartão 4 — Dourado / Verde Neon (meta paga) / Vermelho (prejuízo): Sobra & Meta do Período */}
-            <div className={`relative overflow-hidden rounded-2xl border-2 p-4 flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5 min-w-0 ${
+            {/* Cartão 4 — Dourado / Verde Neon (meta paga) / Vermelho (prejuízo): 4. SOBRA & META DO PERÍODO */}
+            <div className={`relative overflow-hidden rounded-2xl border-2 p-3.5 flex flex-col justify-between transition-transform duration-200 hover:-translate-y-0.5 min-w-0 ${
               lucroLiquidoReal < 0
                 ? "border-rose-500/90 bg-gradient-to-br from-rose-600/35 via-[#3e0b16] to-[#1a0509] shadow-[0_0_26px_rgba(244,63,94,0.4),0_12px_28px_-8px_rgba(0,0,0,0.75),inset_0_1px_1px_rgba(255,255,255,0.3)]"
                 : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
@@ -2100,40 +2117,40 @@ export function FinancialReports({
                     ? "from-emerald-200/18"
                     : "from-yellow-200/18"
               }`} />
-              <div className="relative flex items-center gap-3">
-                <div className={`h-11 w-11 rounded-xl shrink-0 flex items-center justify-center border ${
+              <div className="relative flex items-center gap-2.5">
+                <div className={`h-8 w-8 rounded-lg shrink-0 flex items-center justify-center border ${
                   lucroLiquidoReal < 0
-                    ? "bg-gradient-to-br from-rose-300 via-rose-500 to-red-800 border-rose-200/75 shadow-[0_6px_16px_rgba(244,63,94,0.55),inset_0_1px_2px_rgba(255,255,255,0.55)]"
+                    ? "bg-gradient-to-br from-rose-300 via-rose-500 to-red-800 border-rose-200/75 shadow-[0_4px_12px_rgba(244,63,94,0.5),inset_0_1px_2px_rgba(255,255,255,0.55)]"
                     : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
-                      ? "bg-gradient-to-br from-emerald-300 via-emerald-500 to-green-700 border-emerald-100/80 shadow-[0_6px_16px_rgba(16,185,129,0.55),inset_0_1px_2px_rgba(255,255,255,0.6)]"
-                      : "bg-gradient-to-br from-yellow-200 via-amber-400 to-amber-700 border-yellow-100/80 shadow-[0_6px_16px_rgba(245,158,11,0.55),inset_0_1px_2px_rgba(255,255,255,0.6)]"
+                      ? "bg-gradient-to-br from-emerald-300 via-emerald-500 to-green-700 border-emerald-100/80 shadow-[0_4px_12px_rgba(16,185,129,0.5),inset_0_1px_2px_rgba(255,255,255,0.6)]"
+                      : "bg-gradient-to-br from-yellow-200 via-amber-400 to-amber-700 border-yellow-100/80 shadow-[0_4px_12px_rgba(245,158,11,0.5),inset_0_1px_2px_rgba(255,255,255,0.6)]"
                 }`}>
                   {lucroLiquidoReal >= 0 ? (
-                    <Wallet className={`h-5 w-5 drop-shadow-sm ${effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal ? "text-white" : "text-slate-950"}`} />
+                    <Wallet className={`h-4 w-4 drop-shadow-sm ${effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal ? "text-white" : "text-slate-950"}`} />
                   ) : (
-                    <TrendingDown className="h-5 w-5 text-white drop-shadow" />
+                    <TrendingDown className="h-4 w-4 text-white drop-shadow" />
                   )}
                 </div>
-                <div className={`h-8 w-px shrink-0 ${
+                <div className={`h-6 w-px shrink-0 ${
                   lucroLiquidoReal < 0
                     ? "bg-rose-300/30"
                     : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
                       ? "bg-emerald-200/35"
                       : "bg-amber-200/35"
                 }`} />
-                <span className={`text-[11px] font-black uppercase tracking-wider leading-tight ${
+                <span className={`text-[11px] font-black uppercase tracking-wider leading-tight truncate ${
                   lucroLiquidoReal < 0
                     ? "text-rose-50"
                     : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
                       ? "text-emerald-50"
                       : "text-amber-50"
                 }`}>
-                  4. Sobra & Meta do Período
+                  4. Sobra &amp; Meta do Período
                 </span>
               </div>
 
-              <div className="relative mt-3.5">
-                <span className={`block text-2xl xl:text-[26px] font-black font-mono tracking-tight truncate ${
+              <div className="relative">
+                <span className={`block text-2xl font-bold font-mono tracking-tight my-1.5 truncate ${
                   lucroLiquidoReal < 0
                     ? "text-rose-300 drop-shadow-[0_2px_12px_rgba(244,63,94,0.5)]"
                     : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
@@ -2142,52 +2159,31 @@ export function FinancialReports({
                 }`}>
                   {formatBRL(lucroLiquidoReal)}
                 </span>
-                <p className={`mt-1.5 text-[10.5px] font-bold leading-snug ${
-                  lucroLiquidoReal < 0
-                    ? "text-rose-100/95"
-                    : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
-                      ? "text-emerald-100/95"
-                      : "text-amber-100/95"
-                }`}>
-                  Entrou {formatBRL(totalRevenuePaid)} - Gastou {formatBRL(totalSaidasGeral)}
-                </p>
-
-                {effectivePeriodGoal > 0 ? (
-                  lucroLiquidoReal < effectivePeriodGoal ? (
-                    <div className="mt-2 rounded-lg border border-amber-400/50 bg-amber-500/15 px-2.5 py-1.5 text-[10px] font-extrabold text-amber-200 leading-snug">
-                      Destinado à Meta de {formatBRL(effectivePeriodGoal)} • Falta {formatBRL(goalBreakdown.faltaParaMeta)} para sobrar lucro livre
-                    </div>
-                  ) : (
-                    <div className="mt-2 rounded-lg border border-emerald-400/60 bg-emerald-500/15 px-2.5 py-1.5 text-[10px] font-extrabold text-emerald-200 leading-snug">
-                      Meta de {formatBRL(effectivePeriodGoal)} paga! • Lucro livre no bolso: {formatBRL(goalBreakdown.lucroLivreExcedente)}
-                    </div>
-                  )
-                ) : (
-                  <div className="mt-2 rounded-lg border border-slate-600/50 bg-slate-900/60 px-2.5 py-1.5 text-[10px] font-semibold text-slate-300 leading-snug">
-                    Sem meta fixa configurada para este período
-                  </div>
-                )}
               </div>
 
-              <div className={`relative mt-3 pt-2.5 border-t flex justify-between items-center text-[10px] font-mono gap-2 ${
+              <div className={`relative pt-1.5 border-t divide-y divide-white/10 text-xs font-mono ${
                 lucroLiquidoReal < 0
-                  ? "border-rose-300/25 text-rose-100/85"
+                  ? "border-rose-300/25"
                   : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
-                    ? "border-emerald-300/25 text-emerald-100/85"
-                    : "border-amber-200/25 text-amber-100/85"
+                    ? "border-emerald-300/25"
+                    : "border-amber-200/25"
               }`}>
-                <span>{effectivePeriodGoal > 0 ? "Progresso da meta:" : "Margem sobre entradas:"}</span>
-                <span className={`font-black shrink-0 ${
-                  lucroLiquidoReal < 0
-                    ? "text-rose-200"
-                    : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
-                      ? "text-emerald-200"
-                      : "text-yellow-200"
-                }`}>
-                  {effectivePeriodGoal > 0
-                    ? `${Math.max(0, Math.round(goalBreakdown.progressPercent))}%`
-                    : `${margemLucro.toFixed(1)}%`}
-                </span>
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-amber-50/85 font-sans truncate">Meta do Período:</span>
+                  <span className="font-bold text-white shrink-0">{formatBRL(effectivePeriodGoal)}</span>
+                </div>
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-amber-50/85 font-sans truncate">Falta p/ Bater Meta:</span>
+                  <span className="font-bold text-amber-300 shrink-0">
+                    {formatBRL(effectivePeriodGoal > 0 ? goalBreakdown.faltaParaMeta : 0)}
+                  </span>
+                </div>
+                <div className="flex justify-between items-center py-1 gap-2">
+                  <span className="text-amber-50/85 font-sans truncate">Lucro Livre (Acima Meta):</span>
+                  <span className="font-bold text-emerald-300 shrink-0">
+                    {formatBRL(effectivePeriodGoal > 0 ? goalBreakdown.lucroLivreExcedente : Math.max(0, lucroLiquidoReal))}
+                  </span>
+                </div>
               </div>
             </div>
           </div>

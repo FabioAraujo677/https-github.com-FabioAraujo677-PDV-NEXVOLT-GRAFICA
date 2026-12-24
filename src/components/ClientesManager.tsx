@@ -20,6 +20,7 @@ import {
   loadOfflineMirror,
   saveOfflineMirror,
 } from "../utils/offlineSyncQueue";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
 
 interface Cliente {
   id: string;
@@ -102,10 +103,11 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
   const [searchTerm, setSearchTerm] = useState<string>("");
+  const debouncedSearchTerm = useDebouncedValue(searchTerm, 350);
   const [visibleClientsCount, setVisibleClientsCount] = useState<number>(30);
   useEffect(() => {
     setVisibleClientsCount(30);
-  }, [searchTerm]);
+  }, [debouncedSearchTerm]);
   const [selectedCliente, setSelectedCliente] = useState<Cliente | null>(null);
   
   // Form states
@@ -475,7 +477,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
   const filteredClientes = React.useMemo(() => {
     const safeUnified = Array.isArray(allUnifiedClientes) ? allUnifiedClientes : [];
     return safeUnified.filter(c => {
-      const term = searchTerm.toLowerCase().trim();
+      const term = debouncedSearchTerm.toLowerCase().trim();
       if (!term) return true;
       return (
         c.name.toLowerCase().includes(term) ||
@@ -487,7 +489,7 @@ export const ClientesManager: React.FC<ClientesManagerProps> = ({
         (c.isVirtual && "não cadastrado".includes(term))
       );
     });
-  }, [allUnifiedClientes, searchTerm]);
+  }, [allUnifiedClientes, debouncedSearchTerm]);
 
   // Calculate matching sales/budgets for a client
   const getClientSales = (cliente: Cliente) => {

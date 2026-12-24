@@ -12,7 +12,11 @@ import {
   X,
   Mail,
 } from "lucide-react";
-import { ActiveSessionRecord } from "../utils/activeSessions";
+import {
+  ActiveSessionRecord,
+  DeviceType,
+  inferDeviceTypeFromName,
+} from "../utils/activeSessions";
 
 interface ActiveSessionsModalProps {
   isOpen: boolean;
@@ -21,10 +25,11 @@ interface ActiveSessionsModalProps {
   currentDeviceId: string;
   accountLabel: string;
   isRefreshing: boolean;
-  tableMissing: boolean;
   disconnectingId: string | null;
+  disconnectingAll: boolean;
   onRefresh: () => void;
   onDisconnect: (session: ActiveSessionRecord) => void;
+  onDisconnectAllOthers: () => void;
 }
 
 function formatEntryTime(iso: string): string {
@@ -49,7 +54,7 @@ function formatRelativeSeen(iso: string): string {
   return `há ${min} min`;
 }
 
-function DeviceIcon({ type }: { type: ActiveSessionRecord["device_type"] }) {
+function DeviceIcon({ type }: { type: DeviceType }) {
   if (type === "mobile") return <Smartphone className="h-5 w-5 text-cyan-300" />;
   if (type === "tablet") return <Tablet className="h-5 w-5 text-violet-300" />;
   return <Monitor className="h-5 w-5 text-emerald-300" />;
@@ -62,16 +67,19 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
   currentDeviceId,
   accountLabel,
   isRefreshing,
-  tableMissing,
   disconnectingId,
+  disconnectingAll,
   onRefresh,
   onDisconnect,
+  onDisconnectAllOthers,
 }) => {
-  const [confirmDisconnectId, setConfirmDisconnectId] = useState<string | null>(null);
+  const [confirmDisconnectKey, setConfirmDisconnectKey] = useState<string | null>(null);
+  const [confirmAllOthers, setConfirmAllOthers] = useState(false);
 
   useEffect(() => {
     if (!isOpen) {
-      setConfirmDisconnectId(null);
+      setConfirmDisconnectKey(null);
+      setConfirmAllOthers(false);
       return;
     }
     const handleKey = (e: KeyboardEvent) => {
@@ -82,6 +90,10 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
   }, [isOpen, onClose]);
 
   if (!isOpen || typeof document === "undefined") return null;
+
+  const otherSessionsCount = sessions.filter(
+    (s) => s.device_id !== currentDeviceId
+  ).length;
 
   return createPortal(
     <div
@@ -136,25 +148,19 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
           </div>
         </div>
 
-        {/* Optional info banner if SuperDB SQL hasn't been executed yet */}
-        {tableMissing && (
-          <div className="rounded-xl border border-amber-500/35 bg-amber-950/35 px-3 py-2 text-[11px] text-amber-200 leading-snug">
-            Para enxergar e desconectar outros aparelhos em tempo real, execute o
-            script SQL atualizado (tabela <span className="font-mono font-bold">sessoes_ativas</span>)
-            no seu painel do SuperDB.
-          </div>
-        )}
-
         {/* Active device list */}
         <div className="space-y-2.5">
           {sessions.map((session) => {
+            const sessionKey = session.id || session.device_id;
             const isCurrent = session.device_id === currentDeviceId;
-            const isBusy = disconnectingId === session.id;
-            const isConfirming = confirmDisconnectId === session.id;
+            const isBusy =
+              disconnectingId === session.device_id || disconnectingId === session.id;
+            const isConfirming = confirmDisconnectKey === sessionKey;
+            const deviceType = inferDeviceTypeFromName(session.device_name);
 
             return (
               <div
-                key={session.id}
+                key={sessionKey}
                 className={`rounded-xl border p-3 transition-colors ${
                   isCurrent
                     ? "bg-emerald-950/25 border-emerald-400/45"
@@ -170,7 +176,7 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
                           : "bg-slate-950 border-slate-700/80"
                       }`}
                     >
-                      <DeviceIcon type={session.device_type} />
+                      <DeviceIcon type={deviceType} />
                     </div>
 
                     <div className="min-w-0 flex-1 space-y-1">
@@ -190,7 +196,7 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
                         <span className="inline-flex items-center gap-1 truncate max-w-full">
                           <Mail className="h-3 w-3 text-cyan-400 shrink-0" />
                           <span className="truncate">
-                            {session.email || session.user_name}
+                            {session.email || accountLabel}
                           </span>
                         </span>
                         <span className="inline-flex items-center gap-1 text-slate-400">
@@ -218,7 +224,7 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
                       <>
                         <button
                           type="button"
-                          onClick={() => setConfirmDisconnectId(null)}
+                          onClick={() => setConfirmDisconnectKey(null)}
                           className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
                         >
                           Cancelar
@@ -227,7 +233,7 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
                           type="button"
                           disabled={isBusy}
                           onClick={() => {
-                            setConfirmDisconnectId(null);
+                            setConfirmDisconnectKey(null);
                             onDisconnect(session);
                           }}
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-black uppercase bg-rose-600 hover:bg-rose-500 text-white cursor-pointer disabled:opacity-60"
@@ -239,12 +245,12 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
                     ) : (
                       <button
                         type="button"
-                        disabled={isBusy}
-                        onClick={() => setConfirmDisconnectId(session.id)}
+                        disabled={isBusy || disconnectingAll}
+                        onClick={() => setConfirmDisconnectKey(sessionKey)}
                         className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-extrabold bg-rose-500/15 hover:bg-rose-600 text-rose-300 hover:text-white border border-rose-500/45 cursor-pointer disabled:opacity-60 transition-colors"
                       >
                         <LogOut className="h-3.5 w-3.5" />
-                        {isBusy ? "Desconectando..." : "Desconectar Aparelho"}
+                        {isBusy ? "Desconectando..." : "Desconectar"}
                       </button>
                     )}
                   </div>
@@ -254,9 +260,62 @@ export const ActiveSessionsModal: React.FC<ActiveSessionsModalProps> = ({
           })}
         </div>
 
+        {/* Red Disconnect All Other Devices action bar */}
+        <div className="pt-1">
+          {confirmAllOthers ? (
+            <div className="rounded-xl border border-rose-500/60 bg-rose-950/50 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+              <span className="text-xs font-bold text-rose-100">
+                Encerrar imediatamente a sessão de todos os outros{" "}
+                {otherSessionsCount}{" "}
+                {otherSessionsCount === 1 ? "aparelho" : "aparelhos"}?
+              </span>
+              <div className="flex items-center justify-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setConfirmAllOthers(false)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  disabled={disconnectingAll}
+                  onClick={() => {
+                    setConfirmAllOthers(false);
+                    onDisconnectAllOthers();
+                  }}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-black uppercase bg-rose-600 hover:bg-rose-500 text-white cursor-pointer disabled:opacity-60 shadow-[0_0_16px_rgba(244,63,94,0.45)]"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  {disconnectingAll ? "Deslogando..." : "Confirmar"}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <button
+              type="button"
+              disabled={otherSessionsCount === 0 || disconnectingAll}
+              onClick={() => setConfirmAllOthers(true)}
+              title={
+                otherSessionsCount === 0
+                  ? "Nenhum outro aparelho online conectado nesta conta"
+                  : "Deslogar todos os outros aparelhos desta conta"
+              }
+              className="w-full py-2.5 px-4 rounded-xl text-xs font-black uppercase tracking-wide flex items-center justify-center gap-2 bg-rose-600 hover:bg-rose-500 disabled:bg-rose-950/40 disabled:text-rose-300/45 disabled:border-rose-500/20 text-white border border-rose-400/55 shadow-[0_4px_18px_rgba(225,29,72,0.35)] disabled:shadow-none cursor-pointer disabled:cursor-not-allowed transition-all"
+            >
+              <LogOut className="h-4 w-4 shrink-0" />
+              <span>
+                {disconnectingAll
+                  ? "Deslogando outros aparelhos..."
+                  : "DESLOGAR TODOS OS OUTROS APARELHOS"}
+              </span>
+            </button>
+          )}
+        </div>
+
         {/* Security footer note */}
         <div className="rounded-xl bg-slate-950/70 border border-slate-800 px-3 py-2 text-[10px] text-slate-400 leading-snug">
-          🔒 Lista isolada exclusivamente para este login. Outras lojas ou contas
+          Lista isolada exclusivamente para este login. Outras lojas ou contas
           nunca aparecem aqui. Ao entrar em um novo aparelho com sua conta, você
           receberá um aviso sonoro automático.
         </div>

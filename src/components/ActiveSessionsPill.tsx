@@ -5,11 +5,14 @@ import {
   HEARTBEAT_INTERVAL_MS,
   POLL_INTERVAL_MS,
   buildLocalCurrentSession,
+  disconnectAllOtherDeviceSessions,
   disconnectRemoteDeviceSession,
   fetchOnlineSessionsForUser,
   getApproximateLocation,
   getOrCreateDeviceId,
+  isPrimaryOrMasterAdmin,
   playNewLoginSecurityChime,
+  subscribeToActiveSessionsRealtime,
   upsertCurrentSessionHeartbeat,
 } from "../utils/activeSessions";
 import { emitGlobalToast } from "../utils/globalFeedback";
@@ -17,7 +20,7 @@ import { ActiveSessionsModal } from "./ActiveSessionsModal";
 
 interface ActiveSessionsPillProps {
   currentUser: User;
-  onForceLogout?: () => void;
+  onForceLogout?: (options?: { remoteForceLogout?: boolean }) => void;
 }
 
 export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
@@ -25,6 +28,7 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
   onForceLogout,
 }: ActiveSessionsPillProps) {
   const userId = String(currentUser?.id || "").trim();
+  const isAdminMonitor = isPrimaryOrMasterAdmin(currentUser);
   const deviceIdRef = useRef<string>(getOrCreateDeviceId());
   const locationRef = useRef<string>("Localização não identificada");
   const knownOnlineDevicesRef = useRef<Set<string>>(new Set());
@@ -36,22 +40,15 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
   );
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [tableMissing, setTableMissing] = useState(false);
   const [disconnectingId, setDisconnectingId] = useState<string | null>(null);
+  const [disconnectingAll, setDisconnectingAll] = useState(false);
 
   const handleForcedDisconnect = useCallback(() => {
     if (revocationHandledRef.current) return;
     revocationHandledRef.current = true;
     playNewLoginSecurityChime();
-    emitGlobalToast(
-      "Esta sessão foi desconectada por outro aparelho.",
-      "warning",
-      { title: "Sessão Encerrada", silent: true, duration: 5000 }
-    );
     if (onForceLogout) {
-      window.setTimeout(() => {
-        onForceLogout();
-      }, 1200);
+      onForceLogout({ remoteForceLogout: true });
     }
   }, [onForceLogout]);
 
@@ -61,7 +58,6 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
       if (showSpinner) setIsRefreshing(true);
       try {
         const result = await fetchOnlineSessionsForUser(currentUser);
-        setTableMissing(result.tableMissing);
 
         if (result.currentRevoked) {
           handleForcedDisconnect();
@@ -70,7 +66,9 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
 
         setSessions(result.sessions);
 
-        // Detect newly connected devices on THIS SAME account (excluding current device)
+        // Only primary Admin / Master Admin receives sound chime & alerts for new logins
+        if (!isAdminMonitor) return;
+
         const currentIds = new Set(result.sessions.map((s) => s.device_id));
         if (!hasSeededKnownDevicesRef.current) {
           knownOnlineDevicesRef.current = currentIds;
@@ -99,7 +97,7 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
         if (showSpinner) setIsRefreshing(false);
       }
     },
-    [currentUser, userId, handleForcedDisconnect]
+    [currentUser, userId, isAdminMonitor, handleForcedDisconnect]
   );
 
   // Reset tracking when account changes
@@ -109,49 +107,61 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
     revocationHandledRef.current = false;
   }, [userId]);
 
-  // Initial registration, non-blocking location lookup, 45s heartbeat, and 12s visibility-aware polling
+  // Registration, 30s heartbeat, Realtime listener, and 10s check (active for BOTH Admin & sub-users)
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
 
     const init = async () => {
-      // 1. Register immediately without waiting for IP geolocation
-      const firstBeat = await upsertCurrentSessionHeartbeat(currentUser, {
-        isFreshLogin: true,
-      });
+      const firstBeat = await upsertCurrentSessionHeartbeat(currentUser);
       if (cancelled) return;
-      setTableMissing(firstBeat.tableMissing);
+      if (firstBeat.forcedLogout) {
+        handleForcedDisconnect();
+        return;
+      }
 
-      // 2. Fetch active devices list immediately
       await refreshSessionsList(false);
 
-      // 3. Resolve approximate city/state asynchronously (never blocks screen)
       const loc = await getApproximateLocation();
       if (cancelled) return;
       locationRef.current = loc;
       if (loc && loc !== "Localização não identificada") {
-        await upsertCurrentSessionHeartbeat(currentUser, {
-          isFreshLogin: false,
+        const geoBeat = await upsertCurrentSessionHeartbeat(currentUser, {
           location: loc,
         });
+        if (!cancelled && geoBeat.forcedLogout) {
+          handleForcedDisconnect();
+        }
       }
     };
 
     void init();
 
-    // Heartbeat every 45 seconds while tab is open
+    // Realtime subscription on sessoes_ativas filtered by user_id
+    const unsubscribeRealtime = subscribeToActiveSessionsRealtime(
+      userId,
+      deviceIdRef.current,
+      {
+        onForceLogoutSelf: handleForcedDisconnect,
+        onSessionsChanged: () => {
+          void refreshSessionsList(false);
+        },
+      }
+    );
+
+    // Heartbeat every 30 seconds
     const heartbeatTimer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void upsertCurrentSessionHeartbeat(currentUser, {
         location: locationRef.current,
       }).then((res) => {
-        if (!res.ok && res.record.is_active === false) {
+        if (res.forcedLogout) {
           handleForcedDisconnect();
         }
       });
     }, HEARTBEAT_INTERVAL_MS);
 
-    // Lightweight poll every 12 seconds to detect new logins & remote disconnects
+    // Periodic poll every 15 seconds to enforce immediate remote logout & refresh list
     const pollTimer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void refreshSessionsList(false);
@@ -172,6 +182,7 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
 
     return () => {
       cancelled = true;
+      unsubscribeRealtime();
       window.clearInterval(heartbeatTimer);
       window.clearInterval(pollTimer);
       document.removeEventListener("visibilitychange", handleVisibility);
@@ -180,12 +191,14 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
   }, [currentUser, userId, refreshSessionsList, handleForcedDisconnect]);
 
   const handleDisconnect = async (target: ActiveSessionRecord) => {
-    if (!userId) return;
-    setDisconnectingId(target.id);
+    if (!userId || !isAdminMonitor) return;
+    setDisconnectingId(target.device_id);
     try {
       const res = await disconnectRemoteDeviceSession(userId, target);
       if (res.success) {
-        setSessions((prev) => prev.filter((s) => s.id !== target.id));
+        setSessions((prev) =>
+          prev.filter((s) => s.device_id !== target.device_id)
+        );
         knownOnlineDevicesRef.current.delete(target.device_id);
         emitGlobalToast(
           `Aparelho desconectado: ${target.device_name}`,
@@ -198,6 +211,40 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
       setDisconnectingId(null);
     }
   };
+
+  const handleDisconnectAllOthers = async () => {
+    if (!userId || !isAdminMonitor) return;
+    setDisconnectingAll(true);
+    try {
+      const res = await disconnectAllOtherDeviceSessions(
+        userId,
+        deviceIdRef.current
+      );
+      if (res.success) {
+        setSessions((prev) =>
+          prev.filter((s) => s.device_id === deviceIdRef.current)
+        );
+        knownOnlineDevicesRef.current = new Set([deviceIdRef.current]);
+        emitGlobalToast(
+          "Todos os outros aparelhos foram desconectados.",
+          "status"
+        );
+      } else {
+        emitGlobalToast(
+          res.error || "Não foi possível desconectar os outros aparelhos.",
+          "error"
+        );
+      }
+    } finally {
+      setDisconnectingAll(false);
+    }
+  };
+
+  // Attendants / sub-users register silently and listen for remote force_logout,
+  // but NEVER see the header pill or disconnect modal.
+  if (!isAdminMonitor) {
+    return null;
+  }
 
   const onlineCount = Math.max(1, sessions.length);
 
@@ -223,10 +270,11 @@ export const ActiveSessionsPill = React.memo(function ActiveSessionsPill({
         currentDeviceId={deviceIdRef.current}
         accountLabel={currentUser.email || currentUser.username || currentUser.name}
         isRefreshing={isRefreshing}
-        tableMissing={tableMissing}
         disconnectingId={disconnectingId}
+        disconnectingAll={disconnectingAll}
         onRefresh={() => void refreshSessionsList(true)}
         onDisconnect={(s) => void handleDisconnect(s)}
+        onDisconnectAllOthers={() => void handleDisconnectAllOthers()}
       />
     </>
   );

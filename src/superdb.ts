@@ -42,6 +42,7 @@ import { broadcastRealtime, realtimeManager } from "./realtime";
 import { extractSettingsFromBusinessHours, packBusinessHoursWithSettings } from "./utils/companySettingsSerializer";
 import { dedupeById } from "./utils/dedupe";
 import { sanitizeImageOrUrl, sanitizeRecordForDb, sanitizeTextInput } from "./utils/sanitize";
+import { beginPendingWrite, endPendingWrite } from "./utils/atomicSync";
 
 export {
   superdb,
@@ -305,6 +306,7 @@ export function clearAllTenantBrowserCache(options?: { keepAuthSession?: boolean
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
       if (!key) continue;
+      if (key === "NUCLEO_DEVICE_UNIQUE_ID") continue;
       if (options?.keepAuthSession && (preservedAuthKeys.has(key) || key.startsWith("sb-"))) {
         continue;
       }
@@ -1821,37 +1823,50 @@ const parseCleanPhoneAndMeta = (rawPhone: any, rawDeliveryAddress?: any) => {
   return { phoneStr, metaObj, deliveryAddress };
 };
 
-export async function dbGetSales(userId?: string): Promise<Sale[]> {
+export async function dbGetSales(
+  userId?: string,
+  options?: { limit?: number }
+): Promise<Sale[]> {
   const client = getSuperdb();
   if (!client) return [];
   const companyId = resolveCompanyId(userId);
   if (!companyId) return [];
   const ownerUserId = getAuthenticatedOwnerUserId(userId) || companyId;
   const allowedIds = buildTenantAllowedSet(userId, [companyId, ownerUserId]);
+  const limitCount =
+    typeof options?.limit === "number" && options.limit > 0
+      ? Math.floor(options.limit)
+      : 0;
 
   try {
-    let { data, error } = await client
+    let query = client
       .from("sales")
       .select("*")
       .eq("company_id", companyId)
       .order("created_at", { ascending: false });
+    if (limitCount > 0) query = query.limit(limitCount);
+    let { data, error } = await query;
 
     if (error && isMissingColumnError(error, "created_at")) {
-      const retryDate = await client
+      let retryDateQuery = client
         .from("sales")
         .select("*")
         .eq("company_id", companyId)
         .order("date", { ascending: false });
+      if (limitCount > 0) retryDateQuery = retryDateQuery.limit(limitCount);
+      const retryDate = await retryDateQuery;
       data = retryDate.data;
       error = retryDate.error;
     }
 
     if (error && isMissingColumnError(error, "company_id")) {
-      const retry = await client
+      let retryOwnerQuery = client
         .from("sales")
         .select("*")
         .eq("user_id", ownerUserId)
         .order("created_at", { ascending: false });
+      if (limitCount > 0) retryOwnerQuery = retryOwnerQuery.limit(limitCount);
+      const retry = await retryOwnerQuery;
       data = retry.data;
       error = retry.error;
     }
@@ -2082,13 +2097,18 @@ export async function dbSaveSale(arg1: Sale | string, arg2?: string | Sale): Pro
       segment: saleSegment,
     };
 
-    const { error } = await safeTableUpsert(client, "sales", payload);
-    if (error) {
-      console.error("[dbSaveSale Error]:", error);
-      return false;
+    beginPendingWrite();
+    try {
+      const { error } = await safeTableUpsert(client, "sales", payload);
+      if (error) {
+        console.error("[dbSaveSale Error]:", error);
+        return false;
+      }
+      broadcastRealtime(companyId, "sales_updated", { sale });
+      return true;
+    } finally {
+      endPendingWrite();
     }
-    broadcastRealtime(companyId, "sales_updated", { sale });
-    return true;
   } catch (err: any) {
     console.error("[dbSaveSale Exception]:", err);
     return false;
@@ -2113,6 +2133,7 @@ export async function dbDeleteSaleDetailed(
     return { success: false, error: "Empresa não identificada para exclusão." };
   }
 
+  beginPendingWrite();
   try {
     let deletedCount = 0;
     let lastError: any = null;
@@ -2206,6 +2227,8 @@ export async function dbDeleteSaleDetailed(
       success: false,
       error: err?.message || "Falha de comunicação ao excluir o pedido no SuperDB.",
     };
+  } finally {
+    endPendingWrite();
   }
 }
 
@@ -2327,12 +2350,17 @@ export async function dbSaveExpense(arg1: Expense | string, arg2?: string | Expe
       created_at: (expense as any).created_at || expense.date || nowIso
     };
 
-    const { error } = await safeTableUpsert(client, "expenses", payload);
-    if (error) {
-      return { success: false, error: error.message };
+    beginPendingWrite();
+    try {
+      const { error } = await safeTableUpsert(client, "expenses", payload);
+      if (error) {
+        return { success: false, error: error.message };
+      }
+      broadcastRealtime(companyId, "expenses_updated", { expense: { ...expense, id: expId, segmento: expSeg } });
+      return { success: true };
+    } finally {
+      endPendingWrite();
     }
-    broadcastRealtime(companyId, "expenses_updated", { expense: { ...expense, id: expId, segmento: expSeg } });
-    return { success: true };
   } catch (err: any) {
     return { success: false, error: err?.message || "Erro ao salvar despesa" };
   }

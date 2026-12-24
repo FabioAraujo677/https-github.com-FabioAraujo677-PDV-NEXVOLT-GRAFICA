@@ -28,6 +28,7 @@ import { BusinessSegment, CatalogProduct, CompanyProfile, DeletionAuditRecord, U
 import { getSuperdb, isSuperDbConfigured, notifyRealtimeSync, dbGetCatalogProducts, dbSaveCatalogProduct as apiSaveCatalogProduct, dbDeleteCatalogProduct, parsePriceInput, resolveCompanyId } from "../superdb";
 import { saveLocalDeletionAuditRecord } from "../utils/deletionAudit";
 import { dedupeById } from "../utils/dedupe";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import { emitGlobalToast } from "../utils/globalFeedback";
 import { setProductSegmentInCache } from "../utils/segmentStorage";
 import {
@@ -130,11 +131,12 @@ export function ProductCatalogManager({
 
   // Filtering and Success States
   const [searchTerm, setSearchTerm] = useState("");
+  const debouncedSearchTerm = useDebouncedValue(searchTerm, 350);
   const [stockFilter, setStockFilter] = useState<"all" | "low" | "out" | "profitable">("all");
   const [visibleProductsCount, setVisibleProductsCount] = useState(30);
   useEffect(() => {
     setVisibleProductsCount(30);
-  }, [searchTerm, selectedSegmentFilter, selectedCategoryFilter, stockFilter]);
+  }, [debouncedSearchTerm, selectedSegmentFilter, selectedCategoryFilter, stockFilter]);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
@@ -635,7 +637,7 @@ export function ProductCatalogManager({
 
   // Filter Catalog Items
   const filteredProductsBySearch = segmentMatchedProducts.filter(p => {
-    const matchesSearch = (p.description || "").toLowerCase().includes(searchTerm.toLowerCase());
+    const matchesSearch = (p.description || "").toLowerCase().includes(debouncedSearchTerm.toLowerCase());
     if (!matchesSearch) return false;
     if (normalizeCategoryKey(selectedCategoryFilter) !== "todas") {
       const cat = resolveProductCategory(p, productMetaMap);
@@ -662,7 +664,7 @@ export function ProductCatalogManager({
 
   // Filter Deleted Items
   const displayDeletedProducts = safeDeletedProducts.filter(p =>
-    (p.description || "").toLowerCase().includes(searchTerm.toLowerCase())
+    (p.description || "").toLowerCase().includes(debouncedSearchTerm.toLowerCase())
   );
 
   return (

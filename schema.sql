@@ -993,22 +993,25 @@ CREATE INDEX IF NOT EXISTS idx_lembretes_user_id ON lembretes(user_id);
 
 -- Sessões ativas por login/conta (Aparelhos Online Agora — isolado estritamente por user_id)
 CREATE TABLE IF NOT EXISTS sessoes_ativas (
-  id TEXT PRIMARY KEY,
+  id TEXT PRIMARY KEY DEFAULT gen_random_uuid()::text,
   user_id TEXT NOT NULL,
   email TEXT,
-  user_name TEXT,
   device_id TEXT NOT NULL,
   device_name TEXT NOT NULL,
-  device_type TEXT DEFAULT 'desktop',
   location TEXT DEFAULT 'Localização não identificada',
   logged_in_at TIMESTAMPTZ DEFAULT NOW(),
   last_seen_at TIMESTAMPTZ DEFAULT NOW(),
-  is_active BOOLEAN DEFAULT true,
-  revoked_at TIMESTAMPTZ,
-  created_at TIMESTAMPTZ DEFAULT NOW(),
-  updated_at TIMESTAMPTZ DEFAULT NOW()
+  force_logout BOOLEAN DEFAULT false,
+  UNIQUE (user_id, device_id)
 );
 
+ALTER TABLE sessoes_ativas ADD COLUMN IF NOT EXISTS email TEXT;
+ALTER TABLE sessoes_ativas ADD COLUMN IF NOT EXISTS location TEXT DEFAULT 'Localização não identificada';
+ALTER TABLE sessoes_ativas ADD COLUMN IF NOT EXISTS logged_in_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE sessoes_ativas ADD COLUMN IF NOT EXISTS last_seen_at TIMESTAMPTZ DEFAULT NOW();
+ALTER TABLE sessoes_ativas ADD COLUMN IF NOT EXISTS force_logout BOOLEAN DEFAULT false;
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessoes_ativas_user_device ON sessoes_ativas(user_id, device_id);
 CREATE INDEX IF NOT EXISTS idx_sessoes_ativas_user_id ON sessoes_ativas(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessoes_ativas_last_seen ON sessoes_ativas(last_seen_at DESC);
 

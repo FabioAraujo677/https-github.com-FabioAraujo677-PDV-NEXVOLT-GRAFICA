@@ -8,6 +8,8 @@ import { RemindersCalendarModal } from "./RemindersCalendarModal";
 import { CalculatorModal } from "./CalculatorModal";
 import { emitGlobalToast } from "../utils/globalFeedback";
 import { ActiveSessionsPill } from "./ActiveSessionsPill";
+import { LiveClock } from "./LiveClock";
+import { HeaderStats } from "./HeaderStats";
 
 interface HeaderProps {
   activeTab: "sale" | "papelaria" | "celular" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "orcamento";
@@ -16,7 +18,7 @@ interface HeaderProps {
   companyLogo?: string | null;
   currentUser?: User | null;
   onLogout?: () => void;
-  onForceLogout?: () => void;
+  onForceLogout?: (options?: { remoteForceLogout?: boolean }) => void;
   dailyMetaGoal: number;
   todayNetProfitLive: number;
   todayRevenue?: number;
@@ -60,81 +62,6 @@ interface HeaderProps {
   onProfitCardClick?: () => void;
   onGoalCardClick?: () => void;
 }
-
-const FuturisticHeaderClock = React.memo(function FuturisticHeaderClock() {
-  const [now, setNow] = React.useState(() => new Date());
-
-  React.useEffect(() => {
-    const timer = setInterval(() => {
-      setNow(new Date());
-    }, 1000);
-    return () => clearInterval(timer);
-  }, []);
-
-  const hours = now.getHours().toString().padStart(2, "0");
-  const minutes = now.getMinutes().toString().padStart(2, "0");
-  const seconds = now.getSeconds().toString().padStart(2, "0");
-  const formattedWeekday = now.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "").toUpperCase();
-  const formattedDay = now.toLocaleDateString("pt-BR", { day: "2-digit" });
-  const formattedMonth = now.toLocaleDateString("pt-BR", { month: "long" });
-
-  return (
-    <div className="flex flex-wrap items-center gap-1.5 md:gap-2.5 select-none">
-      {/* Relógio Digital Maior e Futurista */}
-      <div className="relative group">
-        <div className="absolute -inset-0.5 bg-gradient-to-r from-cyan-500 via-emerald-400 to-brand-magenta rounded-xl blur-[3px] opacity-45 group-hover:opacity-75 transition duration-500" />
-        
-        <div className="relative flex items-center gap-1.5 md:gap-2 px-2 py-1 md:px-3 md:py-1.5 bg-slate-950/90 border border-cyan-500/40 rounded-xl shadow-[0_0_15px_rgba(6,182,212,0.2)] backdrop-blur-md">
-          <div className="flex items-center font-mono font-black tracking-tight">
-            {/* Horas */}
-            <span className="text-sm md:text-2xl text-cyan-300 drop-shadow-[0_0_10px_rgba(6,182,212,0.85)]">
-              {hours}
-            </span>
-
-            {/* Dois Pontos Neon */}
-            <span className="text-xs md:text-xl text-brand-magenta animate-pulse px-0.5 pb-0.5 drop-shadow-[0_0_8px_rgba(236,72,153,0.9)]">
-              :
-            </span>
-
-            {/* Minutos */}
-            <span className="text-sm md:text-2xl text-cyan-300 drop-shadow-[0_0_10px_rgba(6,182,212,0.85)]">
-              {minutes}
-            </span>
-
-            {/* Dois Pontos Neon */}
-            <span className="text-xs md:text-lg text-brand-magenta animate-pulse px-0.5 pb-0.5 drop-shadow-[0_0_8px_rgba(236,72,153,0.9)]">
-              :
-            </span>
-
-            {/* Segundos */}
-            <span className="text-xs md:text-xl text-emerald-400 drop-shadow-[0_0_10px_rgba(52,211,153,0.85)] font-bold">
-              {seconds}
-            </span>
-          </div>
-
-          <div className="h-5 w-px bg-slate-800 mx-0.5 hidden md:block" />
-
-          {/* Indicador Pulsante Futurista */}
-          <span className="relative flex h-2 w-2">
-            <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-cyan-400 opacity-75"></span>
-            <span className="relative inline-flex rounded-full h-2 w-2 bg-cyan-500"></span>
-          </span>
-        </div>
-      </div>
-
-      {/* Data na Sequência */}
-      <div className="flex items-center gap-1.5 md:gap-2 px-2 py-1 md:px-3 md:py-1.5 bg-slate-950/85 border border-slate-800/80 hover:border-brand-magenta/40 rounded-xl text-slate-200 text-[11px] md:text-xs shadow-inner transition-colors max-w-full min-w-0">
-        <Calendar className="h-3.5 w-3.5 md:h-4 md:w-4 text-brand-magenta shrink-0" />
-        <span className="px-1.5 py-0.5 rounded bg-brand-magenta/15 text-brand-magenta font-mono font-black text-[9px] uppercase border border-brand-magenta/30 shrink-0">
-          {formattedWeekday}
-        </span>
-        <span className="font-semibold text-slate-100 capitalize truncate">
-          {formattedDay} de {formattedMonth}
-        </span>
-      </div>
-    </div>
-  );
-});
 
 export const Header = React.memo(function Header({ 
   activeTab, 
@@ -475,187 +402,33 @@ export const Header = React.memo(function Header({
 
             {/* Relógio Digital Futurista com Data */}
             <div className="max-w-full min-w-0">
-              <FuturisticHeaderClock />
+              <LiveClock />
             </div>
           </div>
 
           {/* Direita: 4 Mini-Cards Financeiros Dinâmicos e Clicáveis (Atalhos Rápidos) */}
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-1.5 sm:gap-2 w-full 2xl:w-auto 2xl:min-w-[680px] min-w-0">
-            {/* Card 1 (Verde Esmeralda Neon): Receitas do Período -> Painel (Vendas) */}
-            <button
-              type="button"
-              onClick={() => (onRevenueCardClick ? onRevenueCardClick() : setActiveTab("dashboard"))}
-              title="Abrir Painel de Vendas filtrado neste período"
-              className="text-left cursor-pointer flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-emerald-400/50 rounded-2xl shadow-[0_0_18px_rgba(16,185,129,0.2)] hover:border-emerald-300 hover:bg-emerald-950/30 hover:-translate-y-0.5 active:translate-y-0 transition-all min-w-0 w-full focus:outline-none focus:ring-2 focus:ring-emerald-400/60"
-            >
-              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-emerald-500/20 border border-emerald-400/45 flex items-center justify-center text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.25)] shrink-0">
-                <TrendingUp className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
-              </div>
-              <div className="leading-tight min-w-0 flex-1">
-                <span className="text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider text-emerald-300/90 block whitespace-nowrap truncate">
-                  {resolvedRevenueLabel}
-                </span>
-                <span className="text-sm md:text-base xl:text-[15px] font-mono font-black text-white tabular-nums block truncate">
-                  {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayRevenue.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                </span>
-                <span className="text-[8.5px] font-mono text-emerald-300/70 block whitespace-nowrap truncate">
-                  Ver vendas do período
-                </span>
-              </div>
-            </button>
-
-            {/* Card 2 (Magenta/Rosa Neon): Despesas do Período -> Aba Despesas */}
-            <button
-              type="button"
-              onClick={() => (onExpenseCardClick ? onExpenseCardClick() : setActiveTab("gastos"))}
-              title="Abrir aba Despesas filtrada neste período"
-              className="text-left cursor-pointer flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border border-pink-500/50 rounded-2xl shadow-[0_0_18px_rgba(236,72,153,0.2)] hover:border-pink-300 hover:bg-pink-950/30 hover:-translate-y-0.5 active:translate-y-0 transition-all min-w-0 w-full focus:outline-none focus:ring-2 focus:ring-pink-400/60"
-            >
-              <div className="h-7 w-7 xl:h-8 xl:w-8 rounded-xl bg-pink-500/20 border border-pink-400/45 flex items-center justify-center text-pink-300 shadow-[0_0_10px_rgba(236,72,153,0.25)] shrink-0">
-                <TrendingDown className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
-              </div>
-              <div className="leading-tight min-w-0 flex-1">
-                <span className="text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider text-pink-300/90 block whitespace-nowrap truncate">
-                  {resolvedExpenseLabel}
-                </span>
-                <span className="text-sm md:text-base xl:text-[15px] font-mono font-black text-white tabular-nums block truncate">
-                  {hideMetaValues ? "R$ ••••••" : `R$ ${effectiveTodayExpense.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                </span>
-                <span className="text-[8.5px] font-mono text-pink-300/70 block whitespace-nowrap truncate">
-                  Custos + despesas manuais
-                </span>
-              </div>
-            </button>
-
-            {/* Card 3 (Lucro Líquido Real após Meta Fixa): -> Aba Relatórios */}
-            <button
-              type="button"
-              onClick={() => (onProfitCardClick ? onProfitCardClick() : setActiveTab("relatorios"))}
-              title="Abrir aba Relatórios (Demonstrativo Financeiro)"
-              className={`text-left cursor-pointer flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl hover:-translate-y-0.5 active:translate-y-0 transition-all min-w-0 w-full focus:outline-none focus:ring-2 ${
-              isOperacionalNegative
-                ? "border-rose-500/60 shadow-[0_0_18px_rgba(244,63,94,0.25)] hover:border-rose-300 hover:bg-rose-950/30 focus:ring-rose-400/60"
-                : hasExceededMeta
-                  ? "border-emerald-400/70 shadow-[0_0_20px_rgba(16,185,129,0.28)] hover:border-emerald-300 hover:bg-emerald-950/30 focus:ring-emerald-400/60"
-                  : "border-cyan-400/50 shadow-[0_0_18px_rgba(6,182,212,0.2)] hover:border-cyan-300 hover:bg-cyan-950/30 focus:ring-cyan-400/60"
-            }`}>
-              <div className={`h-7 w-7 xl:h-8 xl:w-8 rounded-xl border flex items-center justify-center shrink-0 ${
-                isOperacionalNegative
-                  ? "bg-rose-500/20 border-rose-400/45 text-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.25)]"
-                  : hasExceededMeta
-                    ? "bg-emerald-500/20 border-emerald-400/50 text-emerald-300 shadow-[0_0_10px_rgba(16,185,129,0.3)]"
-                    : "bg-cyan-500/20 border-cyan-400/45 text-cyan-300 shadow-[0_0_10px_rgba(6,182,212,0.25)]"
-              }`}>
-                <Wallet className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
-              </div>
-              <div className="leading-tight min-w-0 flex-1">
-                <span
-                  className={`text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider block whitespace-nowrap truncate ${
-                    isOperacionalNegative
-                      ? "text-rose-400"
-                      : hasExceededMeta
-                        ? "text-emerald-300"
-                        : "text-cyan-300/90"
-                  }`}
-                >
-                  {resolvedProfitLabel}
-                </span>
-                <span className={`text-sm md:text-base xl:text-[15px] font-mono font-black tabular-nums block truncate ${
-                  isOperacionalNegative
-                    ? "text-rose-400"
-                    : hasExceededMeta
-                      ? "text-emerald-300 drop-shadow-[0_0_8px_rgba(16,185,129,0.65)]"
-                      : "text-white"
-                }`}>
-                  {hideMetaValues
-                    ? "R$ ••••••"
-                    : isOperacionalNegative
-                      ? `- R$ ${Math.abs(lucroLiquidoReal).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                      : `R$ ${lucroLiquidoReal.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                </span>
-                {!hideMetaValues && (
-                  <span className={`text-[8.5px] xl:text-[9px] font-mono font-semibold block whitespace-nowrap truncate mt-0.5 ${
-                    isOperacionalNegative
-                      ? "text-rose-300/85"
-                      : hasExceededMeta
-                        ? "text-emerald-300/85"
-                        : "text-amber-300/85"
-                  }`}>
-                    {isOperacionalNegative
-                      ? "Prejuízo no período"
-                      : isAbatendoMetaFixa && metaDiariaFixa > 0
-                        ? "Abatendo meta fixa"
-                        : "Lucro livre após meta"}
-                  </span>
-                )}
-              </div>
-            </button>
-
-            {/* Card 4 (Meta do Período): -> Aba Gastos & Meta (3 valores claros) */}
-            <button
-              type="button"
-              onClick={() => (onGoalCardClick ? onGoalCardClick() : setActiveTab("gastosMeta"))}
-              title="Abrir aba Gastos & Meta (configurar meta diária fixa)"
-              className={`text-left cursor-pointer flex items-center gap-2 px-2.5 md:px-3 xl:px-3.5 py-1.5 md:py-2 bg-[#111827]/85 backdrop-blur-md border rounded-2xl hover:-translate-y-0.5 active:translate-y-0 transition-all min-w-0 w-full focus:outline-none focus:ring-2 ${
-              isGoalReached
-                ? "border-emerald-400/70 shadow-[0_0_20px_rgba(52,211,153,0.28)] hover:border-amber-300 hover:bg-emerald-950/25 focus:ring-emerald-400/60"
-                : "border-violet-500/50 shadow-[0_0_18px_rgba(139,92,246,0.2)] hover:border-violet-300 hover:bg-violet-950/25 focus:ring-violet-400/60"
-            }`}>
-              <div className={`h-7 w-7 xl:h-8 xl:w-8 rounded-xl border flex items-center justify-center shrink-0 ${
-                isGoalReached
-                  ? "bg-emerald-500/20 border-emerald-400/50 text-amber-300 shadow-[0_0_10px_rgba(52,211,153,0.3)]"
-                  : "bg-violet-500/20 border-violet-400/45 text-violet-300 shadow-[0_0_10px_rgba(139,92,246,0.25)]"
-              }`}>
-                <Trophy className="h-3.5 w-3.5 xl:h-4 xl:w-4" />
-              </div>
-              <div className="leading-tight min-w-0 flex-1">
-                <div className="flex items-center justify-between gap-1 min-w-0">
-                  <span
-                    className={`text-[9px] xl:text-[10px] font-mono font-bold uppercase tracking-wider whitespace-nowrap truncate ${
-                      isGoalReached ? "text-emerald-300" : "text-violet-300/90"
-                    }`}
-                  >
-                    {resolvedGoalLabel}
-                  </span>
-                  <span className={`text-[9px] xl:text-[10px] font-mono font-black tabular-nums shrink-0 ${
-                    isGoalReached
-                      ? "text-amber-300 drop-shadow-[0_0_6px_rgba(52,211,153,0.75)]"
-                      : "text-violet-300"
-                  }`}>
-                    {Math.max(0, Math.round(progressPercent))}%
-                  </span>
-                </div>
-                <span className={`text-xs md:text-[13px] xl:text-[14px] font-mono font-black tabular-nums block truncate ${
-                  isGoalReached ? "text-emerald-300" : "text-white"
-                }`}>
-                  {hideMetaValues
-                    ? "R$ ••••••"
-                    : faltaParaMeta > 0
-                      ? `Falta R$ ${faltaParaMeta.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-                      : "R$ 0,00 - Meta Batida!"}
-                </span>
-                <div className="w-full bg-slate-800/90 rounded-full h-1 mt-0.5 overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${
-                      isGoalReached
-                        ? "bg-gradient-to-r from-emerald-400 via-lime-300 to-amber-300 shadow-[0_0_10px_rgba(52,211,153,0.85)]"
-                        : "bg-gradient-to-r from-cyan-400 via-violet-400 to-pink-400"
-                    }`}
-                    style={{ width: `${Math.min(100, Math.max(0, progressPercent))}%` }}
-                  />
-                </div>
-                {!hideMetaValues && (
-                  <span className={`text-[8px] xl:text-[8.5px] font-mono font-bold block truncate mt-0.5 tabular-nums ${
-                    faltaParaMeta > 0
-                      ? "text-amber-200/95"
-                      : "text-emerald-300 drop-shadow-[0_0_6px_rgba(52,211,153,0.65)]"
-                  }`}>
-                    {`Meta: R$ ${metaDiariaFixa.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Sobra: ${saldoOperacionalHoje < 0 ? "-" : ""}R$ ${Math.abs(saldoOperacionalHoje).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
-                  </span>
-                )}
-              </div>
-            </button>
-          </div>
+          <HeaderStats
+            effectiveTodayRevenue={effectiveTodayRevenue}
+            effectiveTodayExpense={effectiveTodayExpense}
+            resolvedRevenueLabel={resolvedRevenueLabel}
+            resolvedExpenseLabel={resolvedExpenseLabel}
+            resolvedProfitLabel={resolvedProfitLabel}
+            resolvedGoalLabel={resolvedGoalLabel}
+            hideMetaValues={hideMetaValues}
+            isOperacionalNegative={isOperacionalNegative}
+            hasExceededMeta={hasExceededMeta}
+            isAbatendoMetaFixa={isAbatendoMetaFixa}
+            isGoalReached={isGoalReached}
+            metaDiariaFixa={metaDiariaFixa}
+            saldoOperacionalHoje={saldoOperacionalHoje}
+            faltaParaMeta={faltaParaMeta}
+            progressPercent={progressPercent}
+            lucroLiquidoReal={lucroLiquidoReal}
+            onRevenueClick={() => (onRevenueCardClick ? onRevenueCardClick() : setActiveTab("dashboard"))}
+            onExpenseClick={() => (onExpenseCardClick ? onExpenseCardClick() : setActiveTab("gastos"))}
+            onProfitClick={() => (onProfitCardClick ? onProfitCardClick() : setActiveTab("relatorios"))}
+            onGoalClick={() => (onGoalCardClick ? onGoalCardClick() : setActiveTab("gastosMeta"))}
+          />
         </div>
 
         {/* Separator Line */}

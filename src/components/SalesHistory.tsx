@@ -7,6 +7,7 @@ import {
   savePdfDocument,
 } from "../utils/receiptPdfHelper";
 import { emitGlobalToast } from "../utils/globalFeedback";
+import { useDebouncedValue } from "../hooks/useDebouncedValue";
 import {
   Search,
   Calendar,
@@ -187,6 +188,7 @@ export function SalesHistory({
   };
 
   const [searchTerm, setSearchTerm] = useState("");
+  const debouncedSearchTerm = useDebouncedValue(searchTerm, 350);
   const [selectedImage, setSelectedImage] = useState<string | null>(null);
   const [currentView, setCurrentView] = useState<"sales" | "budgets">(initialView);
   const [selectedAttendant, setSelectedAttendant] = useState<string>("all");
@@ -448,7 +450,7 @@ export function SalesHistory({
   React.useEffect(() => {
     setVisibleSalesCount(30);
     setVisibleBudgetsCount(30);
-  }, [searchTerm, selectedSegment, activeStatusFilter, activeDateFilter, activeStartDate, activeEndDate, selectedAttendant, currentView]);
+  }, [debouncedSearchTerm, selectedSegment, activeStatusFilter, activeDateFilter, activeStartDate, activeEndDate, selectedAttendant, currentView]);
 
   const formatBRL = (val: number) => {
     return new Intl.NumberFormat("pt-BR", {
@@ -537,8 +539,8 @@ export function SalesHistory({
       if (!matchesSegmentFilter(item)) return false;
 
       const matchesSearch = 
-        (item.clientName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
-        (item.clientPhone || "").replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
+        (item.clientName || "").toLowerCase().includes(debouncedSearchTerm.toLowerCase()) ||
+        (item.clientPhone || "").replace(/\D/g, "").includes(debouncedSearchTerm.replace(/\D/g, ""));
       if (!matchesSearch) return false;
 
       if (currentView === "sales") {
@@ -570,7 +572,7 @@ export function SalesHistory({
     });
 
     return Array.from(map.values()).sort((a, b) => b.total - a.total);
-  }, [localSales, localBudgets, currentView, searchTerm, selectedSegment, activeStatusFilter, activeDateFilter, activeStartDate, activeEndDate, activeSelectedDate]);
+  }, [localSales, localBudgets, currentView, debouncedSearchTerm, selectedSegment, activeStatusFilter, activeDateFilter, activeStartDate, activeEndDate, activeSelectedDate]);
 
   const totalAttendantsItemsCount = useMemo(() => {
     return (Array.isArray(attendantsStats) ? attendantsStats : []).reduce((acc, curr) => acc + curr.count, 0);
@@ -591,8 +593,8 @@ export function SalesHistory({
     if (!matchesSegmentFilter(sale)) return false;
 
     const matchesSearch = 
-      (sale.clientName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (sale.clientPhone || "").replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
+      (sale.clientName || "").toLowerCase().includes(debouncedSearchTerm.toLowerCase()) ||
+      (sale.clientPhone || "").replace(/\D/g, "").includes(debouncedSearchTerm.replace(/\D/g, ""));
     
     if (!matchesSearch) return false;
 
@@ -702,8 +704,8 @@ export function SalesHistory({
     if (!matchesSegmentFilter(budget)) return false;
 
     const matchesSearch = 
-      (budget.clientName || "").toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (budget.clientPhone || "").replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
+      (budget.clientName || "").toLowerCase().includes(debouncedSearchTerm.toLowerCase()) ||
+      (budget.clientPhone || "").replace(/\D/g, "").includes(debouncedSearchTerm.replace(/\D/g, ""));
     
     if (!matchesSearch) return false;
 
@@ -1346,8 +1348,8 @@ export function SalesHistory({
     let custom = 0;
 
     const matchesSearch = (item: Sale) => 
-      item.clientName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      item.clientPhone.replace(/\D/g, "").includes(searchTerm.replace(/\D/g, ""));
+      item.clientName.toLowerCase().includes(debouncedSearchTerm.toLowerCase()) ||
+      item.clientPhone.replace(/\D/g, "").includes(debouncedSearchTerm.replace(/\D/g, ""));
 
     const matchesStatus = (item: Sale) => {
       if (activeStatusFilter === "pending") {
@@ -1444,7 +1446,7 @@ export function SalesHistory({
     });
 
     return { today, yesterday, week, month, all, custom };
-  }, [localSales, localBudgets, currentView, selectedSegment, activeSelectedDate, activeStartDate, activeEndDate, searchTerm, activeStatusFilter]);
+  }, [localSales, localBudgets, currentView, selectedSegment, activeSelectedDate, activeStartDate, activeEndDate, debouncedSearchTerm, activeStatusFilter]);
 
   return (
     <div className="bg-[#111827]/85 backdrop-blur-md border border-cyan-500/35 rounded-2xl p-3.5 md:p-6 space-y-3.5 md:space-y-6 max-w-full overflow-x-hidden shadow-[0_0_28px_rgba(6,182,212,0.11)]">

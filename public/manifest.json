@@ -20,5 +20,5 @@
   "background_color": "#0d1117",
   "theme_color": "#e91e63",
   "display": "standalone",
-  "orientation": "portrait"
+  "orientation": "any"
 }

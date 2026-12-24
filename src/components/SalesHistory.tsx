@@ -1787,7 +1787,242 @@ export function SalesHistory({
             <p className="text-slate-500 text-xs mt-1">Lançe uma nova venda ou altere os termos de busca.</p>
           </div>
         ) : (
-          <div className="w-full overflow-x-auto rounded-xl border border-slate-800">
+          <>
+            {/* Tablet Portrait / Mobile (< 1024px): Cartões verticais compactos de 2 linhas (SEM barra de rolagem horizontal) */}
+            <div className="lg:hidden space-y-2.5 w-full">
+              {(Array.isArray(filteredSales) ? filteredSales.slice(0, visibleSalesCount) : []).map((sale) => {
+                const saleTotalCost = getSaleTotalCost(sale);
+                const totalPaid = Array.isArray(sale.payments) && sale.payments.length > 0
+                  ? sale.payments.reduce((acc, p) => acc + (Number(p.amount) || 0), 0)
+                  : (Number(sale.downPayment) || 0);
+                const realProfit = Number((totalPaid - saleTotalCost).toFixed(2));
+                const predictedProfit = Number(((Number(sale.totalValue) || 0) - saleTotalCost).toFixed(2));
+
+                return (
+                  <div
+                    key={sale.id}
+                    className="w-full rounded-xl border border-slate-800 bg-slate-950/75 p-3 space-y-2.5"
+                  >
+                    {/* Linha 1: Cliente + Contato + Status + Data */}
+                    <div className="flex items-start justify-between gap-2 min-w-0">
+                      <div className="flex items-start gap-2 min-w-0 flex-1">
+                        <div className="h-8 w-8 rounded-lg bg-brand-magenta/10 border border-brand-magenta/20 flex items-center justify-center text-brand-magenta font-bold text-xs shrink-0">
+                          {sale.clientName.charAt(0).toUpperCase()}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <p className="font-bold text-slate-100 text-xs sm:text-sm leading-tight break-words">
+                              {sale.clientName}
+                            </p>
+                            <span className="text-[10px] text-slate-400 font-mono shrink-0">
+                              {formatDate(sale.date)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                            {(sale.balanceDue || 0) <= 0.001 ? (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 font-mono">
+                                <Check className="h-2.5 w-2.5" />
+                                Quitada
+                              </span>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenQuickPay(sale)}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-yellow-500/15 text-yellow-300 border border-yellow-500/30 cursor-pointer font-mono"
+                              >
+                                Pendente • {formatBRL(sale.balanceDue)}
+                              </button>
+                            )}
+                            {sale.materialEntregue ? (
+                              <button
+                                type="button"
+                                onClick={(e) => handleQuickToggleDelivery(sale, e)}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-500/20 text-emerald-300 border border-emerald-500/35 font-mono cursor-pointer"
+                              >
+                                <PackageCheck className="h-2.5 w-2.5" />
+                                Entregue
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                onClick={(e) => handleQuickConfirmDelivery(sale, e)}
+                                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono cursor-pointer"
+                              >
+                                <Clock className="h-2.5 w-2.5" />
+                                Retirar
+                              </button>
+                            )}
+                            {sale.sellerName && (
+                              <span className="text-[9px] font-bold text-slate-400 bg-slate-900 border border-slate-800 px-1.5 py-0.5 rounded">
+                                {sale.sellerRole === "atendente" ? "👤" : "👑"} {sale.sellerName}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Linha 2: Métricas financeiras + Ações */}
+                    <div className="pt-2 border-t border-slate-800/80 space-y-2">
+                      <div className="grid grid-cols-5 gap-1.5 text-center font-mono">
+                        <div className="rounded-lg bg-slate-900/80 border border-slate-800/80 py-1 px-1 min-w-0">
+                          <span className="block text-[8px] uppercase text-slate-400">Itens</span>
+                          <span className="block text-[11px] font-bold text-slate-200 tabular-nums">{sale.items.length}</span>
+                        </div>
+                        <div className="rounded-lg bg-slate-900/80 border border-slate-800/80 py-1 px-1 min-w-0">
+                          <span className="block text-[8px] uppercase text-slate-400">Gasto</span>
+                          <span className="block text-[10px] font-bold text-red-400 tabular-nums truncate">{formatBRL(saleTotalCost)}</span>
+                        </div>
+                        <div className="rounded-lg bg-slate-900/80 border border-slate-800/80 py-1 px-1 min-w-0">
+                          <span className="block text-[8px] uppercase text-slate-400">Venda</span>
+                          <span className="block text-[10px] font-bold text-white tabular-nums truncate">{formatBRL(sale.totalValue)}</span>
+                        </div>
+                        <div className="rounded-lg bg-slate-900/80 border border-slate-800/80 py-1 px-1 min-w-0">
+                          <span className="block text-[8px] uppercase text-slate-400">Pago</span>
+                          <span className="block text-[10px] font-bold text-emerald-400 tabular-nums truncate">{formatBRL(totalPaid)}</span>
+                        </div>
+                        <div className="rounded-lg bg-slate-900/80 border border-slate-800/80 py-1 px-1 min-w-0" title={`Previsto: ${formatBRL(predictedProfit)}`}>
+                          <span className="block text-[8px] uppercase text-brand-cyan">Lucro</span>
+                          <span className={`block text-[10px] font-bold tabular-nums truncate ${realProfit >= 0 ? "text-brand-cyan" : "text-rose-400"}`}>
+                            {formatBRL(realProfit)}
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-end gap-1.5">
+                        {(sale.balanceDue || 0) > 0.001 ? (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenQuickPay(sale)}
+                            className="py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] uppercase flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="h-3 w-3" />
+                            <span>Baixa</span>
+                          </button>
+                        ) : !sale.materialEntregue ? (
+                          <button
+                            type="button"
+                            onClick={(e) => handleQuickConfirmDelivery(sale, e)}
+                            className="py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] uppercase flex items-center gap-1 cursor-pointer"
+                          >
+                            <PackageCheck className="h-3 w-3" />
+                            <span>Entregar</span>
+                          </button>
+                        ) : null}
+
+                        {sale.clientImage && (
+                          <button
+                            type="button"
+                            onClick={() => setSelectedImage(sale.clientImage)}
+                            className="py-1.5 px-2 rounded-lg bg-brand-cyan/10 border border-brand-cyan/25 text-brand-cyan font-bold text-[10px] uppercase flex items-center gap-1 cursor-pointer"
+                          >
+                            <Paperclip className="h-3 w-3" />
+                            <span>Foto</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleDownloadPDF(sale);
+                          }}
+                          className="py-1.5 px-2 rounded-lg bg-slate-900 border border-slate-700 text-brand-cyan font-bold text-[10px] uppercase flex items-center gap-1 cursor-pointer"
+                        >
+                          <FileDown className="h-3 w-3" />
+                          <span>PDF</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleShareWhatsApp(sale)}
+                          className="py-1.5 px-2 rounded-lg bg-slate-900 border border-slate-700 text-emerald-400 font-bold text-[10px] uppercase flex items-center gap-1 cursor-pointer"
+                        >
+                          <span>Whats</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRequestEdit(sale)}
+                          className="py-1.5 px-2 rounded-lg bg-slate-900 border border-slate-700 text-amber-400 font-bold text-[10px] uppercase flex items-center gap-1 cursor-pointer"
+                        >
+                          <Edit2 className="h-3 w-3" />
+                          <span>Editar</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => handleRequestDelete(sale)}
+                          className="p-1.5 rounded-lg bg-slate-900 border border-slate-700 text-red-500 cursor-pointer"
+                          title="Excluir"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Resumo TOTAL DO PERÍODO compacto (tablet em pé / celular) */}
+              <div className="w-full rounded-xl bg-slate-950/95 border-2 border-cyan-400/60 p-3 font-mono space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-black uppercase tracking-wider text-brand-cyan">
+                    Total do Período
+                  </span>
+                  <span className="text-[10px] font-bold text-slate-400">
+                    {salesTableTotals.count} {salesTableTotals.count === 1 ? "venda" : "vendas"} • {salesTableTotals.totalItems} itens
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-left">
+                  <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2">
+                    <span className="block text-[9px] uppercase text-slate-400">Gasto Op.</span>
+                    <span className="block text-xs font-black text-red-400 tabular-nums">{formatBRL(salesTableTotals.totalCost)}</span>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2">
+                    <span className="block text-[9px] uppercase text-slate-400">Valor Venda</span>
+                    <span className="block text-xs font-black text-white tabular-nums">{formatBRL(salesTableTotals.totalValue)}</span>
+                  </div>
+                  <div className="rounded-lg bg-slate-900/90 border border-slate-800 p-2">
+                    <span className="block text-[9px] uppercase text-slate-400">Sinal / Pago</span>
+                    <span className="block text-xs font-black text-emerald-400 tabular-nums">{formatBRL(salesTableTotals.totalPaid)}</span>
+                    {salesTableTotals.totalPending > 0.001 && (
+                      <span className="block text-[9px] font-bold text-yellow-400 tabular-nums">
+                        Pend: {formatBRL(salesTableTotals.totalPending)}
+                      </span>
+                    )}
+                  </div>
+                  <div className="rounded-lg bg-slate-900/90 border border-cyan-500/35 p-2">
+                    <span className="block text-[9px] uppercase text-brand-cyan">Lucro Real</span>
+                    <span className={`block text-xs font-black tabular-nums ${salesTableTotals.totalRealProfit >= 0 ? "text-brand-cyan" : "text-rose-400"}`}>
+                      {formatBRL(salesTableTotals.totalRealProfit)}
+                    </span>
+                    <span className="block text-[9px] text-slate-400 tabular-nums">
+                      Prev: {formatBRL(salesTableTotals.totalPredictedProfit)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              {Array.isArray(filteredSales) && filteredSales.length > visibleSalesCount && (
+                <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2.5 rounded-xl bg-slate-950/80 border border-slate-800 text-xs">
+                  <span className="text-slate-400 font-mono">
+                    Mostrando <strong className="text-slate-200">{Math.min(visibleSalesCount, filteredSales.length)}</strong> de{" "}
+                    <strong className="text-slate-200">{filteredSales.length}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setVisibleSalesCount((prev) => prev + 30)}
+                    className="px-3 py-1.5 rounded-lg bg-brand-cyan/15 hover:bg-brand-cyan/25 border border-brand-cyan/40 text-brand-cyan font-bold text-xs cursor-pointer"
+                  >
+                    Carregar mais (+30)
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Desktop (>= 1024px): Tabela original 100% intacta */}
+            <div className="hidden lg:block w-full overflow-x-auto rounded-xl border border-slate-800">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="bg-slate-950 text-slate-400 font-mono border-b border-slate-850 uppercase text-[10px] tracking-wider">
@@ -2139,6 +2374,7 @@ export function SalesHistory({
               </div>
             )}
           </div>
+          </>
         )
       ) : (
         /* Render Budgets list */

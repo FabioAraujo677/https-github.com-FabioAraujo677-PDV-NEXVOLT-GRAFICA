@@ -10,10 +10,12 @@
  */
 export function isPerfLiteDevice(): boolean {
   if (typeof window === "undefined") return false;
-  const isCompactViewport = window.innerWidth <= 1024;
+  const width = window.innerWidth;
   const hasTouchPoints =
     typeof navigator !== "undefined" && Number(navigator.maxTouchPoints || 0) > 0;
-  return isCompactViewport || hasTouchPoints;
+  const isCompactViewport = width <= 1024;
+  const isTouchTabletOrMobile = hasTouchPoints && width <= 1280;
+  return isCompactViewport || isTouchTabletOrMobile || hasTouchPoints;
 }
 
 export function applyPerfLiteClass(): boolean {

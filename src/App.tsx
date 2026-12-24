@@ -56,6 +56,7 @@ const LazyLoader = () => (
 );
 import { Sale, CompanyProfile, Expense, User, CatalogProduct, BusinessSegment, getSaleOrderDate, getSaleOperationCost, getSaleTotalCost, getSaleRevenueOnDate, calculateSaleRealProfitOnDate, doesSaleMatchPeriod, doesSaleCostMatchPeriod, resolveCompanyModules, inferSaleSegment, normalizeBusinessSegment, CustomReminder, CashRegisterState, CashRegisterSession, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, DeletionAuditRecord, BusinessHours, ArtQueueItem, ArtQueueStatus, getTodayBrasiliaYMD, parseLocalDateStr } from "./types";
 import { dedupeById } from "./utils/dedupe";
+import { isPerfLiteDevice } from "./utils/perfMode";
 import {
   computeConsolidatedFinancials,
   computeGoalForYmd,
@@ -2927,7 +2928,9 @@ export default function App() {
       const isMaster =
         parsed.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" ||
         parsed.id === "master-admin-impacto";
-      // Master continua exigindo confirmação imediata do JWT antes de abrir o painel
+      // Em tablet/mobile (touch ou <= 1024px), nunca bloqueia com tela de carregamento se houver usuário salvo
+      if (isPerfLiteDevice()) return false;
+      // Master desktop continua exigindo confirmação imediata do JWT antes de abrir o painel
       if (isMaster) return true;
       // Para usuários comuns com cache local, abre instantaneamente (< 0.5s) e sincroniza em segundo plano
       return !hasLocalStartupCache(parsed);
@@ -2969,9 +2972,11 @@ export default function App() {
       const savedIsMasterEarly =
         savedLocalUser.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com" ||
         savedLocalUser.id === "master-admin-impacto";
-      const canOpenFromCacheImmediately = !savedIsMasterEarly && hasLocalStartupCache(savedLocalUser);
+      const isTabletOrMobile = isPerfLiteDevice();
+      const canOpenFromCacheImmediately =
+        isTabletOrMobile || (!savedIsMasterEarly && hasLocalStartupCache(savedLocalUser));
 
-      // Abertura instantânea: exibe imediatamente com dados em cache e sincroniza SuperDB em paralelo em segundo plano
+      // Abertura instantânea: exibe imediatamente com dados em cache e sincroniza SuperDB em paralelo em segundo plano (com timeout máx de 3s)
       if (canOpenFromCacheImmediately) {
         const cachedCompanyId = resolveCompanyId(savedLocalUser);
         if (cachedCompanyId) {
@@ -2980,7 +2985,7 @@ export default function App() {
         setCurrentUser((prev) => prev || savedLocalUser);
         setIsInitialLoading(false);
 
-        Promise.all([
+        const bgTasks = Promise.all([
           dbLoadSessionUser().catch((sessionErr) => {
             console.warn("Background dbLoadSessionUser notice:", sessionErr);
             return null;
@@ -2988,7 +2993,12 @@ export default function App() {
           triggerRemoteSync(savedLocalUser, true).catch((syncErr) => {
             console.warn("Background initial triggerRemoteSync failed:", syncErr);
           }),
-        ]).then(([sessionUser]) => {
+        ]);
+        const timeoutCap = new Promise<null>((resolve) =>
+          setTimeout(() => resolve(null), 3000)
+        );
+
+        Promise.race([bgTasks.then(([sessionUser]) => sessionUser), timeoutCap]).then((sessionUser) => {
           if (sessionUser && sessionUser.id) {
             const isMaster = sessionUser.email?.toLowerCase().trim() === "vendas.impactodigital2@gmail.com";
             if (isMaster) {

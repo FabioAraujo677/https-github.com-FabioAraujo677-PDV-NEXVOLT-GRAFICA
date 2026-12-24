@@ -1124,9 +1124,9 @@ export function Header({
         <div className="border-t border-slate-800/60 w-full"></div>
 
         {/* ========================================================================= */}
-        {/* LINHA 3: BARRA INFERIOR DE AÇÕES RÁPIDAS (QUEBRA ORGANIZADA EM QUALQUER TELA) */}
+        {/* LINHA 3: BARRA INFERIOR DE AÇÕES RÁPIDAS (SEM CORTAR OU VAZAR TEXTO)       */}
         {/* ========================================================================= */}
-        <div className="flex flex-wrap items-center gap-2 w-full min-w-0">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 2xl:flex 2xl:flex-wrap items-stretch gap-2 w-full min-w-0">
           {/* Botão 1: MATERIAIS DE HOJE */}
           <button
             type="button"
@@ -1137,7 +1137,7 @@ export function Header({
               }
               onDeliveriesClick();
             }}
-            className={`flex-1 min-w-[130px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 px-2 xl:px-2.5 py-2 rounded-2xl font-extrabold text-[11px] xl:text-xs 2xl:text-sm transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md whitespace-nowrap ${
+            className={`w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-extrabold text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md ${
               todaysDeliveriesCount > 0
                 ? "bg-[#111827]/90 border-cyan-400/60 text-cyan-200 shadow-[0_0_18px_rgba(6,182,212,0.22)]"
                 : "bg-[#111827]/80 hover:bg-[#162033] border-slate-700/70 hover:border-cyan-400/50 text-slate-200"
@@ -1145,7 +1145,7 @@ export function Header({
             title="Clique para ver os clientes e materiais com entrega agendada para hoje"
           >
             <Package className={`h-4 w-4 shrink-0 ${todaysDeliveriesCount > 0 ? "text-cyan-300" : "text-cyan-400/80"}`} />
-            <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">Materiais de Hoje</span>
+            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Materiais de Hoje</span>
             {todaysDeliveriesCount > 0 && (
               <span className="px-1.5 py-0.5 rounded-md bg-cyan-500/25 border border-cyan-400/40 text-[10px] font-mono font-black text-cyan-200 shrink-0">
                 {todaysDeliveriesCount}
@@ -1163,11 +1163,11 @@ export function Header({
               }
               onLocateClientClick?.();
             }}
-            className="flex-1 min-w-[130px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 px-2 xl:px-2.5 py-2 rounded-2xl font-extrabold text-[11px] xl:text-xs 2xl:text-sm text-white bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 active:scale-95 transition-all duration-200 cursor-pointer shadow-[0_0_20px_rgba(6,182,212,0.35)] border border-cyan-300/50 whitespace-nowrap"
+            className="w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-extrabold text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center text-white bg-gradient-to-r from-cyan-500 via-sky-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 active:scale-95 transition-all duration-200 cursor-pointer shadow-[0_0_20px_rgba(6,182,212,0.35)] border border-cyan-300/50"
             title="Buscar Cliente & Histórico de Pedidos"
           >
             <Search className="h-4 w-4 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">Buscar Cliente & Pedidos</span>
+            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Buscar Cliente & Pedido</span>
           </button>
 
           {/* Botão 3: Retiradas (Materiais para Entregar & Saldos a Receber) */}
@@ -1180,7 +1180,7 @@ export function Header({
               }
               onRetiradasClick?.();
             }}
-            className={`flex-1 min-w-[120px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 px-2 xl:px-2.5 py-2 rounded-2xl font-extrabold text-[11px] xl:text-xs 2xl:text-sm transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md whitespace-nowrap ${
+            className={`w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-extrabold text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md ${
               pendingSalesCount > 0
                 ? "bg-[#111827]/90 hover:bg-amber-950/60 border-amber-400/65 hover:border-amber-300 text-amber-200 shadow-[0_0_18px_rgba(245,158,11,0.22)]"
                 : "bg-[#111827]/80 hover:bg-[#162033] border-amber-500/35 hover:border-amber-400/70 text-amber-200/90"
@@ -1188,7 +1188,7 @@ export function Header({
             title="Abrir Retirada de Material & Recebimento de Saldos (Confirmar Entrega ou Dar Baixa)"
           >
             <ShieldAlert className="h-4 w-4 text-amber-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">Retiradas:</span>
+            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Retiradas</span>
             <span
               className={`min-w-[22px] h-5 px-1.5 rounded-md font-mono tabular-nums font-black text-[11px] flex items-center justify-center shrink-0 ${
                 pendingSalesCount > 0
@@ -1204,7 +1204,7 @@ export function Header({
           <button
             type="button"
             onClick={() => onOrcamentosClick?.()}
-            className={`flex-1 min-w-[125px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 px-2 xl:px-2.5 py-2 rounded-2xl font-extrabold text-[11px] xl:text-xs 2xl:text-sm transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md whitespace-nowrap ${
+            className={`w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-extrabold text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center transition-all duration-200 hover:scale-[1.01] active:scale-95 cursor-pointer border backdrop-blur-md ${
               savedOrcamentosCount > 0
                 ? "bg-[#111827]/90 hover:bg-cyan-950/60 border-cyan-400/65 hover:border-cyan-300 text-cyan-200 shadow-[0_0_18px_rgba(6,182,212,0.24)]"
                 : "bg-[#111827]/80 hover:bg-[#162033] border-cyan-500/35 hover:border-cyan-400/70 text-cyan-200/90"
@@ -1212,7 +1212,7 @@ export function Header({
             title="Abrir lista completa de Orçamentos Guardados (Nova Venda e Orçamentos & Medidas)"
           >
             <FileText className="h-4 w-4 text-cyan-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">Orçamentos:</span>
+            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Orçamentos</span>
             <span
               className={`min-w-[22px] h-5 px-1.5 rounded-md font-mono tabular-nums font-black text-[11px] flex items-center justify-center shrink-0 ${
                 savedOrcamentosCount > 0
@@ -1228,11 +1228,11 @@ export function Header({
           <button
             type="button"
             onClick={onArtQueueClick}
-            className="flex-1 min-w-[125px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 px-2 xl:px-2.5 py-2 bg-[#111827]/85 hover:bg-pink-950/50 backdrop-blur-md rounded-2xl border border-pink-500/45 hover:border-pink-400 text-slate-100 transition-all cursor-pointer text-[11px] xl:text-xs 2xl:text-sm font-extrabold shadow-[0_0_16px_rgba(236,72,153,0.16)] active:scale-95 whitespace-nowrap"
+            className="w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 bg-[#111827]/85 hover:bg-pink-950/50 backdrop-blur-md rounded-2xl border border-pink-500/45 hover:border-pink-400 text-slate-100 transition-all cursor-pointer text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center font-extrabold shadow-[0_0_16px_rgba(236,72,153,0.16)] active:scale-95"
             title="Abrir Fila de Artes & Lembretes"
           >
             <Palette className="h-4 w-4 text-pink-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">Fila de Artes</span>
+            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Fila de Artes</span>
             <span
               className={`min-w-[22px] h-5 px-1.5 rounded-md font-mono tabular-nums font-black text-[11px] flex items-center justify-center shrink-0 ${
                 artQueueCount > 0
@@ -1254,18 +1254,18 @@ export function Header({
               }
               onMetasSemanaClick?.();
             }}
-            className="flex-1 min-w-[125px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 px-2 xl:px-2.5 py-2 bg-[#111827]/85 hover:bg-emerald-950/50 backdrop-blur-md border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition-all cursor-pointer text-[11px] xl:text-xs 2xl:text-sm font-extrabold rounded-2xl shadow-[0_0_16px_rgba(16,185,129,0.15)] active:scale-95 whitespace-nowrap"
+            className="w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 bg-[#111827]/85 hover:bg-emerald-950/50 backdrop-blur-md border border-emerald-400/45 hover:border-emerald-300 text-emerald-200 transition-all cursor-pointer text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center font-extrabold rounded-2xl shadow-[0_0_16px_rgba(16,185,129,0.15)] active:scale-95"
             title="Ver Metas da Semana"
           >
             <Trophy className="h-4 w-4 text-emerald-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">Metas da Semana</span>
+            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Metas da Semana</span>
           </button>
 
           {/* Botão 7: Caixa Aberto / Caixa Fechado */}
           <button
             type="button"
             onClick={onCashRegisterClick}
-            className={`flex-1 min-w-[120px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 px-2 xl:px-2.5 py-2 rounded-2xl font-extrabold text-[11px] xl:text-xs 2xl:text-sm transition-all cursor-pointer border backdrop-blur-md active:scale-95 whitespace-nowrap ${
+            className={`w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 rounded-2xl font-extrabold text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center transition-all cursor-pointer border backdrop-blur-md active:scale-95 ${
               isCashRegisterOpen
                 ? "bg-emerald-500/15 hover:bg-emerald-500/25 border-emerald-400/60 text-emerald-200 shadow-[0_0_18px_rgba(16,185,129,0.22)]"
                 : "bg-rose-500/15 hover:bg-rose-500/25 border-rose-400/60 text-rose-200 shadow-[0_0_18px_rgba(244,63,94,0.2)]"
@@ -1273,7 +1273,7 @@ export function Header({
             title={isCashRegisterOpen ? "Caixa Aberto (clique para gerenciar/fechar)" : "Caixa Fechado (clique para abrir o caixa)"}
           >
             <Wallet className="h-4 w-4 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">
+            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">
               {isCashRegisterOpen ? "Caixa Aberto" : "Caixa Fechado"}
             </span>
             <span className={`h-2 w-2 rounded-full shrink-0 ${isCashRegisterOpen ? "bg-emerald-400" : "bg-rose-400"}`} />
@@ -1283,11 +1283,11 @@ export function Header({
           <button
             type="button"
             onClick={() => setIsCalculatorOpen(true)}
-            className="flex-1 min-w-[115px] sm:min-w-fit h-11 md:h-12 flex items-center justify-center gap-1.5 px-2 xl:px-2.5 py-2 bg-[#111827]/85 hover:bg-violet-950/50 backdrop-blur-md border border-violet-500/45 hover:border-cyan-400 rounded-2xl text-cyan-200 hover:text-white transition-all cursor-pointer text-[11px] xl:text-xs 2xl:text-sm font-extrabold shadow-[0_0_16px_rgba(139,92,246,0.16)] active:scale-95 whitespace-nowrap"
+            className="w-full 2xl:w-auto 2xl:flex-1 h-auto min-h-[42px] md:min-h-[46px] flex items-center justify-center gap-1.5 py-2 px-3 bg-[#111827]/85 hover:bg-violet-950/50 backdrop-blur-md border border-violet-500/45 hover:border-cyan-400 rounded-2xl text-cyan-200 hover:text-white transition-all cursor-pointer text-xs xl:text-xs 2xl:text-sm leading-tight whitespace-normal break-words text-center font-extrabold shadow-[0_0_16px_rgba(139,92,246,0.16)] active:scale-95"
             title="Abrir Calculadora Rápida"
           >
             <Calculator className="h-4 w-4 text-cyan-400 shrink-0" />
-            <span className="tracking-wide uppercase font-extrabold whitespace-nowrap">Calculadora</span>
+            <span className="tracking-wide uppercase font-extrabold whitespace-normal break-words text-center">Calculadora</span>
           </button>
         </div>
 

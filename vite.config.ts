@@ -102,7 +102,7 @@ export default defineConfig(() => {
           theme_color: "#e91e63",
           background_color: "#0d1117",
           display: "standalone",
-          orientation: "portrait",
+          orientation: "any",
           start_url: "/",
           icons: [
             {

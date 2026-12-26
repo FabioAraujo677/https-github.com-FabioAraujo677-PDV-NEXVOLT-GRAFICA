@@ -1333,6 +1333,22 @@ export default function App() {
     }
   });
   const [billPendingPayment, setBillPendingPayment] = useState<MonthlyBill | null>(null);
+  const [billCelebrationNotice, setBillCelebrationNotice] = useState<{
+    id: number;
+    billName: string;
+    formattedAmount: string;
+    formattedDateBR: string;
+  } | null>(null);
+
+  useEffect(() => {
+    if (!billCelebrationNotice) return;
+    const timer = window.setTimeout(() => {
+      setBillCelebrationNotice((prev) =>
+        prev?.id === billCelebrationNotice.id ? null : prev
+      );
+    }, 7000);
+    return () => window.clearTimeout(timer);
+  }, [billCelebrationNotice]);
 
   const [daysWorked, setDaysWorked] = useState<number>(() => {
     try {
@@ -6443,6 +6459,30 @@ export default function App() {
       return next;
     });
 
+    const [py, pm, pd] = effectivePaidDate.split("-");
+    const formattedDateBR = py && pm && pd ? `${pd}/${pm}/${py}` : effectivePaidDate;
+    const formattedAmount = Number(paidAmount.toFixed(2)).toLocaleString("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+    setBillPendingPayment(null);
+    if (isFullscreenModuleOpen) {
+      setIsFullscreenModuleOpen(false);
+      setIsFullscreenCalcOpen(false);
+      setActiveEditingSale(null);
+      setActiveEditingCelularSale(null);
+      setPendingOrcamentoToEdit(null);
+    }
+    setIsStandbyActive(false);
+
+    setBillCelebrationNotice({
+      id: Date.now(),
+      billName: bill.name,
+      formattedAmount,
+      formattedDateBR,
+    });
+
     return true;
   };
 
@@ -9915,6 +9955,45 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+
+                {/* Banner comemorativo motivacional ao concluir pagamento de conta */}
+                <AnimatePresence>
+                  {billCelebrationNotice && (
+                    <motion.div
+                      key={billCelebrationNotice.id}
+                      initial={{ opacity: 0, y: -10, scale: 0.98 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: -8, scale: 0.98 }}
+                      transition={{ duration: 0.2 }}
+                      className="rounded-2xl border border-emerald-400/75 bg-gradient-to-r from-emerald-950/95 via-[#0b2319]/95 to-amber-950/85 px-4 py-3 shadow-[0_10px_30px_rgba(16,185,129,0.25),0_0_20px_rgba(250,204,21,0.18)] flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div className="h-10 w-10 rounded-xl bg-gradient-to-br from-emerald-500/25 to-amber-400/25 border border-amber-300/60 flex items-center justify-center shrink-0 shadow-[0_0_14px_rgba(250,204,21,0.28)]">
+                          <Trophy className="h-5 w-5 text-amber-300" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-black uppercase tracking-wide bg-gradient-to-r from-emerald-300 via-lime-200 to-amber-300 bg-clip-text text-transparent leading-snug">
+                            🎉 PARABÉNS! MAIS UMA META CUMPRIDA, BORA PRA PRÓXIMA!
+                          </p>
+                          <p className="text-xs text-emerald-100/90 mt-0.5 break-words">
+                            Pagamento de <strong className="text-white">{billCelebrationNotice.billName}</strong> (
+                            <strong className="text-amber-300">R$ {billCelebrationNotice.formattedAmount}</strong>) registrado com sucesso em{" "}
+                            <strong className="text-emerald-300">{billCelebrationNotice.formattedDateBR}</strong>.
+                          </p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setBillCelebrationNotice(null)}
+                        aria-label="Fechar mensagem comemorativa"
+                        title="Fechar"
+                        className="p-1.5 rounded-lg text-emerald-200/75 hover:text-white hover:bg-emerald-500/20 cursor-pointer transition-colors shrink-0"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
 
                 {/* Alertas automáticos de vencimento de contas mensais */}
                 <MonthlyBillAlertsBanner

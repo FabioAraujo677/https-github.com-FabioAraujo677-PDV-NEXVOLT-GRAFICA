@@ -1,4 +1,4 @@
-import { Calculator, Calendar, Clock, Cloud, CloudOff, Bell, Fingerprint, FileText, Lock, LogOut, Maximize, Minimize, Moon, Package, Palette, RefreshCw, Search, ShieldAlert, Sun, Trophy, User as UserIcon, Volume2, VolumeX, Wallet } from "lucide-react";
+import { AlertTriangle, Calculator, Calendar, Clock, Cloud, CloudOff, Bell, Fingerprint, FileText, Lock, LogOut, Maximize, Minimize, Moon, Package, Palette, RefreshCw, Search, ShieldAlert, Sun, Trophy, User as UserIcon, Volume2, VolumeX, Wallet } from "lucide-react";
 import React from "react";
 import { User } from "../types";
 import { isSuperDbConfigured } from "../superdb";
@@ -60,6 +60,21 @@ interface HeaderProps {
   onExpenseCardClick?: () => void;
   onProfitCardClick?: () => void;
   onGoalCardClick?: () => void;
+  filterPeriod?: "all" | "today" | "yesterday" | "week" | "month" | "custom";
+  onSelectPeriod?: (period: "all" | "today" | "yesterday" | "week" | "month" | "custom") => void;
+  customStartDate?: string;
+  customEndDate?: string;
+  onDateRangeChange?: (start: string, end: string) => void;
+  periodCounts?: {
+    today: number;
+    yesterday: number;
+    week: number;
+    month: number;
+    all: number;
+    custom: number;
+  };
+  minimizedBillAlertsCount?: number;
+  onExpandBillAlerts?: () => void;
 }
 
 export const Header = React.memo(function Header({
@@ -102,6 +117,14 @@ export const Header = React.memo(function Header({
   onExpenseCardClick,
   onProfitCardClick,
   onGoalCardClick,
+  filterPeriod = "today",
+  onSelectPeriod,
+  customStartDate = "",
+  customEndDate = "",
+  onDateRangeChange,
+  periodCounts,
+  minimizedBillAlertsCount = 0,
+  onExpandBillAlerts,
 }: HeaderProps) {
   const [isFullscreen, setIsFullscreen] = React.useState(!!document.fullscreenElement);
 
@@ -741,7 +764,88 @@ export const Header = React.memo(function Header({
             <Calculator className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
             <span className="tracking-wide uppercase font-extrabold">Calculadora</span>
           </button>
+
+          {/* 9: PÍLULA DISCRETA PULSANTE DE CONTAS MINIMIZADAS */}
+          {minimizedBillAlertsCount > 0 && (
+            <button
+              type="button"
+              onClick={() => onExpandBillAlerts?.()}
+              className="min-h-[38px] flex items-center justify-center gap-1.5 py-1.5 px-3.5 rounded-full font-extrabold text-[11px] sm:text-xs leading-tight transition-all duration-200 hover:-translate-y-0.5 active:scale-95 cursor-pointer border whitespace-nowrap bg-gradient-to-r from-rose-950/95 via-[#2a0a16] to-slate-950 border-rose-400/75 hover:border-rose-300 text-rose-100 shadow-[0_0_16px_rgba(244,63,94,0.3)] animate-pulse"
+              title="Clique para restaurar os alertas de contas minimizadas"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 text-rose-300 shrink-0" />
+              <span className="tracking-wide uppercase font-extrabold">
+                {minimizedBillAlertsCount === 1
+                  ? "1 Conta Minimizada"
+                  : `${minimizedBillAlertsCount} Contas Minimizadas`}
+              </span>
+            </button>
+          )}
         </div>
+
+        {/* ========================================================================= */}
+        {/* LINHA 4: BARRA DISCRETA E RESPONSIVA DE PERÍODO GLOBAL                   */}
+        {/* ========================================================================= */}
+        {onSelectPeriod && (
+          <div className="flex flex-col items-center justify-center gap-2 pt-0.5 w-full min-w-0">
+            <div className="flex flex-wrap items-center justify-center gap-1 bg-slate-950/95 p-1 rounded-xl border border-slate-800/90 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] max-w-full">
+              {(
+                [
+                  { key: "today", label: "Hoje (Dia)", count: periodCounts?.today ?? 0 },
+                  { key: "yesterday", label: "Ontem", count: periodCounts?.yesterday ?? 0 },
+                  { key: "week", label: "7 Dias", count: periodCounts?.week ?? 0 },
+                  { key: "month", label: "Este Mês", count: periodCounts?.month ?? 0 },
+                  { key: "all", label: "Todas", count: periodCounts?.all ?? 0 },
+                  { key: "custom", label: "Por Data", count: periodCounts?.custom ?? 0 },
+                ] as const
+              ).map(({ key, label, count }) => {
+                const isActive = filterPeriod === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => onSelectPeriod(key)}
+                    className={`px-2.5 py-1.5 text-[10px] sm:text-[11px] font-bold uppercase rounded-lg transition-all flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0 ${
+                      isActive
+                        ? "bg-brand-cyan/20 text-brand-cyan border border-brand-cyan/45 shadow-[0_0_10px_rgba(6,182,212,0.18)]"
+                        : "text-slate-400 hover:text-slate-200 hover:bg-slate-900/70 border border-transparent"
+                    }`}
+                  >
+                    <span>{label}</span>
+                    <span
+                      className={`px-1.5 py-0.5 rounded-full text-[9px] font-mono tabular-nums leading-none ${
+                        isActive
+                          ? "bg-brand-cyan text-slate-950 font-black"
+                          : "bg-slate-800/90 text-slate-400"
+                      }`}
+                    >
+                      {count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {filterPeriod === "custom" && onDateRangeChange && (
+              <div className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold text-slate-400 bg-slate-950/90 border border-slate-800/90 rounded-xl px-2.5 py-1.5 max-w-full">
+                <span className="text-[10px] uppercase tracking-wider text-slate-400">De:</span>
+                <input
+                  type="date"
+                  value={customStartDate}
+                  onChange={(e) => onDateRangeChange(e.target.value, customEndDate)}
+                  className="bg-slate-900 border border-slate-700/80 focus:border-brand-cyan rounded-lg px-2 py-1 text-[11px] text-cyan-200 font-mono font-bold outline-none transition-colors max-w-full"
+                />
+                <span className="text-[10px] uppercase tracking-wider text-slate-400">Até:</span>
+                <input
+                  type="date"
+                  value={customEndDate}
+                  onChange={(e) => onDateRangeChange(customStartDate, e.target.value)}
+                  className="bg-slate-900 border border-slate-700/80 focus:border-brand-cyan rounded-lg px-2 py-1 text-[11px] text-cyan-200 font-mono font-bold outline-none transition-colors max-w-full"
+                />
+              </div>
+            )}
+          </div>
+        )}
 
         {/* Modal Declarations */}
         <CalculatorModal

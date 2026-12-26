@@ -15,22 +15,23 @@ import {
   TrendingUp, 
   Info,
   Layers,
-  StickyNote
+  StickyNote,
+  Bell,
+  BellOff
 } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
-import { getSuperdb, notifyRealtimeSync, resolveCompanyId, getAuthenticatedOwnerUserId, isMissingColumnError, doesClientRowBelongToTenant } from "../superdb";
+import { getSuperdb, notifyRealtimeSync, resolveCompanyId, getAuthenticatedOwnerUserId, isMissingColumnError } from "../superdb";
 import { User } from "../types";
 import { dedupeById } from "../utils/dedupe";
-import { sanitizeTextInput } from "../utils/sanitize";
+import {
+  MonthlyBill,
+  fetchMonthlyBillsFromSuperDb,
+  getMonthlyBillStatus,
+  saveMonthlyBillToSuperDb,
+} from "../utils/monthlyBills";
+import { MonthlyBillAlertsBanner } from "./MonthlyBillAlertsAndPayModal";
 
-export interface MonthlyBill {
-  id: string;
-  name: string;
-  value: number;
-  category: string;
-  dueDate: string; // YYYY-MM-DD or DD/MM
-  observation?: string;
-}
+export type { MonthlyBill };
 
 interface MonthlyExpensesMetaProps {
   todayNetProfit: number;
@@ -39,6 +40,7 @@ interface MonthlyExpensesMetaProps {
   daysWorked: number;
   setDaysWorked: React.Dispatch<React.SetStateAction<number>>;
   currentUser: User | null;
+  onRequestPayBill?: (bill: MonthlyBill) => void;
 }
 
 const BILL_CATEGORIES = [
@@ -71,7 +73,7 @@ const formatBRL = (val: number) => {
   return val.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 };
 
-export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorked, setDaysWorked, currentUser }: MonthlyExpensesMetaProps) {
+export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorked, setDaysWorked, currentUser, onRequestPayBill }: MonthlyExpensesMetaProps) {
   // Form states for adding/editing bills
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [editingBillId, setEditingBillId] = useState<string | null>(null);
@@ -87,6 +89,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     return `${y}-${m}-${d}`;
   });
   const [formObservation, setFormObservation] = useState("");
+  const [formAlertEnabled, setFormAlertEnabled] = useState(true);
   
   // Quick Filter
   const [categoryFilter, setCategoryFilter] = useState("Todos");
@@ -117,43 +120,12 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
   const companyOwnerId = getAuthenticatedOwnerUserId(currentUser) || targetCompanyId;
 
   const fetchMonthlyBills = async () => {
-    const superdb = getSuperdb();
-    if (!superdb || (!targetCompanyId && !companyOwnerId)) return;
+    if (!targetCompanyId && !companyOwnerId) return;
 
     setLoading(true);
     try {
-      let { data, error } = await superdb
-        .from("gastos_mensais")
-        .select("*")
-        .eq("company_id", targetCompanyId)
-        .order("created_at", { ascending: true });
-
-      if (error && isMissingColumnError(error, "company_id")) {
-        const retry = await superdb
-          .from("gastos_mensais")
-          .select("*")
-          .eq("user_id", companyOwnerId)
-          .order("created_at", { ascending: true });
-        data = retry.data;
-        error = retry.error;
-      }
-
-      if (error) {
-        console.error("Erro ao carregar os dados do SuperDB:", error);
-      } else if (Array.isArray(data)) {
-        const allowedIds = [targetCompanyId, companyOwnerId].filter(Boolean);
-        const mappedBills: MonthlyBill[] = dedupeById(
-          data
-            .filter((d: any) => doesClientRowBelongToTenant(d, allowedIds))
-            .map((d: any) => ({
-              id: d.id,
-              name: d.name || d.description || d.titulo || d.nome || "",
-              value: Number(d.value || d.valor || 0),
-              category: d.category || d.categoria || "Outros",
-              dueDate: d.due_date || d.dueDate || d.vencimento || "",
-              observation: d.observation || d.observacao || ""
-            }))
-        );
+      const mappedBills = await fetchMonthlyBillsFromSuperDb(currentUser);
+      if (mappedBills) {
         setBills(mappedBills);
         try {
           localStorage.setItem("NUCLEO_MONTHLY_BILLS", JSON.stringify(mappedBills));
@@ -193,82 +165,8 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
   }, [targetCompanyId, companyOwnerId]);
 
   // Helper to save bill in an isolated, schema-safe way
-  const dbSaveMonthlyBill = async (billId: string, name: string, value: number, category: string, dueDate: string, observation: string, userId: string): Promise<boolean> => {
-    const superdb = getSuperdb();
-    if (!superdb) return false;
-    const activeCompanyId = targetCompanyId || resolveCompanyId(userId) || userId;
-    const ownerUserId = getAuthenticatedOwnerUserId(currentUser) || userId || activeCompanyId;
-
-    const safeName = sanitizeTextInput(name);
-    const safeCategory = sanitizeTextInput(category) || "Outros";
-    const safeObs = sanitizeTextInput(observation);
-
-    // A. EN-Snake payload (no camelCase, since camelCase fails on PostgREST if column is missing)
-    const enPayload: any = {
-      id: billId,
-      user_id: ownerUserId,
-      company_id: activeCompanyId,
-      name: safeName,
-      description: safeName,
-      value: value,
-      category: safeCategory,
-      due_date: dueDate,
-      observation: safeObs
-    };
-
-    try {
-      let { error } = await superdb
-        .from("gastos_mensais")
-        .upsert(enPayload);
-
-      if (error && isMissingColumnError(error, "company_id")) {
-        const { company_id: _omit, ...enFallback } = enPayload;
-        const retry = await superdb.from("gastos_mensais").upsert(enFallback);
-        error = retry.error;
-      }
-
-      if (!error) {
-        console.log("Gasto mensal salvo com sucesso (formato EN-snake_case)");
-        return true;
-      }
-      console.warn("Payload EN-snake_case falhou para gastos_mensais, tentando PT:", error.message);
-    } catch (err) {
-      console.warn("Exceção com payload EN-snake_case para gastos_mensais:", err);
-    }
-
-    // B. PT-Snake payload
-    const ptPayload: any = {
-      id: billId,
-      user_id: ownerUserId,
-      company_id: activeCompanyId,
-      nome: safeName,
-      valor: value,
-      categoria: safeCategory,
-      vencimento: dueDate,
-      observacao: safeObs
-    };
-
-    try {
-      let { error } = await superdb
-        .from("gastos_mensais")
-        .upsert(ptPayload);
-
-      if (error && isMissingColumnError(error, "company_id")) {
-        const { company_id: _omit, ...ptFallback } = ptPayload;
-        const retry = await superdb.from("gastos_mensais").upsert(ptFallback);
-        error = retry.error;
-      }
-
-      if (!error) {
-        console.log("Gasto mensal salvo com sucesso (formato PT-snake_case)");
-        return true;
-      }
-      console.error("Falha fatal ao salvar no formato PT para gastos_mensais:", error.message);
-    } catch (err) {
-      console.error("Exceção fatal com payload PT para gastos_mensais:", err);
-    }
-
-    return false;
+  const dbSaveMonthlyBill = async (bill: MonthlyBill): Promise<boolean> => {
+    return await saveMonthlyBillToSuperDb(bill, currentUser);
   };
 
   // --- Calculations ---
@@ -291,6 +189,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     const d = String(today.getDate()).padStart(2, "0");
     setFormDueDate(`${y}-${m}-${d}`);
     setFormObservation("");
+    setFormAlertEnabled(true);
     setIsFormOpen(true);
   };
 
@@ -301,10 +200,11 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
     setFormCategory(bill.category);
     setFormDueDate(bill.dueDate);
     setFormObservation(bill.observation || "");
+    setFormAlertEnabled(bill.alertEnabled !== false);
     setIsFormOpen(true);
   };
 
-    const handleSaveBill = async (e: React.FormEvent) => {
+  const handleSaveBill = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim() || !formValue.trim()) {
       showLocalToast("Por favor, preencha todos os campos do formulário.", "error");
@@ -321,17 +221,21 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
 
     try {
       if (editingBillId) {
+        const existingBill = bills.find((b) => b.id === editingBillId);
+        const updatedBill: MonthlyBill = {
+          ...(existingBill || { id: editingBillId }),
+          id: editingBillId,
+          name: formName.trim(),
+          value: numericVal,
+          category: formCategory,
+          dueDate: formDueDate,
+          observation: formObservation.trim(),
+          alertEnabled: formAlertEnabled,
+        };
+
         // 1. Save to SuperDB FIRST
         if (targetCompanyId || companyOwnerId) {
-          const ok = await dbSaveMonthlyBill(
-            editingBillId,
-            formName.trim(),
-            numericVal,
-            formCategory,
-            formDueDate,
-            formObservation.trim(),
-            targetCompanyId || companyOwnerId
-          );
+          const ok = await dbSaveMonthlyBill(updatedBill);
           if (!ok) {
             showLocalToast("Erro ao salvar gasto mensal no banco de dados.", "error");
             return;
@@ -341,18 +245,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
 
         // 2. Update React state
         setBills((prev) =>
-          prev.map((b) =>
-            b.id === editingBillId
-              ? {
-                  ...b,
-                  name: formName.trim(),
-                  value: numericVal,
-                  category: formCategory,
-                  dueDate: formDueDate,
-                  observation: formObservation.trim(),
-                }
-              : b
-          )
+          prev.map((b) => (b.id === editingBillId ? updatedBill : b))
         );
 
         showLocalToast("Gasto mensal atualizado com sucesso! 📝", "success");
@@ -367,19 +260,12 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
           category: formCategory,
           dueDate: formDueDate,
           observation: formObservation.trim(),
+          alertEnabled: formAlertEnabled,
         };
 
         // 1. Save to SuperDB FIRST
         if (targetCompanyId || companyOwnerId) {
-          const ok = await dbSaveMonthlyBill(
-            cleanId,
-            formName.trim(),
-            numericVal,
-            formCategory,
-            formDueDate,
-            formObservation.trim(),
-            targetCompanyId || companyOwnerId
-          );
+          const ok = await dbSaveMonthlyBill(newBill);
           if (!ok) {
             showLocalToast("Erro ao salvar gasto mensal no banco de dados.", "error");
             return;
@@ -396,6 +282,7 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
         setFormName("");
         setFormValue("");
         setFormObservation("");
+        setFormAlertEnabled(true);
 
         // Auto-focus the Name input field
         setTimeout(() => {
@@ -511,6 +398,12 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
           </button>
         </div>
       </div>
+
+      {/* Alertas automáticos de vencimento (hoje / atrasado / amanhã) */}
+      <MonthlyBillAlertsBanner
+        bills={safeBills}
+        onRequestPayBill={(bill) => onRequestPayBill?.(bill)}
+      />
 
       {/* Meta Batida Premium Alert Board */}
       {isGoalBeaten && (
@@ -761,70 +654,121 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
                   <th className="p-4 pl-6">Nome do Gasto</th>
                   <th className="p-4">Categoria</th>
                   <th className="p-4">Vencimento</th>
+                  <th className="p-4">Status</th>
                   <th className="p-4">Observação / Nota</th>
                   <th className="p-4 text-right">Valor</th>
-                  <th className="p-4 pr-6 text-center w-24">Ações</th>
+                  <th className="p-4 pr-6 text-center">Ações</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-800/60 font-medium">
-                {(Array.isArray(filteredBills) ? filteredBills : []).map((bill) => (
-                  <tr key={bill.id} className="hover:bg-slate-850/30 transition-colors group">
-                    <td className="p-4 pl-6 text-slate-205 font-bold">
-                      {bill.name}
-                    </td>
-                    <td className="p-4">
-                      <span className="inline-flex text-[10.5px] font-bold px-2.5 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-slate-350">
-                        {bill.category}
-                      </span>
-                    </td>
-                    <td className="p-4 font-mono text-xs text-slate-400">
-                      <div className="flex items-center gap-1.5">
-                        <Calendar className="h-3.5 w-3.5 text-slate-500" />
-                        <span>
-                          {bill.dueDate ? (
-                            // Simply separate YYYY-MM-DD back to human output
-                            bill.dueDate.split("-").length === 3 
-                              ? `${bill.dueDate.split("-")[2]}/${bill.dueDate.split("-")[1]}/${bill.dueDate.split("-")[0]}`
-                              : bill.dueDate
-                          ) : (
-                            "Sem data"
+                {(Array.isArray(filteredBills) ? filteredBills : []).map((bill) => {
+                  const statusInfo = getMonthlyBillStatus(bill);
+                  const badgeStyle =
+                    statusInfo.status === "paid"
+                      ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/45"
+                      : statusInfo.status === "due_today"
+                        ? "bg-rose-500/20 text-rose-300 border-rose-500/60 animate-pulse shadow-[0_0_12px_rgba(244,63,94,0.25)]"
+                        : statusInfo.status === "due_tomorrow"
+                          ? "bg-amber-500/20 text-amber-300 border-amber-500/50"
+                          : statusInfo.status === "overdue"
+                            ? "bg-red-950/85 text-red-300 border-red-700/70"
+                            : "bg-sky-500/10 text-sky-300 border-sky-500/30";
+
+                  return (
+                    <tr key={bill.id} className="hover:bg-slate-850/30 transition-colors group">
+                      <td className="p-4 pl-6 text-slate-205 font-bold">
+                        <div className="flex items-center gap-2">
+                          <span>{bill.name}</span>
+                          {bill.alertEnabled === false && (
+                            <span title="Alerta de vencimento desativado">
+                              <BellOff className="h-3.5 w-3.5 text-slate-500" />
+                            </span>
                           )}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="p-4 text-xs text-slate-400 max-w-xs truncate" title={bill.observation}>
-                      {bill.observation ? (
-                        <div className="flex items-center gap-1">
-                          <StickyNote className="h-3 w-3 text-slate-500 shrink-0" />
-                          <span>{bill.observation}</span>
                         </div>
-                      ) : (
-                        <span className="text-slate-600">-</span>
-                      )}
-                    </td>
-                    <td className="p-4 text-right font-mono font-bold text-red-400">
-                      {formatBRL(bill.value)}
-                    </td>
-                    <td className="p-4 pr-6 text-center">
-                      <div className="flex items-center justify-center gap-1">
-                        <button
-                          onClick={() => openEditForm(bill)}
-                          title="Editar registro"
-                          className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-brand-cyan transition-all cursor-pointer"
+                      </td>
+                      <td className="p-4">
+                        <span className="inline-flex text-[10.5px] font-bold px-2.5 py-0.5 rounded-full bg-slate-950 border border-slate-800 text-slate-350">
+                          {bill.category}
+                        </span>
+                      </td>
+                      <td className="p-4 font-mono text-xs text-slate-400">
+                        <div className="flex items-center gap-1.5">
+                          <Calendar className="h-3.5 w-3.5 text-slate-500" />
+                          <span>
+                            {bill.dueDate ? (
+                              bill.dueDate.split("-").length === 3
+                                ? `${bill.dueDate.split("-")[2]}/${bill.dueDate.split("-")[1]}/${bill.dueDate.split("-")[0]}`
+                                : bill.dueDate
+                            ) : (
+                              "Sem data"
+                            )}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="p-4">
+                        <span
+                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-wider whitespace-nowrap ${badgeStyle}`}
                         >
-                          <Edit2 className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          onClick={() => handleDeleteBill(bill)}
-                          title="Remover registro"
-                          className="p-1.5 rounded hover:bg-red-950/20 text-slate-400 hover:text-red-400 transition-all cursor-pointer"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                          {statusInfo.label}
+                        </span>
+                      </td>
+                      <td className="p-4 text-xs text-slate-400 max-w-xs truncate" title={bill.observation}>
+                        {bill.observation ? (
+                          <div className="flex items-center gap-1">
+                            <StickyNote className="h-3 w-3 text-slate-500 shrink-0" />
+                            <span>{bill.observation}</span>
+                          </div>
+                        ) : (
+                          <span className="text-slate-600">-</span>
+                        )}
+                      </td>
+                      <td className="p-4 text-right font-mono font-bold text-red-400 whitespace-nowrap">
+                        {formatBRL(bill.value)}
+                      </td>
+                      <td className="p-4 pr-6 text-center whitespace-nowrap">
+                        <div className="flex items-center justify-center gap-1.5">
+                          {statusInfo.isPaidThisMonth ? (
+                            <span
+                              title={
+                                bill.paidAt
+                                  ? `Pago em ${bill.paidAt.split("-").reverse().join("/")}`
+                                  : "Pago neste mês"
+                              }
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-[10.5px] font-bold"
+                            >
+                              <CheckCircle className="h-3 w-3" />
+                              <span>Pago</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => onRequestPayBill?.(bill)}
+                              title="Confirmar pagamento e lançar em Despesas"
+                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/50 text-emerald-300 hover:text-emerald-100 text-[11px] font-black transition-all cursor-pointer active:scale-95"
+                            >
+                              <DollarSign className="h-3 w-3" />
+                              <span>Pagar</span>
+                            </button>
+                          )}
+                          <button
+                            onClick={() => openEditForm(bill)}
+                            title="Editar registro"
+                            className="p-1.5 rounded hover:bg-slate-800 text-slate-400 hover:text-brand-cyan transition-all cursor-pointer"
+                          >
+                            <Edit2 className="h-3.5 w-3.5" />
+                          </button>
+                          <button
+                            onClick={() => handleDeleteBill(bill)}
+                            title="Remover registro"
+                            className="p-1.5 rounded hover:bg-red-950/20 text-slate-400 hover:text-red-400 transition-all cursor-pointer"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           )}
@@ -928,6 +872,44 @@ export function MonthlyExpensesMeta({ todayNetProfit, bills, setBills, daysWorke
                     onChange={(e) => setFormObservation(e.target.value)}
                     className="w-full bg-slate-950 border border-slate-850 rounded-xl px-4 py-2.5 text-sm text-slate-100 placeholder-slate-650 focus:border-brand-magenta outline-none transition-colors resize-none"
                   />
+                </div>
+
+                {/* Due Date Alert Switch */}
+                <div className="rounded-xl bg-slate-950/80 border border-slate-800 px-3.5 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <div className={`h-8 w-8 rounded-lg border flex items-center justify-center shrink-0 ${
+                      formAlertEnabled
+                        ? "bg-amber-500/15 border-amber-400/40 text-amber-300"
+                        : "bg-slate-900 border-slate-700 text-slate-500"
+                    }`}>
+                      {formAlertEnabled ? <Bell className="h-4 w-4" /> : <BellOff className="h-4 w-4" />}
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-xs font-bold text-slate-100 block leading-tight">
+                        Ativar alerta de vencimento (avisar 1 dia antes e no dia)
+                      </span>
+                      <span className="text-[10.5px] text-slate-400 block mt-0.5">
+                        Exibe aviso automático na Central e em Gastos & Meta enquanto não for paga.
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={formAlertEnabled}
+                    onClick={() => setFormAlertEnabled((prev) => !prev)}
+                    className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors cursor-pointer ${
+                      formAlertEnabled
+                        ? "bg-emerald-500 border-emerald-400"
+                        : "bg-slate-800 border-slate-700"
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                        formAlertEnabled ? "translate-x-6" : "translate-x-1"
+                      }`}
+                    />
+                  </button>
                 </div>
 
                 {/* Action Buttons inside Modal */}

@@ -15,6 +15,15 @@ import { ClientSearchModal } from "./components/ClientSearchModal";
 import { ArtQueueModal, playArtReminderChime } from "./components/ArtQueueModal";
 import { GoalCelebrationModal } from "./components/GoalCelebrationModal";
 import { MonthlyBill } from "./components/MonthlyExpensesMeta";
+import { MonthlyBillAlertsBanner, MonthlyBillPayModal } from "./components/MonthlyBillAlertsAndPayModal";
+import {
+  fetchMonthlyBillsFromSuperDb,
+  getActiveAlertBills,
+  getCurrentMonthKey,
+  getDismissedBillAlertIdsStorageKey,
+  mapDbRowToMonthlyBill,
+  saveMonthlyBillToSuperDb,
+} from "./utils/monthlyBills";
 import { CalculatorModal, FloatingCalculatorWidget } from "./components/CalculatorModal";
 import { QuickAreaCalculatorModal } from "./components/QuickAreaCalculatorModal";
 import { FullscreenModuleShell } from "./components/FullscreenModuleShell";
@@ -1323,6 +1332,7 @@ export default function App() {
       return [];
     }
   });
+  const [billPendingPayment, setBillPendingPayment] = useState<MonthlyBill | null>(null);
 
   const [daysWorked, setDaysWorked] = useState<number>(() => {
     try {
@@ -3599,16 +3609,20 @@ export default function App() {
 
           // 2.3 Monthly Bills
           if (staticBillsRes && !staticBillsRes.error && Array.isArray(staticBillsRes.data)) {
-            const mappedBills: MonthlyBill[] = staticBillsRes.data.map((d: any) => ({
-              id: d.id,
-              name: d.name || d.description || d.titulo || d.nome || "",
-              value: Number(d.value || d.valor || 0),
-              category: d.category || d.categoria || "Outros",
-              dueDate: d.due_date || d.dueDate || d.vencimento || "",
-              observation: d.observation || d.observacao || ""
-            }));
+            const mappedBills: MonthlyBill[] = staticBillsRes.data.map(mapDbRowToMonthlyBill);
             setBills((prev) => {
-              if (prev.length === mappedBills.length && prev.every((b, i) => b.id === mappedBills[i].id && b.value === mappedBills[i].value && b.dueDate === mappedBills[i].dueDate)) {
+              if (
+                prev.length === mappedBills.length &&
+                prev.every(
+                  (b, i) =>
+                    b.id === mappedBills[i].id &&
+                    b.value === mappedBills[i].value &&
+                    b.dueDate === mappedBills[i].dueDate &&
+                    b.paidMonth === mappedBills[i].paidMonth &&
+                    b.alertEnabled === mappedBills[i].alertEnabled &&
+                    b.observation === mappedBills[i].observation
+                )
+              ) {
                 return prev;
               }
               localStorage.setItem("NUCLEO_MONTHLY_BILLS", JSON.stringify(mappedBills));
@@ -4386,13 +4400,27 @@ export default function App() {
     const handleProductsSync = () => {
       triggerRemoteSync(currentUser, true, true);
     };
+    const handleBillsSync = () => {
+      fetchMonthlyBillsFromSuperDb(currentUser)
+        .then((remoteBills) => {
+          if (remoteBills) {
+            setBills(remoteBills);
+            try {
+              localStorage.setItem("NUCLEO_MONTHLY_BILLS", JSON.stringify(remoteBills));
+            } catch {}
+          }
+        })
+        .catch(() => {});
+    };
 
     window.addEventListener("expenses_remote_sync", handleExpensesSync);
     window.addEventListener("products_remote_sync", handleProductsSync);
+    window.addEventListener("bills_remote_sync", handleBillsSync);
 
     return () => {
       window.removeEventListener("expenses_remote_sync", handleExpensesSync);
       window.removeEventListener("products_remote_sync", handleProductsSync);
+      window.removeEventListener("bills_remote_sync", handleBillsSync);
     };
   }, [currentUser, fetchExpenses]);
 
@@ -5626,6 +5654,139 @@ export default function App() {
     todayConsolidatedMetrics,
   ]);
 
+  const headerPeriodCounts = React.useMemo(() => {
+    const todayStr = getTodayBrasiliaYMD();
+    const yesterdayStr = shiftFinancialYmd(todayStr, -1);
+    const weekStartStr = shiftFinancialYmd(todayStr, -6);
+    const monthPrefix = todayStr.slice(0, 7);
+
+    let today = 0;
+    let yesterday = 0;
+    let week = 0;
+    let month = 0;
+    let all = 0;
+    let custom = 0;
+
+    const safeSales = Array.isArray(sales) ? sales : [];
+    safeSales.forEach((sale) => {
+      if (!sale || sale.isBudget) return;
+      const cname = String(sale.clientName || "").trim().toUpperCase();
+      const sid = String(sale.id || "").trim().toLowerCase();
+      if (
+        cname === "CASH_REGISTER_SYNCED_STATE" ||
+        cname.startsWith("CASH_REGISTER") ||
+        sid.startsWith("cash_register_state")
+      ) {
+        return;
+      }
+
+      all++;
+      if (doesSaleMatchPeriod(sale, (d) => getFinancialLocalDate(d) === todayStr)) {
+        today++;
+      }
+      if (doesSaleMatchPeriod(sale, (d) => getFinancialLocalDate(d) === yesterdayStr)) {
+        yesterday++;
+      }
+      if (
+        doesSaleMatchPeriod(sale, (d) => {
+          const clean = getFinancialLocalDate(d);
+          return !!clean && clean >= weekStartStr && clean <= todayStr;
+        })
+      ) {
+        week++;
+      }
+      if (
+        doesSaleMatchPeriod(sale, (d) => {
+          const clean = getFinancialLocalDate(d);
+          return !!clean && clean.startsWith(monthPrefix);
+        })
+      ) {
+        month++;
+      }
+      if (
+        doesSaleMatchPeriod(sale, (d) => {
+          const clean = getFinancialLocalDate(d);
+          if (!clean) return false;
+          if (customStartDate && customEndDate) {
+            const lo = customStartDate <= customEndDate ? customStartDate : customEndDate;
+            const hi = customStartDate <= customEndDate ? customEndDate : customStartDate;
+            return clean >= lo && clean <= hi;
+          }
+          if (customStartDate) return clean >= customStartDate;
+          if (customEndDate) return clean <= customEndDate;
+          return clean === customDate;
+        })
+      ) {
+        custom++;
+      }
+    });
+
+    return { today, yesterday, week, month, all, custom };
+  }, [sales, customDate, customStartDate, customEndDate]);
+
+  const dismissedBillIdsStorageKey = React.useMemo(
+    () =>
+      getDismissedBillAlertIdsStorageKey(
+        resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id
+      ),
+    [currentUser]
+  );
+
+  const [dismissedBillIds, setDismissedBillIds] = useState<string[]>(() => {
+    try {
+      const key = getDismissedBillAlertIdsStorageKey(
+        resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id
+      );
+      const raw = sessionStorage.getItem(key);
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed.map(String) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  React.useEffect(() => {
+    try {
+      const raw = sessionStorage.getItem(dismissedBillIdsStorageKey);
+      const parsed = raw ? JSON.parse(raw) : [];
+      setDismissedBillIds(Array.isArray(parsed) ? parsed.map(String) : []);
+    } catch {
+      setDismissedBillIds([]);
+    }
+  }, [dismissedBillIdsStorageKey]);
+
+  const handleDismissSingleBillAlert = React.useCallback(
+    (billId: string) => {
+      setDismissedBillIds((prev) => {
+        const next = prev.includes(billId) ? prev : [...prev, billId];
+        try {
+          sessionStorage.setItem(dismissedBillIdsStorageKey, JSON.stringify(next));
+        } catch {
+          // ignore storage errors
+        }
+        return next;
+      });
+    },
+    [dismissedBillIdsStorageKey]
+  );
+
+  const handleRestoreAllBillAlerts = React.useCallback(() => {
+    setDismissedBillIds([]);
+    try {
+      sessionStorage.removeItem(dismissedBillIdsStorageKey);
+    } catch {
+      // ignore storage errors
+    }
+  }, [dismissedBillIdsStorageKey]);
+
+  const minimizedBillAlertsCount = React.useMemo(() => {
+    if (dismissedBillIds.length === 0) return 0;
+    const activeIds = new Set(
+      getActiveAlertBills(bills, getTodayBrasiliaYMD()).map(({ bill }) => bill.id)
+    );
+    return dismissedBillIds.filter((id) => activeIds.has(id)).length;
+  }, [bills, dismissedBillIds]);
+
   const progressPercent = React.useMemo(() => {
     const profit = Math.max(0, todayNetProfitLive);
     return todayEffectiveGoal > 0 ? (profit / todayEffectiveGoal) * 100 : 0;
@@ -6208,6 +6369,80 @@ export default function App() {
     );
     playAlertSound("success");
     addToast(`Despesa registrada com sucesso: ${resolvedExpense.description}! 🧾`, "success");
+    return true;
+  };
+
+  const handleConfirmPayMonthlyBill = async (
+    bill: MonthlyBill,
+    paidAmount: number,
+    paymentMethod: "pix" | "dinheiro" | "cartão",
+    paidDate: string
+  ): Promise<boolean> => {
+    const todayYMD = getTodayBrasiliaYMD();
+    const effectivePaidDate =
+      paidDate && /^\d{4}-\d{2}-\d{2}$/.test(paidDate) ? paidDate : todayYMD;
+    const currentMonthKey = getCurrentMonthKey(todayYMD);
+    const expenseId = `exp_fixa_${bill.id}_${currentMonthKey}_${Date.now()}`;
+
+    const newExpense: Expense = {
+      id: expenseId,
+      description: `${bill.name} (Conta Fixa)`,
+      value: Number(paidAmount.toFixed(2)),
+      date: effectivePaidDate,
+      category: bill.category || "Outros",
+      paymentMethod,
+      tipo_gasto: "operacional_comprovante",
+      segmento: "Geral",
+      segment: "Geral",
+    };
+
+    const expSaved = await handleAddExpense(newExpense);
+    if (!expSaved) {
+      return false;
+    }
+
+    const updatedBill: MonthlyBill = {
+      ...bill,
+      paidMonth: currentMonthKey,
+      paidAt: effectivePaidDate,
+      paidAmount: Number(paidAmount.toFixed(2)),
+      paidExpenseId: expenseId,
+    };
+
+    if (currentUser && isSuperDbConfigured()) {
+      const billSaved = await saveMonthlyBillToSuperDb(updatedBill, currentUser);
+      if (!billSaved) {
+        addToast(
+          "A despesa foi lançada, mas houve falha ao atualizar o status PAGO da conta fixa no SuperDB.",
+          "error"
+        );
+      } else {
+        const companyId = resolveCompanyId(currentUser) || currentUser.owner_id || currentUser.id;
+        notifyRealtimeSync(companyId, "gastos_mensais_updated", { billId: bill.id });
+      }
+    }
+
+    setBills((prev) => {
+      const next = prev.map((b) => (b.id === bill.id ? updatedBill : b));
+      try {
+        localStorage.setItem("NUCLEO_MONTHLY_BILLS", JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+
+    setDismissedBillIds((prev) => {
+      if (!prev.includes(bill.id)) return prev;
+      const next = prev.filter((id) => id !== bill.id);
+      try {
+        if (next.length > 0) {
+          sessionStorage.setItem(dismissedBillIdsStorageKey, JSON.stringify(next));
+        } else {
+          sessionStorage.removeItem(dismissedBillIdsStorageKey);
+        }
+      } catch {}
+      return next;
+    });
+
     return true;
   };
 
@@ -8997,6 +9232,7 @@ export default function App() {
             daysWorked={daysWorked}
             setDaysWorked={setDaysWorked}
             currentUser={currentUser}
+            onRequestPayBill={(bill) => setBillPendingPayment(bill)}
           />
         </React.Suspense>
       );
@@ -9616,6 +9852,14 @@ export default function App() {
             onExpenseCardClick={() => handleSwitchTab("gastos", "main")}
             onProfitCardClick={() => handleSwitchTab("relatorios", "main")}
             onGoalCardClick={() => handleSwitchTab("gastosMeta", "main")}
+            filterPeriod={filterPeriod}
+            onSelectPeriod={applyGlobalPeriod}
+            customStartDate={customStartDate}
+            customEndDate={customEndDate}
+            onDateRangeChange={handleGlobalDateRangeChange}
+            periodCounts={headerPeriodCounts}
+            minimizedBillAlertsCount={minimizedBillAlertsCount}
+            onExpandBillAlerts={handleRestoreAllBillAlerts}
           />
 
           {readOnlyMode && (
@@ -9671,6 +9915,14 @@ export default function App() {
                     </button>
                   </div>
                 </div>
+
+                {/* Alertas automáticos de vencimento de contas mensais */}
+                <MonthlyBillAlertsBanner
+                  bills={bills}
+                  onRequestPayBill={(bill) => setBillPendingPayment(bill)}
+                  dismissedBillIds={dismissedBillIds}
+                  onDismissBill={handleDismissSingleBillAlert}
+                />
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3.5">
                   {quickLaunchItems.map((item) => (
@@ -11294,6 +11546,13 @@ export default function App() {
             "success"
           );
         }}
+      />
+
+      {/* Modal de confirmação de pagamento de conta mensal fixa */}
+      <MonthlyBillPayModal
+        bill={billPendingPayment}
+        onClose={() => setBillPendingPayment(null)}
+        onConfirmPay={handleConfirmPayMonthlyBill}
       />
 
       {/* Calculadora acionada pela barra superior da Tela Cheia */}

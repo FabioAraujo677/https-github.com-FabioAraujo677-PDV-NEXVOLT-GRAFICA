@@ -9919,26 +9919,26 @@ export default function App() {
               />
             ) : (
               <section className="space-y-2.5">
-                <div className="rounded-2xl border border-cyan-500/30 bg-[#080f18]/95 px-3.5 sm:px-4 py-2.5 mb-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.06)] flex flex-col gap-2">
-                  <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+                <div className="rounded-2xl border border-cyan-500/30 bg-[#080f18]/95 px-3 sm:px-4 py-2.5 mb-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.06)] flex flex-col gap-2 w-full min-w-0">
+                  <div className="flex flex-col lg:flex-row lg:flex-nowrap lg:items-center justify-between gap-2 lg:gap-2.5 w-full min-w-0">
                     {/* Esquerda: Barra vertical ciano + Título e Subtítulo */}
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 lg:max-w-[260px] xl:max-w-[330px] shrink">
                       <div
                         aria-hidden="true"
                         className="w-1 h-9 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.65)] shrink-0"
                       />
                       <div className="min-w-0">
-                        <h2 className="text-sm sm:text-base font-black text-white uppercase tracking-wide leading-tight">
+                        <h2 className="text-[clamp(12px,1vw,16px)] font-black text-white uppercase tracking-wide leading-tight whitespace-nowrap truncate">
                           Central de Acesso Rápido
                         </h2>
-                        <p className="text-[11px] sm:text-xs text-slate-400 leading-tight mt-0.5 truncate">
+                        <p className="text-[clamp(10px,0.75vw,12px)] text-slate-400 leading-tight mt-0.5 truncate">
                           Escolha qualquer módulo abaixo para abrir em Tela Cheia Focada.
                         </p>
                       </div>
                     </div>
 
-                    {/* Centro: Pílula discreta integrada de Filtro Rápido de Período */}
-                    <div className="flex flex-wrap items-center justify-center gap-0.5 rounded-full border border-cyan-500/35 bg-[#050a11]/95 px-1.5 py-1 max-w-full shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+                    {/* Centro: Pílula discreta integrada em 1 única linha horizontal (sem quebra) */}
+                    <div className="flex flex-nowrap items-center justify-between gap-0.5 sm:gap-1 w-full lg:w-auto lg:flex-1 lg:max-w-[660px] min-w-0 rounded-full border border-cyan-500/35 bg-[#050a11]/95 px-1.5 py-1 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)] overflow-x-auto lg:overflow-visible">
                       {([
                         { id: "today", label: "HOJE (DIA)", count: headerPeriodCounts.today },
                         { id: "yesterday", label: "ONTEM", count: headerPeriodCounts.yesterday },
@@ -9953,7 +9953,7 @@ export default function App() {
                             {idx > 0 && (
                               <span
                                 aria-hidden="true"
-                                className="text-cyan-500/25 text-[10px] select-none hidden sm:inline px-0.5"
+                                className="text-cyan-500/25 text-[9px] select-none hidden md:inline shrink-0"
                               >
                                 |
                               </span>
@@ -9961,7 +9961,7 @@ export default function App() {
                             <button
                               type="button"
                               onClick={() => applyGlobalPeriod(periodItem.id)}
-                              className={`px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap ${
+                              className={`whitespace-nowrap shrink min-w-0 px-1.5 xl:px-2.5 py-1 rounded-full text-[clamp(9px,0.72vw,11px)] font-extrabold uppercase tracking-wide flex items-center justify-center gap-1 cursor-pointer transition-all ${
                                 isActive
                                   ? "bg-gradient-to-r from-cyan-500/25 to-teal-500/20 text-cyan-200 border border-cyan-400/60 shadow-[0_0_12px_rgba(34,211,238,0.2)]"
                                   : "text-slate-300 hover:text-white hover:bg-white/5 border border-transparent"
@@ -9969,7 +9969,7 @@ export default function App() {
                             >
                               {periodItem.id === "custom" && <Calendar className="h-3 w-3 text-cyan-300 shrink-0" />}
                               <span>{periodItem.label}</span>
-                              <span className={`text-[9px] font-mono tabular-nums ${isActive ? "text-cyan-300" : "text-slate-500"}`}>
+                              <span className={`text-[8.5px] xl:text-[9.5px] font-mono tabular-nums shrink-0 ${isActive ? "text-cyan-300" : "text-slate-500"}`}>
                                 ({periodItem.count})
                               </span>
                             </button>
@@ -9979,11 +9979,11 @@ export default function App() {
                     </div>
 
                     {/* Direita: Botões Iniciar Nova Venda + Tela de Descanso */}
-                    <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 shrink-0">
+                    <div className="flex flex-nowrap items-center justify-center lg:justify-end gap-1.5 sm:gap-2 shrink-0">
                       <button
                         type="button"
                         onClick={() => handleSwitchTab(defaultSaleTab, "main")}
-                        className="min-h-[38px] px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-400 via-emerald-400 to-teal-400 hover:brightness-110 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 shadow-[0_0_20px_rgba(16,185,129,0.4)]"
+                        className="min-h-[36px] px-2.5 xl:px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-400 via-emerald-400 to-teal-400 hover:brightness-110 text-slate-950 font-black text-[clamp(10px,0.78vw,12px)] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 shadow-[0_0_20px_rgba(16,185,129,0.4)] whitespace-nowrap shrink-0"
                       >
                         <Zap className="h-3.5 w-3.5 fill-slate-950 shrink-0" />
                         <span>Iniciar Nova Venda</span>
@@ -9993,7 +9993,7 @@ export default function App() {
                         onClick={() => {
                           setIsStandbyActive(true);
                         }}
-                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0b1320] hover:bg-[#101c2e] hover:border-cyan-400/70 border border-cyan-500/40 text-slate-100 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 shadow-[0_0_14px_rgba(6,182,212,0.12)]"
+                        className="min-h-[36px] px-2.5 xl:px-3.5 py-1.5 rounded-xl bg-[#0b1320] hover:bg-[#101c2e] hover:border-cyan-400/70 border border-cyan-500/40 text-slate-100 font-bold text-[clamp(10px,0.78vw,12px)] uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 shadow-[0_0_14px_rgba(6,182,212,0.12)] whitespace-nowrap shrink-0"
                       >
                         <Monitor className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
                         <span>Tela de Descanso</span>

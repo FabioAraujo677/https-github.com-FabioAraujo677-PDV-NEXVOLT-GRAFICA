@@ -2145,12 +2145,21 @@ export function FinancialReports({
                       ? "text-emerald-50"
                       : "text-amber-50"
                 }`}>
-                  4. Sobra &amp; Meta do Período
+                  4. Sobra, Meta &amp; Lucro Livre
                 </span>
               </div>
 
               <div className="relative">
-                <span className={`block text-2xl font-bold font-mono tracking-tight my-1.5 truncate ${
+                <span className={`block text-[10px] font-bold uppercase tracking-wider mt-1 ${
+                  lucroLiquidoReal < 0
+                    ? "text-rose-200/80"
+                    : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
+                      ? "text-emerald-200/85"
+                      : "text-amber-200/85"
+                }`}>
+                  Sobra da Operação (Entrou - Gastou)
+                </span>
+                <span className={`block text-2xl font-bold font-mono tracking-tight my-1 truncate ${
                   lucroLiquidoReal < 0
                     ? "text-rose-300 drop-shadow-[0_2px_12px_rgba(244,63,94,0.5)]"
                     : effectivePeriodGoal > 0 && lucroLiquidoReal >= effectivePeriodGoal
@@ -2169,19 +2178,43 @@ export function FinancialReports({
                     : "border-amber-200/25"
               }`}>
                 <div className="flex justify-between items-center py-1 gap-2">
-                  <span className="text-amber-50/85 font-sans truncate">Meta do Período:</span>
-                  <span className="font-bold text-white shrink-0">{formatBRL(effectivePeriodGoal)}</span>
+                  <span className="text-amber-50/85 font-sans truncate">Sobra (Entrou - Gastou):</span>
+                  <span className={`font-bold shrink-0 ${lucroLiquidoReal < 0 ? "text-rose-300" : "text-white"}`}>
+                    {formatBRL(lucroLiquidoReal)}
+                  </span>
                 </div>
                 <div className="flex justify-between items-center py-1 gap-2">
-                  <span className="text-amber-50/85 font-sans truncate">Falta p/ Bater Meta:</span>
-                  <span className="font-bold text-amber-300 shrink-0">
-                    {formatBRL(effectivePeriodGoal > 0 ? goalBreakdown.faltaParaMeta : 0)}
+                  <span className="text-amber-50/85 font-sans truncate">
+                    Meta Fixa ({formatBRL(effectivePeriodGoal)}):
+                  </span>
+                  <span className={`font-bold shrink-0 ${
+                    effectivePeriodGoal > 0 && goalBreakdown.faltaParaMeta === 0
+                      ? "text-emerald-300"
+                      : "text-amber-300"
+                  }`}>
+                    {effectivePeriodGoal > 0
+                      ? goalBreakdown.faltaParaMeta > 0
+                        ? `Falta ${formatBRL(goalBreakdown.faltaParaMeta)}`
+                        : "100% Quitada!"
+                      : "Sem meta"}
                   </span>
                 </div>
                 <div className="flex justify-between items-center py-1 gap-2">
                   <span className="text-amber-50/85 font-sans truncate">Lucro Livre (Acima Meta):</span>
-                  <span className="font-bold text-emerald-300 shrink-0">
-                    {formatBRL(effectivePeriodGoal > 0 ? goalBreakdown.lucroLivreExcedente : Math.max(0, lucroLiquidoReal))}
+                  <span className={`font-bold shrink-0 ${
+                    lucroLiquidoReal < 0
+                      ? "text-rose-300"
+                      : effectivePeriodGoal > 0 && goalBreakdown.lucroLivreExcedente > 0
+                        ? "text-emerald-300"
+                        : "text-cyan-300"
+                  }`}>
+                    {formatBRL(
+                      lucroLiquidoReal < 0
+                        ? lucroLiquidoReal
+                        : effectivePeriodGoal > 0
+                          ? goalBreakdown.lucroLivreExcedente
+                          : Math.max(0, lucroLiquidoReal)
+                    )}
                   </span>
                 </div>
               </div>

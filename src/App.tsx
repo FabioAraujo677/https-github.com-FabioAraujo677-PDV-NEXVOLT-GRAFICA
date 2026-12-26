@@ -122,7 +122,7 @@ import {
 } from "./utils/backgroundPreferences";
 import { AuthScreen } from "./components/AuthScreen";
 import { AdminMensalistas } from "./components/AdminMensalistas";
-import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil, Printer, Smartphone, LayoutDashboard, Boxes, Users, BarChart3, Headphones, Coffee, Calculator, ClipboardList, Zap, ShoppingCart } from "lucide-react";
+import { Sparkles, DollarSign, Building2, ShieldAlert, ShieldCheck, TrendingDown, RefreshCw, X, Trophy, CheckCircle, Info, AlertTriangle, Trash2, Bell, Volume2, VolumeX, Package, MapPin, Calendar, Clock, Check, Gift, Fingerprint, Eye, EyeOff, Phone, Wallet, Search, UserCheck, Sunset, BellRing, Moon, Rocket, MessageCircle, LogOut, Database, Download, Ruler, PartyPopper, Music, Pencil, Printer, Smartphone, LayoutDashboard, Boxes, Users, BarChart3, Headphones, Coffee, Monitor, Calculator, ClipboardList, Zap, ShoppingCart } from "lucide-react";
 import { motion, AnimatePresence } from "motion/react";
 import { WeeklyGoalModal } from "./components/WeeklyGoalModal";
 import { TrialCountdown } from "./components/TrialCountdown";
@@ -9892,12 +9892,6 @@ export default function App() {
             onExpenseCardClick={() => handleSwitchTab("gastos", "main")}
             onProfitCardClick={() => handleSwitchTab("relatorios", "main")}
             onGoalCardClick={() => handleSwitchTab("gastosMeta", "main")}
-            filterPeriod={filterPeriod}
-            onSelectPeriod={applyGlobalPeriod}
-            customStartDate={customStartDate}
-            customEndDate={customEndDate}
-            onDateRangeChange={handleGlobalDateRangeChange}
-            periodCounts={headerPeriodCounts}
             minimizedBillAlertsCount={minimizedBillAlertsCount}
             onExpandBillAlerts={handleRestoreAllBillAlerts}
           />
@@ -9910,7 +9904,7 @@ export default function App() {
           )}
 
           {/* 2. Main Hub Launcher Viewport (Lightweight & Instant — modules open in Full-Screen Mode) */}
-          <main className="flex-grow max-w-[1600px] w-full min-w-0 mx-auto px-3 sm:px-5 lg:px-8 py-4 sm:py-6 space-y-4 overflow-x-hidden box-border">
+          <main className="flex-grow max-w-[1600px] w-full min-w-0 mx-auto px-3 sm:px-5 lg:px-8 pt-2.5 pb-4 space-y-2.5 overflow-x-hidden box-border">
             {isCheckingCashStatus ? (
               <div className="flex flex-col items-center justify-center py-20 text-slate-500 space-y-3 animate-fade-in">
                 <RefreshCw className="h-8 w-8 animate-spin text-cyan-500 stroke-[1.5]" />
@@ -9924,36 +9918,112 @@ export default function App() {
                 operatorName={currentUser?.name || currentUser?.username}
               />
             ) : (
-              <section className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3.5 sm:p-4 rounded-2xl bg-gradient-to-r from-[#0d1220] via-[#0c0f1c] to-[#0d1220] border border-white/15 shadow-[0_10px_28px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]">
-                  <div className="min-w-0">
-                    <h2 className="text-base sm:text-lg font-black text-white uppercase tracking-tight">
-                      Central de Acesso Rápido
-                    </h2>
-                    <p className="text-xs text-slate-400 mt-0.5">
-                      Escolha qualquer módulo abaixo para abrir em Tela Cheia Focada.
-                    </p>
+              <section className="space-y-2.5">
+                <div className="rounded-2xl border border-cyan-500/30 bg-[#080f18]/95 px-3.5 sm:px-4 py-2.5 mb-2.5 shadow-[0_8px_24px_rgba(0,0,0,0.5),inset_0_1px_0_rgba(255,255,255,0.06)] flex flex-col gap-2">
+                  <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-2.5">
+                    {/* Esquerda: Barra vertical ciano + Título e Subtítulo */}
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div
+                        aria-hidden="true"
+                        className="w-1 h-9 rounded-full bg-cyan-400 shadow-[0_0_10px_rgba(34,211,238,0.65)] shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <h2 className="text-sm sm:text-base font-black text-white uppercase tracking-wide leading-tight">
+                          Central de Acesso Rápido
+                        </h2>
+                        <p className="text-[11px] sm:text-xs text-slate-400 leading-tight mt-0.5 truncate">
+                          Escolha qualquer módulo abaixo para abrir em Tela Cheia Focada.
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Centro: Pílula discreta integrada de Filtro Rápido de Período */}
+                    <div className="flex flex-wrap items-center justify-center gap-0.5 rounded-full border border-cyan-500/35 bg-[#050a11]/95 px-1.5 py-1 max-w-full shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+                      {([
+                        { id: "today", label: "HOJE (DIA)", count: headerPeriodCounts.today },
+                        { id: "yesterday", label: "ONTEM", count: headerPeriodCounts.yesterday },
+                        { id: "week", label: "7 DIAS", count: headerPeriodCounts.week },
+                        { id: "month", label: "ESTE MÊS", count: headerPeriodCounts.month },
+                        { id: "all", label: "TODAS", count: headerPeriodCounts.all },
+                        { id: "custom", label: "POR DATA", count: headerPeriodCounts.custom },
+                      ] as const).map((periodItem, idx) => {
+                        const isActive = filterPeriod === periodItem.id;
+                        return (
+                          <React.Fragment key={periodItem.id}>
+                            {idx > 0 && (
+                              <span
+                                aria-hidden="true"
+                                className="text-cyan-500/25 text-[10px] select-none hidden sm:inline px-0.5"
+                              >
+                                |
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => applyGlobalPeriod(periodItem.id)}
+                              className={`px-2.5 py-1 rounded-full text-[10px] sm:text-[11px] font-extrabold uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-all whitespace-nowrap ${
+                                isActive
+                                  ? "bg-gradient-to-r from-cyan-500/25 to-teal-500/20 text-cyan-200 border border-cyan-400/60 shadow-[0_0_12px_rgba(34,211,238,0.2)]"
+                                  : "text-slate-300 hover:text-white hover:bg-white/5 border border-transparent"
+                              }`}
+                            >
+                              {periodItem.id === "custom" && <Calendar className="h-3 w-3 text-cyan-300 shrink-0" />}
+                              <span>{periodItem.label}</span>
+                              <span className={`text-[9px] font-mono tabular-nums ${isActive ? "text-cyan-300" : "text-slate-500"}`}>
+                                ({periodItem.count})
+                              </span>
+                            </button>
+                          </React.Fragment>
+                        );
+                      })}
+                    </div>
+
+                    {/* Direita: Botões Iniciar Nova Venda + Tela de Descanso */}
+                    <div className="flex flex-wrap items-center justify-center sm:justify-end gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleSwitchTab(defaultSaleTab, "main")}
+                        className="min-h-[38px] px-4 py-1.5 rounded-xl bg-gradient-to-r from-emerald-400 via-emerald-400 to-teal-400 hover:brightness-110 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 shadow-[0_0_20px_rgba(16,185,129,0.4)]"
+                      >
+                        <Zap className="h-3.5 w-3.5 fill-slate-950 shrink-0" />
+                        <span>Iniciar Nova Venda</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setIsStandbyActive(true);
+                        }}
+                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#0b1320] hover:bg-[#101c2e] hover:border-cyan-400/70 border border-cyan-500/40 text-slate-100 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 cursor-pointer transition-all active:scale-95 shadow-[0_0_14px_rgba(6,182,212,0.12)]"
+                      >
+                        <Monitor className="h-3.5 w-3.5 text-cyan-300 shrink-0" />
+                        <span>Tela de Descanso</span>
+                      </button>
+                    </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => handleSwitchTab(defaultSaleTab, "main")}
-                      className="min-h-[42px] px-4 py-2 rounded-xl bg-gradient-to-r from-emerald-400 via-emerald-500 to-teal-500 hover:brightness-110 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 shadow-[0_0_18px_rgba(16,185,129,0.35)]"
-                    >
-                      <Zap className="h-4 w-4 fill-slate-950 shrink-0" />
-                      <span>Iniciar Nova Venda</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsStandbyActive(true);
-                      }}
-                      className="min-h-[42px] px-3.5 py-2 rounded-xl bg-gradient-to-br from-cyan-950/90 to-slate-950 hover:border-cyan-400 border border-cyan-500/50 text-cyan-200 font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all active:scale-95 shadow-[0_0_14px_rgba(6,182,212,0.18)]"
-                    >
-                      <Coffee className="h-4 w-4 text-cyan-300 shrink-0" />
-                      <span>Tela de Descanso</span>
-                    </button>
-                  </div>
+
+                  {/* Inputs compactos de intervalo quando POR DATA estiver ativo */}
+                  {filterPeriod === "custom" && (
+                    <div className="flex flex-wrap items-center justify-center gap-2 pt-2 border-t border-cyan-500/15">
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold text-cyan-200 uppercase">
+                        <span>De:</span>
+                        <input
+                          type="date"
+                          value={customStartDate}
+                          onChange={(e) => handleGlobalDateRangeChange(e.target.value, customEndDate)}
+                          className="bg-[#060b12] border border-cyan-500/40 rounded-lg px-2 py-1 text-[11px] font-mono text-white focus:outline-none focus:border-cyan-400"
+                        />
+                      </label>
+                      <label className="flex items-center gap-1.5 text-[11px] font-bold text-cyan-200 uppercase">
+                        <span>Até:</span>
+                        <input
+                          type="date"
+                          value={customEndDate}
+                          onChange={(e) => handleGlobalDateRangeChange(customStartDate, e.target.value)}
+                          className="bg-[#060b12] border border-cyan-500/40 rounded-lg px-2 py-1 text-[11px] font-mono text-white focus:outline-none focus:border-cyan-400"
+                        />
+                      </label>
+                    </div>
+                  )}
                 </div>
 
                 {/* Banner comemorativo motivacional ao concluir pagamento de conta */}

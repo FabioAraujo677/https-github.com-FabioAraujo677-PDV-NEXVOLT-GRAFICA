@@ -2703,19 +2703,33 @@ export function SaleForm({
           }]
         : (activeEditingSale?.payments?.length 
             ? (() => {
-                const totalOfCurrentPayments = activeEditingSale.payments.reduce((sum, p) => sum + p.amount, 0);
-                const difference = actualDownPayment - totalOfCurrentPayments;
-                if (Math.abs(difference) > 0.01) {
-                  const adjustedPayments = [...activeEditingSale.payments];
-                  if (adjustedPayments.length > 0) {
-                    adjustedPayments[0] = {
-                      ...adjustedPayments[0],
-                      amount: Number(Math.max(0, adjustedPayments[0].amount + difference).toFixed(2))
-                    };
-                  }
-                  return adjustedPayments;
+                if (actualDownPayment <= 0) {
+                  return [];
                 }
-                return activeEditingSale.payments;
+                const targetMethod = paymentMethod || 'dinheiro';
+                const totalOfCurrentPayments = activeEditingSale.payments.reduce((sum, p) => sum + (Number(p.amount) || 0), 0);
+                const difference = actualDownPayment - totalOfCurrentPayments;
+                const oldPrimaryMethod = String(activeEditingSale.paymentMethod || activeEditingSale.payments[0]?.method || "").trim().toLowerCase();
+                const allMatchedOldMethod =
+                  activeEditingSale.payments.length > 1 &&
+                  Boolean(oldPrimaryMethod) &&
+                  activeEditingSale.payments.every((p) => String(p.method || "").trim().toLowerCase() === oldPrimaryMethod);
+
+                return activeEditingSale.payments.map((p, idx) => {
+                  let updatedAmt = Number(p.amount) || 0;
+                  if (idx === 0 && Math.abs(difference) > 0.01) {
+                    updatedAmt = Number(Math.max(0, updatedAmt + difference).toFixed(2));
+                  }
+                  const updatedMethod =
+                    idx === 0 || (allMatchedOldMethod && oldPrimaryMethod !== targetMethod.toLowerCase())
+                      ? targetMethod
+                      : p.method;
+                  return {
+                    ...p,
+                    amount: updatedAmt,
+                    method: updatedMethod,
+                  };
+                });
               })()
             : (actualDownPayment > 0 
                 ? [{

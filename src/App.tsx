@@ -82,6 +82,9 @@ import {
   createSegmentMatcherForSale,
   createSegmentMatcherForExpense,
   getLocalDateFromISO as getFinancialLocalDate,
+  isExpensePaidInCash,
+  normalizePaymentMethodKey,
+  resolveEffectivePaymentMethod,
   shiftYmd as shiftFinancialYmd,
   countDaysInclusive as countFinancialDaysInclusive,
 } from "./utils/financialMetrics";
@@ -6846,9 +6849,9 @@ export default function App() {
       }
 
       if (sale.payments && sale.payments.length > 0) {
-        sale.payments.forEach((p) => {
+        sale.payments.forEach((p, idx) => {
           const amt = Number(p.amount) || 0;
-          const method = String(p.method || "dinheiro").toLowerCase();
+          const method = resolveEffectivePaymentMethod(sale, p, idx, sale.payments!.length);
           const pDateStr = p.date || sale.date;
           if (isDateInSession(pDateStr, currentSession)) {
             if (method === "dinheiro") {
@@ -6863,8 +6866,8 @@ export default function App() {
       } else {
         const sDateStr = sale.date;
         if (isDateInSession(sDateStr, currentSession)) {
-          const meth = String(sale.paymentMethod || "dinheiro").toLowerCase();
-          const amt = sale.balanceDue === 0 ? sale.totalValue : (sale.downPayment || 0);
+          const meth = normalizePaymentMethodKey(sale.paymentMethod || "dinheiro");
+          const amt = (Number(sale.balanceDue) || 0) === 0 ? (Number(sale.totalValue) || 0) : (Number(sale.downPayment) || 0);
           if (meth === "dinheiro") {
             cashInflow += amt;
           } else if (meth === "pix") {
@@ -6880,41 +6883,13 @@ export default function App() {
     let expensesTotal = 0;
     let expensesPaidInCash = 0;
 
-    const parseExpenseDescription = (desc: string, expObj?: any) => {
-      if (expObj?.paymentMethod) {
-        const pm = String(expObj.paymentMethod).toLowerCase();
-        if (pm.includes("pix")) return { cleanDesc: desc, method: "pix" };
-        if (pm.includes("cart") || pm.includes("card")) return { cleanDesc: desc, method: "cartão" };
-        if (pm.includes("dinh") || pm.includes("cash")) return { cleanDesc: desc, method: "dinheiro" };
-      }
-      if (!desc) return { cleanDesc: "", method: "dinheiro" };
-      const trimmed = desc.trim();
-      const lower = trimmed.toLowerCase();
-
-      if (lower.startsWith("[pix]") || lower.includes("meiopag:pix")) {
-        return { cleanDesc: trimmed.replace(/\[pix\]/gi, "").trim(), method: "pix" };
-      }
-      if (lower.startsWith("[cartão]") || lower.startsWith("[cartao]") || lower.includes("meiopag:cartao")) {
-        return { cleanDesc: trimmed.replace(/\[cartã?o\]/gi, "").trim(), method: "cartão" };
-      }
-      if (lower.startsWith("[dinheiro]") || lower.includes("meiopag:dinheiro")) {
-        return { cleanDesc: trimmed.replace(/\[dinheiro\]/gi, "").trim(), method: "dinheiro" };
-      }
-
-      if (lower.includes("[pix]")) return { cleanDesc: trimmed, method: "pix" };
-      if (lower.includes("[cartão]") || lower.includes("[cartao]")) return { cleanDesc: trimmed, method: "cartão" };
-
-      return { cleanDesc: trimmed, method: "dinheiro" };
-    };
-
     expenses.forEach((expense) => {
       if (!expense.date) return;
       if (isDateInSession(expense.date, currentSession)) {
         const val = Number(expense.value) || 0;
         expensesTotal += val;
 
-        const { method } = parseExpenseDescription(expense.description, expense);
-        if (method === "dinheiro") {
+        if (isExpensePaidInCash(expense)) {
           expensesPaidInCash += val;
         }
       }
@@ -7190,9 +7165,9 @@ export default function App() {
       }
 
       if (sale.payments && sale.payments.length > 0) {
-        sale.payments.forEach((p) => {
+        sale.payments.forEach((p, idx) => {
           const amt = Number(p.amount) || 0;
-          const method = String(p.method || "dinheiro").toLowerCase();
+          const method = resolveEffectivePaymentMethod(sale, p, idx, sale.payments!.length);
           const pDateStr = p.date || sale.date;
           if (isDateInSession(pDateStr, currentSession)) {
             if (method === "dinheiro") {
@@ -7207,8 +7182,8 @@ export default function App() {
       } else {
         const sDateStr = sale.date;
         if (isDateInSession(sDateStr, currentSession)) {
-          const meth = String(sale.paymentMethod || "dinheiro").toLowerCase();
-          const amt = sale.balanceDue === 0 ? sale.totalValue : (sale.downPayment || 0);
+          const meth = normalizePaymentMethodKey(sale.paymentMethod || "dinheiro");
+          const amt = (Number(sale.balanceDue) || 0) === 0 ? (Number(sale.totalValue) || 0) : (Number(sale.downPayment) || 0);
           if (meth === "dinheiro") {
             cashInflow += amt;
           } else if (meth === "pix") {
@@ -7222,15 +7197,20 @@ export default function App() {
 
     // Sum standalone expenses created during active session
     let expensesTotal = 0;
+    let expensesPaidInCash = 0;
     expenses.forEach((expense) => {
       if (!expense.date) return;
       if (isDateInSession(expense.date, currentSession)) {
-        expensesTotal += Number(expense.value) || 0;
+        const val = Number(expense.value) || 0;
+        expensesTotal += val;
+        if (isExpensePaidInCash(expense)) {
+          expensesPaidInCash += val;
+        }
       }
     });
 
     const totalCustos = operationCosts + expensesTotal + totalMotoboy;
-    const expectedInDrawer = currentSession.valorAbertura + cashInflow - totalCustos;
+    const expectedInDrawer = currentSession.valorAbertura + cashInflow - expensesPaidInCash;
     const totalFreeVolume = cashInflow + totalPixInflow + totalCardInflow;
     const lucroLiquido = totalFreeVolume - totalCustos;
 
@@ -7242,7 +7222,7 @@ export default function App() {
       `• Custos Totais: R$ ${totalCustos.toFixed(2)} (Custo Operacional: R$ ${operationCosts.toFixed(2)} | Despesas: R$ ${expensesTotal.toFixed(2)} | Motoboy: R$ ${totalMotoboy.toFixed(2)})\n` +
       `• Lucro Real Calculado: R$ ${lucroLiquido.toFixed(2)}\n` +
       `• Entrada em Dinheiro Físico: + R$ ${cashInflow.toFixed(2)}\n` +
-      `• Saída de Fundo via Despesas: - R$ ${totalCustos.toFixed(2)}\n` +
+      `• Saída em Dinheiro (Despesas/Retiradas): - R$ ${expensesPaidInCash.toFixed(2)}\n` +
       `• Dinheiro Líquido Esperado na Gaveta: R$ ${expectedInDrawer.toFixed(2)}\n` +
       `• Recursos via PIX: R$ ${totalPixInflow.toFixed(2)}\n` +
       `• Recursos via Cartão: R$ ${totalCardInflow.toFixed(2)}\n` +

@@ -4,6 +4,11 @@ import { CashRegisterState, Sale, CashRegisterSession, Expense, getSaleOperation
 import { getSuperdb, dbUpsertCaixaStatus, resolveCompanyId, isMissingColumnError } from "../superdb";
 import { isSoundEffectsEnabled } from "../utils/globalFeedback";
 import { escapeHtml, sanitizeTextInput } from "../utils/sanitize";
+import {
+  isExpensePaidInCash,
+  normalizePaymentMethodKey,
+  resolveEffectivePaymentMethod,
+} from "../utils/financialMetrics";
 
 const playShiftSwitchFarewellSound = (): void => {
   if (typeof window === "undefined" || !isSoundEffectsEnabled()) return;
@@ -413,9 +418,9 @@ export function CashRegisterModal({
 
       // Sum payment methods by the actual time of payment!
       if (Array.isArray(sale.payments) && sale.payments.length > 0) {
-        sale.payments.forEach((p) => {
+        sale.payments.forEach((p, idx) => {
           const amt = Number(p.amount) || 0;
-          const method = String(p.method || "dinheiro").toLowerCase();
+          const method = resolveEffectivePaymentMethod(sale, p, idx, sale.payments!.length);
           const pDateStr = p.date || sale.date;
           
           if (isDateInSession(pDateStr, session)) {
@@ -431,8 +436,8 @@ export function CashRegisterModal({
       } else {
         const sDateStr = sale.date;
         if (isDateInSession(sDateStr, session)) {
-          const meth = String(sale.paymentMethod || "dinheiro").toLowerCase();
-          const amt = sale.balanceDue === 0 ? sale.totalValue : (sale.downPayment || 0);
+          const meth = normalizePaymentMethodKey(sale.paymentMethod || "dinheiro");
+          const amt = (Number(sale.balanceDue) || 0) === 0 ? (Number(sale.totalValue) || 0) : (Number(sale.downPayment) || 0);
           if (meth === "dinheiro") {
             cashInflow += amt;
           } else if (meth === "pix") {
@@ -448,42 +453,13 @@ export function CashRegisterModal({
     let expensesTotal = 0;
     let expensesPaidInCash = 0;
 
-    const parseExpenseDescription = (desc: string, expObj?: any) => {
-      if (expObj?.paymentMethod) {
-        const pm = String(expObj.paymentMethod).toLowerCase();
-        if (pm.includes("pix")) return { cleanDesc: desc, method: "pix" };
-        if (pm.includes("cart") || pm.includes("card")) return { cleanDesc: desc, method: "cartão" };
-        if (pm.includes("dinh") || pm.includes("cash")) return { cleanDesc: desc, method: "dinheiro" };
-      }
-      if (!desc) return { cleanDesc: "", method: "dinheiro" };
-      const trimmed = desc.trim();
-      const lower = trimmed.toLowerCase();
-
-      if (lower.startsWith("[pix]") || lower.includes("meiopag:pix")) {
-        return { cleanDesc: trimmed.replace(/\[pix\]/gi, "").trim(), method: "pix" };
-      }
-      if (lower.startsWith("[cartão]") || lower.startsWith("[cartao]") || lower.includes("meiopag:cartao")) {
-        return { cleanDesc: trimmed.replace(/\[cartã?o\]/gi, "").trim(), method: "cartão" };
-      }
-      if (lower.startsWith("[dinheiro]") || lower.includes("meiopag:dinheiro")) {
-        return { cleanDesc: trimmed.replace(/\[dinheiro\]/gi, "").trim(), method: "dinheiro" };
-      }
-
-      if (lower.includes("[pix]")) return { cleanDesc: trimmed, method: "pix" };
-      if (lower.includes("[cartão]") || lower.includes("[cartao]")) return { cleanDesc: trimmed, method: "cartão" };
-
-      return { cleanDesc: trimmed, method: "dinheiro" };
-    };
-
     safeExpenses.forEach((expense) => {
       if (!expense.date) return;
       if (isDateInSession(expense.date, session)) {
         const val = Number(expense.value) || 0;
         expensesTotal += val;
 
-        // Use explicit paymentMethod if available, otherwise fallback to description parsing
-        const method = expense.paymentMethod || parseExpenseDescription(expense.description, expense).method;
-        if (method === "dinheiro") {
+        if (isExpensePaidInCash(expense)) {
           expensesPaidInCash += val;
         }
       }

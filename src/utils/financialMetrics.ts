@@ -192,6 +192,90 @@ export interface ConsolidatedFinancialsResult {
   activeDates: Set<string>;
 }
 
+export const normalizePaymentMethodKey = (raw?: string | null): "dinheiro" | "pix" | "cartão" => {
+  const norm = String(raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  if (norm === "pix") return "pix";
+  if (
+    norm === "cartao" ||
+    norm === "card" ||
+    norm === "debito" ||
+    norm === "credito" ||
+    norm.includes("cart") ||
+    norm.includes("debito") ||
+    norm.includes("credito")
+  ) {
+    return "cartão";
+  }
+  return "dinheiro";
+};
+
+export const isCashPaymentMethod = (raw?: string | null): boolean => {
+  const norm = String(raw || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  return norm === "dinheiro" || norm === "cash" || norm === "especie";
+};
+
+export const isExpensePaidInCash = (exp: Expense): boolean => {
+  if (!exp) return false;
+  const rawMethod = String((exp as any).paymentMethod || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  if (rawMethod) {
+    return isCashPaymentMethod(rawMethod);
+  }
+  const desc = String(exp.description || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  if (
+    desc.includes("[pix]") ||
+    desc.includes("meiopag:pix") ||
+    desc.includes("[cartao]") ||
+    desc.includes("meiopag:cartao") ||
+    desc.includes("[debito]") ||
+    desc.includes("[credito]")
+  ) {
+    return false;
+  }
+  return true;
+};
+
+export const resolveEffectivePaymentMethod = (
+  sale: Sale,
+  payment: { method?: string | null; date?: string | null },
+  paymentIndex: number,
+  totalPaymentsCount: number
+): "dinheiro" | "pix" | "cartão" => {
+  const pRaw = payment?.method ? String(payment.method).trim() : "";
+  const sRaw = sale?.paymentMethod ? String(sale.paymentMethod).trim() : "";
+
+  if (
+    totalPaymentsCount === 1 &&
+    paymentIndex === 0 &&
+    sRaw &&
+    pRaw &&
+    isCashPaymentMethod(pRaw) &&
+    !isCashPaymentMethod(sRaw)
+  ) {
+    const pTime = new Date(payment?.date || sale.date || 0).getTime();
+    const sTime = new Date(sale.date || 0).getTime();
+    if (!Number.isFinite(pTime) || !Number.isFinite(sTime) || Math.abs(pTime - sTime) <= 60000) {
+      return normalizePaymentMethodKey(sRaw);
+    }
+  }
+
+  return normalizePaymentMethodKey(pRaw || sRaw || "dinheiro");
+};
+
 /**
  * Fonte única de verdade usada tanto pelo Cabeçalho Superior (Header)
  * quanto pela aba Relatórios Financeiros (FinancialReports),

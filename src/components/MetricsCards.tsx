@@ -17,6 +17,9 @@ import {
   createSegmentMatcherForExpense,
   createSegmentMatcherForSale,
   getTodaySaoPauloYMD,
+  isCashPaymentMethod,
+  isExpensePaidInCash,
+  resolveEffectivePaymentMethod,
   shiftYmd,
 } from "../utils/financialMetrics";
 
@@ -120,33 +123,36 @@ export const MetricsCards = React.memo(function MetricsCards({
 
   // 6. Saldo Estimado em Dinheiro (Gaveta)
   const currentSession = cashRegister?.currentSession;
-  const startingCash = currentSession?.valorAbertura || 0;
+  const startingCash =
+    currentSession && currentSession.status === "aberto"
+      ? (Number(currentSession.valorAbertura) || 0)
+      : 0;
 
   let totalCashRevenue = 0;
   safeSalesList.forEach(sale => {
     if (sale.isBudget || !matchesSaleSegment(sale)) return;
     if (sale.payments && sale.payments.length > 0) {
-      sale.payments.forEach(p => {
-        if (isDateInPeriod(p.date) && String(p.method || "dinheiro").toLowerCase() === "dinheiro") {
+      sale.payments.forEach((p, idx) => {
+        const effectiveMethod = resolveEffectivePaymentMethod(sale, p, idx, sale.payments!.length);
+        if (isDateInPeriod(p.date || sale.date) && effectiveMethod === "dinheiro") {
           totalCashRevenue += Number(p.amount) || 0;
         }
       });
-    } else if (isDateInPeriod(sale.date) && String(sale.paymentMethod || "dinheiro").toLowerCase() === "dinheiro") {
-      totalCashRevenue += (sale.balanceDue === 0 ? (Number(sale.totalValue) || 0) : (Number(sale.downPayment) || 0));
+    } else if (isDateInPeriod(sale.date) && isCashPaymentMethod(sale.paymentMethod || "dinheiro")) {
+      totalCashRevenue += ((Number(sale.balanceDue) || 0) === 0 ? (Number(sale.totalValue) || 0) : (Number(sale.downPayment) || 0));
     }
   });
 
-  const totalCashExpenses = consolidated.filteredExpenses
+  const totalCashExpenses = safeExpensesList
     .filter(e => {
-      const desc = (e.description || "").toLowerCase();
-      const method = String((e as any).paymentMethod || "").toLowerCase();
-      if (method === "pix" || method === "cartão" || method === "cartao") return false;
-      const isExplicitNonCash = desc.includes("[pix]") || desc.includes("[cartão]") || desc.includes("[cartao]");
-      return !isExplicitNonCash;
+      if (e.tipo_gasto === "custo_venda") return false;
+      if (!matchesExpenseSegment(e)) return false;
+      if (!isDateInPeriod(e.date)) return false;
+      return isExpensePaidInCash(e);
     })
     .reduce((sum, e) => sum + (Number(e.value) || 0), 0);
 
-  const estimatedDrawerBalance = startingCash + totalCashRevenue - totalCashExpenses;
+  const estimatedDrawerBalance = Number((startingCash + totalCashRevenue - totalCashExpenses).toFixed(2));
 
   const formatBRL = (val: number) => {
     return new Intl.NumberFormat("pt-BR", {

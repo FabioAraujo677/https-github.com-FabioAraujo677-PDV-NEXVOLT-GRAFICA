@@ -1315,6 +1315,7 @@ export function SalesHistory({
       extraCost: finalExtraCost,
       extraCostReason: finalExtraReason,
       netProfit: updatedNetProfit,
+      ...(currentPayments.length === 0 ? { paymentMethod: payMethod } : {}),
       date: updatedDate,
       deliveryDate: isFullyPaid ? new Date().toISOString() : sale.deliveryDate,
       materialEntregue: isFullyPaid ? true : false,

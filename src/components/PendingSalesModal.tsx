@@ -221,6 +221,9 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       totalValue: currentTotal,
       downPayment: newDownPayment,
       balanceDue: newBalanceDue >= 0.01 ? newBalanceDue : 0,
+      ...(updatedPayments.length > 0 && updatedPayments[0].id === editingPayment.paymentId
+        ? { paymentMethod: updatedPayments[0].method }
+        : {}),
       payments: updatedPayments,
     };
 
@@ -795,6 +798,7 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       extraCost: finalExtraCost,
       extraCostReason: finalExtraReason,
       netProfit: finalNetProfit,
+      ...(currentPayments.length === 0 ? { paymentMethod: selectedPayMethod } : {}),
       date: newDate,
       deliveryDate: isFullyPaid ? new Date().toISOString().substring(0, 10) : sale.deliveryDate,
       materialEntregue: isFullyPaid ? true : false,

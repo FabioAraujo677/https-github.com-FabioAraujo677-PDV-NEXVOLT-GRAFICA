@@ -1123,7 +1123,10 @@ export function ExpensesManager({
       safeFilteredSales.forEach((sale) => {
         const orderDate = getSaleOrderDate(sale);
         const saleSeg = inferSaleSegment(sale);
-        if (getSaleOperationCost(sale) > 0) {
+        const opCostTotal = getSaleOperationCost(sale);
+        const extraVal = Math.min(opCostTotal, Math.max(0, Number(sale.extraCost) || 0));
+        const extraLabel = sale.extraCostReason ? `Custo Extra: ${sale.extraCostReason}` : "Custo Extra / Adicional";
+        if (opCostTotal > 0) {
           if (Array.isArray(sale.costItems) && sale.costItems.length > 0) {
             sale.costItems.forEach((bItem, idx) => {
               list.push({
@@ -1139,19 +1142,52 @@ export function ExpensesManager({
                 isSaleCost: true,
               });
             });
+            const costItemsSum = sale.costItems.reduce((s, x) => s + (Number(x.value) || 0), 0);
+            const remainder = Number((opCostTotal - costItemsSum).toFixed(2));
+            if (remainder > 0.01) {
+              list.push({
+                id: `${sale.id}-extra-cost`,
+                description: `${extraVal > 0 ? extraLabel : "Custo Adicional"} (Venda p/ ${sale.clientName})`,
+                value: remainder,
+                date: orderDate,
+                category: "Materiais/Insumos",
+                segmento: saleSeg,
+                segment: saleSeg,
+                tipo_gasto: "custo_venda",
+                itens_detalhados: [],
+                isSaleCost: true,
+              });
+            }
           } else {
-            list.push({
-              id: `${sale.id}-direct-cost`,
-              description: `Custo Operacional (Venda p/ ${sale.clientName})`,
-              value: getSaleOperationCost(sale),
-              date: orderDate,
-              category: "Materiais/Insumos",
-              segmento: saleSeg,
-              segment: saleSeg,
-              tipo_gasto: "custo_venda",
-              itens_detalhados: [],
-              isSaleCost: true,
-            });
+            const baseVal = Number((opCostTotal - extraVal).toFixed(2));
+            if (baseVal > 0) {
+              list.push({
+                id: `${sale.id}-direct-cost`,
+                description: `Custo Operacional (Venda p/ ${sale.clientName})`,
+                value: baseVal,
+                date: orderDate,
+                category: "Materiais/Insumos",
+                segmento: saleSeg,
+                segment: saleSeg,
+                tipo_gasto: "custo_venda",
+                itens_detalhados: [],
+                isSaleCost: true,
+              });
+            }
+            if (extraVal > 0) {
+              list.push({
+                id: `${sale.id}-extra-cost`,
+                description: `${extraLabel} (Venda p/ ${sale.clientName})`,
+                value: extraVal,
+                date: orderDate,
+                category: "Materiais/Insumos",
+                segmento: saleSeg,
+                segment: saleSeg,
+                tipo_gasto: "custo_venda",
+                itens_detalhados: [],
+                isSaleCost: true,
+              });
+            }
           }
         }
         const motoboyVal = sale.useMotoboy ? (Number(sale.motoboyCost ?? (sale as any).motoboy_cost) || 0) : 0;
@@ -1195,7 +1231,10 @@ export function ExpensesManager({
     safeFilteredSales.forEach((sale) => {
       const orderDate = getSaleOrderDate(sale);
       const saleSeg = inferSaleSegment(sale);
-      if (getSaleOperationCost(sale) > 0) {
+      const opCostTotal = getSaleOperationCost(sale);
+      const extraVal = Math.min(opCostTotal, Math.max(0, Number(sale.extraCost) || 0));
+      const extraLabel = sale.extraCostReason ? `Custo Extra: ${sale.extraCostReason}` : "Custo Extra / Adicional";
+      if (opCostTotal > 0) {
         if (Array.isArray(sale.costItems) && sale.costItems.length > 0) {
           sale.costItems.forEach((bItem, idx) => {
             list.push({
@@ -1211,19 +1250,52 @@ export function ExpensesManager({
               isSaleCost: true,
             });
           });
+          const costItemsSum = sale.costItems.reduce((s, x) => s + (Number(x.value) || 0), 0);
+          const remainder = Number((opCostTotal - costItemsSum).toFixed(2));
+          if (remainder > 0.01) {
+            list.push({
+              id: `${sale.id}-extra-cost`,
+              description: `${extraVal > 0 ? extraLabel : "Custo Adicional"} (Venda p/ ${sale.clientName})`,
+              value: remainder,
+              date: orderDate,
+              category: "Materiais/Insumos",
+              segmento: saleSeg,
+              segment: saleSeg,
+              tipo_gasto: "custo_venda",
+              itens_detalhados: [],
+              isSaleCost: true,
+            });
+          }
         } else {
-          list.push({
-            id: `${sale.id}-direct-cost`,
-            description: `Custo Operacional (Venda p/ ${sale.clientName})`,
-            value: getSaleOperationCost(sale),
-            date: orderDate,
-            category: "Materiais/Insumos",
-            segmento: saleSeg,
-            segment: saleSeg,
-            tipo_gasto: "custo_venda",
-            itens_detalhados: [],
-            isSaleCost: true,
-          });
+          const baseVal = Number((opCostTotal - extraVal).toFixed(2));
+          if (baseVal > 0) {
+            list.push({
+              id: `${sale.id}-direct-cost`,
+              description: `Custo Operacional (Venda p/ ${sale.clientName})`,
+              value: baseVal,
+              date: orderDate,
+              category: "Materiais/Insumos",
+              segmento: saleSeg,
+              segment: saleSeg,
+              tipo_gasto: "custo_venda",
+              itens_detalhados: [],
+              isSaleCost: true,
+            });
+          }
+          if (extraVal > 0) {
+            list.push({
+              id: `${sale.id}-extra-cost`,
+              description: `${extraLabel} (Venda p/ ${sale.clientName})`,
+              value: extraVal,
+              date: orderDate,
+              category: "Materiais/Insumos",
+              segmento: saleSeg,
+              segment: saleSeg,
+              tipo_gasto: "custo_venda",
+              itens_detalhados: [],
+              isSaleCost: true,
+            });
+          }
         }
       }
       const motoboyVal = sale.useMotoboy ? (Number(sale.motoboyCost ?? (sale as any).motoboy_cost) || 0) : 0;
@@ -1271,7 +1343,10 @@ export function ExpensesManager({
     safeSales.forEach((sale) => {
       if (sale.isBudget) return;
       const orderDate = getSaleOrderDate(sale);
-      if (getSaleOperationCost(sale) > 0) {
+      const opCostTotal = getSaleOperationCost(sale);
+      const extraVal = Math.min(opCostTotal, Math.max(0, Number(sale.extraCost) || 0));
+      const extraLabel = sale.extraCostReason ? `Custo Extra: ${sale.extraCostReason}` : "Custo Extra / Adicional";
+      if (opCostTotal > 0) {
         if (Array.isArray(sale.costItems) && sale.costItems.length > 0) {
           sale.costItems.forEach((bItem, idx) => {
             list.push({
@@ -1282,14 +1357,37 @@ export function ExpensesManager({
               category: "Materiais/Insumos",
             });
           });
+          const costItemsSum = sale.costItems.reduce((s, x) => s + (Number(x.value) || 0), 0);
+          const remainder = Number((opCostTotal - costItemsSum).toFixed(2));
+          if (remainder > 0.01) {
+            list.push({
+              id: `${sale.id}-extra-cost`,
+              description: `${extraVal > 0 ? extraLabel : "Custo Adicional"} (Venda p/ ${sale.clientName})`,
+              value: remainder,
+              date: orderDate,
+              category: "Materiais/Insumos",
+            });
+          }
         } else {
-          list.push({
-            id: `${sale.id}-direct-cost`,
-            description: `Custo Operacional (Venda p/ ${sale.clientName})`,
-            value: getSaleOperationCost(sale),
-            date: orderDate,
-            category: "Materiais/Insumos",
-          });
+          const baseVal = Number((opCostTotal - extraVal).toFixed(2));
+          if (baseVal > 0) {
+            list.push({
+              id: `${sale.id}-direct-cost`,
+              description: `Custo Operacional (Venda p/ ${sale.clientName})`,
+              value: baseVal,
+              date: orderDate,
+              category: "Materiais/Insumos",
+            });
+          }
+          if (extraVal > 0) {
+            list.push({
+              id: `${sale.id}-extra-cost`,
+              description: `${extraLabel} (Venda p/ ${sale.clientName})`,
+              value: extraVal,
+              date: orderDate,
+              category: "Materiais/Insumos",
+            });
+          }
         }
       }
       const motoboyVal = sale.useMotoboy ? (Number(sale.motoboyCost ?? (sale as any).motoboy_cost) || 0) : 0;

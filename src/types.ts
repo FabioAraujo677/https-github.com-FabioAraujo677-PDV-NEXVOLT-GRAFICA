@@ -176,6 +176,8 @@ export interface Sale {
   discount: number;
   downPayment: number; // "sinal"
   operationCost: number; // "gasto dessa venda"
+  extraCost?: number; // custo extra / gasto adicional interno (não altera valor cobrado do cliente)
+  extraCostReason?: string; // motivo opcional do custo extra
   costItems?: CostItem[]; // detalhamento de gastos mais preciso
   totalValue: number; // final total calculated automatically
   balanceDue: number; // remaining value to be paid (totalValue - downPayment)
@@ -577,7 +579,34 @@ export const getSaleOperationCost = (sale: Sale): number => {
         return sum + unitC * qty;
       }, 0)
     : 0;
-  return Number(Math.max(costItemsTotal, directOperationCost, itemsCostTotal).toFixed(2));
+  const extraCostVal = Math.max(
+    0,
+    Number(
+      sale.extraCost ??
+      anySale.extra_cost ??
+      anySale.custo_extra ??
+      anySale.custoExtra ??
+      0
+    ) || 0
+  );
+  return Number(Math.max(costItemsTotal + extraCostVal, directOperationCost, itemsCostTotal + extraCostVal).toFixed(2));
+};
+
+export const getSaleBaseOperationCost = (sale: Sale): number => {
+  if (!sale || sale.isBudget) return 0;
+  const totalOp = getSaleOperationCost(sale);
+  const anySale = sale as any;
+  const extraCostVal = Math.max(
+    0,
+    Number(
+      sale.extraCost ??
+      anySale.extra_cost ??
+      anySale.custo_extra ??
+      anySale.custoExtra ??
+      0
+    ) || 0
+  );
+  return Number(Math.max(0, totalOp - extraCostVal).toFixed(2));
 };
 
 export const getSaleTotalCost = (sale: Sale): number => {

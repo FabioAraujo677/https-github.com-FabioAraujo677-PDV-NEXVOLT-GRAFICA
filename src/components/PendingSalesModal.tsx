@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { escapeHtml } from "../utils/sanitize";
 import { X, Search, DollarSign, HandCoins, Printer, MessageCircle, AlertCircle, Calendar, Clock, Check, Coins, Phone, Edit2, Trash2, MapPin, Navigation, ExternalLink } from "lucide-react";
-import { Sale, CompanyProfile, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale } from "../types";
+import { Sale, CompanyProfile, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, getSaleBaseOperationCost } from "../types";
 import { jsPDF } from "jspdf";
 import { parseClientImages, parsePriceInput } from "../superdb";
 import {
@@ -117,6 +117,9 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
   const [paymentAmounts, setPaymentAmounts] = useState<Record<string, string>>({});
   const [updateDates, setUpdateDates] = useState<Record<string, boolean>>({});
   const [paymentMethods, setPaymentMethods] = useState<Record<string, 'dinheiro' | 'cartão' | 'pix'>>({});
+  const [extraCostInputs, setExtraCostInputs] = useState<Record<string, string>>({});
+  const [additionalDeliveryCostInputs, setAdditionalDeliveryCostInputs] = useState<Record<string, string>>({});
+  const [extraCostReasons, setExtraCostReasons] = useState<Record<string, string>>({});
   const [pendingSettlementFilter, setPendingSettlementFilter] = useState<"all" | "balance_due" | "delivery">("all");
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [editingPayment, setEditingPayment] = useState<{ saleId: string; paymentId: string; amount: string; method: 'dinheiro' | 'cartão' | 'pix' } | null>(null);
@@ -703,6 +706,30 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     window.open(`https://api.whatsapp.com/send?phone=55${phoneDigits}&text=${encodedMessage}`, "_blank");
   };
 
+  const resolvePendingExtraCost = (sale: Sale) => {
+    const safeTotal = toSafeNumber(sale.totalValue);
+    const existingExtra = Math.max(0, toSafeNumber(sale.extraCost));
+    const rawTotalExtra = extraCostInputs[sale.id];
+    const editedExtra = rawTotalExtra !== undefined
+      ? (rawTotalExtra.trim() !== "" ? Math.max(0, parsePriceInput(rawTotalExtra)) : 0)
+      : existingExtra;
+    const rawAddExtra = additionalDeliveryCostInputs[sale.id];
+    const addedExtra = rawAddExtra && rawAddExtra.trim() !== "" ? Math.max(0, parsePriceInput(rawAddExtra)) : 0;
+    const finalExtraCost = Number((editedExtra + addedExtra).toFixed(2));
+    const baseOpCost = getSaleBaseOperationCost(sale);
+    const finalOperationCost = Number((baseOpCost + finalExtraCost).toFixed(2));
+    const finalNetProfit = Number((safeTotal - finalOperationCost).toFixed(2));
+    const rawReason = extraCostReasons[sale.id] !== undefined ? extraCostReasons[sale.id] : (sale.extraCostReason || "");
+    const finalExtraReason = finalExtraCost > 0 ? (rawReason.trim() || undefined) : undefined;
+    return {
+      existingExtra,
+      finalExtraCost,
+      finalOperationCost,
+      finalNetProfit,
+      finalExtraReason,
+    };
+  };
+
   // Execute the payment confirmation
   const handleConfirmPayment = (sale: Sale) => {
     const safeBalance = toSafeNumber(sale.balanceDue);
@@ -730,6 +757,12 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     const finalBalanceDue = rawNewBalanceDue >= 0.01 ? rawNewBalanceDue : 0;
     const isFullyPaid = finalBalanceDue === 0;
     const newDate = updateDateToToday ? new Date().toISOString() : sale.date;
+    const {
+      finalExtraCost,
+      finalOperationCost,
+      finalNetProfit,
+      finalExtraReason,
+    } = resolvePendingExtraCost(sale);
 
     const currentPayments = sale.payments && sale.payments.length > 0 
       ? sale.payments 
@@ -758,6 +791,10 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
       ...sale,
       downPayment: newDownPayment,
       balanceDue: finalBalanceDue,
+      operationCost: finalOperationCost,
+      extraCost: finalExtraCost,
+      extraCostReason: finalExtraReason,
+      netProfit: finalNetProfit,
       date: newDate,
       deliveryDate: isFullyPaid ? new Date().toISOString().substring(0, 10) : sale.deliveryDate,
       materialEntregue: isFullyPaid ? true : false,
@@ -783,6 +820,9 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
     const updatedAmounts = { ...paymentAmounts };
     delete updatedAmounts[sale.id];
     setPaymentAmounts(updatedAmounts);
+    setExtraCostInputs((prev) => { const next = { ...prev }; delete next[sale.id]; return next; });
+    setAdditionalDeliveryCostInputs((prev) => { const next = { ...prev }; delete next[sale.id]; return next; });
+    setExtraCostReasons((prev) => { const next = { ...prev }; delete next[sale.id]; return next; });
 
     setTimeout(() => {
       setSuccessMessage(null);
@@ -966,9 +1006,19 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
   // Confirm ONLY the delivery / withdrawal of the material (when balanceDue is already 0)
   const handleConfirmOnlyDelivery = (sale: Sale) => {
     const originalOrderDate = sale.orderDate || (sale.date ? getLocalYMD(sale.date) : getLocalYMD(new Date().toISOString()));
+    const {
+      finalExtraCost,
+      finalOperationCost,
+      finalNetProfit,
+      finalExtraReason,
+    } = resolvePendingExtraCost(sale);
 
     const updatedSale: Sale = {
       ...sale,
+      operationCost: finalOperationCost,
+      extraCost: finalExtraCost,
+      extraCostReason: finalExtraReason,
+      netProfit: finalNetProfit,
       deliveryDate: new Date().toISOString().substring(0, 10), // Register delivery / withdrawal today
       materialEntregue: true,
       deliveredAt: new Date().toISOString(),
@@ -977,9 +1027,16 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
 
     // Save changes
     onSaveSale(updatedSale);
+    setExtraCostInputs((prev) => { const next = { ...prev }; delete next[sale.id]; return next; });
+    setAdditionalDeliveryCostInputs((prev) => { const next = { ...prev }; delete next[sale.id]; return next; });
+    setExtraCostReasons((prev) => { const next = { ...prev }; delete next[sale.id]; return next; });
 
     // Provide immediate user visual feedback
-    setSuccessMessage(`Retirada de material registrada com sucesso para ${sale.clientName.toUpperCase()}!`);
+    setSuccessMessage(
+      finalExtraCost > 0
+        ? `Retirada registrada para ${sale.clientName.toUpperCase()} com custo extra interno de ${formatBRL(finalExtraCost)}!`
+        : `Retirada de material registrada com sucesso para ${sale.clientName.toUpperCase()}!`
+    );
 
     setTimeout(() => {
       setSuccessMessage(null);
@@ -1451,6 +1508,73 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                           </label>
                         </div>
 
+                        {/* Custo Extra / Gasto Adicional na Entrega (Interno) */}
+                        {(() => {
+                          const extraPreview = resolvePendingExtraCost(sale);
+                          const displayExtra = extraCostInputs[sale.id] !== undefined
+                            ? extraCostInputs[sale.id]
+                            : (extraPreview.existingExtra > 0 ? extraPreview.existingExtra.toFixed(2) : "");
+                          const displayReason = extraCostReasons[sale.id] !== undefined
+                            ? extraCostReasons[sale.id]
+                            : (sale.extraCostReason || "");
+                          return (
+                            <div className="p-2 bg-amber-950/15 border border-amber-500/30 rounded-lg space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <label className="text-[8.5px] uppercase font-bold text-amber-300 tracking-wide">
+                                  Custo Extra / Gasto Adicional na Entrega (R$)
+                                </label>
+                                {extraPreview.existingExtra > 0 && (
+                                  <span className="text-[8px] font-mono text-amber-300 bg-amber-500/10 px-1 rounded">
+                                    Antes: {formatBRL(extraPreview.existingExtra)}
+                                  </span>
+                                )}
+                              </div>
+                              <div className={`grid ${extraPreview.existingExtra > 0 ? "grid-cols-2" : "grid-cols-1"} gap-1`}>
+                                <div className="relative">
+                                  <span className="absolute left-2 top-1.5 text-[9px] font-mono font-bold text-amber-400/80">R$</span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    value={displayExtra}
+                                    onChange={(e) => setExtraCostInputs((prev) => ({ ...prev, [sale.id]: e.target.value }))}
+                                    placeholder="0,00"
+                                    className="w-full bg-slate-950 border border-amber-500/30 rounded-md pl-6 pr-2 py-1 text-[11px] text-amber-200 font-mono font-bold focus:outline-none focus:border-amber-400"
+                                  />
+                                </div>
+                                {extraPreview.existingExtra > 0 && (
+                                  <div className="relative">
+                                    <span className="absolute left-2 top-1.5 text-[9px] font-mono font-bold text-rose-400/90">+ R$</span>
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      min="0"
+                                      value={additionalDeliveryCostInputs[sale.id] ?? ""}
+                                      onChange={(e) => setAdditionalDeliveryCostInputs((prev) => ({ ...prev, [sale.id]: e.target.value }))}
+                                      placeholder="Somar"
+                                      title="Digite novo gasto adicional para somar ao anterior"
+                                      className="w-full bg-slate-950 border border-rose-500/30 rounded-md pl-8 pr-2 py-1 text-[11px] text-rose-200 font-mono font-bold focus:outline-none focus:border-rose-400"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                              <input
+                                type="text"
+                                value={displayReason}
+                                onChange={(e) => setExtraCostReasons((prev) => ({ ...prev, [sale.id]: e.target.value }))}
+                                placeholder="Motivo opcional (Ex: Arte, terceirizado...)"
+                                className="w-full bg-slate-950 border border-slate-800 rounded-md px-2 py-1 text-[10px] text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/60"
+                              />
+                              {extraPreview.finalExtraCost > 0 && (
+                                <div className="flex justify-between text-[8.5px] font-mono text-slate-400">
+                                  <span>Custo total: <strong className="text-red-400">{formatBRL(extraPreview.finalOperationCost)}</strong></span>
+                                  <span>Lucro: <strong className={extraPreview.finalNetProfit >= 0 ? "text-brand-cyan" : "text-rose-400"}>{formatBRL(extraPreview.finalNetProfit)}</strong></span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
+
                         {/* Actions Confirmation buttons */}
                         <div className="flex gap-1.5 pt-1.5 border-t border-slate-900">
                           <button
@@ -1484,15 +1608,82 @@ export function PendingSalesModal({ isOpen, onClose, sales, onSaveSale, company,
                         </div>
                       </div>
                     ) : (
-                      <div className="space-y-3 mt-1.5 flex-grow flex flex-col justify-between">
-                        <div className="p-3 bg-emerald-500/10 border border-emerald-500/15 rounded-xl text-center space-y-1">
+                      <div className="space-y-2.5 mt-1.5 flex-grow flex flex-col justify-between">
+                        <div className="p-2.5 bg-emerald-500/10 border border-emerald-500/15 rounded-xl text-center space-y-1">
                           <p className="text-[10px] text-emerald-400 font-bold uppercase tracking-wide">
                             Pedido Totalmente Pago! 📄
                           </p>
                           <p className="text-[9px] text-slate-400 leading-normal">
-                            Nenhum saldo pendente a receber. Registre apenas a retirada física do material do cliente.
+                            Nenhum saldo pendente a receber. Registre a retirada e informe caso haja custo extra interno.
                           </p>
                         </div>
+
+                        {/* Custo Extra / Gasto Adicional na Entrega (Interno) */}
+                        {(() => {
+                          const extraPreview = resolvePendingExtraCost(sale);
+                          const displayExtra = extraCostInputs[sale.id] !== undefined
+                            ? extraCostInputs[sale.id]
+                            : (extraPreview.existingExtra > 0 ? extraPreview.existingExtra.toFixed(2) : "");
+                          const displayReason = extraCostReasons[sale.id] !== undefined
+                            ? extraCostReasons[sale.id]
+                            : (sale.extraCostReason || "");
+                          return (
+                            <div className="p-2 bg-amber-950/15 border border-amber-500/30 rounded-lg space-y-1.5">
+                              <div className="flex items-center justify-between gap-1">
+                                <label className="text-[8.5px] uppercase font-bold text-amber-300 tracking-wide">
+                                  Custo Extra / Gasto Adicional na Entrega (R$)
+                                </label>
+                                {extraPreview.existingExtra > 0 && (
+                                  <span className="text-[8px] font-mono text-amber-300 bg-amber-500/10 px-1 rounded">
+                                    Antes: {formatBRL(extraPreview.existingExtra)}
+                                  </span>
+                                )}
+                              </div>
+                              <div className={`grid ${extraPreview.existingExtra > 0 ? "grid-cols-2" : "grid-cols-1"} gap-1`}>
+                                <div className="relative">
+                                  <span className="absolute left-2 top-1.5 text-[9px] font-mono font-bold text-amber-400/80">R$</span>
+                                  <input
+                                    type="number"
+                                    step="0.01"
+                                    min="0"
+                                    value={displayExtra}
+                                    onChange={(e) => setExtraCostInputs((prev) => ({ ...prev, [sale.id]: e.target.value }))}
+                                    placeholder="0,00"
+                                    className="w-full bg-slate-950 border border-amber-500/30 rounded-md pl-6 pr-2 py-1 text-[11px] text-amber-200 font-mono font-bold focus:outline-none focus:border-amber-400"
+                                  />
+                                </div>
+                                {extraPreview.existingExtra > 0 && (
+                                  <div className="relative">
+                                    <span className="absolute left-2 top-1.5 text-[9px] font-mono font-bold text-rose-400/90">+ R$</span>
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      min="0"
+                                      value={additionalDeliveryCostInputs[sale.id] ?? ""}
+                                      onChange={(e) => setAdditionalDeliveryCostInputs((prev) => ({ ...prev, [sale.id]: e.target.value }))}
+                                      placeholder="Somar"
+                                      title="Digite novo gasto adicional para somar ao anterior"
+                                      className="w-full bg-slate-950 border border-rose-500/30 rounded-md pl-8 pr-2 py-1 text-[11px] text-rose-200 font-mono font-bold focus:outline-none focus:border-rose-400"
+                                    />
+                                  </div>
+                                )}
+                              </div>
+                              <input
+                                type="text"
+                                value={displayReason}
+                                onChange={(e) => setExtraCostReasons((prev) => ({ ...prev, [sale.id]: e.target.value }))}
+                                placeholder="Motivo opcional (Ex: Arte, terceirizado...)"
+                                className="w-full bg-slate-950 border border-slate-800 rounded-md px-2 py-1 text-[10px] text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/60"
+                              />
+                              {extraPreview.finalExtraCost > 0 && (
+                                <div className="flex justify-between text-[8.5px] font-mono text-slate-400">
+                                  <span>Custo total: <strong className="text-red-400">{formatBRL(extraPreview.finalOperationCost)}</strong></span>
+                                  <span>Lucro: <strong className={extraPreview.finalNetProfit >= 0 ? "text-brand-cyan" : "text-rose-400"}>{formatBRL(extraPreview.finalNetProfit)}</strong></span>
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })()}
 
                         <div className="flex gap-1.5 pt-1.5 border-t border-slate-900">
                           <button

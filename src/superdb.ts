@@ -1932,7 +1932,16 @@ export async function dbGetSales(
           row.operation_cost ?? row.operationCost ?? row.gasto_operacional ?? row.custo_operacional ?? row.cost_total ?? row.custo_total,
           0
         );
-        const operationCost = Number(Math.max(directOpCost, costItemsSum, itemsCostSum).toFixed(2));
+        const extraCostVal = Math.max(
+          0,
+          toSafeNum(metaObj?.extraCost ?? row.extra_cost ?? row.extraCost ?? row.custo_extra, 0)
+        );
+        const extraCostReasonVal = String(
+          metaObj?.extraCostReason ?? row.extra_cost_reason ?? row.extraCostReason ?? ""
+        ).trim();
+        const operationCost = Number(
+          Math.max(directOpCost, costItemsSum + extraCostVal, itemsCostSum + extraCostVal).toFixed(2)
+        );
         const motoboyCost = toSafeNum(row.motoboy_cost ?? row.motoboyCost ?? metaObj?.motoboyCost, 0);
         const netProfit = row.net_profit !== undefined && row.net_profit !== null
           ? toSafeNum(row.net_profit, totalValue - operationCost)
@@ -1962,6 +1971,8 @@ export async function dbGetSales(
           discount: toSafeNum(row.discount, 0),
           downPayment,
           operationCost,
+          extraCost: extraCostVal,
+          extraCostReason: extraCostReasonVal || undefined,
           costItems: parsedCostItems,
           totalValue,
           balanceDue,
@@ -2058,6 +2069,8 @@ export async function dbSaveSale(arg1: Sale | string, arg2?: string | Sale): Pro
       auditLog: Array.isArray(sale.auditLog) ? sale.auditLog : [],
       orderNumber: sale.orderNumber,
       segmento: saleSegment,
+      extraCost: Math.max(0, toSafeNum(sale.extraCost, 0)),
+      extraCostReason: String(sale.extraCostReason || "").trim(),
       ...(sale.celularOsData ? { celularOsData: sale.celularOsData } : {}),
     });
     const clientPhoneWithMeta = `${cleanPhone}::${metaStr}`;

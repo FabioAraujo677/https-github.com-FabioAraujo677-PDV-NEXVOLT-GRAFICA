@@ -7,7 +7,7 @@ import { StandbyScreen } from "./components/StandbyScreen";
 import { ClosedRegisterGate } from "./components/ClosedRegisterGate";
 import { AdminUnlockModal } from "./components/AdminUnlockModal";
 import { MetricsCards } from "./components/MetricsCards";
-import { SaleForm } from "./components/SaleForm";
+import { SaleForm, clearNovaVendaDraftStorage } from "./components/SaleForm";
 import { SalesHistory } from "./components/SalesHistory";
 import { DashboardCharts } from "./components/DashboardCharts";
 import { PendingSalesModal } from "./components/PendingSalesModal";
@@ -1614,6 +1614,7 @@ export default function App() {
 
   // Track active editing invoice reference
   const [activeEditingSale, setActiveEditingSale] = useState<Sale | null>(null);
+  const [saleFormResetNonce, setSaleFormResetNonce] = useState<number>(0);
   const [activeEditingCelularSale, setActiveEditingCelularSale] = useState<Sale | null>(null);
   const [preselectedClient, setPreselectedClient] = useState<{ 
     name: string; 
@@ -4022,13 +4023,15 @@ export default function App() {
   };
 
   const handleSendArtToPdv = (item: ArtQueueItem) => {
+    clearNovaVendaDraftStorage();
+    setActiveEditingSale(null);
     setPreselectedClient({
       name: item.cliente,
       serviceDescription: item.servico,
       notes: item.observacao
     });
     setShowArtQueueModal(false);
-    handleSwitchTab("sale");
+    handleSwitchTab("sale", undefined, { preserveIncomingData: true });
     addToast(`"${item.cliente} - ${item.servico}" preenchido no PDV!`, "success");
   };
 
@@ -4969,7 +4972,7 @@ export default function App() {
 
     const updatedDownPayment = sale.downPayment + amountPaidNow;
     const updatedBalanceDue = 0;
-    const updatedNetProfit = sale.totalValue - sale.operationCost;
+    const updatedNetProfit = Number((sale.totalValue - getSaleOperationCost(sale)).toFixed(2));
 
     const currentPayments = sale.payments && sale.payments.length > 0 
       ? sale.payments 
@@ -6492,12 +6495,14 @@ export default function App() {
       return;
     }
     // Check if it's an automated sale cost
-    if (id.includes("-cost-") || id.includes("-direct-cost") || id.includes("-motoboy")) {
+    if (id.includes("-cost-") || id.includes("-direct-cost") || id.includes("-extra-cost") || id.includes("-motoboy")) {
       let saleId = "";
       if (id.includes("-cost-")) {
         saleId = id.split("-cost-")[0];
       } else if (id.includes("-direct-cost")) {
         saleId = id.split("-direct-cost")[0];
+      } else if (id.includes("-extra-cost")) {
+        saleId = id.split("-extra-cost")[0];
       } else if (id.includes("-motoboy")) {
         saleId = id.split("-motoboy")[0];
       }
@@ -6513,16 +6518,24 @@ export default function App() {
           if (updatedSale.costItems && updatedSale.costItems.length > costIdx) {
             const removedCost = updatedSale.costItems[costIdx];
             updatedSale.costItems = updatedSale.costItems.filter((_, idx) => idx !== costIdx);
-            // Recalculate operationCost based on remaining costItems
+            // Recalculate operationCost based on remaining costItems + extraCost
             const remainingCostSum = updatedSale.costItems.reduce((sum, item) => sum + item.value, 0);
-            updatedSale.operationCost = remainingCostSum;
+            updatedSale.operationCost = Number((remainingCostSum + (Number(updatedSale.extraCost) || 0)).toFixed(2));
             updatedSale.netProfit = updatedSale.totalValue - updatedSale.operationCost - (updatedSale.useMotoboy ? updatedSale.motoboyCost : 0);
             msg = `Custo "${removedCost.description}" removido da venda do cliente ${saleToUpdate.clientName}! 🗑️`;
           }
         } else if (id.includes("-direct-cost")) {
-          updatedSale.operationCost = 0;
-          updatedSale.netProfit = updatedSale.totalValue - (updatedSale.useMotoboy ? updatedSale.motoboyCost : 0);
+          const extraKept = Math.max(0, Number(updatedSale.extraCost) || 0);
+          updatedSale.operationCost = extraKept;
+          updatedSale.netProfit = updatedSale.totalValue - extraKept - (updatedSale.useMotoboy ? updatedSale.motoboyCost : 0);
           msg = `Custo operacional direto zerado para a venda do cliente ${saleToUpdate.clientName}! 🗑️`;
+        } else if (id.includes("-extra-cost")) {
+          const extraVal = Math.max(0, Number(updatedSale.extraCost) || 0);
+          updatedSale.operationCost = Math.max(0, Number(((updatedSale.operationCost || 0) - extraVal).toFixed(2)));
+          updatedSale.extraCost = 0;
+          updatedSale.extraCostReason = undefined;
+          updatedSale.netProfit = updatedSale.totalValue - updatedSale.operationCost - (updatedSale.useMotoboy ? updatedSale.motoboyCost : 0);
+          msg = `Custo extra removido da venda do cliente ${saleToUpdate.clientName}! 🗑️`;
         } else if (id.includes("-motoboy")) {
           updatedSale.useMotoboy = false;
           updatedSale.motoboyCost = 0;
@@ -7844,6 +7857,7 @@ export default function App() {
 
   // Pre-fill a client name and phone for a new sale
   const handleNewOrderWithClient = (clientName: string, clientPhone: string) => {
+    clearNovaVendaDraftStorage();
     if (!isFullscreenModuleOpen) {
       fullscreenOriginRef.current = isStandbyActive ? "standby" : "main";
     }
@@ -7989,11 +8003,26 @@ export default function App() {
     } catch {}
   };
 
+  const prepareFreshNovaVenda = useCallback(() => {
+    clearNovaVendaDraftStorage();
+    setActiveEditingSale(null);
+    setPreselectedClient(null);
+    setSaleFormResetNonce((n) => n + 1);
+  }, []);
+
   const openModuleInFullscreen = useCallback(
     (
       tab: typeof activeTab,
-      originOverride?: "standby" | "main"
+      originOverride?: "standby" | "main",
+      options?: { preserveIncomingData?: boolean }
     ) => {
+      if (
+        tab === "sale" &&
+        !options?.preserveIncomingData &&
+        (!isFullscreenModuleOpen || activeTab !== "sale")
+      ) {
+        prepareFreshNovaVenda();
+      }
       if (!isFullscreenModuleOpen) {
         fullscreenOriginRef.current =
           originOverride || (isStandbyActive ? "standby" : "main");
@@ -8002,14 +8031,16 @@ export default function App() {
       setActiveTab(tab);
       setIsFullscreenModuleOpen(true);
     },
-    [isFullscreenModuleOpen, isStandbyActive]
+    [isFullscreenModuleOpen, isStandbyActive, activeTab, prepareFreshNovaVenda]
   );
 
   const handleCloseFullscreen = useCallback(
     (options?: { toastMessage?: string }) => {
+      clearNovaVendaDraftStorage();
       setIsFullscreenModuleOpen(false);
       setIsFullscreenCalcOpen(false);
       setActiveEditingSale(null);
+      setPreselectedClient(null);
       setActiveEditingCelularSale(null);
       setPendingOrcamentoToEdit(null);
       if (fullscreenOriginRef.current === "standby") {
@@ -8026,18 +8057,19 @@ export default function App() {
 
   const handleSwitchTab = (
     tab: "sale" | "papelaria" | "celular" | "dashboard" | "company" | "gastos" | "usuarios" | "relatorios" | "produtos" | "gastosMeta" | "clientes" | "suporte" | "atendentes" | "adminMaster" | "orcamento",
-    originOverride?: "standby" | "main"
+    originOverride?: "standby" | "main",
+    options?: { preserveIncomingData?: boolean }
   ) => {
     if (tab === "sale" && !isGraficaEnabled) {
-      openModuleInFullscreen(defaultSaleTab, originOverride);
+      openModuleInFullscreen(defaultSaleTab, originOverride, options);
       return;
     }
     if (tab === "papelaria" && !isPapelariaEnabled) {
-      openModuleInFullscreen(defaultSaleTab, originOverride);
+      openModuleInFullscreen(defaultSaleTab, originOverride, options);
       return;
     }
     if (tab === "celular" && !isCelularEnabled) {
-      openModuleInFullscreen(defaultSaleTab, originOverride);
+      openModuleInFullscreen(defaultSaleTab, originOverride, options);
       return;
     }
     if (tab === "adminMaster") {
@@ -8045,7 +8077,7 @@ export default function App() {
         addToast("Acesso negado: área exclusiva do Administrador Master.", "error");
         return;
       }
-      openModuleInFullscreen("adminMaster", originOverride);
+      openModuleInFullscreen("adminMaster", originOverride, options);
       return;
     }
     if (!isRegisterOpenForToday && !isMasterUser) {
@@ -8077,10 +8109,10 @@ export default function App() {
         produtos: "Acesso ao Catálogo de Produtos exige autorização do Administrador."
       };
       requestAdminUnlock(() => {
-        openModuleInFullscreen(tab, originOverride);
+        openModuleInFullscreen(tab, originOverride, options);
       }, messages[tab] || "Esta ação exige autorização do Administrador.");
     } else {
-      openModuleInFullscreen(tab, originOverride);
+      openModuleInFullscreen(tab, originOverride, options);
     }
   };
 
@@ -8814,7 +8846,7 @@ export default function App() {
           {activeTab === "sale" && activeEditingSale && (
             <button
               type="button"
-              onClick={() => setActiveEditingSale(null)}
+              onClick={() => prepareFreshNovaVenda()}
               className="px-2.5 py-1 rounded-lg border border-red-500/30 text-red-300 bg-red-950/30 hover:bg-red-950/50 transition-all cursor-pointer text-[11px] font-bold whitespace-nowrap"
             >
               Cancelar Edição ({activeEditingSale.clientName.split(" ")[0]})
@@ -9058,6 +9090,7 @@ export default function App() {
               setShowCashRegisterModal(true);
             }}
             onDirtyChange={setHasUnsavedChanges}
+            saleFormResetNonce={saleFormResetNonce}
           />
 
           <div className="pt-6 border-t border-slate-850">
@@ -9664,6 +9697,8 @@ export default function App() {
               }}
               onSendToSale={(totalAmount, description, structuredData) => {
                 const depositVal = Number(structuredData?.downPayment) || 0;
+                clearNovaVendaDraftStorage();
+                setActiveEditingSale(null);
                 setPreselectedClient({
                   name: structuredData?.clientName || "",
                   phone: structuredData?.clientPhone || "",
@@ -9672,7 +9707,7 @@ export default function App() {
                   images: structuredData?.images,
                   downPayment: depositVal > 0 ? depositVal : undefined,
                 });
-                openModuleInFullscreen("sale");
+                openModuleInFullscreen("sale", undefined, { preserveIncomingData: true });
                 addToast(
                   depositVal > 0
                     ? `Orçamento consolidado de R$ ${totalAmount.toFixed(2)} (Sinal: R$ ${depositVal.toFixed(2)}) enviado para a Nova Venda!`
@@ -10134,8 +10169,10 @@ export default function App() {
         budgets={budgets}
         company={company}
         onNewOrderWithClient={(clientName, clientPhone) => {
+          clearNovaVendaDraftStorage();
+          setActiveEditingSale(null);
           setPreselectedClient({ name: clientName, phone: clientPhone });
-          handleSwitchTab("sale");
+          handleSwitchTab("sale", undefined, { preserveIncomingData: true });
           addToast(`Cliente "${clientName}" selecionado para novo pedido!`, "success");
         }}
         onEditSale={handleEditSale}
@@ -11678,6 +11715,8 @@ export default function App() {
             { name: saved.clientName, phone: saved.clientPhone },
             saved.downPayment || 0
           );
+          clearNovaVendaDraftStorage();
+          setActiveEditingSale(null);
           setPreselectedClient({
             name: structuredData.clientName || "",
             phone: structuredData.clientPhone || "",
@@ -11687,7 +11726,7 @@ export default function App() {
             downPayment: deposit > 0 ? deposit : undefined,
           });
           setShowSavedOrcamentosModal(false);
-          openModuleInFullscreen("sale");
+          openModuleInFullscreen("sale", undefined, { preserveIncomingData: true });
           addToast(
             deposit > 0
               ? `Orçamento consolidado de R$ ${total.toFixed(2)} (Sinal: R$ ${deposit.toFixed(2)}) enviado para a Nova Venda!`
@@ -11759,6 +11798,10 @@ export default function App() {
           } catch {}
         }}
         onSendToSale={(item) => {
+          if (!isFullscreenModuleOpen || activeTab !== "sale") {
+            clearNovaVendaDraftStorage();
+          }
+          setActiveEditingSale(null);
           setPreselectedClient((prev) => ({
             name: prev?.name || "",
             phone: prev?.phone || "",
@@ -11774,7 +11817,7 @@ export default function App() {
               },
             ],
           }));
-          openModuleInFullscreen("sale");
+          openModuleInFullscreen("sale", undefined, { preserveIncomingData: true });
         }}
         addToast={addToast}
       />

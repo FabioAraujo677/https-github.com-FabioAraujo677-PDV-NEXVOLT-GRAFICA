@@ -61,6 +61,64 @@ const formatCurrency = (val: number) => {
   return `R$ ${val.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}`;
 };
 
+export const NOVA_VENDA_DRAFT_KEYS = [
+  "NUCLEO_CART_CLIENT_NAME",
+  "NUCLEO_CART_CLIENT_PHONE",
+  "NUCLEO_CART_ORDER_DATE",
+  "NUCLEO_CART_DELIVERY_DATE",
+  "NUCLEO_CART_ITEMS",
+  "NUCLEO_CART_USE_MOTOBOY",
+  "NUCLEO_CART_MOTOBOY_COST",
+  "NUCLEO_CART_DELIVERY_ADDRESS",
+  "NUCLEO_CART_DELIVERY_CEP",
+  "NUCLEO_CART_DELIVERY_STREET",
+  "NUCLEO_CART_DELIVERY_NUMBER",
+  "NUCLEO_CART_DELIVERY_NEIGHBORHOOD",
+  "NUCLEO_CART_DELIVERY_CITY",
+  "NUCLEO_CART_DELIVERY_STATE",
+  "NUCLEO_CART_DELIVERY_COMPLEMENT",
+  "NUCLEO_CART_DISCOUNT",
+  "NUCLEO_CART_DOWN_PAYMENT",
+  "NUCLEO_CART_OPERATION_COST",
+  "NUCLEO_CART_EXTRA_COST",
+  "NUCLEO_CART_EXTRA_COST_REASON",
+  "NUCLEO_CART_CLIENT_MODE",
+  "NUCLEO_CART_COST_BREAKDOWN_ITEMS",
+  "NUCLEO_CART_PAYMENT_METHOD",
+  "NUCLEO_CART_CLIENT_TYPE",
+  "NUCLEO_CART_NOTES",
+] as const;
+
+let sharedNovaVendaDraftTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function clearNovaVendaDraftStorage() {
+  if (sharedNovaVendaDraftTimer) {
+    clearTimeout(sharedNovaVendaDraftTimer);
+    sharedNovaVendaDraftTimer = null;
+  }
+  try {
+    if (typeof window !== "undefined") {
+      NOVA_VENDA_DRAFT_KEYS.forEach((key) => {
+        window.localStorage?.removeItem(key);
+        window.sessionStorage?.removeItem(key);
+      });
+      [window.localStorage, window.sessionStorage].forEach((storage) => {
+        if (!storage) return;
+        const toRemove: string[] = [];
+        for (let i = 0; i < storage.length; i++) {
+          const key = storage.key(i);
+          if (key && (key.startsWith("NUCLEO_CART_") || key.startsWith("NOVA_VENDA_DRAFT"))) {
+            toRemove.push(key);
+          }
+        }
+        toRemove.forEach((key) => storage.removeItem(key));
+      });
+    }
+  } catch (e) {
+    console.warn("Falha ao limpar cache de rascunho da Nova Venda:", e);
+  }
+}
+
 interface QuickSaleButtonItem {
   id: string;
   dbId?: string;
@@ -548,6 +606,7 @@ interface SaleFormProps {
   onRequestOpenRegister?: () => void;
   onDirtyChange?: (isDirty: boolean) => void;
   onSaleFlowCompleted?: (action: "sale" | "quick_sale" | "budget" | "budget_executed") => void;
+  saleFormResetNonce?: number;
 }
 
 export function SaleForm({
@@ -571,7 +630,8 @@ export function SaleForm({
   isGlobalRegisterOpen = false,
   onRequestOpenRegister,
   onDirtyChange,
-  onSaleFlowCompleted
+  onSaleFlowCompleted,
+  saleFormResetNonce
 }: SaleFormProps) {
   // Helper to format today's date in local system timezone as YYYY-MM-DD
   const getLocalDateString = () => {
@@ -827,7 +887,13 @@ export function SaleForm({
   }); // sinal
   const [operationCostInput, setOperationCostInput] = useState<string>(() => {
     return localStorage.getItem("NUCLEO_CART_OPERATION_COST") || "0";
-  }); // gasto dessa venda
+  }); // gasto base dessa venda
+  const [extraCostInput, setExtraCostInput] = useState<string>(() => {
+    return localStorage.getItem("NUCLEO_CART_EXTRA_COST") || "0";
+  }); // custo extra / gasto adicional interno
+  const [extraCostReason, setExtraCostReason] = useState<string>(() => {
+    return localStorage.getItem("NUCLEO_CART_EXTRA_COST_REASON") || "";
+  }); // motivo opcional do custo extra
   const [clientMode, setClientMode] = useState<boolean>(() => {
     const saved = localStorage.getItem("NUCLEO_CART_CLIENT_MODE");
     return saved !== "false";
@@ -843,30 +909,6 @@ export function SaleForm({
   });
   const [showCostBreakdown, setShowCostBreakdown] = useState<boolean>(false);
 
-  // Auto-save form progress to localStorage for seamless tab changing caching
-  useEffect(() => {
-    localStorage.setItem("NUCLEO_CART_CLIENT_NAME", clientName);
-    localStorage.setItem("NUCLEO_CART_CLIENT_PHONE", clientPhone);
-    localStorage.setItem("NUCLEO_CART_ORDER_DATE", orderDate);
-    localStorage.setItem("NUCLEO_CART_DELIVERY_DATE", deliveryDate);
-    localStorage.setItem("NUCLEO_CART_ITEMS", JSON.stringify(items));
-    localStorage.setItem("NUCLEO_CART_USE_MOTOBOY", String(useMotoboy));
-    localStorage.setItem("NUCLEO_CART_MOTOBOY_COST", motoboyCostInput);
-    localStorage.setItem("NUCLEO_CART_DELIVERY_ADDRESS", deliveryAddress);
-    localStorage.setItem("NUCLEO_CART_DELIVERY_CEP", deliveryCep);
-    localStorage.setItem("NUCLEO_CART_DELIVERY_STREET", deliveryStreet);
-    localStorage.setItem("NUCLEO_CART_DELIVERY_NUMBER", deliveryNumber);
-    localStorage.setItem("NUCLEO_CART_DELIVERY_NEIGHBORHOOD", deliveryNeighborhood);
-    localStorage.setItem("NUCLEO_CART_DELIVERY_CITY", deliveryCity);
-    localStorage.setItem("NUCLEO_CART_DELIVERY_STATE", deliveryState);
-    localStorage.setItem("NUCLEO_CART_DELIVERY_COMPLEMENT", deliveryComplement);
-    localStorage.setItem("NUCLEO_CART_DISCOUNT", discountInput);
-    localStorage.setItem("NUCLEO_CART_DOWN_PAYMENT", downPaymentInput);
-    localStorage.setItem("NUCLEO_CART_OPERATION_COST", operationCostInput);
-    localStorage.setItem("NUCLEO_CART_CLIENT_MODE", String(clientMode));
-    localStorage.setItem("NUCLEO_CART_COST_BREAKDOWN_ITEMS", JSON.stringify(costBreakdownItems));
-  }, [clientName, clientPhone, orderDate, deliveryDate, items, useMotoboy, motoboyCostInput, deliveryAddress, deliveryCep, deliveryStreet, deliveryNumber, deliveryNeighborhood, deliveryCity, deliveryState, deliveryComplement, discountInput, downPaymentInput, operationCostInput, clientMode, costBreakdownItems]);
-
   // Realtime channel for quick sales configuration updates across devices
   const [sessionClientId] = useState(() => Math.random().toString(36).substring(2, 9));
   const channelRef = useRef<any>(null);
@@ -874,6 +916,25 @@ export function SaleForm({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const isFetchingQuickSalesRef = useRef(false);
   const hasSyncedQuickSalesMigrationRef = useRef(false);
+  const draftSaveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const blockDraftPersistRef = useRef<boolean>(false);
+  const prevSaleResetNonceRef = useRef<number | undefined>(saleFormResetNonce);
+  const isMountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      if (draftSaveTimerRef.current) {
+        clearTimeout(draftSaveTimerRef.current);
+        draftSaveTimerRef.current = null;
+      }
+      if (sharedNovaVendaDraftTimer) {
+        clearTimeout(sharedNovaVendaDraftTimer);
+        sharedNovaVendaDraftTimer = null;
+      }
+    };
+  }, []);
 
   // Direct select from quick_sales / legacy tables + tenant-scoped localStorage keys
   const fetchQuickSalesFromDb = async () => {
@@ -1176,10 +1237,6 @@ export function SaleForm({
   const [paymentMethod, setPaymentMethod] = useState<'dinheiro' | 'débito' | 'crédito' | 'cartão' | 'pix'>(() => {
     return (localStorage.getItem("NUCLEO_CART_PAYMENT_METHOD") as 'dinheiro' | 'débito' | 'crédito' | 'cartão' | 'pix') || 'dinheiro';
   });
-
-  useEffect(() => {
-    localStorage.setItem("NUCLEO_CART_PAYMENT_METHOD", paymentMethod);
-  }, [paymentMethod]);
   
   // Direct item -> Catalog registration state
   const [savingCatalogItemId, setSavingCatalogItemId] = useState<string | null>(null);
@@ -1190,6 +1247,101 @@ export function SaleForm({
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [savedSaleSummary, setSavedSaleSummary] = useState<Sale | null>(null);
   const [pendingPdfSale, setPendingPdfSale] = useState<Sale | null>(null);
+
+  // Guarded debounced draft persistence: never writes during edit, reset, pending PDF prompt, or clean form
+  useEffect(() => {
+    if (draftSaveTimerRef.current) {
+      clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    if (sharedNovaVendaDraftTimer) {
+      clearTimeout(sharedNovaVendaDraftTimer);
+      sharedNovaVendaDraftTimer = null;
+    }
+
+    if (blockDraftPersistRef.current || activeEditingSale || pendingPdfSale) {
+      return;
+    }
+
+    const safeItems = Array.isArray(items) ? items : [];
+    const isItemsEmpty =
+      safeItems.length === 0 ||
+      (safeItems.length === 1 &&
+        !String(safeItems[0]?.description || "").trim() &&
+        (safeItems[0]?.unitValue === "0" || safeItems[0]?.unitValue === "" || Number(safeItems[0]?.unitValue) === 0) &&
+        (safeItems[0]?.unitCost === "0" || safeItems[0]?.unitCost === "" || Number(safeItems[0]?.unitCost) === 0));
+
+    const isFormClean =
+      !clientName.trim() &&
+      !clientPhone.trim() &&
+      !deliveryDate &&
+      isItemsEmpty &&
+      !useMotoboy &&
+      (motoboyCostInput === "0" || motoboyCostInput === "") &&
+      !deliveryAddress.trim() &&
+      !deliveryCep.trim() &&
+      !deliveryStreet.trim() &&
+      !deliveryNumber.trim() &&
+      !deliveryNeighborhood.trim() &&
+      !deliveryCity.trim() &&
+      !deliveryState.trim() &&
+      !deliveryComplement.trim() &&
+      (discountInput === "0" || discountInput === "") &&
+      (downPaymentInput === "0" || downPaymentInput === "") &&
+      (operationCostInput === "0" || operationCostInput === "") &&
+      (extraCostInput === "0" || extraCostInput === "") &&
+      !extraCostReason.trim() &&
+      clientMode === true &&
+      costBreakdownItems.length === 0 &&
+      paymentMethod === "dinheiro";
+
+    if (isFormClean) {
+      clearNovaVendaDraftStorage();
+      return;
+    }
+
+    const timer = setTimeout(() => {
+      if (!isMountedRef.current || blockDraftPersistRef.current || activeEditingSale || pendingPdfSale) {
+        return;
+      }
+      try {
+        localStorage.setItem("NUCLEO_CART_CLIENT_NAME", clientName);
+        localStorage.setItem("NUCLEO_CART_CLIENT_PHONE", clientPhone);
+        localStorage.setItem("NUCLEO_CART_ORDER_DATE", orderDate);
+        localStorage.setItem("NUCLEO_CART_DELIVERY_DATE", deliveryDate);
+        localStorage.setItem("NUCLEO_CART_ITEMS", JSON.stringify(items));
+        localStorage.setItem("NUCLEO_CART_USE_MOTOBOY", String(useMotoboy));
+        localStorage.setItem("NUCLEO_CART_MOTOBOY_COST", motoboyCostInput);
+        localStorage.setItem("NUCLEO_CART_DELIVERY_ADDRESS", deliveryAddress);
+        localStorage.setItem("NUCLEO_CART_DELIVERY_CEP", deliveryCep);
+        localStorage.setItem("NUCLEO_CART_DELIVERY_STREET", deliveryStreet);
+        localStorage.setItem("NUCLEO_CART_DELIVERY_NUMBER", deliveryNumber);
+        localStorage.setItem("NUCLEO_CART_DELIVERY_NEIGHBORHOOD", deliveryNeighborhood);
+        localStorage.setItem("NUCLEO_CART_DELIVERY_CITY", deliveryCity);
+        localStorage.setItem("NUCLEO_CART_DELIVERY_STATE", deliveryState);
+        localStorage.setItem("NUCLEO_CART_DELIVERY_COMPLEMENT", deliveryComplement);
+        localStorage.setItem("NUCLEO_CART_DISCOUNT", discountInput);
+        localStorage.setItem("NUCLEO_CART_DOWN_PAYMENT", downPaymentInput);
+        localStorage.setItem("NUCLEO_CART_OPERATION_COST", operationCostInput);
+        localStorage.setItem("NUCLEO_CART_EXTRA_COST", extraCostInput);
+        localStorage.setItem("NUCLEO_CART_EXTRA_COST_REASON", extraCostReason);
+        localStorage.setItem("NUCLEO_CART_CLIENT_MODE", String(clientMode));
+        localStorage.setItem("NUCLEO_CART_COST_BREAKDOWN_ITEMS", JSON.stringify(costBreakdownItems));
+        localStorage.setItem("NUCLEO_CART_PAYMENT_METHOD", paymentMethod);
+      } catch (e) {
+        console.warn("Falha ao salvar rascunho da Nova Venda:", e);
+      }
+    }, 180);
+
+    draftSaveTimerRef.current = timer;
+    sharedNovaVendaDraftTimer = timer;
+
+    return () => {
+      clearTimeout(timer);
+      if (draftSaveTimerRef.current === timer) draftSaveTimerRef.current = null;
+      if (sharedNovaVendaDraftTimer === timer) sharedNovaVendaDraftTimer = null;
+    };
+  }, [clientName, clientPhone, orderDate, deliveryDate, items, useMotoboy, motoboyCostInput, deliveryAddress, deliveryCep, deliveryStreet, deliveryNumber, deliveryNeighborhood, deliveryCity, deliveryState, deliveryComplement, discountInput, downPaymentInput, operationCostInput, extraCostInput, extraCostReason, clientMode, costBreakdownItems, paymentMethod, activeEditingSale, pendingPdfSale]);
 
   const hasValidItems = React.useMemo(() => {
     const safeItems = Array.isArray(items) ? items : [];
@@ -1656,6 +1808,26 @@ export function SaleForm({
   // Watch for editing triggers
   useEffect(() => {
     if (activeEditingSale) {
+      setClientType("fisica");
+      setCompanyEntityName("");
+      setResponsibleName("");
+      setClientDocument("");
+      setClientCep("");
+      setClientStreet("");
+      setClientNeighborhood("");
+      setClientCityState("");
+      setClientNumber("");
+      setClientComplement("");
+      setDeliveryCep("");
+      setDeliveryStreet("");
+      setDeliveryNumber("");
+      setDeliveryNeighborhood("");
+      setDeliveryCity("");
+      setDeliveryState("");
+      setDeliveryComplement("");
+      setSavedSaleSummary(null);
+      setPendingPdfSale(null);
+
       setClientName(activeEditingSale.clientName);
       setClientPhone(activeEditingSale.clientPhone);
       const editingItems = Array.isArray(activeEditingSale.items) ? activeEditingSale.items : [];
@@ -1673,8 +1845,15 @@ export function SaleForm({
       setMaterialEntregue(Boolean(activeEditingSale.materialEntregue));
       setDiscountInput(String(activeEditingSale.discount || 0));
       setDownPaymentInput(String(activeEditingSale.downPayment || 0));
-      setOperationCostInput(String(activeEditingSale.operationCost || 0));
       const editingCosts = Array.isArray(activeEditingSale.costItems) ? activeEditingSale.costItems : [];
+      const editingExtraCost = Math.max(0, Number(activeEditingSale.extraCost || 0));
+      const editingTotalOpCost = Math.max(0, Number(activeEditingSale.operationCost || 0));
+      const editingBaseOpCost = editingCosts.length > 0
+        ? editingCosts.reduce((sum, item) => sum + (Number(item?.value) || 0), 0)
+        : Math.max(0, Number((editingTotalOpCost - editingExtraCost).toFixed(2)));
+      setOperationCostInput(String(editingBaseOpCost));
+      setExtraCostInput(String(editingExtraCost));
+      setExtraCostReason(activeEditingSale.extraCostReason || "");
       setCostBreakdownItems(editingCosts);
       setShowCostBreakdown(editingCosts.length > 0);
       
@@ -2087,7 +2266,9 @@ export function SaleForm({
   // Financial Calculations parsed into numbers using parsePriceInput
   const discount = Math.max(0, parsePriceInput(discountInput));
   const downPayment = Math.max(0, parsePriceInput(downPaymentInput));
-  const operationCost = Math.max(0, parsePriceInput(operationCostInput));
+  const baseOperationCost = Math.max(0, parsePriceInput(operationCostInput));
+  const extraCostValue = Math.max(0, parsePriceInput(extraCostInput));
+  const operationCost = Number((baseOperationCost + extraCostValue).toFixed(2));
   const motoboyCost = Math.max(0, parsePriceInput(motoboyCostInput));
 
   const subtotalProducts = (Array.isArray(items) ? items : []).reduce((sum, item) => {
@@ -2261,8 +2442,15 @@ export function SaleForm({
     }
   };
 
-  // Reset the entire form fields
-  const handleResetForm = () => {
+  // Dedicated single-source full reset function for Nova Venda
+  const resetNovaVendaForm = (options?: { keepActiveEditing?: boolean }) => {
+    blockDraftPersistRef.current = true;
+    if (draftSaveTimerRef.current) {
+      clearTimeout(draftSaveTimerRef.current);
+      draftSaveTimerRef.current = null;
+    }
+    clearNovaVendaDraftStorage();
+
     setClientName("");
     setClientPhone("");
     setItems([{ id: `item-${Date.now()}`, description: "", quantity: "1", unitValue: "0", totalValue: 0, unitCost: "0" }]);
@@ -2276,20 +2464,18 @@ export function SaleForm({
     setDeliveryCity("");
     setDeliveryState("");
     setDeliveryComplement("");
+    setDeliveryAddressMode("structured");
+    setLoadingDeliveryCep(false);
+    setCopiedMapsLink(false);
     setMaterialEntregue(false);
-    localStorage.removeItem("NUCLEO_CART_DELIVERY_ADDRESS");
-    localStorage.removeItem("NUCLEO_CART_DELIVERY_CEP");
-    localStorage.removeItem("NUCLEO_CART_DELIVERY_STREET");
-    localStorage.removeItem("NUCLEO_CART_DELIVERY_NUMBER");
-    localStorage.removeItem("NUCLEO_CART_DELIVERY_NEIGHBORHOOD");
-    localStorage.removeItem("NUCLEO_CART_DELIVERY_CITY");
-    localStorage.removeItem("NUCLEO_CART_DELIVERY_STATE");
-    localStorage.removeItem("NUCLEO_CART_DELIVERY_COMPLEMENT");
     setDiscountInput("0");
     setDownPaymentInput("0");
     setOperationCostInput("0");
+    setExtraCostInput("0");
+    setExtraCostReason("");
     setCostBreakdownItems([]);
     setShowCostBreakdown(false);
+    setClientMode(true);
     setClientSearchTerm("");
     setShowLocateClientModal(false);
     setClientType("fisica");
@@ -2303,43 +2489,62 @@ export function SaleForm({
     setClientNumber("");
     setClientComplement("");
     setShowClientDropdown(false);
-    
+    setActiveDescAutocompleteId(null);
+    setSavedSaleSummary(null);
+    setPendingPdfSale(null);
+
     // Clear and revoke Object URLs if they start with blob:
-    imageItems.forEach((item) => {
-      if (item.url.startsWith("blob:")) {
-        try {
-          URL.revokeObjectURL(item.url);
-        } catch (e) {
-          console.error("Error revoking object URL:", e);
+    setImageItems((prev) => {
+      prev.forEach((item) => {
+        if (item.url.startsWith("blob:")) {
+          try {
+            URL.revokeObjectURL(item.url);
+          } catch (e) {
+            console.error("Error revoking object URL:", e);
+          }
         }
-      }
+      });
+      return [];
     });
-    setImageItems([]);
-    
-    setPaymentMethod('dinheiro');
+
+    setPaymentMethod("dinheiro");
     setOrderDate(getLocalDateString());
     setDeliveryDate("");
-    clearActiveEditing();
-
-    // Clear cart cached progress to start completely fresh
-    try {
-      localStorage.removeItem("NUCLEO_CART_CLIENT_NAME");
-      localStorage.removeItem("NUCLEO_CART_CLIENT_PHONE");
-      localStorage.removeItem("NUCLEO_CART_ORDER_DATE");
-      localStorage.removeItem("NUCLEO_CART_DELIVERY_DATE");
-      localStorage.removeItem("NUCLEO_CART_ITEMS");
-      localStorage.removeItem("NUCLEO_CART_USE_MOTOBOY");
-      localStorage.removeItem("NUCLEO_CART_MOTOBOY_COST");
-      localStorage.removeItem("NUCLEO_CART_DISCOUNT");
-      localStorage.removeItem("NUCLEO_CART_DOWN_PAYMENT");
-      localStorage.removeItem("NUCLEO_CART_OPERATION_COST");
-      localStorage.removeItem("NUCLEO_CART_CLIENT_MODE");
-      localStorage.removeItem("NUCLEO_CART_COST_BREAKDOWN_ITEMS");
-      localStorage.removeItem("NUCLEO_CART_PAYMENT_METHOD");
-    } catch (e) {
-      console.warn("Failed to clear local storage cache on form reset:", e);
+    if (!options?.keepActiveEditing) {
+      clearActiveEditing();
+      clearPreselectedClient?.();
     }
+    onDirtyChange?.(false);
+
+    setTimeout(() => {
+      if (isMountedRef.current) {
+        blockDraftPersistRef.current = false;
+      }
+    }, 150);
   };
+
+  const handleResetForm = () => {
+    resetNovaVendaForm();
+  };
+
+  // Moment B: Ensure Nova Venda opens 100% clean when starting a new sale (not editing or preselected)
+  useEffect(() => {
+    if (!activeEditingSale && !preselectedClient) {
+      resetNovaVendaForm({ keepActiveEditing: true });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      saleFormResetNonce !== undefined &&
+      saleFormResetNonce !== prevSaleResetNonceRef.current
+    ) {
+      prevSaleResetNonceRef.current = saleFormResetNonce;
+      if (!activeEditingSale && !preselectedClient) {
+        resetNovaVendaForm({ keepActiveEditing: true });
+      }
+    }
+  }, [saleFormResetNonce]);
 
   // Helper to upload all unsaved images from imageItems and return the compiled string Array (as string or JSON string)
   const uploadUnsavedImages = async (): Promise<string | null> => {
@@ -2465,6 +2670,8 @@ export function SaleForm({
       discount,
       downPayment: actualDownPayment,
       operationCost,
+      extraCost: extraCostValue > 0 ? extraCostValue : 0,
+      extraCostReason: extraCostValue > 0 && extraCostReason.trim() ? extraCostReason.trim() : undefined,
       costItems: costBreakdownItems,
       totalValue: finalTotalValue,
       balanceDue: actualBalanceDue,
@@ -2522,9 +2729,12 @@ export function SaleForm({
                 : []))
     };
 
+    blockDraftPersistRef.current = true;
     const savedResult = await onSaleSaved(savedSale);
-    if (savedResult === false) return;
-    setSavedSaleSummary(savedSale);
+    if (savedResult === false) {
+      blockDraftPersistRef.current = false;
+      return;
+    }
 
     // Auto-save or update client in SuperDB if provided
     if (resolvedClient && !isQuickSaleClient(resolvedClient)) {
@@ -2559,10 +2769,13 @@ export function SaleForm({
       setSuccessMessage(null);
     }, 3000);
 
-    if (!activeEditingSale && !isQuickSale) {
+    const wasEditing = Boolean(activeEditingSale);
+    // Moment A: Wipe form & draft storage immediately upon successful sale save
+    resetNovaVendaForm();
+
+    if (!wasEditing && !isQuickSale) {
       setPendingPdfSale(savedSale);
     } else {
-      handleResetForm();
       onSaleFlowCompleted?.(isQuickSale ? "quick_sale" : "sale");
     }
 
@@ -2613,6 +2826,8 @@ export function SaleForm({
       discount,
       downPayment,
       operationCost,
+      extraCost: extraCostValue > 0 ? extraCostValue : 0,
+      extraCostReason: extraCostValue > 0 && extraCostReason.trim() ? extraCostReason.trim() : undefined,
       costItems: costBreakdownItems,
       totalValue: finalTotalValue,
       balanceDue: balanceDueValue,
@@ -2625,8 +2840,12 @@ export function SaleForm({
       deliveryDate: deliveryDate || undefined,
     };
 
+    blockDraftPersistRef.current = true;
     const savedResult = await onBudgetSaved(savedBudget);
-    if (savedResult === false) return;
+    if (savedResult === false) {
+      blockDraftPersistRef.current = false;
+      return;
+    }
 
     if (resolvedClient && !isQuickSaleClient(resolvedClient)) {
       const scopeId = resolveCompanyId(currentUser) || currentUser?.owner_id || currentUser?.id || "";
@@ -2660,8 +2879,8 @@ export function SaleForm({
       setSuccessMessage(null);
     }, 3000);
 
-    // Reset form after saving
-    handleResetForm();
+    // Reset form immediately after saving
+    resetNovaVendaForm();
     onSaleFlowCompleted?.("budget");
   };
 
@@ -2705,6 +2924,8 @@ export function SaleForm({
       discount,
       downPayment,
       operationCost,
+      extraCost: extraCostValue > 0 ? extraCostValue : 0,
+      extraCostReason: extraCostValue > 0 && extraCostReason.trim() ? extraCostReason.trim() : undefined,
       costItems: costBreakdownItems,
       totalValue: finalTotalValue,
       balanceDue: balanceDueValue,
@@ -2726,8 +2947,12 @@ export function SaleForm({
     };
 
     // Convert into a System Sale (awaits SuperDB save first)
+    blockDraftPersistRef.current = true;
     const savedResult = await onSaleSaved(convertedSale);
-    if (savedResult === false) return;
+    if (savedResult === false) {
+      blockDraftPersistRef.current = false;
+      return;
+    }
 
     // Remove from the budgets list
     if (onBudgetExecuted && activeEditingSale) {
@@ -2739,7 +2964,7 @@ export function SaleForm({
       setSuccessMessage(null);
     }, 3000);
 
-    handleResetForm();
+    resetNovaVendaForm();
 
     if (onRefreshCatalog) {
       await onRefreshCatalog();
@@ -2781,17 +3006,47 @@ export function SaleForm({
     window.open(url, "_blank");
   };
 
-  // PDF Generation Function
-  const generatePDF = async (isBudgetParam?: boolean, isQuickSale = false) => {
-    const finalClient = isQuickSale
-      ? (clientName.trim() || "Venda Rápida")
-      : (clientName.trim() || "Cliente Consumidor");
+  // PDF Generation Function (supports optional Sale snapshot so form can reset immediately upon save)
+  const generatePDF = async (isBudgetParam?: boolean, isQuickSale = false, saleSnapshot?: Sale | null) => {
+    const finalClient = saleSnapshot
+      ? (saleSnapshot.clientName || (isQuickSale ? "Venda Rápida" : "Cliente Consumidor"))
+      : (isQuickSale
+          ? (clientName.trim() || "Venda Rápida")
+          : (clientName.trim() || "Cliente Consumidor"));
 
-    const isActuallyBudget = typeof isBudgetParam === "boolean" ? isBudgetParam : (activeEditingSale?.isBudget || false);
-    const effectiveOrderDate = isQuickSale ? getLocalDateString() : (orderDate || activeEditingSale?.orderDate || getLocalDateString());
-    const effectiveDeliveryDate = isQuickSale ? getLocalDateString() : (deliveryDate || activeEditingSale?.deliveryDate || getLocalDateString());
-    const effectiveDownPayment = isQuickSale ? finalTotalValue : downPayment;
-    const effectiveBalanceDue = isQuickSale ? 0 : balanceDueValue;
+    const effectiveClientPhone = saleSnapshot ? (saleSnapshot.clientPhone || "") : clientPhone;
+    const isActuallyBudget = typeof isBudgetParam === "boolean" ? isBudgetParam : (saleSnapshot?.isBudget ?? activeEditingSale?.isBudget ?? false);
+    const effectiveOrderDate = saleSnapshot
+      ? (saleSnapshot.orderDate || (saleSnapshot.date ? getLocalDateFromISO(saleSnapshot.date) : getLocalDateString()))
+      : (isQuickSale ? getLocalDateString() : (orderDate || activeEditingSale?.orderDate || getLocalDateString()));
+    const effectiveDeliveryDate = saleSnapshot
+      ? (saleSnapshot.deliveryDate || "")
+      : (isQuickSale ? getLocalDateString() : (deliveryDate || activeEditingSale?.deliveryDate || getLocalDateString()));
+    const pdfItems = saleSnapshot && Array.isArray(saleSnapshot.items) ? saleSnapshot.items : items;
+    const pdfUseMotoboy = saleSnapshot ? Boolean(saleSnapshot.useMotoboy) : useMotoboy;
+    const pdfMotoboyCost = saleSnapshot ? (Number(saleSnapshot.motoboyCost) || 0) : motoboyCost;
+    const pdfSubtotalProducts = saleSnapshot
+      ? (Array.isArray(saleSnapshot.items)
+          ? saleSnapshot.items.reduce(
+              (s, it) => s + (Number(it.totalValue) || (Number(it.quantity) || 0) * (Number(it.unitValue) || 0)),
+              0
+            )
+          : 0)
+      : subtotalProducts;
+    const pdfDiscount = saleSnapshot ? (Number(saleSnapshot.discount) || 0) : discount;
+    const pdfFinalTotalValue = saleSnapshot ? (Number(saleSnapshot.totalValue) || 0) : finalTotalValue;
+    const effectiveDownPayment = saleSnapshot
+      ? (isQuickSale ? Number(saleSnapshot.totalValue || 0) : Number(saleSnapshot.downPayment || 0))
+      : (isQuickSale ? finalTotalValue : downPayment);
+    const effectiveBalanceDue = saleSnapshot
+      ? (isQuickSale ? 0 : Number(saleSnapshot.balanceDue || 0))
+      : (isQuickSale ? 0 : balanceDueValue);
+    const pdfPaymentMethod = saleSnapshot
+      ? (saleSnapshot.paymentMethod || activeEditingSale?.paymentMethod)
+      : (paymentMethod || activeEditingSale?.paymentMethod);
+    const pdfDeliveryAddressRaw = saleSnapshot
+      ? (saleSnapshot.deliveryAddress || "")
+      : (deliveryAddress || activeEditingSale?.deliveryAddress || "");
 
     // Preload company logo if it exists
     const companyLogoBase64 = await (async () => {
@@ -2842,7 +3097,9 @@ export function SaleForm({
     })();
 
     // Preload client images to Base64 to support jsPDF synchronous adding
-    const urlsToPreload = imageItems.map(item => item.url);
+    const urlsToPreload = saleSnapshot
+      ? parseClientImages(saleSnapshot.clientImage)
+      : imageItems.map(item => item.url);
     const preloadedBase64s = await (async () => {
       try {
         const promises = urlsToPreload.map(async (url) => {
@@ -2906,7 +3163,9 @@ export function SaleForm({
     
 
 
-    const docId = activeEditingSale?.id 
+    const docId = saleSnapshot?.id
+      ? saleSnapshot.id
+      : activeEditingSale?.id 
       ? activeEditingSale.id 
       : (isActuallyBudget ? `O-${Math.random().toString(36).substring(2, 6).toUpperCase()}` : `V-${Math.random().toString(36).substring(2, 6).toUpperCase()}`);
 
@@ -2921,9 +3180,9 @@ export function SaleForm({
 
     // Helper to draw a single copy of the receipt at yOffset
     const drawReceiptCopy = (yOffset: number, label: "VIA DO CLIENTE" | "VIA DA EMPRESA") => {
-      const resolvedDeliveryAddress = (deliveryAddress || activeEditingSale?.deliveryAddress || "").trim();
-      const isDelivery = Boolean(useMotoboy || Number(motoboyCost) > 0 || resolvedDeliveryAddress.length > 0);
-      const hasDates = !!orderDate || !!deliveryDate;
+      const resolvedDeliveryAddress = pdfDeliveryAddressRaw.trim();
+      const isDelivery = Boolean(pdfUseMotoboy || Number(pdfMotoboyCost) > 0 || resolvedDeliveryAddress.length > 0);
+      const hasDates = saleSnapshot ? Boolean(saleSnapshot.orderDate || saleSnapshot.deliveryDate) : (!!orderDate || !!deliveryDate);
 
       const headerBottomY = drawModernReceiptHeader({
         doc,
@@ -2941,7 +3200,7 @@ export function SaleForm({
         doc,
         startY: headerBottomY + 2.2,
         clientName: finalClient,
-        clientPhone,
+        clientPhone: effectiveClientPhone,
         isDelivery,
         deliveryAddress: resolvedDeliveryAddress,
         orderDate: hasDates ? effectiveOrderDate : undefined,
@@ -2966,7 +3225,7 @@ export function SaleForm({
       doc.setFont("helvetica", "normal");
       doc.setFontSize(7.5);
 
-      const itemsToRender = items;
+      const itemsToRender = pdfItems;
       const maxItemsH = 36;
       const rowH = Math.max(3.0, Math.min(5.0, maxItemsH / Math.max(1, itemsToRender.length)));
       const fontSize = Math.max(5.0, Math.min(7.5, 7.5 * (rowH / 5.0)));
@@ -2983,8 +3242,8 @@ export function SaleForm({
         const truncatedDesc = desc.length > 55 ? desc.substring(0, 52) + "..." : desc;
         doc.text(truncatedDesc, 13, itemY + rowH * 0.7);
         doc.text(String(item.quantity), 115, itemY + rowH * 0.7);
-        doc.text(formatCurrency(item.unitValue), 138, itemY + rowH * 0.7);
-        doc.text(formatCurrency(item.totalValue), 170, itemY + rowH * 0.7);
+        doc.text(formatCurrency(Number(item.unitValue) || 0), 138, itemY + rowH * 0.7);
+        doc.text(formatCurrency(Number(item.totalValue) || 0), 170, itemY + rowH * 0.7);
         itemY += rowH;
       });
 
@@ -2998,7 +3257,7 @@ export function SaleForm({
       const calcBoxX = 120;
       
       let topBoxHeight = 4.5;
-      if (useMotoboy) topBoxHeight += 3.8;
+      if (pdfUseMotoboy) topBoxHeight += 3.8;
 
       // Draw top neutral calculator box
       doc.setFillColor(248, 250, 252);
@@ -3012,12 +3271,12 @@ export function SaleForm({
 
       let calcRowY = calcY + 3.2;
       doc.text("Subtotal:", calcBoxX + 3, calcRowY);
-      doc.text(formatCurrency(subtotalProducts), calcBoxX + 77, calcRowY, { align: "right" });
+      doc.text(formatCurrency(pdfSubtotalProducts), calcBoxX + 77, calcRowY, { align: "right" });
 
-      if (useMotoboy) {
+      if (pdfUseMotoboy) {
         calcRowY += 3.8;
         doc.text("Motoboy:", calcBoxX + 3, calcRowY);
-        doc.text(formatCurrency(motoboyCost), calcBoxX + 77, calcRowY, { align: "right" });
+        doc.text(formatCurrency(pdfMotoboyCost), calcBoxX + 77, calcRowY, { align: "right" });
       }
 
       // Stacked Colored Boxes for main metrics
@@ -3035,7 +3294,7 @@ export function SaleForm({
       doc.setFontSize(7.8);
       doc.setTextColor(21, 128, 61); // green-700
       doc.text("VALOR TOTAL:", calcBoxX + 3, blockY + cardTextOffset);
-      doc.text(formatCurrency(finalTotalValue), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
+      doc.text(formatCurrency(pdfFinalTotalValue), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
 
       // 2. SINAL (Orange Highlight Frame)
       blockY += cardStep;
@@ -3071,10 +3330,10 @@ export function SaleForm({
       doc.setFontSize(7.8);
       doc.setTextColor(153, 27, 27); // red-800
       doc.text("Desconto:", calcBoxX + 3, blockY + cardTextOffset);
-      doc.text(formatCurrency(discount), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
+      doc.text(formatCurrency(pdfDiscount), calcBoxX + 77, blockY + cardTextOffset, { align: "right" });
 
       // 5. FORMA DE PAGAMENTO (Sky Highlight Frame)
-      const chosenMethod = formatPaymentMethodPdfLabel(paymentMethod || activeEditingSale?.paymentMethod, isActuallyBudget);
+      const chosenMethod = formatPaymentMethodPdfLabel(pdfPaymentMethod, isActuallyBudget);
       blockY += cardStep;
       doc.setFillColor(224, 242, 254); // sky-100
       doc.rect(calcBoxX, blockY, 80, cardH, "F");
@@ -3202,9 +3461,9 @@ export function SaleForm({
       } catch (err) {}
     }
 
-    const chosenMethod = formatPaymentMethodPdfLabel(paymentMethod || activeEditingSale?.paymentMethod, isActuallyBudget);
+    const chosenMethod = formatPaymentMethodPdfLabel(pdfPaymentMethod, isActuallyBudget);
     const pixKeyStr = company?.pixKey || "Chave cadastrada";
-    const receiptText = `Recibo #${docId}\nCliente: ${finalClient}\nValor: R$ ${finalTotalValue.toFixed(2)}\nPagamento: ${chosenMethod}\nPIX: ${pixKeyStr}\nEntrega: ${deliveryAddress || (useMotoboy ? "Motoboy" : "Balcão")}`;
+    const receiptText = `Recibo #${docId}\nCliente: ${finalClient}\nValor: R$ ${pdfFinalTotalValue.toFixed(2)}\nPagamento: ${chosenMethod}\nPIX: ${pixKeyStr}\nEntrega: ${pdfDeliveryAddressRaw || (pdfUseMotoboy ? "Motoboy" : "Balcão")}`;
     (window as any).latestReceiptText = receiptText;
 
     // Abertura automática da janela modal removida a pedido do usuário
@@ -3449,7 +3708,7 @@ export function SaleForm({
               type="button"
               id="btn-print-receipt-from-summary"
               data-testid="btn-print-receipt-from-summary"
-              onClick={() => generatePDF(false)}
+              onClick={() => generatePDF(false, false, savedSaleSummary)}
               className="px-3.5 py-2 bg-brand-cyan/20 hover:bg-brand-cyan/30 text-brand-cyan font-bold text-xs rounded-xl border border-brand-cyan/40 transition-colors flex items-center gap-2 cursor-pointer shadow-sm"
             >
               <FileText className="h-4 w-4" />
@@ -5061,6 +5320,47 @@ export function SaleForm({
               )
               )}
 
+              {/* Custo Extra / Gasto Adicional (Interno) */}
+              {(!isAttendant || adminUnlocked) && !clientMode && (
+                <div className="p-3 bg-amber-950/15 border border-amber-500/30 rounded-xl space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-[11px] font-bold text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
+                      🧾 CUSTO EXTRA / GASTO ADICIONAL (INTERNO)
+                    </label>
+                    <span className="text-[9px] font-mono text-amber-400/80 uppercase">Não cobra cliente</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <div className="relative rounded-lg shadow-sm sm:col-span-5">
+                      <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                        <span className="text-xs font-mono text-amber-400/80">R$</span>
+                      </div>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        placeholder="0,00"
+                        value={extraCostInput === "0" ? "" : extraCostInput}
+                        onChange={(e) => setExtraCostInput(e.target.value.replace(",", "."))}
+                        className="w-full bg-slate-950 border border-amber-500/30 rounded-lg py-2 pl-9 pr-2.5 text-sm font-mono text-amber-200 focus:outline-none focus:border-amber-400"
+                      />
+                    </div>
+                    <input
+                      type="text"
+                      placeholder="Ex: Arte, terceirizado, material extra..."
+                      value={extraCostReason}
+                      onChange={(e) => setExtraCostReason(e.target.value)}
+                      className="sm:col-span-7 bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-2 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/60"
+                    />
+                  </div>
+                  {extraCostValue > 0 && (
+                    <div className="flex items-center justify-between text-[10px] font-mono text-amber-300/90 pt-0.5">
+                      <span>Base: {formatCurrency(baseOperationCost)} + Extra: {formatCurrency(extraCostValue)}</span>
+                      <span className="font-bold text-red-400">Custo Total: {formatCurrency(operationCost)}</span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               {/* Final Discount */}
               <div className="space-y-1.5">
                 <label className="text-xs font-medium text-slate-400 uppercase tracking-wider">
@@ -5219,7 +5519,9 @@ export function SaleForm({
                 {(!isAttendant || adminUnlocked) && !clientMode && (
                   <>
                     <div className="flex justify-between text-xs px-2.5 py-1.5 rounded bg-slate-900 border border-slate-800 text-slate-400">
-                      <span className="flex items-center gap-1">💸 Custo da Venda:</span>
+                      <span className="flex items-center gap-1">
+                        💸 Custo da Venda{extraCostValue > 0 ? " (c/ Extra)" : ""}:
+                      </span>
                       <span className="text-red-400">
                         R$ {operationCost.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
                       </span>
@@ -5705,9 +6007,10 @@ export function SaleForm({
                 <button
                   type="button"
                   onClick={async () => {
+                    const targetSale = pendingPdfSale;
                     setPendingPdfSale(null);
-                    await generatePDF(false, false);
-                    handleResetForm();
+                    await generatePDF(false, false, targetSale);
+                    resetNovaVendaForm();
                     onSaleFlowCompleted?.("sale");
                   }}
                   className="py-3 px-4 rounded-xl font-extrabold text-slate-950 bg-gradient-to-r from-cyan-400 to-cyan-500 hover:from-cyan-300 hover:to-sky-300 shadow-[0_0_15px_rgba(6,182,212,0.4)] cursor-pointer text-xs transition-all"
@@ -5718,7 +6021,7 @@ export function SaleForm({
                   type="button"
                   onClick={() => {
                     setPendingPdfSale(null);
-                    handleResetForm();
+                    resetNovaVendaForm();
                     onSaleFlowCompleted?.("sale");
                   }}
                   className="py-3 px-4 rounded-xl font-bold text-slate-300 bg-slate-800 border border-slate-700 hover:bg-slate-750 hover:text-white cursor-pointer text-xs transition-all"

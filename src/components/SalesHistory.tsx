@@ -44,7 +44,7 @@ import {
   Truck
 } from "lucide-react";
 import React, { useState, useMemo } from "react";
-import { BusinessSegment, Sale, CompanyProfile, getSaleOrderDate, getSaleTotalCost, doesSaleMatchPeriod, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, inferSaleSegment, resolveCompanyModules, User } from "../types";
+import { BusinessSegment, Sale, CompanyProfile, getSaleOrderDate, getSaleOperationCost, getSaleBaseOperationCost, getSaleTotalCost, doesSaleMatchPeriod, isQuickSaleClient, isPendingRetiradaOrBaixa, isCelularOsSale, inferSaleSegment, resolveCompanyModules, User } from "../types";
 import { jsPDF } from "jspdf";
 import { motion, AnimatePresence } from "motion/react";
 import { parseClientImages, parsePriceInput } from "../superdb";
@@ -331,6 +331,9 @@ export function SalesHistory({
   const [payMethod, setPayMethod] = useState<'dinheiro' | 'débito' | 'crédito' | 'cartão' | 'pix'>('dinheiro');
   const [updateDateToToday, setUpdateDateToToday] = useState<boolean>(true);
   const [paySuccessMsg, setPaySuccessMsg] = useState<string | null>(null);
+  const [quickPayExtraCostInput, setQuickPayExtraCostInput] = useState<string>("");
+  const [quickPayAdditionalCostInput, setQuickPayAdditionalCostInput] = useState<string>("");
+  const [quickPayExtraReason, setQuickPayExtraReason] = useState<string>("");
 
   // For custom visual confirms (bypassing native iframe blocked confirms)
   const [saleToDelete, setSaleToDelete] = useState<Sale | null>(null);
@@ -347,10 +350,14 @@ export function SalesHistory({
 
   const handleOpenQuickPay = (sale: Sale) => {
     setQuickPaySale(sale);
-    setPayAmount(sale.balanceDue.toFixed(2));
+    setPayAmount(Math.max(0, Number(sale.balanceDue) || 0).toFixed(2));
     setPayMethod(sale.paymentMethod || 'dinheiro');
     setUpdateDateToToday(true);
     setPaySuccessMsg(null);
+    const existingExtra = Math.max(0, Number(sale.extraCost) || 0);
+    setQuickPayExtraCostInput(existingExtra > 0 ? existingExtra.toFixed(2) : "");
+    setQuickPayAdditionalCostInput("");
+    setQuickPayExtraReason(sale.extraCostReason || "");
   };
   
   const getLocalDateFromISO = (isoStr: string): string => {
@@ -1221,12 +1228,38 @@ export function SalesHistory({
   };
 
 
+  const resolveQuickPayExtraCost = (sale: Sale) => {
+    const baseOpCost = getSaleBaseOperationCost(sale);
+    const editedTotalExtra = quickPayExtraCostInput.trim() !== ""
+      ? Math.max(0, parsePriceInput(quickPayExtraCostInput))
+      : 0;
+    const addedDeliveryExtra = quickPayAdditionalCostInput.trim() !== ""
+      ? Math.max(0, parsePriceInput(quickPayAdditionalCostInput))
+      : 0;
+    const finalExtraCost = Number((editedTotalExtra + addedDeliveryExtra).toFixed(2));
+    const finalOperationCost = Number((baseOpCost + finalExtraCost).toFixed(2));
+    const finalExtraReason = finalExtraCost > 0 ? (quickPayExtraReason.trim() || undefined) : undefined;
+    const updatedNetProfit = Number(((Number(sale.totalValue) || 0) - finalOperationCost).toFixed(2));
+    return {
+      baseOpCost,
+      finalExtraCost,
+      finalOperationCost,
+      finalExtraReason,
+      updatedNetProfit,
+    };
+  };
+
   const executeQuickPay = (sale: Sale, amountPaidNow: number) => {
     const updatedDownPayment = Number((sale.downPayment + amountPaidNow).toFixed(2));
     const rawBalanceDue = Number((sale.totalValue - updatedDownPayment).toFixed(2));
     const updatedBalanceDue = rawBalanceDue >= 0.01 ? rawBalanceDue : 0;
     const isFullyPaid = updatedBalanceDue === 0;
-    const updatedNetProfit = sale.totalValue - sale.operationCost;
+    const {
+      finalExtraCost,
+      finalOperationCost,
+      finalExtraReason,
+      updatedNetProfit,
+    } = resolveQuickPayExtraCost(sale);
 
     let updatedDate = sale.date;
     if (updateDateToToday) {
@@ -1259,21 +1292,28 @@ export function SalesHistory({
 
     const originalOrderDate = sale.orderDate || (sale.date ? getLocalDateFromISO(sale.date) : getLocalDateFromISO(new Date().toISOString()));
 
+    const extraAuditSuffix = finalExtraCost > 0
+      ? ` Custo extra interno: R$ ${finalExtraCost.toFixed(2)}${finalExtraReason ? ` (${finalExtraReason})` : ""}.`
+      : "";
+
     const auditEntry = {
       action: "pagamento" as const,
       timestamp: new Date().toISOString(),
       userId: currentUser?.id || "",
       userName: opName,
       userRole: opRole,
-      details: isFullyPaid
+      details: (isFullyPaid
         ? `Baixa de saldo de R$ ${amountPaidNow.toFixed(2)} (${payMethod}). Material entregue ao cliente.`
-        : `Pagamento parcial de R$ ${amountPaidNow.toFixed(2)} (${payMethod}). Saldo restante: R$ ${updatedBalanceDue.toFixed(2)} (Pendente).`
+        : `Pagamento parcial de R$ ${amountPaidNow.toFixed(2)} (${payMethod}). Saldo restante: R$ ${updatedBalanceDue.toFixed(2)} (Pendente).`) + extraAuditSuffix
     };
 
     const updatedSale: Sale = {
       ...sale,
       downPayment: updatedDownPayment,
       balanceDue: updatedBalanceDue,
+      operationCost: finalOperationCost,
+      extraCost: finalExtraCost,
+      extraCostReason: finalExtraReason,
       netProfit: updatedNetProfit,
       date: updatedDate,
       deliveryDate: isFullyPaid ? new Date().toISOString() : sale.deliveryDate,
@@ -1304,6 +1344,58 @@ export function SalesHistory({
   const handleConfirmQuickPay = (e: React.FormEvent) => {
     e.preventDefault();
     if (!quickPaySale) return;
+
+    // Case: Order already fully paid, confirming delivery + optional extra cost
+    if ((quickPaySale.balanceDue || 0) <= 0.001) {
+      const {
+        finalExtraCost,
+        finalOperationCost,
+        finalExtraReason,
+        updatedNetProfit,
+      } = resolveQuickPayExtraCost(quickPaySale);
+
+      const opRole: "atendente" | "administrador" = isAttendant ? "atendente" : "administrador";
+      const opName = currentUser?.name || currentUser?.username || (isAttendant ? "Atendente" : "Administrador");
+      const nowIso = new Date().toISOString();
+      const originalOrderDate = quickPaySale.orderDate || (quickPaySale.date ? getLocalDateFromISO(quickPaySale.date) : getLocalDateFromISO(nowIso));
+      const extraAuditSuffix = finalExtraCost > 0
+        ? ` Custo extra interno na entrega: R$ ${finalExtraCost.toFixed(2)}${finalExtraReason ? ` (${finalExtraReason})` : ""}.`
+        : "";
+
+      const updatedSale: Sale = {
+        ...quickPaySale,
+        operationCost: finalOperationCost,
+        extraCost: finalExtraCost,
+        extraCostReason: finalExtraReason,
+        netProfit: updatedNetProfit,
+        materialEntregue: true,
+        deliveredBy: opName,
+        deliveredAt: nowIso,
+        deliveredRole: opRole,
+        deliveryDate: quickPaySale.deliveryDate || nowIso.substring(0, 10),
+        orderDate: originalOrderDate,
+        auditLog: [
+          ...(quickPaySale.auditLog || []),
+          {
+            action: "entrega_material" as const,
+            timestamp: nowIso,
+            userId: currentUser?.id || "",
+            userName: opName,
+            userRole: opRole,
+            details: `Material entregue ao cliente.${extraAuditSuffix}`,
+          },
+        ],
+      };
+
+      updateSaleLocally(updatedSale);
+      setQuickPaySale(updatedSale);
+      setPaySuccessMsg(
+        finalExtraCost > 0
+          ? `Entrega confirmada para ${quickPaySale.clientName}! Custo extra interno de ${formatBRL(finalExtraCost)} integrado ao custo da venda.`
+          : `Entrega confirmada com sucesso para ${quickPaySale.clientName}!`
+      );
+      return;
+    }
 
     const amountPaidNow = parsePriceInput(payAmount);
     if (amountPaidNow <= 0) {
@@ -1904,7 +1996,7 @@ export function SalesHistory({
                         ) : !sale.materialEntregue ? (
                           <button
                             type="button"
-                            onClick={(e) => handleQuickConfirmDelivery(sale, e)}
+                            onClick={() => handleOpenQuickPay(sale)}
                             className="py-1.5 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] uppercase flex items-center gap-1 cursor-pointer"
                           >
                             <PackageCheck className="h-3 w-3" />
@@ -2250,9 +2342,9 @@ export function SalesHistory({
                           ) : !sale.materialEntregue ? (
                             <button
                               type="button"
-                              onClick={(e) => handleQuickConfirmDelivery(sale, e)}
+                              onClick={() => handleOpenQuickPay(sale)}
                               className="p-1 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] uppercase tracking-wider flex items-center gap-1 cursor-pointer transition-all hover:scale-[1.03] shadow-md shadow-emerald-950/40"
-                              title="Confirmar entrega do material ao cliente"
+                              title="Confirmar entrega do material e lançar custo extra se houver"
                             >
                               <PackageCheck className="h-3 w-3" />
                               <span>ENTREGAR</span>
@@ -2630,7 +2722,11 @@ export function SalesHistory({
             <div className="p-3.5 md:p-4 border-b border-slate-800 flex justify-between items-center bg-slate-950">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Coins className="h-5 w-5 text-emerald-450 animate-bounce" />
-                <span>Registrar Retirada & Dar Baixa</span>
+                <span>
+                  {(quickPaySale.balanceDue || 0) <= 0.001
+                    ? "Confirmar Entrega & Custo Extra"
+                    : "Registrar Retirada & Dar Baixa"}
+                </span>
               </h3>
               <button
                 onClick={() => { setQuickPaySale(null); setPaySuccessMsg(null); }}
@@ -2647,7 +2743,11 @@ export function SalesHistory({
                   <Check className="h-6 w-6" />
                 </div>
                 <div className="space-y-2">
-                  <h4 className="text-base font-bold text-white">Baixa Registrada com Sucesso!</h4>
+                  <h4 className="text-base font-bold text-white">
+                    {(quickPaySale.balanceDue || 0) <= 0.001 && paySuccessMsg.includes("Entrega")
+                      ? "Entrega Confirmada!"
+                      : "Baixa Registrada com Sucesso!"}
+                  </h4>
                   <p className="text-xs text-slate-400 leading-relaxed">{paySuccessMsg}</p>
                 </div>
 
@@ -2710,90 +2810,162 @@ export function SalesHistory({
                   </div>
                 </div>
 
-                {/* Balance indicators card */}
-                <div className="py-2.5 px-4 rounded-xl bg-yellow-500/10 border border-yellow-500/20 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <AlertCircle className="h-4 w-4 text-yellow-500 shrink-0" />
+                {(quickPaySale.balanceDue || 0) > 0.001 ? (
+                  <>
+                    {/* Balance indicators card */}
+                    <div className="py-2.5 px-4 rounded-xl bg-yellow-500/10 border border-yellow-500/20 flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <AlertCircle className="h-4 w-4 text-yellow-500 shrink-0" />
+                        <div>
+                          <h4 className="text-[11px] font-bold text-yellow-400 uppercase tracking-wide">Saldo devedor restante</h4>
+                          <p className="text-[10px] text-slate-400">Total a acertar na retirada</p>
+                        </div>
+                      </div>
+                      <span className="text-lg font-extrabold font-mono text-yellow-500 tracking-tight">
+                        {formatBRL(quickPaySale.balanceDue)}
+                      </span>
+                    </div>
+
+                    {/* Input form */}
+                    <div className="space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-300 uppercase tracking-widest block">
+                        Valor Recebido Hoje (R$)
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-2.5 text-slate-500 font-mono text-xs font-bold">R$</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          required
+                          min="0.01"
+                          max={(quickPaySale.balanceDue + 10000).toString()}
+                          value={payAmount}
+                          onChange={(e) => setPayAmount(e.target.value)}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-9 pr-24 text-xs font-mono font-bold text-white focus:outline-none focus:border-brand-cyan transition-all"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setPayAmount(quickPaySale.balanceDue.toFixed(2))}
+                          className="absolute right-2 top-1.5 px-2 py-1 rounded bg-yellow-500 text-slate-950 font-bold text-[9px] hover:bg-yellow-400 transition-colors uppercase cursor-pointer"
+                        >
+                          Quitar Tudo
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Forma de Pagamento Recebida Hoje */}
+                    <div className="text-left space-y-1.5">
+                      <label className="text-[11px] font-bold text-slate-300 uppercase tracking-widest block">
+                        Meio de Recebimento
+                      </label>
+                      <div className="grid grid-cols-3 gap-2">
+                        {(['dinheiro', 'pix', 'cartão'] as const).map((method) => (
+                          <button
+                            key={method}
+                            type="button"
+                            onClick={() => setPayMethod(method)}
+                            className={`py-2 px-3 rounded-xl border text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
+                              payMethod === method
+                                ? "bg-brand-cyan/15 border-brand-cyan text-brand-cyan shadow-sm shadow-brand-cyan/20"
+                                : "bg-slate-950 border-slate-850 text-slate-400 hover:text-slate-200 hover:border-slate-700"
+                            }`}
+                          >
+                            {method}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Options / Updates */}
+                    <div className="bg-slate-950/40 p-3 rounded-xl border border-slate-850/60">
+                      <label className="flex items-center gap-2.5 text-slate-300 text-xs cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={updateDateToToday}
+                          onChange={(e) => setUpdateDateToToday(e.target.checked)}
+                          className="h-4 w-4 rounded bg-slate-950 border-slate-850 text-brand-cyan focus:ring-brand-cyan cursor-pointer"
+                        />
+                        <div className="space-y-0.5">
+                          <span className="font-bold">Lançar data de hoje</span>
+                          <p className="text-[10px] text-slate-400 font-mono">
+                            Insere esta venda no caixa de hoje ({new Date().toLocaleDateString("pt-BR")})
+                          </p>
+                        </div>
+                      </label>
+                    </div>
+                  </>
+                ) : (
+                  <div className="py-2.5 px-4 rounded-xl bg-emerald-500/10 border border-emerald-500/25 flex items-center gap-2.5">
+                    <PackageCheck className="h-4 w-4 text-emerald-400 shrink-0" />
                     <div>
-                      <h4 className="text-[11px] font-bold text-yellow-400 uppercase tracking-wide">Saldo devedor restante</h4>
-                      <p className="text-[10px] text-slate-400">Total a acertar na retirada</p>
+                      <h4 className="text-[11px] font-bold text-emerald-300 uppercase tracking-wide">Pedido já quitado</h4>
+                      <p className="text-[10px] text-slate-400">Confirme a entrega do material e informe abaixo se houve custo extra absorvido pela loja.</p>
                     </div>
                   </div>
-                  <span className="text-lg font-extrabold font-mono text-yellow-500 tracking-tight">
-                    {formatBRL(quickPaySale.balanceDue)}
-                  </span>
-                </div>
+                )}
 
-                {/* Input form */}
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold text-slate-300 uppercase tracking-widest block">
-                    Valor Recebido Hoje (R$)
-                  </label>
-                  <div className="relative">
-                    <span className="absolute left-3 top-2.5 text-slate-500 font-mono text-xs font-bold">R$</span>
-                    <input
-                      type="number"
-                      step="0.01"
-                      required
-                      min="0.01"
-                      max={(quickPaySale.balanceDue + 10000).toString()}
-                      value={payAmount}
-                      onChange={(e) => setPayAmount(e.target.value)}
-                      className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 pl-9 pr-24 text-xs font-mono font-bold text-white focus:outline-none focus:border-brand-cyan transition-all"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setPayAmount(quickPaySale.balanceDue.toFixed(2))}
-                      className="absolute right-2 top-1.5 px-2 py-1 rounded bg-yellow-500 text-slate-950 font-bold text-[9px] hover:bg-yellow-400 transition-colors uppercase cursor-pointer"
-                    >
-                      Quitar Tudo
-                    </button>
-                  </div>
-                </div>
-
-                {/* Forma de Pagamento Recebida Hoje */}
-                <div className="text-left space-y-1.5">
-                  <label className="text-[11px] font-bold text-slate-300 uppercase tracking-widest block">
-                    Meio de Recebimento
-                  </label>
-                  <div className="grid grid-cols-3 gap-2">
-                    {(['dinheiro', 'pix', 'cartão'] as const).map((method) => (
-                      <button
-                        key={method}
-                        type="button"
-                        onClick={() => setPayMethod(method)}
-                        className={`py-2 px-3 rounded-xl border text-[10px] font-black uppercase tracking-wider transition-all cursor-pointer ${
-                          payMethod === method
-                            ? "bg-brand-cyan/15 border-brand-cyan text-brand-cyan shadow-sm shadow-brand-cyan/20"
-                            : "bg-slate-950 border-slate-850 text-slate-400 hover:text-slate-200 hover:border-slate-700"
-                        }`}
-                      >
-                        {method}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Options / Updates */}
-                <div className="bg-slate-950/40 p-3 rounded-xl border border-slate-850/60">
-                  <label className="flex items-center gap-2.5 text-slate-300 text-xs cursor-pointer select-none">
-                    <input
-                      type="checkbox"
-                      checked={updateDateToToday}
-                      onChange={(e) => setUpdateDateToToday(e.target.checked)}
-                      className="h-4 w-4 rounded bg-slate-950 border-slate-850 text-brand-cyan focus:ring-brand-cyan cursor-pointer"
-                    />
-                    <div className="space-y-0.5">
-                      <span className="font-bold">Lançar data de hoje</span>
-                      <p className="text-[10px] text-slate-400 font-mono">
-                        Insere esta venda no caixa de hoje ({new Date().toLocaleDateString("pt-BR")})
-                      </p>
+                {/* Custo Extra / Gasto Adicional na Entrega (Interno) */}
+                {(() => {
+                  const existingExtra = Math.max(0, Number(quickPaySale.extraCost) || 0);
+                  const preview = resolveQuickPayExtraCost(quickPaySale);
+                  return (
+                    <div className="p-3 bg-amber-950/15 border border-amber-500/30 rounded-xl space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <label className="text-[10.5px] font-bold text-amber-300 uppercase tracking-wider">
+                          CUSTO EXTRA / GASTO ADICIONAL NA ENTREGA (R$)
+                        </label>
+                        {existingExtra > 0 && (
+                          <span className="text-[9px] font-mono text-amber-300/90 bg-amber-500/10 border border-amber-500/25 px-1.5 py-0.5 rounded">
+                            Antes: {formatBRL(existingExtra)}
+                          </span>
+                        )}
+                      </div>
+                      <div className={`grid ${existingExtra > 0 ? "grid-cols-2" : "grid-cols-1"} gap-2`}>
+                        <div className="relative">
+                          <span className="absolute left-2.5 top-2 text-[10px] font-mono font-bold text-amber-400/80">R$</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            placeholder="0,00"
+                            value={quickPayExtraCostInput}
+                            onChange={(e) => setQuickPayExtraCostInput(e.target.value)}
+                            className="w-full bg-slate-950 border border-amber-500/30 rounded-lg py-1.5 pl-8 pr-2.5 text-xs font-mono font-bold text-amber-200 focus:outline-none focus:border-amber-400"
+                          />
+                        </div>
+                        {existingExtra > 0 && (
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-2 text-[10px] font-mono font-bold text-rose-400/90">+ R$</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0"
+                              placeholder="Somar novo"
+                              value={quickPayAdditionalCostInput}
+                              onChange={(e) => setQuickPayAdditionalCostInput(e.target.value)}
+                              className="w-full bg-slate-950 border border-rose-500/30 rounded-lg py-1.5 pl-10 pr-2.5 text-xs font-mono font-bold text-rose-200 focus:outline-none focus:border-rose-400"
+                              title="Digite apenas o novo gasto na entrega para somar ao custo extra anterior"
+                            />
+                          </div>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        placeholder="Motivo opcional (Ex: Arte, terceirizado, material extra...)"
+                        value={quickPayExtraReason}
+                        onChange={(e) => setQuickPayExtraReason(e.target.value)}
+                        className="w-full bg-slate-950 border border-slate-800 rounded-lg px-2.5 py-1.5 text-[11px] text-slate-200 placeholder:text-slate-500 focus:outline-none focus:border-amber-400/60"
+                      />
+                      <div className="flex items-center justify-between text-[10px] font-mono text-slate-400 pt-0.5">
+                        <span>Custo total: <strong className="text-red-400">{formatBRL(preview.finalOperationCost)}</strong></span>
+                        <span>Lucro real: <strong className={preview.updatedNetProfit >= 0 ? "text-brand-cyan" : "text-rose-400"}>{formatBRL(preview.updatedNetProfit)}</strong></span>
+                      </div>
                     </div>
-                  </label>
-                </div>
+                  );
+                })()}
 
                 {/* Action buttons */}
-                <div className="flex gap-2.5 pt-3">
+                <div className="flex gap-2.5 pt-2">
                   <button
                     type="button"
                     onClick={() => setQuickPaySale(null)}
@@ -2806,7 +2978,7 @@ export function SalesHistory({
                     className="flex-1 px-4 py-2 bg-emerald-600 hover:bg-emerald-500 rounded-xl text-xs font-bold text-white transition-all cursor-pointer flex items-center justify-center gap-1.5 shadow-lg shadow-emerald-950/40"
                   >
                     <Check className="h-4 w-4" />
-                    <span>Confirmar Baixa</span>
+                    <span>{(quickPaySale.balanceDue || 0) <= 0.001 ? "Confirmar Entrega" : "Confirmar Baixa"}</span>
                   </button>
                 </div>
               </form>
